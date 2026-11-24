@@ -167,7 +167,7 @@ export class WorkRetro {
     this.o.board.addFriction(card.repo, card.id, notes);
     // the owner sees on the card what was noted; a card deleted meanwhile has no log to show it
     if (notes.length && this.o.board.item(card.id))
-      this.o.board.log(card.id, 'state', 'coordinator', this.o.board.t.retro.friction(notes.map((n) => this.o.board.t.retro.note(n.what, n.cost, n.fix)).join('\n')));
+      this.o.board.log(card.id, 'state', 'coordinator', this.o.board.t.retro.friction(notes.map((n) => this.o.board.t.retro.note(n.what, n.cost, n.fix, n.setting && this.o.board.t.labels.settings[n.setting])).join('\n')));
   }
 
   /**

@@ -574,7 +574,7 @@ const de = {
   },
   retro: {
     friction: (notes: string) => `Arbeitsrückschau, Reibung notiert:\n${notes}`,
-    note: (what: string, cost: string, fix: string) => `– ${what} Kosten: ${cost} Verhindert hätte es: ${fix}`,
+    note: (what: string, cost: string, fix: string, setting?: string) => `– ${what} Kosten: ${cost} Verhindert hätte es: ${fix}${setting ? ` (Einstellung „${setting}“)` : ''}`,
     nothingToRead: (repo: string) => `Arbeitsrückschau für ${repo}: Seit der letzten gibt es keine Reibung zu lesen.`,
     occasion: (why: string) => `Anlass (Arbeitsrückschau): ${why}`,
     from: (repo: string, why: string, cards: string) => `Aus der Arbeitsrückschau für ${repo}. ${why} Karten: ${cards}.`,
@@ -1163,7 +1163,7 @@ const en: Messages = {
   },
   retro: {
     friction: (notes: string) => `Work retrospective, friction noted:\n${notes}`,
-    note: (what: string, cost: string, fix: string) => `– ${what} Cost: ${cost} What would have prevented it: ${fix}`,
+    note: (what: string, cost: string, fix: string, setting?: string) => `– ${what} Cost: ${cost} What would have prevented it: ${fix}${setting ? ` (setting “${setting}”)` : ''}`,
     nothingToRead: (repo: string) => `Work retrospective for ${repo}: no friction to read since the last one.`,
     occasion: (why: string) => `Occasion (work retrospective): ${why}`,
     from: (repo: string, why: string, cards: string) => `From the work retrospective for ${repo}. ${why} Cards: ${cards}.`,

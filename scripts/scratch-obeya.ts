@@ -110,7 +110,7 @@
 //       { "text": "…", "state": "proposed", "target": "<repo id>" }
 //     ],
 //     "groups": [{ "name": "Abrechnung", "cards": ["A", "B", "P"] }],
-//     "friction": [{ "card": "A", "what": "…", "cost": "…", "fix": "…", "ago": "1h" }],
+//     "friction": [{ "card": "A", "what": "…", "cost": "…", "fix": "…", "ago": "1h", "setting": "run" }],
 //     "settingProposals": [{ "field": "run", "value": "bun run dev", "basis": "…", "cards": ["A", "B"] }],
 //     "talk": [{ "said": "…", "reply": "…", "ago": "2h", "card": "A", "answer": "…" }]
 //   }

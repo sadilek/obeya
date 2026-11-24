@@ -209,6 +209,8 @@ describe('work retrospective', () => {
     const a = ran('Studio', 'a');
     await note({ what: 'Studio started against an unreachable host', fix: 'run: start a fake box first', setting: 'run' }, { what: 'a flaky test', setting: 'none' });
     expect(board.friction('home', null).map((n) => n.setting)).toEqual(['run', undefined]);
+    // the card's log says which setting a note concerns
+    expect(board.events(a.id).at(-1)!.text).toContain('Verhindert hätte es: run: start a fake box first (Einstellung „So läuft die App“)\n– a flaky test');
     expect(retroSessions()).toHaveLength(0);
     const b = ran('Devices', 'b');
     await note({ what: 'set up a simulated box by hand', setting: 'run' });

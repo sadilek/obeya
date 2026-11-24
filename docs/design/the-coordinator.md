@@ -242,7 +242,7 @@ restart or stopped by the owner, and subagents, are left out; an unreadable tran
 excerpt and no error. A short read-only small job (see Harnesses, models and effort) makes 0–3 friction notes
 of it (what went wrong, what it cost, what would have prevented it), each marked with the one of the
 four settings the work retrospective may propose whose value would have prevented it, or none
-(notes from before the mark have none). It is told those settings as they apply now, so a worker
+(notes from before the mark have none); the card's log names that setting after the note. It is told those settings as they apply now, so a worker
 working out what one would have said becomes a note naming that setting and the value that worked.
 
 #### Reviewing the notes

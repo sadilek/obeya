@@ -219,8 +219,11 @@ export interface Stage {
   preferences?: { key?: string; text: string; state?: string; card?: string; quote?: string; review?: boolean; replaces?: string; target?: string }[];
   /** Created through the API with their cards (keys; a workstream stands for its project), in their colours by order. */
   groups?: { name: string; cards: string[] }[];
-  /** What the work retrospective noted on a card's runs (`card` a key), read by its next retrospective; `repo` defaults to the canvas's home repository. Needs code that has it. */
-  friction?: { card: string; what: string; cost: string; fix: string; ago?: string; repo?: string }[];
+  /**
+   * What the work retrospective noted on a card's runs (`card` a key), read by its next retrospective; `repo` defaults to the canvas's home repository;
+   * `setting` the one of checks, setup, softPaths or run it concerns. Needs code that has it (`setting` too).
+   */
+  friction?: { card: string; what: string; cost: string; fix: string; ago?: string; repo?: string; setting?: string }[];
   /** Values for a repository's settings the retrospective proposed (`field`: checks, setup, softPaths or run; `cards` keys; `repo` defaults to the canvas's home repository). Needs code that has them. */
   settingProposals?: { field: string; value: string | string[]; basis: string; cards: string[]; repo?: string }[];
   /** The conversation with the Coordinator, oldest first. */
@@ -949,7 +952,8 @@ function writeTalk(db: Database, ctx: Context) {
 function writeRetrospective(db: Database, { stage, canvas, ids }: Context) {
   const homeRepo = () => (db.query(`SELECT value FROM settings WHERE canvas_id = $c AND key = 'home_repo'`).get({ c: canvas }) as { value: string } | null)?.value ?? canvas;
   for (const [i, f] of (stage.friction ?? []).entries())
-    db.query('INSERT INTO friction (canvas_id, repo, card_id, at, what, cost, fix) VALUES ($c, $repo, $card, $at, $what, $cost, $fix)').run({
+    db.query(`INSERT INTO friction (canvas_id, repo, card_id, at, what, cost, fix${f.setting ? ', setting' : ''}) VALUES ($c, $repo, $card, $at, $what, $cost, $fix${f.setting ? ', $setting' : ''})`).run({
+      ...(f.setting ? { setting: f.setting } : {}),
       c: canvas,
       repo: f.repo ?? homeRepo(),
       card: ids[f.card] ?? fail(`friction ${i}: card ${f.card} does not exist`),
