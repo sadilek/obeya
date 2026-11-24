@@ -1664,8 +1664,15 @@ export class CanvasRuntime {
     if (v === null || (Array.isArray(v) && !v.length)) throw new BadRequest('invalid', 'the value is missing');
     const r = this.repo(p.repo);
     if (!r || !this.deps.config) throw new BadRequest('invalid', 'no configuration to set it in');
-    const done = await this.deps.config.takeSetting(resolve(r.config.path), p.field, v, where);
-    this.board.decideSetting(id, where, v);
+    if (this.board.takingSettings.has(id)) throw new BadRequest('unknownSetting', 'that setting proposal is being taken');
+    this.board.takingSettings.add(id);
+    let done: SettingsShared | null;
+    try {
+      done = await this.deps.config.takeSetting(resolve(r.config.path), p.field, v, where);
+      this.board.decideSetting(id, where, v);
+    } finally {
+      this.board.takingSettings.delete(id);
+    }
     const m = this.board.t.retro;
     const name = this.board.t.labels.settings[p.field];
     this.board.notify({ text: !done ? m.onMachine(name, r.ref.name) : 'pr' in done ? m.opened(name, r.ref.name, done.pr) : m.committed(name, r.ref.name, done.branch) });

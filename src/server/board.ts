@@ -875,10 +875,15 @@ export class Board {
    * the owner decided the old one meanwhile.
    */
   replaceSetting(id: number, p: { repo: string; field: ProposedSetting; value: string | string[]; basis: string; cards: string[] }): number | null {
+    // the owner is taking it right now: it stays as it is
+    if (this.takingSettings.has(id)) return null;
     const next = this.store.replaceSettingProposal(this.canvas.id, id, { ...p, basis: p.basis.slice(0, NOTE_MAX) });
     if (next !== null) this.changed();
     return next;
   }
+
+  /** The setting proposals the owner is taking right now (the configuration being written): no retrospective replaces them meanwhile. */
+  readonly takingSettings = new Set<number>();
 
   /**
    * The owner's edit of a waiting setting proposal's value, as the field shows it (null: back as

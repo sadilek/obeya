@@ -221,6 +221,21 @@ describe('work retrospective', () => {
     expect([board.setting('work_retro_cards:home'), board.setting('work_retro_runs:home')]).toEqual(['0', '1']);
   });
 
+  test('cards that ended while the notes before them were made count after a retrospective brought forward', async () => {
+    retro = new WorkRetro({ board, runtime, pathFor: () => main, transcript: (id) => files[id] ?? null, every: 10, ramp: [] });
+    files = { a: SAMPLE, b: SAMPLE, c: SAMPLE, d: SAMPLE };
+    for (const [title, s] of [['A', 'a'], ['B', 'b'], ['C', 'c'], ['D', 'd']]) ran(title!, s!);
+    await note({ what: 'started the app the wrong way', setting: 'run' });
+    await note({ what: 'again', setting: 'run' });
+    const s = retroSessions()[0]! as FakeSession;
+    s.call('done', {});
+    s.emit({ type: 'idle' });
+    await note();
+    await note();
+    await retro.idle();
+    expect(board.setting('work_retro_cards:home')).toBe('2');
+  });
+
   test('notes naming different settings, or one card naming a setting twice, keep to the count', async () => {
     retro = new WorkRetro({ board, runtime, pathFor: () => main, transcript: (id) => files[id] ?? null, every: 10, ramp: [] });
     files = { a: SAMPLE, b: SAMPLE };
@@ -260,6 +275,16 @@ describe('work retrospective', () => {
     );
     expect(second.inbox[0]).not.toContain('Proposed before and waiting or taken');
     expect(second.call('setting', { field: 'run', value: 'bun run dev -p 4500', basis: '…', cards: [tag(c)] })).toContain('waits already');
+    // an edit while the retrospective runs is not lost: it has to build on that one
+    board.draftSetting(waiting.id, 'bun run dev -p 4600');
+    expect(second.call('setting', { field: 'run', value: 'python dev/fake_box.py &\nbun run dev -p 4500', basis: '…', cards: [tag(c)] })).toBe(
+      'Not recorded: the owner has edited the waiting value for run meanwhile; it is now "bun run dev -p 4600". Build on that and propose again.',
+    );
+    board.draftSetting(waiting.id, 'bun run dev -p 4500');
+    // nor while the owner is taking it
+    board.takingSettings.add(waiting.id);
+    expect(second.call('setting', { field: 'run', value: 'python dev/fake_box.py &\nbun run dev -p 4500', basis: '…', cards: [tag(c)] })).toContain('has just decided');
+    board.takingSettings.delete(waiting.id);
     const recipe = 'python dev/fake_box.py &\nbun run dev -p 4500';
     expect(second.call('setting', { field: 'run', value: recipe, basis: 'Login, Cart and Search each worked out how to start the app.', cards: [tag(c)] })).toBe('Proposed.');
     second.emit({ type: 'idle' });

@@ -64,9 +64,9 @@ export class WorkRetro {
     const sessions = [...new Set([...earlierRuns(b.events(cardId)), ...(row.session_id ? [row.session_id] : [])])];
     if (!sessions.length) return;
     const card: Ended = { id: cardId, title: row.title ?? '', repo: row.repo ?? b.home, sessions, workspace: workspace ?? row.workspace };
-    const due = this.count(card.repo);
     this.serial(() => this.notes(card));
-    this.serial(() => (due || this.recurs(card.repo) ? this.retro(card.repo) : Promise.resolve()));
+    // counted in turn, after its notes: a retrospective brought forward starts the count again from the cards after it
+    this.serial(() => (this.count(card.repo) || this.recurs(card.repo) ? this.retro(card.repo) : Promise.resolve()));
   }
 
   /**
@@ -296,6 +296,10 @@ export class WorkRetro {
               if (!old) b.proposeSetting({ repo, field: k, value: v, basis: why, cards: on.ids });
               else {
                 const shown = (old.draft !== null && settingValue(k, old.draft)) || old.value;
+                // the owner edited it while this retrospective ran: the new value has to build on that edit
+                const seen = waiting.find((p) => p.id === old.id)?.shown;
+                if (JSON.stringify(seen) !== JSON.stringify(shown))
+                  return `Not recorded: the owner has edited the waiting value for ${k} meanwhile; it is now ${JSON.stringify(shown)}. Build on that and propose again.`;
                 if (JSON.stringify(v) === JSON.stringify(shown)) return `Not recorded: that is the value for ${k} that waits already.`;
                 const ids = [...new Set([...old.cards.map((c) => c.id), ...on.ids])];
                 if (b.replaceSetting(old.id, { repo, field: k, value: v, basis: why, cards: ids }) === null) return `Not recorded: the owner has just decided on the value for ${k} that waited.`;

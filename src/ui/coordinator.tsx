@@ -568,9 +568,6 @@ function useSettingDraft(id: number, proposed: string): [string, (v: string) => 
     pending.current = { timer: setTimeout(send, wait), send };
   };
   useEffect(() => {
-    // an edit this tab kept from before is the server's too
-    const kept = read(session, key);
-    if (kept !== null) save(kept, 0);
     // what is still to be sent goes when the sheet closes or the page goes
     const flush = () => {
       if (pending.current) {
