@@ -1,10 +1,10 @@
 // The work retrospective: Obeya looks back at how the workers worked, to make future runs cheaper.
 // When a card's work ends, an excerpt of its runs (transcript.ts, no model) goes to a short session
 // that notes the friction in it; after WORK_RETRO_RAMP finished cards of a new repository (1, 2 more,
-// 4 more), then every WORK_RETRO_EVERY, or when the
-// owner asks, a session in that repository's checkout reads the notes since the last one and
+// 4 more), then every WORK_RETRO_EVERY, as soon as notes of two cards name the same setting, or when
+// the owner asks, a session in that repository's checkout reads the notes since the last one and
 // proposes cards (a script, a skill), CLAUDE.md lines or values for the repository's settings for
-// friction that recurs across cards.
+// friction that recurs across cards; a value for a setting that waits already it replaces.
 
 import { z } from 'zod';
 import { type CardEvent, PROPOSED_SETTINGS, type ProposedSetting } from '../core/types';
@@ -66,7 +66,22 @@ export class WorkRetro {
     const card: Ended = { id: cardId, title: row.title ?? '', repo: row.repo ?? b.home, sessions, workspace: workspace ?? row.workspace };
     const due = this.count(card.repo);
     this.serial(() => this.notes(card));
-    if (due) this.serial(() => this.retro(card.repo));
+    this.serial(() => (due || this.recurs(card.repo) ? this.retro(card.repo) : Promise.resolve()));
+  }
+
+  /**
+   * Whether notes of at least two different cards since the last retrospective name the same
+   * setting: then the retrospective comes now rather than at the count, which starts again, as when
+   * the owner asks. Only settings: they are named; CLAUDE.md lines and cards keep to the beat.
+   */
+  private recurs(repo: string): boolean {
+    const b = this.o.board;
+    const cards = new Map<ProposedSetting, Set<string>>();
+    for (const n of b.friction(repo, b.setting(sinceKey(repo)))) if (n.setting) cards.set(n.setting, (cards.get(n.setting) ?? new Set()).add(n.cardId));
+    if (![...cards.values()].some((c) => c.size >= 2)) return false;
+    b.setSetting(countKey(repo), '0');
+    this.ran(repo);
+    return true;
   }
 
   /**
@@ -135,11 +150,12 @@ export class WorkRetro {
       tools: (finish): AgentTool[] => [
         {
           name: 'note',
-          description: `Note one piece of friction worth preventing (in ${LANGUAGE_NAMES[this.o.board.conversation()]}, a sentence each): what went wrong, what it cost, what would have prevented it.`,
-          schema: { what: z.string(), cost: z.string(), fix: z.string() },
-          run: ({ what, cost, fix }) => {
+          description: `Note one piece of friction worth preventing (in ${LANGUAGE_NAMES[this.o.board.conversation()]}, a sentence each): what went wrong, what it cost, what would have prevented it; setting: the one of the repository's settings in Obeya whose value would have prevented it, or none.`,
+          schema: { what: z.string(), cost: z.string(), fix: z.string(), setting: z.enum([...PROPOSED_SETTINGS, 'none']).optional() },
+          run: ({ what, cost, fix, setting }) => {
             if (notes.length >= MAX_NOTES) return finish(`At most ${MAX_NOTES} notes. End your turn now.`);
-            const n = { what: clip(String(what).trim(), 600), cost: clip(String(cost).trim(), 300), fix: clip(String(fix).trim(), 600) };
+            const k = PROPOSED_SETTINGS.find((x) => x === setting);
+            const n: FrictionNote = { what: clip(String(what).trim(), 600), cost: clip(String(cost).trim(), 300), fix: clip(String(fix).trim(), 600), ...(k ? { setting: k } : {}) };
             if (!n.what) return 'Empty note ignored.';
             notes.push(n);
             return notes.length < MAX_NOTES ? 'Noted.' : finish('Noted. That was the last one; end your turn now.');
@@ -175,13 +191,15 @@ export class WorkRetro {
     const titles = new Map(notes.map((n) => [n.cardId, n.title]));
     const byCard = [...tags].map(([tag, id]) => {
       const mine = notes.filter((n) => n.cardId === id);
-      return `${tag} "${titles.get(id)}":\n${mine.map((n) => `- ${n.what} Cost: ${n.cost} What would have prevented it: ${n.fix}`).join('\n')}`;
+      return `${tag} "${titles.get(id)}":\n${mine.map((n) => `- ${n.what} Cost: ${n.cost} What would have prevented it: ${n.fix}${n.setting ? ` (setting ${n.setting})` : ''}`).join('\n')}`;
     });
     const proposed = b.retroProposals(repo);
     const rules = b.preferences('proposed', 'rejected', 'filed').filter((p) => p.target === repo);
     const list = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
     const values = b.settingProposals(repo);
     const valueText = (p: (typeof values)[number]) => `setting ${p.field} = ${JSON.stringify(p.value)}`;
+    // a value waiting for the owner, as they have edited it so far: a new one for its setting builds on it
+    const waiting = values.filter((p) => p.state === 'proposed').map((p) => ({ ...p, shown: (p.draft !== null && settingValue(p.field, p.draft)) || p.value }));
     const dismissed = [
       ...proposed.filter((p) => p.dismissed).map((p) => `card "${p.title}" (${p.retro})`),
       ...rules.filter((p) => p.state === 'rejected').map((p) => `CLAUDE.md line "${p.text}"`),
@@ -190,13 +208,22 @@ export class WorkRetro {
     const before = [
       ...proposed.filter((p) => !p.dismissed).map((p) => `card "${p.title}" (${p.state === 'proposal' ? 'waiting for the owner' : 'taken'})`),
       ...rules.filter((p) => p.state !== 'rejected').map((p) => `CLAUDE.md line "${p.text}" (${p.state === 'proposed' ? 'waiting for the owner' : 'taken'})`),
-      ...values.filter((p) => p.state !== 'rejected').map((p) => `${valueText(p)} (${p.state === 'proposed' ? 'waiting for the owner' : 'taken'})`),
+      ...values.filter((p) => p.state !== 'rejected' && p.state !== 'proposed').map((p) => `${valueText(p)} (taken)`),
     ];
+    const waitingText = waiting.map(
+      (p) =>
+        `- setting ${p.field} = ${JSON.stringify(p.shown)}${JSON.stringify(p.shown) !== JSON.stringify(p.value) ? ' (as the owner has edited it in the sheet)' : ''}. Basis: ${p.basis} Cards: ${p.cards.map((c) => `"${c.title}"`).join(', ')}`,
+    );
     const settings = this.settingsText(repo);
     let made = 0;
-    const basisOf = (cards: unknown): { ids: string[] } | string => {
+    /** The settings this retrospective proposed a value for: one each. */
+    const valued = new Set<ProposedSetting>();
+    const basisOf = (cards: unknown, least = 2): { ids: string[] } | string => {
       const ids = [...new Set((Array.isArray(cards) ? cards : []).map((t) => tags.get(String(t))).filter((x): x is string => !!x))];
-      if (ids.length < 2) return 'Not recorded: a proposal rests on friction on at least two cards; pass their tags in cards. Without two, propose nothing.';
+      if (ids.length < least)
+        return least > 1
+          ? 'Not recorded: a proposal rests on friction on at least two cards; pass their tags in cards. Without two, propose nothing.'
+          : 'Not recorded: a new value rests on friction on at least one card since the last retrospective; pass its tag in cards.';
       return { ids };
     };
     await readSession(this.o.runtime, {
@@ -209,6 +236,9 @@ export class WorkRetro {
         settings,
         dismissed.length ? `Proposals of earlier work retrospectives the owner dismissed (do not propose them again, in other words either):\n${list(dismissed)}` : '',
         before.length ? `Proposed before and waiting or taken (do not propose them again):\n${list(before)}` : '',
+        waitingText.length
+          ? `Setting values waiting for the owner (a new value for one of these settings replaces the waiting one: build on it, keep what the owner edited in it):\n${waitingText.join('\n')}`
+          : '',
       ]
         .filter(Boolean)
         .join('\n\n'),
@@ -250,7 +280,7 @@ export class WorkRetro {
           },
           {
             name: 'setting',
-            description: `Propose a value for one of the repository's settings that Obeya gives every worker: ${PROPOSED_SETTINGS.join(', ')}. value: a string for setup and run, a list of strings for checks and softPaths; basis in ${LANGUAGE_NAMES[b.conversation()]}; cards: the tags of the cards it rests on (at least two).`,
+            description: `Propose a value for one of the repository's settings that Obeya gives every worker: ${PROPOSED_SETTINGS.join(', ')}. value: the whole value, a string for setup and run, a list of strings for checks and softPaths; basis in ${LANGUAGE_NAMES[b.conversation()]}; cards: the tags of the cards it rests on (at least two). Where a value for that setting waits for the owner, this one replaces it: it builds on the waiting one, the basis covers both, and one new card is enough (the waiting one's cards stay).`,
             schema: { field: z.enum(PROPOSED_SETTINGS), value: z.union([z.string(), z.array(z.string())]), basis: z.string(), cards: z.array(z.string()) },
             run: ({ field, value, basis, cards }) => {
               if (made >= WORK_RETRO_PROPOSALS) return f(`At most ${WORK_RETRO_PROPOSALS} proposals. End your turn now.`);
@@ -258,10 +288,19 @@ export class WorkRetro {
               if (!PROPOSED_SETTINGS.includes(k)) return `Not recorded: field is one of ${PROPOSED_SETTINGS.join(', ')}.`;
               const v = settingValue(k, value);
               if (v === null) return 'Not recorded: the value is missing.';
-              const on = basisOf(cards);
+              if (valued.has(k)) return `Not recorded: you proposed a value for ${k} already.`;
+              const old = b.settingProposals(repo).find((p) => p.state === 'proposed' && p.field === k);
+              const on = basisOf(cards, old ? 1 : 2);
               if (typeof on === 'string') return on;
-              if (b.settingProposals(repo).some((p) => p.state === 'proposed' && p.field === k)) return `Not recorded: a value for ${k} already waits for the owner.`;
-              b.proposeSetting({ repo, field: k, value: v, basis: clip(String(basis).trim(), 600), cards: on.ids });
+              const why = clip(String(basis).trim(), 600);
+              if (!old) b.proposeSetting({ repo, field: k, value: v, basis: why, cards: on.ids });
+              else {
+                const shown = (old.draft !== null && settingValue(k, old.draft)) || old.value;
+                if (JSON.stringify(v) === JSON.stringify(shown)) return `Not recorded: that is the value for ${k} that waits already.`;
+                const ids = [...new Set([...old.cards.map((c) => c.id), ...on.ids])];
+                if (b.replaceSetting(old.id, { repo, field: k, value: v, basis: why, cards: ids }) === null) return `Not recorded: the owner has just decided on the value for ${k} that waited.`;
+              }
+              valued.add(k);
               made++;
               return after();
             },
@@ -343,7 +382,7 @@ Note the friction a change to the repository would prevent in future runs:
 - working out what one of the repository's settings in Obeya (listed with the card, where they are) would have said: how to run the app, which checks to run, how to prepare a fresh workspace. Its fix names the setting and the value the run shows works: the commands as the worker finally ran them.
 Not friction: a test or type check failing on the change being made and then fixed (that is the work itself), one quick slip corrected at once at no cost, a call blocked by a rule that then worked the other way at once.
 
-Note 0 to 3, the costliest first; most runs have one or none. Call note for each: what (concretely: the command, the file, the error), cost (the steps or time it took, a wrong turn), fix (what would have prevented it: a script, a skill, a line in the CLAUDE.md, a clearer error message; concretely). In ${language}, a sentence each: the owner reads them on the card. You may read the repository (you cannot change it) to check whether that already exists. Then call done.
+Note 0 to 3, the costliest first; most runs have one or none. Call note for each: what (concretely: the command, the file, the error), cost (the steps or time it took, a wrong turn), fix (what would have prevented it: a script, a skill, a line in the CLAUDE.md, a clearer error message; concretely), setting (the one of the repository's settings in Obeya whose value would have prevented it, or none). In ${language}, a sentence each: the owner reads them on the card. You may read the repository (you cannot change it) to check whether that already exists. Then call done.
 `.trim();
 
 const RETRO_SYSTEM = (language: Language, ui: Language, repository: Language) => `
@@ -360,6 +399,6 @@ Read the repository first: its CLAUDE.md, its docs, scripts and skills. Propose 
 Propose at most ${WORK_RETRO_PROPOSALS}, only for patterns on at least two cards and only what you expect the owner to take; most of the time that is fewer, or none.
 - card: a feature card. title in ${LANGUAGE_NAMES[language]}, naming what it builds: ${language === 'de' ? '„Skript \`scripts/x.ts\` für …“, „Skill für …“' : '“Script \`scripts/x.ts\` for …”, “Skill for …”'}. body in ${LANGUAGE_NAMES[language]}: what to build and how to verify it, so a worker needs no other context, and the friction it prevents. basis: one sentence in ${LANGUAGE_NAMES[language]} for the owner, naming the cards it rests on and what went wrong on them. cards: the tags of those cards.
 - rule: a line for the CLAUDE.md: rule short, general, in ${LANGUAGE_NAMES[repository]} (the language of what lands in the repository, whatever the owner's); basis and cards as for card. It waits for the owner and goes into the CLAUDE.md through the card ${MESSAGES[ui].quote(MESSAGES[ui].claudeMd.title)}.
-- setting: field and the whole value it should have (it replaces the one now), from what the notes show works, checked against the repository: for run a recipe a worker can follow without searching (the commands, what to do after a change, where the app's address is, how to get past a login, what to stage); basis and cards as for card. The owner takes it on their machine or into the repository's .obeya/settings.json for everyone.
+- setting: field and the whole value it should have (it replaces the one now), from what the notes show works, checked against the repository: for run a recipe a worker can follow without searching (the commands, what to do after a change, where the app's address is, how to get past a login, what to stage); basis and cards as for card. The owner takes it on their machine or into the repository's .obeya/settings.json for everyone. Where a value for that setting already waits for the owner (listed last), propose it again only where the new friction adds to it: the whole new value, built on the waiting one with the owner's edits kept, replaces it; its basis covers the waiting one's too; one new card is enough, as the waiting one's cards stay.
 The owner does not know the tags: name cards by their titles in basis. Do not propose again what was proposed before, above all what the owner dismissed, in other words either. Then call done.
 `.trim();

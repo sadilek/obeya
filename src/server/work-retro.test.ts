@@ -45,7 +45,7 @@ function ran(title: string, ...sessions: string[]) {
 }
 
 /** Answers the open notes session with these notes. */
-async function note(...notes: { what: string; cost?: string; fix?: string }[]) {
+async function note(...notes: { what: string; cost?: string; fix?: string; setting?: string }[]) {
   await settle();
   const s = noteSessions().at(-1)! as FakeSession;
   for (const n of notes) s.call('note', { cost: 'a few steps', fix: 'a script', ...n });
@@ -168,7 +168,7 @@ describe('work retrospective', () => {
     expect(s.call('setting', { field: 'run', value: '  ', basis: '…', cards: [tag(a), tag(b)] })).toContain('value is missing');
     const recipe = 'bun run dev -p 4500\nAnmelden als demo@example.com';
     expect(s.call('setting', { field: 'run', value: recipe, basis: 'Auf „Login-Seite“ und „Warenkorb“ suchten die Agenten, wie die App startet.', cards: [tag(a), tag(b)] })).toBe('Proposed.');
-    expect(s.call('setting', { field: 'run', value: 'anders', basis: '…', cards: [tag(a), tag(b)] })).toContain('already waits');
+    expect(s.call('setting', { field: 'run', value: 'anders', basis: '…', cards: [tag(a), tag(b)] })).toContain('you proposed a value for run already');
     expect(s.call('setting', { field: 'checks', value: 'bun test\nbun run typecheck\n', basis: '…', cards: [tag(a), tag(b)] })).toBe('Proposed.');
     s.emit({ type: 'idle' });
 
@@ -201,6 +201,86 @@ describe('work retrospective', () => {
     const next = retroSessions()[1]!;
     expect(next.inbox[0]).toContain(`- setting run = ${JSON.stringify(recipe)} (Auf „Login-Seite“ und „Warenkorb“ suchten die Agenten, wie die App startet.)`);
     expect(next.inbox[0]).toContain('- setting checks = ["bun test","bun run typecheck"] (taken)');
+  });
+
+  test('notes of two cards naming the same setting bring the retrospective forward, before the count; the count starts again', async () => {
+    retro = new WorkRetro({ board, runtime, pathFor: () => main, transcript: (id) => files[id] ?? null, every: 10, ramp: [] });
+    files = { a: SAMPLE, b: SAMPLE };
+    const a = ran('Studio', 'a');
+    await note({ what: 'Studio started against an unreachable host', fix: 'run: start a fake box first', setting: 'run' }, { what: 'a flaky test', setting: 'none' });
+    expect(board.friction('home', null).map((n) => n.setting)).toEqual(['run', undefined]);
+    expect(retroSessions()).toHaveLength(0);
+    const b = ran('Devices', 'b');
+    await note({ what: 'set up a simulated box by hand', setting: 'run' });
+    const s = retroSessions()[0]!;
+    expect(s).toBeDefined();
+    expect(s.inbox[0]).toContain(`${tag(a)} "Studio":\n- Studio started against an unreachable host Cost: a few steps What would have prevented it: run: start a fake box first (setting run)`);
+    expect(s.inbox[0]).toContain(`${tag(b)} "Devices":`);
+    expect([board.setting('work_retro_cards:home'), board.setting('work_retro_runs:home')]).toEqual(['0', '1']);
+  });
+
+  test('notes naming different settings, or one card naming a setting twice, keep to the count', async () => {
+    retro = new WorkRetro({ board, runtime, pathFor: () => main, transcript: (id) => files[id] ?? null, every: 10, ramp: [] });
+    files = { a: SAMPLE, b: SAMPLE };
+    ran('A', 'a');
+    await note({ what: 'started the app the wrong way', setting: 'run' }, { what: 'and again', setting: 'run' });
+    ran('B', 'b');
+    await note({ what: 'did not know which checks to run', setting: 'checks' });
+    expect(retroSessions()).toHaveLength(0);
+    expect(board.setting('work_retro_cards:home')).toBe('2');
+  });
+
+  test('a value that waits for the owner is replaced by a new whole value built on the owner’s edit, resting on the cards of both rounds', async () => {
+    const now = { checks: [], setup: '', softPaths: [], run: '' };
+    retro = new WorkRetro({ board, runtime, pathFor: () => main, transcript: (id) => files[id] ?? null, every: 10, ramp: [], settingsFor: () => now });
+    board.showSettings(() => now);
+    files = { a: SAMPLE, b: SAMPLE, c: SAMPLE };
+    const a = ran('Login', 'a');
+    await note({ what: 'searched how to start the app', setting: 'run' });
+    const b = ran('Cart', 'b');
+    await note({ what: 'searched again', setting: 'run' });
+    const first = retroSessions()[0]! as FakeSession;
+    expect(first.call('setting', { field: 'run', value: 'bun run dev', basis: 'Login and Cart searched how to start the app.', cards: [tag(a), tag(b)] })).toBe('Proposed.');
+    first.emit({ type: 'idle' });
+    await settle();
+    const waiting = board.snapshot().settingProposals![0]!;
+    // the owner edits it in the sheet; the retrospective sees the edit, the snapshot does not carry it
+    board.draftSetting(waiting.id, 'bun run dev -p 4500');
+    expect(board.snapshot().settingProposals![0]).not.toHaveProperty('draft');
+
+    const c = ran('Search', 'c');
+    await note({ what: 'the app needs a fake box to talk to', fix: 'start dev/fake_box.py first', setting: 'run' });
+    retro.now('home');
+    await settle();
+    const second = retroSessions()[1]! as FakeSession;
+    expect(second.inbox[0]).toContain(
+      'Setting values waiting for the owner (a new value for one of these settings replaces the waiting one: build on it, keep what the owner edited in it):\n- setting run = "bun run dev -p 4500" (as the owner has edited it in the sheet). Basis: Login and Cart searched how to start the app. Cards: "Login", "Cart"',
+    );
+    expect(second.inbox[0]).not.toContain('Proposed before and waiting or taken');
+    expect(second.call('setting', { field: 'run', value: 'bun run dev -p 4500', basis: '…', cards: [tag(c)] })).toContain('waits already');
+    const recipe = 'python dev/fake_box.py &\nbun run dev -p 4500';
+    expect(second.call('setting', { field: 'run', value: recipe, basis: 'Login, Cart and Search each worked out how to start the app.', cards: [tag(c)] })).toBe('Proposed.');
+    second.emit({ type: 'idle' });
+
+    const proposals = board.snapshot().settingProposals!;
+    expect(proposals).toEqual([
+      {
+        id: expect.any(Number),
+        repo: 'home',
+        field: 'run',
+        value: recipe,
+        basis: 'Login, Cart and Search each worked out how to start the app.',
+        cards: [
+          { id: a.id, title: 'Login' },
+          { id: b.id, title: 'Cart' },
+          { id: c.id, title: 'Search' },
+        ],
+        now: '',
+      },
+    ]);
+    // under a new id, so the sheet shows it as new, without the old one's edit
+    expect(proposals[0]!.id).not.toBe(waiting.id);
+    expect(board.settingProposals().map((p) => [p.id, p.draft])).toEqual([[proposals[0]!.id, null]]);
   });
 
   test('a new repository’s first retrospectives come after its first finished card, 2 more and 4 more, then at the usual beat', async () => {

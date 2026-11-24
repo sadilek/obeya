@@ -551,19 +551,52 @@ function GearIcon() {
 
 /**
  * The value of a setting proposal as the owner edits it, kept per tab while it waits, so an edit
- * outlives closing the sheet and a page load.
+ * outlives closing the sheet and a page load; and on the server, a moment after the owner stops
+ * typing, so a work retrospective that replaces the proposal builds on the edit.
  */
 function useSettingDraft(id: number, proposed: string): [string, (v: string) => void] {
   const key = `obeya-setting-draft-${id}`;
   const [draft, setDraft] = useState(() => read(session, key) ?? proposed);
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; send: (keepalive?: boolean) => void } | null>(null);
+  const save = (v: string | null, wait: number) => {
+    if (pending.current) clearTimeout(pending.current.timer);
+    const send = (keepalive?: boolean) => {
+      pending.current = null;
+      // decided meanwhile: nothing left to keep
+      api.draftSetting(id, v, keepalive).catch(() => {});
+    };
+    pending.current = { timer: setTimeout(send, wait), send };
+  };
+  useEffect(() => {
+    // an edit this tab kept from before is the server's too
+    const kept = read(session, key);
+    if (kept !== null) save(kept, 0);
+    // what is still to be sent goes when the sheet closes or the page goes
+    const flush = () => {
+      if (pending.current) {
+        clearTimeout(pending.current.timer);
+        pending.current.send(true);
+      }
+    };
+    addEventListener('pagehide', flush);
+    return () => {
+      removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [id]);
   return [
     draft,
     (v) => {
       setDraft(v);
-      write(session, key, v === proposed ? null : v);
+      const edit = v === proposed ? null : v;
+      write(session, key, edit);
+      save(edit, SETTING_DRAFT_WAIT);
     },
   ];
 }
+
+/** How long after the owner's last keystroke their edit of a proposed setting goes to the server, in ms. */
+const SETTING_DRAFT_WAIT = 800;
 
 /** A value as the owner reads and edits it: a list one entry a line. */
 const asText = (v: string | string[]) => (Array.isArray(v) ? v.join('\n') : v);

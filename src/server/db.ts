@@ -365,6 +365,7 @@ export const SCHEMA = `
     body TEXT NOT NULL
   );
   -- a value for a repository's setting the work retrospective proposes, and where the owner took it
+  -- (or 'replaced': a later retrospective replaced it while it waited)
   CREATE TABLE setting_proposals (
     id INTEGER PRIMARY KEY,
     canvas_id TEXT NOT NULL REFERENCES canvases(id),
@@ -666,6 +667,9 @@ export const MIGRATIONS = [
   );`,
   // a task the owner marked to check by hand, with their note (`CardRow.check_note`)
   'ALTER TABLE cards ADD COLUMN check_note TEXT;',
+  // the setting of the repository a friction note concerns (`FrictionNote.setting`), and the value of a
+  // waiting setting proposal as the owner has edited it so far (`Store.draftSettingProposal`)
+  'ALTER TABLE friction ADD COLUMN setting TEXT; ALTER TABLE setting_proposals ADD COLUMN draft TEXT;',
 ];
 
 /**
@@ -1417,19 +1421,21 @@ export class Store {
   // ---------------------------------------------------------------- the work retrospective
 
   addFriction(canvasId: string, repo: string, cardId: string, notes: FrictionNote[]) {
-    const stmt = this.db.query('INSERT INTO friction (canvas_id, repo, card_id, at, what, cost, fix) VALUES ($c, $repo, $card, $at, $what, $cost, $fix)');
+    const stmt = this.db.query('INSERT INTO friction (canvas_id, repo, card_id, at, what, cost, fix, setting) VALUES ($c, $repo, $card, $at, $what, $cost, $fix, $setting)');
     const at = now();
-    this.db.transaction(() => notes.forEach((n) => stmt.run({ c: canvasId, repo, card: cardId, at, ...n })))();
+    this.db.transaction(() => notes.forEach((n) => stmt.run({ c: canvasId, repo, card: cardId, at, what: n.what, cost: n.cost, fix: n.fix, setting: n.setting ?? null })))();
   }
 
   /** The friction noted on a repository's cards after `since` (ISO time; all without), oldest first, with each card's title. */
   friction(canvasId: string, repo: string, since: string | null): Friction[] {
-    return this.db
-      .query(
-        `SELECT f.card_id AS cardId, COALESCE(c.title, '') AS title, f.at, f.what, f.cost, f.fix FROM friction f JOIN cards c ON c.id = f.card_id
-         WHERE f.canvas_id = $c AND f.repo = $repo AND f.at > $since ORDER BY f.at, f.id`,
-      )
-      .all({ c: canvasId, repo, since: since ?? '' }) as Friction[];
+    return (
+      this.db
+        .query(
+          `SELECT f.card_id AS cardId, COALESCE(c.title, '') AS title, f.at, f.what, f.cost, f.fix, f.setting FROM friction f JOIN cards c ON c.id = f.card_id
+           WHERE f.canvas_id = $c AND f.repo = $repo AND f.at > $since ORDER BY f.at, f.id`,
+        )
+        .all({ c: canvasId, repo, since: since ?? '' }) as (Omit<Friction, 'setting'> & { setting: ProposedSetting | null })[]
+    ).map(({ setting, ...f }) => (setting ? { ...f, setting } : f));
   }
 
   /** The cards the work retrospective proposed for a repository (`null`: the home repository), oldest first, with what became of them. */
@@ -1452,11 +1458,33 @@ export class Store {
     ).id;
   }
 
-  /** The settings the work retrospective proposed, oldest first, with what became of them: those of a repository, or all; the cards they rest on with their titles. */
-  settingProposals(canvasId: string, repo?: string): (SettingProposal & { state: SettingProposalState })[] {
+  /**
+   * A waiting setting proposal replaced by a new whole value that took up more friction: it is kept
+   * as `replaced` (its id stays taken, and nothing lists it), and the new one comes in its place under
+   * a new id, so it shows as new; the id of the new one, or null where the old one no longer waited.
+   */
+  replaceSettingProposal(canvasId: string, id: number, p: Omit<SettingProposal, 'id' | 'cards'> & { cards: string[] }): number | null {
+    return this.db.transaction(() => {
+      const gone = this.db.query(`UPDATE setting_proposals SET state = 'replaced', decided_at = $now WHERE canvas_id = $c AND id = $id AND state = 'proposed'`).run({ c: canvasId, id, now: now() });
+      if (!gone.changes) return null;
+      return this.addSettingProposal(canvasId, p);
+    })();
+  }
+
+  /** The value of a waiting setting proposal as the owner has edited it so far, as the field shows it (null: as proposed). */
+  draftSettingProposal(canvasId: string, id: number, draft: string | null) {
+    this.db.query(`UPDATE setting_proposals SET draft = $draft WHERE canvas_id = $c AND id = $id AND state = 'proposed'`).run({ c: canvasId, id, draft });
+  }
+
+  /**
+   * The settings the work retrospective proposed, oldest first, with what became of them: those of a
+   * repository, or all; the cards they rest on with their titles; for a waiting one, the value as the
+   * owner has edited it so far, as the field shows it (`draft`; null while unedited).
+   */
+  settingProposals(canvasId: string, repo?: string): (SettingProposal & { state: SettingProposalState; draft: string | null })[] {
     const rows = this.db
-      .query(`SELECT * FROM setting_proposals WHERE canvas_id = $c AND ($repo IS NULL OR repo = $repo) ORDER BY id`)
-      .all({ c: canvasId, repo: repo ?? null }) as { id: number; repo: string; field: ProposedSetting; value: string; basis: string; cards: string; state: SettingProposalState }[];
+      .query(`SELECT * FROM setting_proposals WHERE canvas_id = $c AND ($repo IS NULL OR repo = $repo) AND state != 'replaced' ORDER BY id`)
+      .all({ c: canvasId, repo: repo ?? null }) as { id: number; repo: string; field: ProposedSetting; value: string; basis: string; cards: string; state: SettingProposalState; draft: string | null }[];
     const title = this.db.query(`SELECT COALESCE(title, '') AS title FROM cards WHERE id = $id`);
     return rows.map((r) => ({
       id: r.id,
@@ -1466,6 +1494,7 @@ export class Store {
       basis: r.basis,
       cards: (JSON.parse(r.cards) as string[]).map((id) => ({ id, title: (title.get({ id }) as { title: string } | null)?.title ?? '' })),
       state: r.state,
+      draft: r.state === 'proposed' ? r.draft : null,
     }));
   }
 
@@ -1609,6 +1638,8 @@ export interface FrictionNote {
   what: string;
   cost: string;
   fix: string;
+  /** The setting of the repository whose value would have prevented it; none for other friction. */
+  setting?: ProposedSetting;
 }
 export interface Friction extends FrictionNote {
   cardId: string;

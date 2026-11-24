@@ -814,6 +814,12 @@ describe('the configuration over HTTP', () => {
         expect.objectContaining({ id: checks, now: ['bun test'] }),
         expect.objectContaining({ id: setup, now: '' }),
       ]);
+      // the owner's edit in the field, kept on the server for a retrospective that replaces the proposal
+      const draft = async (id: number, body: unknown) =>
+        (await asOwner(() => at).fetch(new URL(`/api/c/web/setting-proposals/${id}/draft`, at.url), { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })).status;
+      expect(await draft(run, { draft: 'bun dev --port 4100' })).toBe(204);
+      expect(await draft(run, { draft: 4100 })).toBe(400);
+      expect(b.settingProposals().map((p) => p.draft)).toEqual(['bun dev --port 4100', null, null]);
       const notices: string[] = [];
       b.onNotice((n) => notices.push(n.text));
 

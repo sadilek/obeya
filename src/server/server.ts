@@ -892,6 +892,14 @@ function talkRoutes(x: Routing) {
       }),
     },
     '/api/c/:canvas/setting-proposals/:id/reject': { POST: on((c, req) => click(c, c.rejectSetting(Number(req.params.id)))) },
+    // the owner's edit of its value so far, as the field shows it (null: as proposed), which a retrospective replacing it builds on
+    '/api/c/:canvas/setting-proposals/:id/draft': {
+      PUT: on(async (c, req) => {
+        const { draft } = await someFields(req);
+        if (draft !== null && typeof draft !== 'string') throw new BadRequest('invalid', 'draft is a string or null');
+        c.board.draftSetting(Number(req.params.id), draft);
+      }),
+    },
     // "Share again" for many outdated pages at once (or, with `tags`, the pages without tags): `count` of them, the newest demos first, or all (null)
     '/api/c/:canvas/reshare': {
       POST: on(async (c, req) => {

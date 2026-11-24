@@ -412,6 +412,8 @@ export const api = {
   /** Takes a setting the work retrospective proposed, as it is or with the owner's `value`: on this machine, or into the repository for everyone. */
   takeSetting: (id: number, where: 'machine' | 'repository', value?: string | string[]) => call<unknown>('POST', at(`/setting-proposals/${id}/take`), { where, ...(value === undefined ? {} : { value }) }),
   rejectSetting: (id: number) => call<void>('POST', at(`/setting-proposals/${id}/reject`)),
+  /** The owner's edit of a proposed setting's value so far (null: as proposed); `keepalive` when the page goes. */
+  draftSetting: (id: number, draft: string | null, keepalive?: boolean) => call<void>('PUT', at(`/setting-proposals/${id}/draft`), { draft }, keepalive),
   /** Shares outdated pages again, the newest demos first: `count` of them, or all with null. */
   reshare: (count: number | null, tags = false) => call<void>('POST', at('/reshare'), { count, ...(tags ? { tags } : {}) }),
   stopReshare: () => call<void>('POST', at('/reshare/stop')),

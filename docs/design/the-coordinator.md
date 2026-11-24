@@ -240,15 +240,19 @@ correction, a command three times or more), files written whole more than once, 
 around each, and how many calls the run took before it first changed a file. Calls cut off by a
 restart or stopped by the owner, and subagents, are left out; an unreadable transcript gives no
 excerpt and no error. A short read-only small job (see Harnesses, models and effort) makes 0–3 friction notes
-of it (what went wrong, what it cost, what would have prevented it). It is told the settings the
-work retrospective may propose as they apply now, so a worker working out what one would have said
-becomes a note naming that setting and the value that worked.
+of it (what went wrong, what it cost, what would have prevented it), each marked with the one of the
+four settings the work retrospective may propose whose value would have prevented it, or none
+(notes from before the mark have none). It is told those settings as they apply now, so a worker
+working out what one would have said becomes a note naming that setting and the value that worked.
 
 #### Reviewing the notes
 
 Every 10 finished cards of a repository (a card that never ran does not count), the work
 retrospective reviews the notes; a new repository's first reviews come after 1, then 2 more and 4
-more cards, so the first improvements come soon. It is one read-only session in that repository's read tree (so it sees its
+more cards, so the first improvements come soon. Friction on a setting does not wait for the count:
+once notes of at least two different cards since the last review name the same setting, the review
+runs right after the notes, and the count starts again as when the owner asks. Only settings bring
+it forward, as a note names them; CLAUDE.md lines and feature cards keep to the beat. It is one read-only session in that repository's read tree (so it sees its
 CLAUDE.md, scripts and skills). It reads the notes since the last review, with earlier reviews'
 proposals (dismissed ones so it does not repeat them), and proposes at most three things, each
 resting on friction on at least two cards:
@@ -260,7 +264,10 @@ resting on friction on at least two cards:
 - a value for one of the repository's settings (`checks`, `setup`, `softPaths`, the app's `run`),
   for knowledge the workers each worked out themselves; it sees them as they apply now. Since every
   handover brings a demo, an empty "How to run the app" is the usual case: the work retrospective
-  proposes the recipe the workers arrived at.
+  proposes the recipe the workers arrived at. Where a value for that setting still waits for the
+  owner, the review sees it (as the owner has edited it in the sheet so far, if they did, with its
+  reason and cards) and may replace it with a whole new value built on it; one new card is then
+  enough, and the waiting one's cards stay with it.
 
 Nothing is created or started silently; the user's own skills (`~/.claude/skills`) are out of scope.
 The owner can ask for one at once („Mach eine Arbeitsrückschau für den Shop“); the count starts
@@ -277,11 +284,17 @@ settings in Repositories and configuration); where the setting has no value yet,
 "(empty)" instead.
 
 The new value stands in a field the owner may edit in place ("As proposed" restores it; the
-edit survives a reload). Two buttons, neither preselected, take it: "On this machine" sets it in
+edit survives a reload, and reaches the server a moment after the last keystroke, so a review that
+replaces the proposal builds on it). Two buttons, neither preselected, take it: "On this machine" sets it in
 this machine's settings at once; "For everyone, into the repository" puts this one value into
 `.obeya/settings.json` the way "Take over into the repository for everyone" does (see
 `.obeya/settings.json`), the value set on this machine until the file holds it. A notice says where
 it went. "Dismiss" keeps it as rejected, and the next review hears what became of each.
+
+A proposal a review replaced comes back as new: it counts as a fresh one (the proposals reopen if
+the owner had closed them), its field holds the new value, in which an edit of the owner's is kept,
+and "Change" shows what it adds to the value that applies now. Its reason and cards cover both
+rounds.
 
 ### Looked-up questions
 
@@ -684,6 +697,15 @@ passed the words on through `to_obeya` hears that the owner finds the link under
   summaries saying how the app ran (longer, and the notes carry it), and proposing landing, main
   branch or workspace mode (choices, not knowledge friction reveals). The ramp for new repositories
   exists because 10 cards made the first improvements late.
+- **Friction on a setting brings the work retrospective forward, and a waiting value takes up new
+  friction** (2026-11-24): a recipe for running the app waited 21 days in the sheet while another
+  card ran into the friction it would have prevented, and a simulated device the workers set up by
+  hand stood in notes on three cards, which the review would have read only two cards later and
+  could not have proposed while a value for the same setting waited. A note names its setting, two
+  cards on one setting start the review, and the review replaces a waiting value with one built on
+  it. Rejected: the beat alone (too late for knowledge every worker needs); a waiting value applying
+  to workers before the owner decides (the owner sees every change to rules and settings before it
+  applies).
 - **The sheet's conversation looks like a card's** (2026-10-09): one look and one field for every
   conversation.
 - **A look-up is a thread with files** (2026-10-14). Rejected: one-shot look-ups whose follow-ups

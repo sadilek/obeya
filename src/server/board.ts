@@ -48,6 +48,8 @@ export const TITLE_MAX = 200;
 export const BODY_MAX = 20_000;
 /** The most characters of a note beside a card or rule: a proposal's reason, a setting's basis, a rule's quote. */
 export const NOTE_MAX = 2000;
+/** How long the owner's edit of a proposed setting value may be. */
+const SETTING_DRAFT_MAX = 20_000;
 
 /** Exchanges with the Coordinator its sheet shows. */
 const SHEET_TALK = 30;
@@ -867,6 +869,26 @@ export class Board {
     return id;
   }
 
+  /**
+   * A waiting setting proposal replaced by a new whole value that took up friction noted since: it
+   * comes in its place as new, resting on its cards and the new ones; the new one's id, or null where
+   * the owner decided the old one meanwhile.
+   */
+  replaceSetting(id: number, p: { repo: string; field: ProposedSetting; value: string | string[]; basis: string; cards: string[] }): number | null {
+    const next = this.store.replaceSettingProposal(this.canvas.id, id, { ...p, basis: p.basis.slice(0, NOTE_MAX) });
+    if (next !== null) this.changed();
+    return next;
+  }
+
+  /**
+   * The owner's edit of a waiting setting proposal's value, as the field shows it (null: back as
+   * proposed), so a retrospective that replaces it builds on it. Nothing else shows it: the snapshot
+   * stays as it is.
+   */
+  draftSetting(id: number, draft: string | null) {
+    this.store.draftSettingProposal(this.canvas.id, id, draft === null ? null : draft.slice(0, SETTING_DRAFT_MAX));
+  }
+
   /** The settings the work retrospective proposed, with what became of them: those of a repository, or all. */
   settingProposals(repo?: string) {
     return this.store.settingProposals(this.canvas.id, repo);
@@ -876,7 +898,7 @@ export class Board {
   settingProposal(id: number): SettingProposal {
     const p = this.settingProposals().find((x) => x.id === id && x.state === 'proposed');
     if (!p) throw new BadRequest('unknownSetting', 'no such setting proposal');
-    const { state: _, ...rest } = p;
+    const { state: _, draft: __, ...rest } = p;
     return rest;
   }
 
@@ -1340,7 +1362,7 @@ export class Board {
     const spent = this.store.spentOn(this.canvas.id);
     const settingProposals = this.settingProposals()
       .filter((p) => p.state === 'proposed')
-      .map(({ state: _, ...p }) => {
+      .map(({ state: _, draft: __, ...p }) => {
         const now = this.settingsNow?.(p.repo)?.[p.field];
         return now === undefined ? p : { ...p, now };
       });
