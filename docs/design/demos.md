@@ -582,7 +582,12 @@ a demo then comes with a handover, or with a question as its result.
 
 A handover without a demo is refused, unless the card has one from an earlier handover, or a
 question's demo that shows the result, which then stands: whether to record a demo again after
-feedback is the worker's call. A question's drafts do not stand for one. While the worker works again or waits on a question, the card shows the last
+feedback is the worker's call. A question's drafts do not stand for one. Nor is one refused whose
+branch changes nothing but prose (Markdown, reStructuredText, AsciiDoc; a file renamed or deleted
+counts by both its names): Obeya reads that from the branch's change, not from the worker's word,
+and the card then lays out its change beside the conversation, the list open and its first file's
+changes formatted, as for a folder card without a demo. The worker is told such a change needs no
+demo; a branch with no change at all still needs one. While the worker works again or waits on a question, the card shows the last
 demo without autoplay, with a hint that it is the last handover's and the agent is on the task
 again; sharing stays beside it. Demos stay in
 the demo directory, never in git; a pull request links a demo only once it is shared (see Sharing a demo).
@@ -759,6 +764,12 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
 - **There is no handover without a demo** (owner, 2026-10-15): without one the owner has to read to
   decide. Rejected: a `no_demo` handover with a reason, and a repository setting leaving demos to the
   worker; a settings file that still has `demo.required` shows it as a problem.
+- **A change to prose alone needs no demo** (owner, 2026-11-24): for a CLAUDE.md rule or a doc, the
+  text is what the owner reads either way, and the HTML artifact workers made for it only wrapped the
+  same diff in a sentence. Obeya decides from the branch's files, so code anywhere on it, a deleted
+  file included, still needs a demo. Rejected: leaving out the demo for a small diff by the worker's
+  judgement (one line of code can change behaviour, and the owner does not read code), and a
+  repository setting for the form of demos.
 - **The demo report has no lists of what was shown, not shown and noticed** (2026-10-05): the owner
   never read the first two and rarely made a card of a finding. What matters goes into the summary;
   a problem worth a card is a proposal.

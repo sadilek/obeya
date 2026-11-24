@@ -110,7 +110,8 @@ on the walls and decisions are made in front of the wall.
   is shown through the app's own inspection views; "covered by tests" is no reason to leave it out.
   What is to be looked at rather than watched (drafts side by side, a layout, an analysis, an
   answer) is an HTML artifact instead of a video; the worker picks, the video where either would
-  do. There is no handover without one.
+  do. There is no handover without one, except for a change to documents alone, where the card
+  shows the text that changed.
 - **Voice first, mouse welcome.** Push-to-talk in Obeya's window; buttons for the obvious actions.
   No live transcript: what the owner says to an open card's agent shows in its conversation, a
   command to Obeya gets a short written confirmation with undo. What was said and answered stays in
@@ -140,8 +141,8 @@ on the walls and decisions are made in front of the wall.
   PR` → `live`, or `done` when the work changed no code; an agent's `proposal` is planned or started
   when accepted. Every handover brings a demo; where the repository has no recipe for running its
   app (Obeya's defaults have none), the worker finds that out from the repository. Only a folder
-  card where nothing can be seen hands over without one, as `waiting: review` (see Folders without
-  git). An idea is `open`, `parked` or `dropped`.
+  card where nothing can be seen (see Folders without git) and a branch that changes documents alone
+  (see Demos) hand over without one, as `waiting: review`. An idea is `open`, `parked` or `dropped`.
 - **Agents**
   - *Worker*, one per card while it is worked on: implementation, local reviews, demo.
   - *Project agent*, one per project, long-lived: knows the plan doc and the history of every

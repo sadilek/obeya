@@ -7,7 +7,7 @@ import { LANGUAGE_NAMES } from '../core/locale';
 import { existsSync } from 'node:fs';
 import { realPath } from './path';
 import { isAbsolute, join } from 'node:path';
-import { type CardFile, normalPath } from '../core/files';
+import { type CardFile, normalPath, proseOnly } from '../core/files';
 import { type AdoptedPr, AWAITED_STATES, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Item, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
 import { answering, awaited, finished, formatQuestion, laterTime, started } from '../core/card';
 import type { CardLanding } from '../core/config';
@@ -119,6 +119,7 @@ interface HandedOver {
   asked: boolean;
   approved: boolean;
   named?: CardFile[];
+  /** Handed over without a demo, the card shows its change beside the conversation: a folder's with files to show, or a change to prose alone. */
   shows: boolean;
   /** The pull requests open already that the work went onto instead of the branch, which the approval follows. */
   follows?: AdoptedPr[];
@@ -598,7 +599,7 @@ export class WorkerTools {
           ] satisfies AgentTool[])),
       {
         name: 'ready_for_review',
-        description: `Hand the finished work to the owner, after committing it, running the checks and making the demo. The summary (in ${language}) is what this handover tells the owner beyond what the card's conversation already holds: on your first handover, what changed from the user's point of view and what they really need to know (something left open or not verified, a decision you took for them), in a few short paragraphs at most; on a later one, only what your last handover and your replies since have not said yet, often a sentence. Obeya keeps your handovers and replies together as the card's report for whoever reads it later. A problem you noticed outside the task goes to propose_card, not into the summary, as does a follow-up to your task that is due only later (start_at). The demo: a video's directory and chapter titles in scene order, or an HTML artifact's directory, with its report (in the language of its narration); without a new one, the demo already on the card stands. Then end your turn.`,
+        description: `Hand the finished work to the owner, after committing it, running the checks and making the demo (a change to documents alone needs none). The summary (in ${language}) is what this handover tells the owner beyond what the card's conversation already holds: on your first handover, what changed from the user's point of view and what they really need to know (something left open or not verified, a decision you took for them), in a few short paragraphs at most; on a later one, only what your last handover and your replies since have not said yet, often a sentence. Obeya keeps your handovers and replies together as the card's report for whoever reads it later. A problem you noticed outside the task goes to propose_card, not into the summary, as does a follow-up to your task that is due only later (start_at). The demo: a video's directory and chapter titles in scene order, or an HTML artifact's directory, with its report (in the language of its narration); without a new one, the demo already on the card stands. Then end your turn.`,
         schema: {
           summary: z.string(),
           demo: z
@@ -846,6 +847,8 @@ export class WorkerTools {
         if (n) git.upstreamNew = n;
       }
     }
+    // a change to prose alone is the text the owner reads: the card shows it formatted, in place of a demo
+    const prose = !d && !this.folder && git.work && proseOnly(await this.w.diff(cardId, false).catch(() => null));
     // reading what the change shows takes a while, in which the owner may stop or replace the session
     if (x.ended()) return SESSION_ENDED;
     const row = this.o.board.row(cardId);
@@ -860,12 +863,12 @@ export class WorkerTools {
     const asked = !!row.demo && draftsOnly(fromJson(row.demo));
     const kept = !d && !!row.demo && !asked;
     // in a folder without git the card's change list shows what changed, where often nothing can be shown on screen
-    if (!d && !kept && !approved && !this.folder)
-      return `Not handed over: every handover brings a demo${row.demo ? ' (the one you showed with your question is not one)' : ''}. Record it with ${this.w.brief.demoSkill(cardId)}, or make an HTML artifact when the result is something to look at, then call ready_for_review again with it.`;
+    if (!d && !kept && !approved && !this.folder && !prose)
+      return `Not handed over: every handover brings a demo${row.demo ? ' (the one you showed with your question is not one)' : ''}, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc). Record it with ${this.w.brief.demoSkill(cardId)}, or make an HTML artifact when the result is something to look at, then call ready_for_review again with it.`;
     const demo = d && this.demoOf(d, row, x, facts);
     if (typeof demo === 'string') return demo;
     x.handOver();
-    const handover = this.record(cardId, row, a, x, { ...git, held, demo, kept, asked, approved, named, shows });
+    const handover = this.record(cardId, row, a, x, { ...git, held, demo, kept, asked, approved, named, shows: shows || prose });
     if (demo) await this.keep(cardId, handover);
     if (approved)
       return review
@@ -1030,8 +1033,8 @@ export class WorkerTools {
       ...(newDemo ? { demo: toJson(newDemo) } : asked ? { demo: null } : {}),
       ...(demos ? { demos } : {}),
       // the files named stand until a later handover names others (an empty list named clears them); a folder's card handed
-      // over without a demo shows what it changed, while there are files of it to show
-      ...(named?.length ? { files: toJson(named) } : this.folder && !demo && !kept && (named || !row.files || row.files === '[]') ? { files: h.shows ? '[]' : null } : named ? { files: null } : {}),
+      // over without a demo shows what it changed, while there are files of it to show, and so does a change to prose alone
+      ...(named?.length ? { files: toJson(named) } : (this.folder || h.shows) && !demo && !kept && (named || !row.files || row.files === '[]') ? { files: h.shows ? '[]' : null } : named ? { files: null } : {}),
     });
     // the size of the change handed over, for the page to lay out its change list from the first time it opens the card
     void this.w.diff(cardId, false).catch(() => {});

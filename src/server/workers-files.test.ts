@@ -111,3 +111,27 @@ describe('the files a card names as its result', () => {
     expect((await serve('notes.md')).status).toBe(404);
   });
 });
+
+describe('a change to documents alone', () => {
+  test('hands over without a demo and shows its change beside the conversation; code anywhere on the branch needs one', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    expect(runtime.last.inbox[0]).toContain('A change to documents alone (Markdown, reStructuredText, AsciiDoc, nothing else on the branch) needs no demo');
+    const ws = board.row(c.id).workspace!;
+    commit(ws, 'CLAUDE.md', '# Rules\n\nKeep it short.\n', 'rules');
+    writeFileSync(join(ws, 'README.md'), 'hello, reader\n');
+    expect(await runtime.last.call('ready_for_review', { summary: 'Die Regel steht drin.' })).toContain('Recorded');
+    expect(board.item(c.id)!.state).toBe('waiting');
+    expect(board.item(c.id)!.need).toBe('review');
+    expect(board.item(c.id)!.demo).toBeUndefined();
+    // the card is laid out with its change beside the conversation, its files to be read there
+    expect(board.item(c.id)!.files).toEqual([]);
+    // a line of code beside them is behaviour the owner does not read: it needs a demo
+    runtime.last.emit({ type: 'idle' });
+    workers.message(c.id, 'Und im Code?');
+    commit(ws, 'src/rule.ts', 'export const rule = 1;\n', 'code');
+    expect(await runtime.last.call('ready_for_review', { summary: 'Auch im Code.' })).toStartWith('Not handed over: every handover brings a demo, unless the change touches nothing but documents');
+    expect(await runtime.last.call('ready_for_review', { summary: 'Auch im Code.', demo: artifact() })).toContain('Recorded');
+    expect(board.item(c.id)!.need).toBe('demo');
+  });
+});

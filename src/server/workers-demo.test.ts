@@ -801,7 +801,7 @@ describe('handing over with a demo', () => {
     const d = manual();
     await workers.start(d.id);
     expect(runtime.last.inbox[0]).toContain('How to run the app: bun start');
-    expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo. Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
+    expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc). Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
     expect(state(d.id)).toBe('working');
   });
 
@@ -830,7 +830,7 @@ describe('handing over with a demo', () => {
     expect(runtime.last.inbox[0]).not.toContain('How to run the app:');
     expect(runtime.last.inbox[0]).toContain('Where either would do, record the video');
     expect(runtime.last.inbox[0]).not.toContain('no_demo');
-    expect(await runtime.last.call('ready_for_review', { summary: 'Gibt es schon.' })).toContain('Not handed over: every handover brings a demo.');
+    expect(await runtime.last.call('ready_for_review', { summary: 'Gibt es schon.' })).toContain('Not handed over: every handover brings a demo, unless');
     expect(state(c.id)).toBe('working');
     expect(await runtime.last.call('ready_for_review', { summary: 'Gibt es schon.', demo: artifact() })).toContain('End your turn');
     expect(state(c.id)).toBe('waiting:demo');

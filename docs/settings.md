@@ -190,6 +190,7 @@ Default: none.
 
 Demos: every handover brings one, a narrated video recorded with Obeya's demo skill or an HTML
 page for something to look at; the worker picks which, and runs the app for it as `app.run` says.
+A change to documents alone (Markdown and the like) goes without one: the card shows the text.
 
 - `language`: `"de"` or `"en"`, the language of the repository's demos: their narration, chapters
   and report, the pages they are shared on and the site's overview. It goes before the narration

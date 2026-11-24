@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CardDiff } from './diff';
-import { changeRows, changeSize, docImages, fileKind, imageAt, normalPath, shownFiles } from './files';
+import { changeRows, changeSize, docImages, fileKind, imageAt, normalPath, proseOnly, shownFiles } from './files';
 
 const folder: CardDiff = {
   source: 'folder',
@@ -143,5 +143,25 @@ describe('paths and the images of a Markdown file', () => {
   test('the images a document shows', () => {
     const md = '# R\n\n![Chart](chart.png) and ![](<sub/two.jpg> "Title")\n\n[a link](other.md) ![web](https://x.org/a.png) ![x](notes.txt)';
     expect(docImages('docs/r.md', md)).toEqual(['docs/chart.png', 'docs/sub/two.jpg']);
+  });
+});
+
+describe('proseOnly', () => {
+  const branch = (...files: CardDiff['files']): CardDiff => ({ source: 'branch', files });
+  const file = (f: string, more: Partial<CardDiff['files'][number]> = {}) => ({ file: f, status: 'modified' as const, added: 1, removed: 1, ...more });
+
+  test('a branch whose every file is prose, added, changed, renamed or deleted', () => {
+    expect(proseOnly(branch(file('CLAUDE.md'), file('docs/Guide.MARKDOWN', { status: 'added' }), file('notes/a.rst', { status: 'deleted' }), file('b.adoc', { status: 'renamed', from: 'a.adoc' })))).toBe(true);
+  });
+
+  test('not with anything else on the branch: code, configuration, a deletion or a rename of one, a binary, no change at all, a folder', () => {
+    expect(proseOnly(branch(file('CLAUDE.md'), file('src/a.ts')))).toBe(false);
+    expect(proseOnly(branch(file('README.md'), file('requirements.txt')))).toBe(false);
+    expect(proseOnly(branch(file('README.md'), file('src/a.ts', { status: 'deleted' })))).toBe(false);
+    expect(proseOnly(branch(file('a.md', { status: 'renamed', from: 'a.ts' })))).toBe(false);
+    expect(proseOnly(branch(file('a.md', { binary: true })))).toBe(false);
+    expect(proseOnly(branch())).toBe(false);
+    expect(proseOnly(null)).toBe(false);
+    expect(proseOnly(folder)).toBe(false);
   });
 });

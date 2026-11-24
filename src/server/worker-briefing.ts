@@ -215,6 +215,7 @@ ${idea.idea.brief}` : '',
         `When the result is something to look at rather than something that happens (drafts of a logo or a layout side by side, a comparison of variants, an analysis, an answer), make an HTML artifact instead: an index.html in a new directory under ${this.demosDir(card.id)} (never in git), self-contained or with the files it loads beside it, made for the owner to decide on, and hand it over with kind 'html' (drafts the owner is to choose from before you go on come with ask's demo instead). It shows in a sandboxed frame on the card, about 800 px wide, without Obeya's API.`,
         'Where either would do, record the video: watching the work happen is what the owner enjoys most.',
         "Where the work itself is a file for the owner (a document, a report, a spreadsheet in the repository), name it in ready_for_review's files: the card shows it beside the demo.",
+        'A change to documents alone (Markdown, reStructuredText, AsciiDoc, nothing else on the branch) needs no demo: the card shows the change formatted, which is what the owner reads, so hand it over without one.',
       ].join(' '),
     );
     return parts.join('\n\n');

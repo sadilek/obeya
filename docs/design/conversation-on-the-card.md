@@ -284,8 +284,8 @@ branch line with that size. A demo video's width and height are read from its fi
 so the player has its shape before the video's first bytes arrive. The link to the card's app
 (Trying the app by hand) holds its place, unseen, until the first look says whether the app answers.
 
-A card with named files, or a folder card handed over without a demo but with files to show, is a
-split even without a demo; the server decides at the handover so the layout does not jump. A worker
+A card with named files, a folder card handed over without a demo but with files to show, or a
+branch of documents alone handed over without one (see Demos), is a split even without a demo; the server decides at the handover so the layout does not jump. A worker
 names files of its change, at most twelve; a file it names outside its change (one it only read) is
 left out, and the handover's result says so; the handover is not refused. Without `files` later the
 earlier ones stand, as they do where none named is of the change; an empty list removes them. An

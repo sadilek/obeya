@@ -24,6 +24,19 @@ export const DOCUMENT = /\.(pdf|png|jpe?g|gif|webp|svg|html?|md|txt|csv|tsv|json
 /** Files read as text by their name, where the change list does not say (a file whose earlier version Obeya did not keep). */
 const TEXT = /\.(md|markdown|txt|csv|tsv|json|ya?ml|xml|log|toml|ini|cfg|conf|html?|css|scss|svg|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|sql|r|lua|pl|tex|bib|ipynb|env|gitignore)$/i;
 
+/** Prose read as it is written (Markdown, reStructuredText, AsciiDoc): a change to it is the text the owner reads, unlike code or configuration. */
+const PROSE = /\.(md|markdown|rst|adoc|asciidoc)$/i;
+
+/**
+ * Whether a branch's change touches nothing but prose (`PROSE`), deletions and renames included:
+ * the card shows it formatted, and that is what a demo of it would show (design: Demos). False for
+ * no change at all, and in a folder without git, which has its own rule.
+ */
+export function proseOnly(diff: CardDiff | null): boolean {
+  if (!diff || diff.folder || !diff.files.length) return false;
+  return diff.files.every((f) => !f.binary && PROSE.test(f.file) && (!f.from || PROSE.test(f.from)));
+}
+
 /** How a file is shown: Markdown formatted, a PDF in the browser's viewer, an image, a page in a sandboxed frame, text as it is, anything else as a tile to open it on the computer. */
 export type FileKind = 'markdown' | 'pdf' | 'image' | 'page' | 'text' | 'other';
 
