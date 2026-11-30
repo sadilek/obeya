@@ -6,7 +6,7 @@
 //   bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts]
 //   bun scripts/scratch-obeya.ts --stop <port>
 //   bun scripts/scratch-obeya.ts --login <port>
-//   bun scripts/scratch-obeya.ts --say <port> <card key> <say|report|talk|question|review|to_obeya|tool|end|limit> <text>
+//   bun scripts/scratch-obeya.ts --say <port> <card key> <say|report|talk|question|review|to_obeya|tool|end|limit|background> <text>
 //   bun scripts/scratch-obeya.ts --artifact <port> <card key> <file> [<summary>]
 //   (a card made while the demo runs takes its id in place of a key)
 //   bun scripts/scratch-obeya.ts --sweep
@@ -41,8 +41,9 @@
 // asks, and the card waits for the owner), `review` (a handover that keeps the card's demo); besides
 // those, `to_obeya` (it passes the owner's words on to Obeya, whose Coordinator is real and answers
 // on the card), `tool` (any other tool of the agent's, the text a JSON object `{ "tool", "args" }`)
-// `end` (the agent's turn ends, which an idle worker's never does by itself) and `limit` (its
-// harness's usage limit stops its turn, the text the minutes it holds).
+// `end` (the agent's turn ends, which an idle worker's never does by itself), `limit` (its
+// harness's usage limit stops its turn, the text the minutes it holds) and `background` (it starts
+// background work beside what already runs of it, the text its description, a command say).
 // --artifact copies the file into the card's HTML artifact (<dir>/artifacts/<key>, where staging
 // put a copy of the stage's) and hands it over again, as an agent does after rewriting it, with the
 // summary given or "Updated the artifact."; a card without one starts it with an index.html. Each
@@ -162,6 +163,7 @@ const SAYS = {
   tool: (json: string) => ({ args: {}, ...(JSON.parse(json) as { tool: string; args?: Record<string, unknown> }) }) as { tool: string; args: Record<string, unknown> },
   end: () => ({ end: true as const }),
   limit: (minutes: string) => ({ limit: Number(minutes) }),
+  background: (description: string) => ({ background: description }),
 };
 
 if (options.stop) {
@@ -222,7 +224,7 @@ async function stagedCard(port: number, key: string): Promise<Item> {
 }
 
 /** The card's agent says or does `act`, through the server (`Workers.standIn`); returns what the agent would have read back. */
-async function standIn(port: number, key: string, act: { say: string } | { tool: string; args: Record<string, unknown> } | { end: true } | { limit: number }): Promise<string> {
+async function standIn(port: number, key: string, act: { say: string } | { tool: string; args: Record<string, unknown> } | { end: true } | { limit: number } | { background: string }): Promise<string> {
   const { base, headers, id } = cardOf(port, key);
   const r = await fetch(`${base}/cards/${id}/stand-in`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(act) }).catch(() => fail(silent(port)));
   const body = (await r.json()) as { result?: string; error?: string };

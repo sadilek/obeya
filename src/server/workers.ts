@@ -2180,9 +2180,17 @@ export class Workers {
    * itself, `end` ends the one under way as the agent would. A card without a session (one staged at
    * work) gets a stand-in for it. Returns what the agent would have read as the tool's result.
    */
-  async standIn(cardId: string, act: { say: string } | { tool: string; args?: Record<string, unknown> } | { end: true } | { limit: number }): Promise<string> {
+  async standIn(cardId: string, act: { say: string } | { tool: string; args?: Record<string, unknown> } | { end: true } | { limit: number } | { background: string }): Promise<string> {
     const card = this.card(cardId);
     const live = this.live.get(cardId);
+    // the agent starts background work (a command run in the background), beside what already runs of it
+    if ('background' in act) {
+      const description = String(act.background).trim();
+      if (!live || !description) throw new BadRequest('invalid', 'background takes the work\'s description, on a card whose agent is at work');
+      const running = [...live.tasks].map(([id, t]) => ({ id, description: t.description }));
+      this.onEvent(cardId, live, { type: 'background', tasks: [...running, { id: `stand-in-${running.length + 1}`, description }] });
+      return 'Runs in the background.';
+    }
     // its harness's usage limit stops the agent's turn, for `limit` minutes
     if ('limit' in act) {
       const minutes = Number(act.limit);

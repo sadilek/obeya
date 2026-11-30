@@ -86,7 +86,10 @@ reply, a handover's summary, up to 6000) is never cut: a call longer than that i
 so, and the agent shortens or splits it. A cut once ended replies mid-sentence ("… and (c) only, …")
 without the agent knowing, so it never sent the rest unless asked (2026-11-05). While the
 worker works, the conversation ends with it at work and its latest step on one line, with its
-background work that runs ("In the background", each with how long it has run). The bubble of an
+background work that runs ("In the background", each with how long it has run). Each piece of that
+work stays on one line too, cut where the line ends, and shows all of it under the mouse (or
+tapped): a long command (a review prompt handed to another agent) once filled a dozen lines of the
+bubble (2026-11-30). The bubble of an
 agent at work, on every kind of card, says how long its turn has gone on, after what it does
 ("reading … 20 s", "working … 3 min", "1 h 12 min" as "In the background" counts): from the turn's
 start, the time standing still while the agent is paused or waits for the usage limit, going on

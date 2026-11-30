@@ -526,7 +526,7 @@ function Steps({ steps }: { steps: CardEvent[] }) {
   );
 }
 
-/** The agent's background work that runs (a test run, a render, a watcher), each with how long it has run, the time going on. */
+/** The agent's background work that runs (a test run, a render, a watcher), each on one line with how long it has run, the time going on. */
 function Background({ tasks }: { tasks?: BackgroundTask[] }) {
   const [now, setNow] = useState(Date.now);
   const runs = !!tasks?.length;
@@ -541,11 +541,18 @@ function Background({ tasks }: { tasks?: BackgroundTask[] }) {
     <div className="background-work">
       <span className="background-head">{t.talk.background}</span>
       <ul>
-        {tasks.map((task, i) => (
-          <li key={`${i}|${task.since}|${task.description}`}>
-            {task.description} <span className="t">{t.talk.backgroundFor(Math.max(0, Math.floor((now - task.since) / 1000)))}</span>
-          </li>
-        ))}
+        {tasks.map((task, i) => {
+          const full = task.description.trim();
+          const first = full.split('\n').find((l) => l.trim())?.trim() ?? '';
+          return (
+            // a long command stays on one line, its first, cut where the line ends; under the mouse (or tapped), all of it
+            <li key={`${i}|${task.since}|${task.description}`} tabIndex={0}>
+              <span className="bg-line">{first === full ? full : `${first} …`}</span>
+              <span className="bg-full">{full}</span>
+              <span className="t">{t.talk.backgroundFor(Math.max(0, Math.floor((now - task.since) / 1000)))}</span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

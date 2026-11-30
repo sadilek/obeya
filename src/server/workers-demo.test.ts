@@ -359,6 +359,14 @@ describe('handing over with a demo', () => {
     expect(board.item(c.id)!.answered).toBe(true);
   });
 
+  test('a stand-in starts background work beside what already runs, which the card shows while its agent works', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    await workers.standIn(c.id, { background: 'bun test' });
+    await workers.standIn(c.id, { background: 'codex exec "Review the changes"' });
+    expect(board.item(c.id)!.background).toMatchObject([{ description: 'bun test' }, { description: 'codex exec "Review the changes"' }]);
+  });
+
   test('with idle workers, a note to a card at work without a workspace, as a scratch Obeya stages one, waits for the session that starts later', () => {
     rebuild({ idleWorkers: true });
     const c = manual();
