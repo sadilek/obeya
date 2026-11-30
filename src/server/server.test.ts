@@ -359,7 +359,7 @@ describe("a card's app", () => {
   test('opens at its address while its worker says it runs; after that the browser hears it no longer does', async () => {
     const c = card();
     const open = () => fetch(new URL(api(`/cards/${c.id}/app/open`), server.url), { redirect: 'manual' });
-    const app = Bun.serve({ port: 0, fetch: () => new Response('Shop') });
+    const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('Shop') });
     try {
       board.work(c.id, { state: 'waiting', need: 'review', workspace: join(dir, 'ws'), app: `http://localhost:${app.port}/` });
       expect(await (await fetch(new URL(api(`/cards/${c.id}/app`), server.url))).json()).toEqual({ up: true });

@@ -12,7 +12,7 @@ import { scratchBase } from './common';
 
 const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));
-const free = Bun.serve({ port: 0, fetch: () => new Response() });
+const free = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
 const port = free.port!;
 free.stop(true);
 const dir = join(tmp, 'scratch');

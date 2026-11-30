@@ -18,12 +18,25 @@
 // Obeya pulls where git sets no way of pulling would take for the owner's. On Windows the temp
 // folder goes by its long name: a user name longer than eight letters (`runneradmin` on GitHub's
 // runners) gives `TEMP` its short one (`C:\Users\RUNNER~1\…`), which git spells out in full where
-// it names a path back, so a test comparing the two took the same folder for another. The args,
-// the output and the exit code pass through.
-import { spawnSync } from 'node:child_process';
+// it names a path back, so a test comparing the two took the same folder for another. The args and
+// the exit code pass through, the output too, as it comes.
+//
+// A failing run ends with a summary (`bun run test 2>&1 | tail -30` shows it): each failing test
+// file with its failing tests under it, read from Bun's output (`test-summary.ts`). Before it,
+// each failing file runs once more on its own (same environment and timeout, without
+// `--parallel`), and the summary says whether it fails there too or passes on its own and fails
+// only under parallel load, so a failure from a busy machine tells itself apart from one a change
+// caused without a second run of the whole suite. Not when the args name files (the run was that
+// small already), nor when more than `RERUN_AT_MOST` files failed (a broken tree, where reruns
+// would only double the time). A passing run prints nothing more.
 import { realpathSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { PATIENCE } from '../src/server/patience';
+import { type Alone, failures, namesFiles, summary } from './test-summary';
+
+/** At most this many failing files run again on their own. */
+const RERUN_AT_MOST = 5;
 
 const args = process.argv.slice(2);
 const parallel = process.platform === 'win32' ? `--parallel=${Math.max(2, Math.floor(availableParallelism() / 4))}` : '--parallel';
@@ -37,5 +50,37 @@ for (const [i, [key, value]] of [['maintenance.auto', 'false'], ['gc.auto', '0']
 env.GIT_CONFIG_COUNT = String(count + 2);
 env.GIT_CONFIG_NOSYSTEM = '1';
 if (process.platform === 'win32') env.TEMP = env.TMP = realpathSync.native(tmpdir());
-const r = spawnSync(process.execPath, ['test', parallel, ...timeout, ...args], { stdio: 'inherit', env });
-process.exit(r.status ?? 1);
+
+/** Runs `bun test` with `argv`; `echo` passes its output on as it comes. Its exit code and output. */
+async function bunTest(argv: string[], echo: boolean): Promise<{ code: number | null; output: string }> {
+  const child = Bun.spawn([process.execPath, 'test', ...argv], { env, stdin: echo ? 'inherit' : 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const read = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const chunk of stream) {
+      if (echo) to.write(chunk);
+      text += decoder.decode(chunk, { stream: true });
+    }
+    return text + decoder.decode();
+  };
+  const [out, err] = await Promise.all([read(child.stdout, process.stdout), read(child.stderr, process.stderr)]);
+  return { code: await child.exited, output: `${out}\n${err}` };
+}
+
+const run = await bunTest([parallel, ...timeout, ...args], true);
+if (run.code !== 0 && run.code !== null) {
+  const failed = failures(run.output);
+  const files = [...failed.keys()].filter(Boolean);
+  const alone = new Map<string, Alone>();
+  const skipped = namesFiles(args)
+    ? 'the args name the files'
+    : files.length > RERUN_AT_MOST
+      ? `more than ${RERUN_AT_MOST} files failed`
+      : undefined;
+  if (!skipped && files.length > 0) {
+    process.stderr.write(`\nRunning ${files.length === 1 ? 'the failing file' : `the ${files.length} failing files`} again, each on its own…\n`);
+    for (const file of files) alone.set(file, (await bunTest([...timeout, ...args, resolve(file)], false)).code === 0 ? 'passes' : 'fails');
+  }
+  process.stderr.write(`\n${summary(failed, alone, files.length > 0 ? skipped : undefined)}\n`);
+}
+process.exitCode = run.code ?? 1;

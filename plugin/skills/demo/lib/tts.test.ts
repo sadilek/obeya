@@ -163,7 +163,7 @@ describe('a voice that stays loaded', () => {
 describe('a hosted voice', () => {
   test('whose daily quota is spent ends a sample with what to do, as it ends a render, not with a traceback', async () => {
     // a rate limit "per day", as Gemini answers it once the free tier is used up
-    const server = Bun.serve({ port: 0, fetch: () => new Response('{"error":{"code":429,"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}}', { status: 429 }) });
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('{"error":{"code":429,"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}}', { status: 429 }) });
     try {
       writeFileSync(join(dir, 'http.json'), JSON.stringify(voiceSpec({ language: 'en', voice: 'http', url: `http://127.0.0.1:${server.port}/tts` })));
       writeFileSync(join(dir, 'jobs.json'), JSON.stringify([{ id: 's0', text: 'Hello.' }]));

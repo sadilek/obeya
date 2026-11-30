@@ -197,7 +197,7 @@ describe('parking: the app of a card that waits for the owner', () => {
     const c = manual();
     await workers.start(c.id);
     expect(await workers.appUp(c.id)).toBe(false);
-    const app = Bun.serve({ port: 0, fetch: () => new Response('nicht gefunden', { status: 404 }) });
+    const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('nicht gefunden', { status: 404 }) });
     runtime.last.call('app_running', { url: `http://localhost:${app.port}/` });
     expect(await workers.appUp(c.id)).toBe(true);
     await app.stop(true);

@@ -775,6 +775,7 @@ describe('the configuration over HTTP', () => {
     let asked: { auth: string | null; body: unknown } | undefined;
     const endpoint = Bun.serve({
       port: 0,
+      hostname: '127.0.0.1',
       fetch: async (req) => {
         asked = { auth: req.headers.get('authorization'), body: await req.json() };
         return new Response(silentWav(0.3), { headers: { 'content-type': 'audio/wav' } });

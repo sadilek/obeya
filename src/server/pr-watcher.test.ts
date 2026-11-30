@@ -712,7 +712,7 @@ describe('gh slow to answer', () => {
     runtime.last.call('pr_opened', { url: URL_ });
     runtime.last.emit({ type: 'idle' });
     const before = runtime.last.inbox.length;
-    const server = Bun.serve({ port: 0, fetch: () => new Response('ok') });
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('ok') });
     try {
       const round = throughGh({ 42: 1500 }).poll();
       const waits: number[] = [];

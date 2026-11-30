@@ -179,6 +179,7 @@ describe('browser skill', () => {
     // the frame from another site (localhost, not 127.0.0.1) runs in a process of its own
     const server = Bun.serve({
       port: 0,
+      hostname: '127.0.0.1',
       fetch: (req) =>
         new Response(
           new URL(req.url).pathname === '/frame'
@@ -205,7 +206,7 @@ describe('browser skill', () => {
     tone(wav);
     await browser(pid, 'start', '--fake-mic', wav);
     // the microphone is only there for a secure context, such as a page from localhost
-    const server = Bun.serve({ port: 0, fetch: () => new Response('<p>mic</p>', { headers: { 'content-type': 'text/html' } }) });
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('<p>mic</p>', { headers: { 'content-type': 'text/html' } }) });
     await browser(pid, 'open', `http://127.0.0.1:${server.port}/`);
     // the loudest frequency the page hears: the WAV's tone, not the fake device's own beep
     const heard = await browser(

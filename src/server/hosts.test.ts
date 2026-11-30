@@ -818,7 +818,7 @@ describe('the app of a card on a host', () => {
   let apps: ReturnType<typeof Bun.serve>[];
   /** An app running there (the stand-in's host is this machine), answering with its name. */
   const app = (name: string) => {
-    const a = Bun.serve({ port: 0, fetch: () => new Response(name) });
+    const a = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(name) });
     apps.push(a);
     return `http://localhost:${a.port}/`;
   };

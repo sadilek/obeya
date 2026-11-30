@@ -29,6 +29,7 @@ afterAll(async () => {
 // the host: serves what the deploy line copied to `deployed/`, without a synchronous call of its own
 const server = Bun.serve({
   port: 0,
+  hostname: '127.0.0.1',
   async fetch(req) {
     let path = decodeURIComponent(new URL(req.url).pathname);
     if (path.endsWith('/')) path += 'index.html';

@@ -26,6 +26,7 @@ describe('the demo overlay', () => {
     const html = (body: string) => new Response(`<!doctype html><body>${body}</body>`, { headers: { 'content-type': 'text/html' } });
     server = Bun.serve({
       port: 0,
+      hostname: '127.0.0.1',
       fetch: (req) =>
         new URL(req.url).pathname === '/frame'
           ? html('<p id="inside">inside</p>')
