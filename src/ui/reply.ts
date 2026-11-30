@@ -7,6 +7,7 @@ import { draftOf, updateDraft, useDraft } from './draft';
 import { plain } from './markdown';
 import { parseQuestion } from '../core/card';
 import { oneLine } from '../core/text';
+import { shownAuthor } from './talk';
 
 /** A message as a quote shows it: who said it, what it was, its text, and where it stands in the conversation (`data-ev`). */
 export interface Quoted {
@@ -26,9 +27,9 @@ export interface Reply {
 const KEPT = 400;
 const clean = (md: string) => oneLine(plain(md)).slice(0, KEPT);
 
-/** A message of a card's conversation as a quote: the owner's also for an answer given in their name. */
-export const eventQuote = (e: CardEvent): Quoted => ({
-  by: e.author === 'owner' || e.kind === 'answer' ? 'owner' : e.author,
+/** A message of a card's conversation as a quote: the owner's also for an answer given in their name; `question`: on a Question card (`shownAuthor`). */
+export const eventQuote = (e: CardEvent, question = false): Quoted => ({
+  by: e.author === 'owner' || e.kind === 'answer' ? 'owner' : shownAuthor(question, e),
   ...(e.kind === 'question' ? { what: 'question' as const } : e.kind === 'review' ? { what: 'handover' as const } : {}),
   text: clean(e.kind === 'question' ? parseQuestion(e.text).text : e.text),
   ev: String(e.id),

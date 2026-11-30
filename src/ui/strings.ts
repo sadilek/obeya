@@ -13,6 +13,8 @@ import type { AgentEffort, AgentModel, AgentRole, Harness } from '../core/agents
 import type { ConfigProblemCode, LeavingClone } from '../core/config';
 
 /** A list in a sentence: „a, b und c“. */
+/** A duration in whole seconds as the conversation shows it: 40 s, 3 min, 1 h 12 min. */
+const lasted = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
 const listOf = (items: string[], and: string) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${and} ${items.at(-1)}`);
 
 /** The clones a configuration drops, for a sentence: those Obeya made by machine (their numbers), then each one the owner listed (its path). */
@@ -507,7 +509,9 @@ const de = {
     steps: (n: number) => `Verlauf: ${n} ${n === 1 ? 'Schritt' : 'Schritte'}`,
     // in the bubble of the agent at work: what it runs in the background, and for how long already
     background: 'Im Hintergrund',
-    backgroundFor: (s: number) => `seit ${s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`}`,
+    backgroundFor: (s: number) => `seit ${lasted(s)}`,
+    /** In the bubble of the agent at work, after what it does: how long its turn has gone on. */
+    turnFor: lasted,
     question: 'Frage',
     handover: 'Übergabe',
     // how a question in the conversation ended that the owner picked nothing for: settled by their words, asked again further down (a link there), or left open when the card went on
@@ -2969,7 +2973,8 @@ const en: Strings = {
     reading: 'is reading …',
     steps: (n: number) => `History: ${n} ${n === 1 ? 'step' : 'steps'}`,
     background: 'In the background',
-    backgroundFor: (s: number) => `for ${s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`}`,
+    backgroundFor: (s: number) => `for ${lasted(s)}`,
+    turnFor: lasted,
     question: 'Question',
     handover: 'Handover',
     settled: 'Settled by your message.',

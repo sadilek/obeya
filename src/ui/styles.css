@@ -973,6 +973,8 @@ textarea.p-body:focus { border-color: var(--muted); }
    pointer is on the bubble, on a touch screen always; paused, it stands still in pencil grey with Resume */
 .talk .msg:is(.thinking, .paused) .who { display: flex; align-items: center; column-gap: 8px; min-height: 20px; }
 .talk .msg.thinking .who::after { order: 0; margin-left: 0; }
+/* how long the turn has gone on follows what the agent does, close to it */
+.talk .msg:is(.thinking, .paused) .who .turn-time { margin-left: -4px; }
 /* the head's actions hold the pause: they follow the bar, centred on the line with it */
 .talk .msg:is(.thinking, .paused) .who:has(> .msg-acts) { align-items: center; margin-bottom: 0; }
 .talk .msg:is(.thinking, .paused) .who > .msg-acts { order: 1; }

@@ -30,7 +30,7 @@ import { cameInView, useSeen } from './seen';
 import { SnoozeLine } from './snooze';
 import { clock as time, errorText, stamp, t } from './strings';
 import { worked as isWorked } from './cardState';
-import { cardTalk, demoHandover, talkState, coordinatorReads, snoozeLine, type Turn, unseenTurns } from './talk';
+import { cardTalk, demoHandover, talkState, coordinatorReads, shownAuthor, snoozeLine, type Turn, unseenTurns } from './talk';
 import { WishReplyLink } from './wish';
 import { claudeLoginFailed, codexLoginLost, geminiLoginLost } from '../core/login';
 import { CodexLogin, Reauthenticate } from './reauthenticate';
@@ -93,7 +93,8 @@ export function Conversation({
   );
   if (!events || !turns) return null;
   if (hideEmpty && !turns.shown.length && !turns.pending.length) return null;
-  const by = idea ? 'explorer' : question ? 'coordinator' : 'worker';
+  // a Question card's agent is the card's own, as on any card, though Obeya looks the questions up with it
+  const by = idea ? 'explorer' : 'worker';
   const agent = t.author[by];
   // no agent's message ever closes a proposal's rounds: its rework shows only what came after the owner's latest words
   const since = proposal && turns.shown.length ? events.indexOf(turns.shown.at(-1)!.e) : -1;
@@ -155,7 +156,12 @@ export function Conversation({
     <Msg
       by={by}
       className={paused ? 'paused' : 'thinking'}
-      who={proposal ? t.revising : `${agent} ${paused ? t.pause.paused : item.pausing ? t.pause.pausingTalk : idea ? t.idea.thinking : question ? t.answer.reading : t.talk.working}`}
+      who={
+        <>
+          {proposal ? t.revising : `${agent} ${paused ? t.pause.paused : item.pausing ? t.pause.pausingTalk : idea ? t.idea.thinking : question ? t.answer.reading : t.talk.working}`}
+          <TurnTime time={item.turnTime} />
+        </>
+      }
       head={
         paused ? (
           <button className="turn-resume" title={t.pause.resumeHint} onClick={() => turn(item.id, 'resume')}>
@@ -199,7 +205,7 @@ export function Conversation({
       </div>
     );
   return (
-    <>
+    <QuestionCard.Provider value={question}>
       <h4 className="p-h">
         {t.talk.heading}
         <RunsOn item={item} />
@@ -243,8 +249,26 @@ export function Conversation({
         {!working && turns.below.map(line)}
       </div>
       {draft && <CiteButton box={box} draft={draft} />}
-    </>
+    </QuestionCard.Provider>
   );
+}
+
+/** The conversation is a Question card's: its look-up agent's messages are the card's agent's (`shownAuthor`). */
+const QuestionCard = createContext(false);
+
+/** How long the agent's turn has gone on, the time running while it works and standing still while it is paused or held. */
+function TurnTime({ time }: { time?: Item['turnTime'] }) {
+  const [now, setNow] = useState(Date.now);
+  const runs = !!time?.since;
+  useEffect(() => {
+    if (!runs) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [runs]);
+  if (!time) return null;
+  const ms = time.ms + (time.since ? Math.max(0, now - Date.parse(time.since)) : 0);
+  return <span className="t turn-time">{t.talk.turnFor(Math.floor(ms / 1000))}</span>;
 }
 
 /** Pauses the agent's turn on the card, or lets the paused agent go on; the card shows it once the server has. */
@@ -378,11 +402,13 @@ function Message({
   const { e, steps } = turn;
   const q = e.kind === 'question' ? parseQuestion(e.text) : undefined;
   const answer = useAnswer(e, hint);
+  const question = useContext(QuestionCard);
+  const author = shownAuthor(question, e);
   return (
     <Msg
-      by={ownerSide(e) ? 'owner' : e.author}
+      by={ownerSide(e) ? 'owner' : author}
       className={[q && 'q', turn.end && `ended ${turn.end}`, fresh && 'fresh', unread ? 'unread' : onDelete && 'held'].filter(Boolean).join(' ')}
-      who={`${t.author[e.author]}${e.kind === 'question' ? ` · ${t.talk.question}` : e.kind === 'review' ? ` · ${t.talk.handover}` : ''}`}
+      who={`${t.author[author]}${e.kind === 'question' ? ` · ${t.talk.question}` : e.kind === 'review' ? ` · ${t.talk.handover}` : ''}`}
       at={e.at}
       ev={e.id}
       // an answer whose walkthrough plays before its words: the answer to reply to is still to come
@@ -391,7 +417,7 @@ function Message({
       deleteLabel={unread ? t.talk.withdraw : t.demo.unsay}
       head={answer.head}
     >
-      {quoted && <Quote q={eventQuote(quoted)} />}
+      {quoted && <Quote q={eventQuote(quoted, question)} />}
       {answer.continues}
       {e.spot && <SpotLink cardId={e.cardId} spot={e.spot} />}
       {!turn.quiet && <ReplyBody md={q ? q.text : ownerSide(e) ? linkStoredFiles(turn.words ?? e.text, storedFile) : (turn.words ?? e.text)} created={e.created} />}
@@ -483,6 +509,7 @@ function MockFrame({ mock }: { mock: Mock }) {
 
 /** What the agent did on its way to a message, folded: its history. */
 function Steps({ steps }: { steps: CardEvent[] }) {
+  const question = useContext(QuestionCard);
   if (!steps.length) return null;
   return (
     <details className="steps">
@@ -490,7 +517,7 @@ function Steps({ steps }: { steps: CardEvent[] }) {
       <ol>
         {steps.map((s) => (
           <li key={s.id} className={`step-${s.kind}`}>
-            {s.author !== 'worker' && s.author !== 'explorer' && <b>{t.author[s.author]}: </b>}
+            {!['worker', 'explorer'].includes(shownAuthor(question, s)) && <b>{t.author[shownAuthor(question, s)]}: </b>}
             {s.kind === 'say' || s.kind === 'closing' ? <Body md={s.text} /> : s.text}
           </li>
         ))}
@@ -650,7 +677,7 @@ export function Talk({ item, past, field }: { item: Item; past?: boolean; field?
       <Conversation
         item={item}
         past={past}
-        onReply={field ? (e) => setReply(draft, { to: e.id, quote: eventQuote(e) }) : undefined}
+        onReply={field ? (e) => setReply(draft, { to: e.id, quote: eventQuote(e, item.kind === 'question') }) : undefined}
         draft={field ? draft : undefined}
         questions={<Questions {...picks} />}
       />

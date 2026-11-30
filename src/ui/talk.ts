@@ -88,7 +88,15 @@ const milestone = lineOf(
 const agentAuthor = (e: CardEvent) => e.author === 'worker' || e.author === 'explorer';
 
 /** The agent Obeya looks the owner's questions up with (`answers.ts`): on a card whose own agent it is not, its steps are not that agent's. */
-const lookUpAuthor = (e: CardEvent) => e.author === 'coordinator' || e.author === 'project';
+const lookUpAuthor = (e: Pick<CardEvent, 'author'>) => e.author === 'coordinator' || e.author === 'project';
+
+/**
+ * Who a card's event is shown as by: on a Question card, the agent that looks its questions up (Obeya's,
+ * or the project agent's) is the card's own agent, named as on any other card; what Obeya replied
+ * there to words the owner said to Obeya stays Obeya's.
+ */
+export const shownAuthor = (question: boolean, e: Pick<CardEvent, 'author' | 'kind' | 'answer'>): CardEvent['author'] =>
+  question && lookUpAuthor(e) && (e.kind !== 'say' || !!e.answer) ? 'worker' : e.author;
 
 /** What the owner says to the card's agent. */
 const toAgent = (e: CardEvent) => (e.kind === 'hint' || e.kind === 'answer' || e.kind === 'talk') && (e.author === 'owner' || e.kind === 'answer');

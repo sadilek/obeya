@@ -22,7 +22,10 @@ so their links remain reachable there. What Obeya reads to look a question up on
 there by voice, or passed on by its agent) is not the agent's work: it stays out of the agent's
 "History" and its bubble at work, and folds under the answer Obeya looked up; while Obeya still
 looks, under its reply that it does, where that reply stands. On a Question card Obeya's agent is
-the card's own, so its reading is the card's agent at work. An answer told as a walkthrough stands
+the card's own, so its reading is the card's agent at work, and it is named "Agent" there as on any
+card, in its bubble at work, over its answers (those it gave in the sheet before "Make it a card"
+too), in its "History" and in a quote of its words; Obeya's reply to words the owner said to Obeya
+on that card stays Obeya's. An answer told as a walkthrough stands
 in the conversation from its first slide on, as a message with the player and no words, which
 cannot be replied to yet; the answer's words take its place once they come, the player playing on
 under them (see Walkthroughs in The Coordinator). A note the worker
@@ -83,7 +86,13 @@ reply, a handover's summary, up to 6000) is never cut: a call longer than that i
 so, and the agent shortens or splits it. A cut once ended replies mid-sentence ("… and (c) only, …")
 without the agent knowing, so it never sent the rest unless asked (2026-11-05). While the
 worker works, the conversation ends with it at work and its latest step on one line, with its
-background work that runs ("In the background", each with how long it has run). Once the card waits for
+background work that runs ("In the background", each with how long it has run). The bubble of an
+agent at work, on every kind of card, says how long its turn has gone on, after what it does
+("reading … 20 s", "working … 3 min", "1 h 12 min" as "In the background" counts): from the turn's
+start, the time standing still while the agent is paused or waits for the usage limit, going on
+from there when it resumes, and from nothing with its next turn. Obeya counts it in memory, so after
+a restart of Obeya a turn counts from when Obeya saw it go on. Without it a long silent turn looked
+the same as a stuck one, since a turn without tool calls shows no "History" (2026-11-30). Once the card waits for
 the owner (handed over, asked) and the worker's turn has ended, nobody is at work on it, even while
 its background work runs on (the app served for the owner to try): the conversation then shows only
 that work, under "In the background", without the agent at work or its step, and there is nothing to

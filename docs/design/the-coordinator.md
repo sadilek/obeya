@@ -524,7 +524,8 @@ archived or deleted they return, and "Make it a card" again opens the card, back
 need be. Follow-ups asked in the sheet go to the card.
 
 On the card the owner talks straight to that agent through the shared conversation (see Conversation
-on the card). Words sent while it reads go into the turn it is in, as words added to a look-up do
+on the card), each message going on in its session; there it is named "Agent", as a card's agent is
+on any card, while the sheet keeps calling it Obeya, who answers there. Words sent while it reads go into the turn it is in, as words added to a look-up do
 (see Looked-up threads): the agent gets them with its next step, or at once while its turn waits for
 background work, so "take 2023 instead" arrives while the download runs; an answer it gives before
 it has them is refused with them, so its one answer answers them too. Screenshots reach it as their
@@ -797,6 +798,13 @@ passed the words on through `to_obeya` hears that the owner finds the link under
   text an agent writes from it first, so the click starts at once and nothing of the thread is lost
   in a summary. It does not wait for an answer being read: the owner has decided, and the worker
   answers what is left.
+- **A Question card's agent is named "Agent" on the card** (owner, 2026-11-30): named "Obeya" there,
+  it made every message look as if it went through Obeya's generic handling first, though the owner
+  talks straight to the agent. Its bubble at work says how long its turn has run, so a long answer
+  without tool calls does not look stuck. Rejected: showing the answer live as it is written (the
+  owner does not want half-finished words), rules of its own for that agent's conversation, a card
+  kind "Chat" of its own (the Question card is that), and creating Question cards without the sheet
+  (it saves only the first question's one look-up).
 - **Created cards are linked by the ids the server records, not guessed from titles** (2026-11-21):
   once a command's undo window passes and each action creates (or files into) a card, the server
   attaches its id and title to the exchange (and to the reply line in an open card's conversation),

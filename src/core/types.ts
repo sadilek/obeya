@@ -299,6 +299,13 @@ export interface Item {
    * itself has ended and only its background work runs (the app served after the handover).
    */
   inTurn?: true;
+  /**
+   * How long its agent (its worker, the idea's agent, the Question card's agent, the reviser of a
+   * proposal) has been at its current turn: `ms` before `since`, and from `since` (ISO time) on while
+   * it works; without `since` while it is paused or held by the usage limit, the time standing still.
+   * Counted from when this run of Obeya saw the turn start.
+   */
+  turnTime?: { ms: number; since?: string };
   /** Its worker ended its turn for the restart that is due (another card's code landed, say) and goes on once Obeya runs again: no agent works on it meanwhile. */
   restartPaused?: true;
   /** The worker's background work that runs (a test run, a render, a watcher), the oldest first: while `inTurn`, or after the turn on a card that waits for the owner. */

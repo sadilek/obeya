@@ -3,7 +3,8 @@ import type { CardEvent, Item } from '../core/types';
 import { formatQuestion, needsYou, openQuestions, parseQuestion, pausable } from '../core/card';
 import { answerText } from './answer';
 import { agentWorks, atWorkNow, beingWritten, obeyaWorks, onHold, opensWithTalk, ownerField, runs, split, talkAlone } from './cardState';
-import { cardTalk, demoHandover, coordinatorReads, talkTurns, unseen, unseenTurns } from './talk';
+import { cardTalk, demoHandover, coordinatorReads, shownAuthor, talkTurns, unseen, unseenTurns } from './talk';
+import { eventQuote } from './reply';
 import { MESSAGES } from '../core/messages';
 
 let id = 0;
@@ -913,4 +914,17 @@ test("Obeya's reply on a card that created new cards stays visible with its link
     { e: said, steps: [] },
     { e: reply, steps: [] },
   ]);
+});
+
+test("a Question card's look-up agent is the card's agent there, and stays Obeya elsewhere; Obeya's own replies there stay Obeya's", () => {
+  const answer = { ...ev('talk', 'coordinator', 'Ja.'), answer: { thread: 1 } };
+  const projectAnswer = { ...ev('talk', 'project', 'Ja.'), answer: { thread: 1 } };
+  const live = { ...ev('say', 'coordinator', ''), answer: { thread: 1, live: true as const } };
+  const read = ev('activity', 'coordinator', 'Liest board.ts');
+  const confirm = ev('say', 'coordinator', 'Erledigt.');
+  const status = ev('state', 'obeya', 'Neu gestartet');
+  expect([answer, projectAnswer, live, read, confirm, status].map((e) => shownAuthor(true, e))).toEqual(['worker', 'worker', 'worker', 'worker', 'coordinator', 'obeya']);
+  expect([answer, read].map((e) => shownAuthor(false, e))).toEqual(['coordinator', 'coordinator']);
+  expect(eventQuote(answer, true).by).toBe('worker');
+  expect(eventQuote(answer).by).toBe('coordinator');
 });

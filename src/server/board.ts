@@ -14,7 +14,8 @@ import type { Language } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
 import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardPatch, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
-import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, MARKABLE_STATES, needsYou, plannedToStart } from '../core/card';
+import { TurnClock } from './turn-clock';
+import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, MARKABLE_STATES, needsYou, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
 import type { CardRow, DecisionRow, Friction, FrictionNote, GroupRow, NewEvent, NewRow, RowUpdate, Store } from './db';
 import { History } from './history';
@@ -1461,9 +1462,22 @@ export class Board {
     const running = new Set(this.canvas.repos.map((r) => r.id));
     if (items.some((i) => !running.has(i.repo))) items = items.map((i) => (running.has(i.repo) || i.kind === 'question' ? i : { ...i, repoDown: true }));
     if (this.limits.size) items = items.map((i) => ({ ...i, ...this.limited(`card:${i.id}`) }));
+    items = this.withTurnTime(items, inTurn);
     this.itemsCache = items;
     this.rows = rows;
     return items;
+  }
+
+  /** How long each card's agent has been at its turn, the time standing still while it is paused or held by the usage limit. */
+  private withTurnTime(items: Item[], turns: Map<string, WorkerTurn>): Item[] {
+    const now = Date.now();
+    this.turnClock.keep(new Set(items.map((i) => i.id)));
+    return items.map((i) => {
+      const runs = (pausableNow(i) || !!i.proposal?.revising) && !i.limitedUntil;
+      const held = !!i.paused || !!i.limitedUntil || !!i.restartPaused || !!turns.get(i.id)?.waits;
+      const turnTime = this.turnClock.at(i.id, runs ? 'runs' : held ? 'held' : 'none', now);
+      return turnTime ? { ...i, turnTime } : i;
+    });
   }
 
   /** A project's cost is its project agent's and its workstreams', archived ones too. */
@@ -1712,6 +1726,7 @@ export class Board {
 
   /** Who says which cards' workers are in a turn, each with its background work: one per repository's workers (`showTurns`). */
   private turns = new Set<() => Map<string, WorkerTurn>>();
+  private turnClock = new TurnClock();
 
   /** Who says which cards' workers are in a turn; a worker's turn starts and ends with `changed`, and so does its background work, so the cache holds. */
   showTurns(turns: () => Map<string, WorkerTurn>) {

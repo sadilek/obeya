@@ -838,6 +838,28 @@ describe('a thread on a Question card', () => {
     expect(board().item(card.id)!.paused).toBeUndefined();
   });
 
+  test('its agent’s turn shows how long it has gone on, the time standing still while it is paused', async () => {
+    const { card } = await moved();
+    expect(board().item(card.id)!.turnTime).toBeUndefined();
+    canvas.tell(card.id, 'und im Oktober?', [], false);
+    const a = answerer();
+    const started = board().item(card.id)!.turnTime!;
+    expect(started.ms).toBe(0);
+    expect(Date.now() - Date.parse(started.since!)).toBeLessThan(5000);
+    canvas.act(card.id, { action: 'pause' });
+    await settle();
+    expect(board().item(card.id)!.turnTime!.since).toBeUndefined();
+    canvas.act(card.id, { action: 'resume' });
+    await settle();
+    const b = answerer();
+    expect(b).not.toBe(a);
+    expect(board().item(card.id)!.turnTime!.since).toBeDefined();
+    b.call('answer_owner', { text: 'Oktober: 12 ct.' });
+    b.emit({ type: 'idle' });
+    await settle();
+    expect(board().item(card.id)!.turnTime).toBeUndefined();
+  });
+
   test('its agent paused while it reads keeps what it was asked, stays paused across a restart, and answers it once resumed', async () => {
     const { card } = await moved();
     expect(() => canvas.act(card.id, { action: 'pause' })).toThrow('not working on anything');
