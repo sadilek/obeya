@@ -1002,7 +1002,9 @@ textarea.p-body:focus { border-color: var(--muted); }
   border-radius: 3px; background: none; color: var(--muted); font: 500 11px/16px var(--cond); height: 20px; box-sizing: border-box; cursor: pointer; }
 .msg-act:hover { color: var(--ink); border-color: var(--question); }
 .msg-act svg { flex: none; }
-.msg-card.on { color: var(--question); border-color: color-mix(in srgb, var(--question) 50%, transparent); }
+/* the way to a thread's Question card names the card: a long title wraps inside the box, which grows with it, its lines beside the arrow */
+.msg-card.on { height: auto; min-height: 20px; max-width: 100%; align-items: flex-start; text-align: left;
+  color: var(--question); border-color: color-mix(in srgb, var(--question) 50%, transparent); }
 .talk .moved { margin: 2px 0 8px; }
 .talk .moved .msg-card { top: 0; }
 /* the newest answer's "Show as walkthrough" stays in view until used once, in the colour of a question to draw the eye, and the actions beside it with it */

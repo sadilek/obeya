@@ -214,7 +214,8 @@ export function ThreadCard({ thread, card, onOpen }: { thread: number; card?: It
   if (card)
     return (
       <button className="msg-act msg-card on" title={t.answer.onCardHint} onMouseDown={(e) => e.preventDefault()} onClick={() => onOpen(card)}>
-        ↗ {t.answer.onCard(plain(card.title))}
+        <span aria-hidden>↗</span>
+        <span>{t.answer.onCard(plain(card.title))}</span>
       </button>
     );
   return (
