@@ -26,3 +26,14 @@ test('the minimap colours a card as the canvas does: a Question card as a questi
   delete (globalThis as Record<string, unknown>).innerHeight;
   expect(html.match(/fill:var\(--[a-z]+\)/g)).toEqual(['fill:var(--question)', 'fill:var(--working)', 'fill:var(--muted)', 'fill:var(--working)']);
 });
+
+test("a handed-over card's face says what its agent said last: the handover's start, a reply since then, never the task", () => {
+  const card: Item = { id: 'h', number: 3, kind: 'task', state: 'waiting', need: 'review', title: 'Cache', body: 'Make the parser cache bounded.', x: 0, y: 0, source: 'manual', repo: 'shop', summary: '**The cache** holds 500 entries now.\n\nOlder ones go first.' };
+  expect(face(card)).toContain('<div class="meta">The cache holds 500 entries now.</div>');
+  // the status line on a handed-over card is the latest handover's start, or a reply since
+  expect(face({ ...card, statusLine: 'Kept it at 500: more cost memory.' })).toContain('<div class="meta">Kept it at 500: more cost memory.</div>');
+  // a word at the start of the report is not taken for the "Goal:" of a task's text
+  expect(face({ ...card, summary: 'Goals are editable now.' })).toContain('<div class="meta">Goals are editable now.</div>');
+  // without a summary, the task's text as before
+  expect(face({ ...card, summary: undefined })).toContain('<div class="meta">Make the parser cache bounded.</div>');
+});

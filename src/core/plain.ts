@@ -61,3 +61,8 @@ function blockPlain(line: string): string {
 function inlinePlain(md: string): string {
   return md.replace(TOKEN, (_, code, bold, strike, em, star, text, _href, bare, alt) => code ?? bare ?? inlinePlain(bold ?? strike ?? em ?? star ?? text ?? alt ?? ''));
 }
+
+/** The first line of a text with words, without Markdown: an agent's reply or handover as its card's status line. */
+export function gist(md: string): string {
+  return plain(md).split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+}

@@ -1,10 +1,10 @@
 // A card's conversation beside what it is about: the messages, the questions its agent waits on,
 // and the owner's one field under them; the card's log they are read from.
 
-import { createContext, type CSSProperties, Fragment, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Item, Mock, Question, Spot } from '../core/types';
-import { finished, openQuestions, parseQuestion, pausableNow, started, taskAuthor } from '../core/card';
+import { finished, LOG_PAGE, openQuestions, parseQuestion, pausableNow, started, taskAuthor } from '../core/card';
 import { mockPage } from '../core/frame';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { answerText, toggle } from './answer';
@@ -15,7 +15,7 @@ import { PlayMark, StopMark } from './parts';
 import { holdsNotes } from '../core/queue';
 import { Body, Inline } from './markdown';
 import { ReplyBody } from './cardLink';
-import { goToMessage, Msg, Quote, Reading, tellable, useAnswer } from './message';
+import { goToMessage, Msg, onSought, Quote, Reading, tellable, useAnswer } from './message';
 import { useReportedHeight } from './frame';
 import { cardDraft, giveBack, questionsKey, updateDraft, useDraft } from './draft';
 import { eventQuote, type Reply, setReply } from './reply';
@@ -30,12 +30,31 @@ import { cameInView, useSeen } from './seen';
 import { SnoozeLine } from './snooze';
 import { clock as time, errorText, stamp, t } from './strings';
 import { worked as isWorked } from './cardState';
-import { cardTalk, demoHandover, talkState, coordinatorReads, shownAuthor, snoozeLine, type Turn, unseenTurns } from './talk';
+import { cardTalk, demoHandover, talkState, coordinatorReads, shownAuthor, snoozeLine, type Talk, type Turn, unseenTurns } from './talk';
 import { WishReplyLink } from './wish';
 import { claudeLoginFailed, codexLoginLost, geminiLoginLost } from '../core/login';
 import { CodexLogin, Reauthenticate } from './reauthenticate';
 import { clip } from '../core/text';
 import { DecidedChip, useUnsentComments, useUnsentDecisions } from './review';
+
+/** The conversation starts with the card's task, above the line that its agent started. */
+const taskSeeded = (item: Item) => (isWorked(item) || !!item.prototypeEnd) && item.brief === undefined && item.source !== 'plan' && (!!item.body.trim() || !!item.images?.length);
+
+/** Where the task stands among the messages: before the line that the agent started, else first. */
+const seedAtOf = (item: Item, turns: Talk) => (taskSeeded(item) ? Math.max(0, turns.shown.findIndex((x) => started(x.e))) : 0);
+
+/**
+ * Where a paused agent's bubble stands among the messages: after the steps it stopped at (the last of
+ * `pending`), else after the owner's line that paused it; at the end where neither is shown.
+ */
+function stillAtOf(turns: Talk, seedAt: number, pending = turns.pending): number {
+  const stopped = pending.at(-1)?.id;
+  const after =
+    stopped !== undefined
+      ? turns.shown.findIndex((x, i) => i >= seedAt && x.e.id > stopped)
+      : turns.shown.findLastIndex((x) => x.e.kind === 'state' && x.e.author === 'owner');
+  return after >= seedAt ? after : turns.shown.length;
+}
 
 /** The owner's first words in the discussion are the card's text (an idea said aloud): it is not shown again as the starting point. */
 const opened = (events: CardEvent[], body: string) => {
@@ -84,13 +103,21 @@ export function Conversation({
     return [...el.querySelectorAll<HTMLElement>('[data-ev]')].find((m) => Number(m.dataset.ev) > from) ?? null;
   };
   // what the agents say and do follows at the end only while the owner stands there, so they can read further up meanwhile
-  const onScroll = useStickToEnd(box, events?.findLast((e) => e.author === 'owner')?.id, events, unseenFrom);
+  // what they say counts from the log as it opened: their words on an earlier page loaded later are no new words
+  const floor = useRef<{ card: string; id: number } | null>(null);
+  if (events?.length && floor.current?.card !== item.id) floor.current = { card: item.id, id: events[0]!.id };
+  const said = events?.findLast((e) => e.author === 'owner' && e.id >= (floor.current?.id ?? 0))?.id;
+  const onScroll = useStickToEnd(box, said, events, unseenFrom);
   const turns = useMemo(() => (events ? cardTalk(item, events, past) : null), [events, key]);
   const byId = useMemo(() => new Map(events?.map((e) => [e.id, e])), [events]);
   const fresh = useMemo(
     () => new Set(turns && events ? unseenTurns(turns, events, seen).filter((x) => !cameInView(came, x.e.id)).map((x) => x.e.id) : []),
     [turns, seen, came],
   );
+  // on the phone the first message not seen shows, and the paused agent's bubble stands where it stopped
+  const unseenAt = away && turns && events ? turns.shown.findIndex((x) => x.e.id > Math.max(seen, events.findLast((e) => e.author === 'owner')?.id ?? -1)) : -1;
+  const pausedAt = turns && paused ? stillAtOf(turns, seedAtOf(item, turns)) : -1;
+  const { from, top } = useShownFrom(item.id, box, turns?.shown, Math.min(...[unseenAt, pausedAt].filter((i) => i >= 0), Infinity));
   if (!events || !turns) return null;
   if (hideEmpty && !turns.shown.length && !turns.pending.length) return null;
   // a Question card's agent is the card's own, as on any card, though Obeya looks the questions up with it
@@ -105,13 +132,13 @@ export function Conversation({
   // where the conversation starts: what was said to an idea, or the task an agent started on, above
   // the line that it started; a decided idea's task is its brief, and its conversation goes on
   // a workstream's task is its text in the plan doc, which stands beside the conversation
-  const task = (isWorked(item) || !!item.prototypeEnd) && item.brief === undefined && item.source !== 'plan' && (!!item.body.trim() || !!item.images?.length);
+  const task = taskSeeded(item);
   const seed = task ? (
     <Seed item={item} by={taskAuthor(item)} who={`${t.talk.opening[taskAuthor(item)]} · ${t.task}`} />
   ) : (
     idea && !past && item.body.trim() && !opened(events, item.body) && <Seed item={item} by="owner" who={t.idea.seed} />
   );
-  const seedAt = task ? Math.max(0, turns.shown.findIndex((x) => started(x.e))) : 0;
+  const seedAt = seedAtOf(item, turns);
   // the comments on places in the demo video Obeya holds back while the owner watches: each can be
   // deleted, and under the last the owner can send them without watching to the end
   const held = item.held ?? [];
@@ -184,13 +211,9 @@ export function Conversation({
   );
   // paused, it stands where the agent stopped, above what came after (the line that it paused, the
   // owner's words); going on again, it is at work at the end, as after a message
-  const stopped = pending.at(-1)?.id;
-  const after = !paused
-    ? -1
-    : stopped !== undefined
-      ? turns.shown.findIndex((x, i) => i >= seedAt && x.e.id > stopped)
-      : turns.shown.findLastIndex((x) => x.e.kind === 'state' && x.e.author === 'owner');
-  const stillAt = after >= seedAt ? after : turns.shown.length;
+  const stillAt = paused ? stillAtOf(turns, seedAt, pending) : turns.shown.length;
+  // the messages from `a` to before `b` that show, those from `from` on
+  const shownPart = (a: number, b: number) => turns.shown.slice(Math.max(a, from), Math.max(b, from)).map(line);
   // how the agent came to the questions it waits on, or the steps no message came after
   const askedAt = turns.asked.at(-1)?.e.at;
   const askedSteps = (steps: CardEvent[]) =>
@@ -213,11 +236,13 @@ export function Conversation({
       </h4>
       <div className="talk conv" ref={box} onScroll={onScroll}>
         {turns.shown.length === 0 && !turns.unread.length && !working && !turns.asked.length && !seed && <div className="hint">{idea ? t.idea.talkEmpty : question ? t.question.empty : proposal ? t.reviseHint : t.talk.empty}</div>}
-        {turns.shown.slice(0, seedAt).map(line)}
-        {seed}
-        {turns.shown.slice(seedAt, stillAt).map(line)}
+        {top}
+        {shownPart(0, seedAt)}
+        {/* the task stands where it belongs once the conversation shows back to there, and the log is loaded back to it */}
+        {from <= seedAt && !(seedAt === 0 && top) && seed}
+        {shownPart(seedAt, stillAt)}
         {paused && bubble}
-        {turns.shown.slice(stillAt).map(line)}
+        {shownPart(stillAt, turns.shown.length)}
         {working ? (
           <>
             {/* the questions it waits on, the owner's words it read after asking, and below them the background work the worker still runs */}
@@ -816,8 +841,110 @@ function Questions(p: { questions: Question[]; picks: string[][]; choose: (i: nu
   );
 }
 
-/** The open card's log, as the `CardLog` around it reads it. */
-const Log = createContext<CardEvent[] | null>(null);
+/** How many of a conversation's messages show as it opens, and how many more come each time the owner scrolls back to the earliest shown. */
+export const SHOWN = 40;
+
+/**
+ * Where a long conversation starts to show: at its latest `SHOWN` messages as it opens (`atLeast`
+ * the one there that must show: the first one unseen, the paused agent's), and further back each
+ * time the owner scrolls up to the earliest shown, the next page of the log from the server once
+ * every loaded message shows. Opening and every line that comes in cost the same however long the
+ * conversation has grown. The messages above keep the place they had in view. Returns where to start
+ * and what stands above them while there is more.
+ */
+function useShownFrom(card: string, box: RefObject<HTMLElement | null>, shown: Turn[] | undefined, atLeast: number) {
+  const earlier = useEarlier();
+  // the first message shown, by its event: lines coming in or loaded before it move no message out of view
+  const [fromId, setFromId] = useState<number | null>(null);
+  const [of, setOf] = useState(card);
+  if (of !== card) {
+    setOf(card);
+    setFromId(null);
+  }
+  const top = useRef<HTMLDivElement>(null);
+  // the message at the top and where it stood, to keep it there once more comes above it
+  const keep = useRef<{ el: Element; at: number } | null>(null);
+  // a message asked for further back, gone to once it shows
+  const going = useRef<number | string | null>(null);
+  const n = shown?.length ?? 0;
+  // by the message itself: one the agent read late stands after newer ones; where it went (folded into the next), the next
+  const found = fromId === null ? -1 : ((at) => (at >= 0 ? at : shown!.findIndex((x) => x.e.id >= fromId)))(shown!.findIndex((x) => x.e.id === fromId));
+  // the latest messages as it opens, and where the first one shown went (folded into the next), the latest again
+  const opening = found < 0 ? Math.max(0, n - SHOWN) : found;
+  const from = Math.max(0, Math.min(opening, atLeast));
+  // what once showed keeps showing, also once what had to show no longer must
+  if (shown && n && (found < 0 || from < opening)) setFromId(shown[from]!.e.id);
+  const more = from > 0 || !!earlier;
+  const back = () => {
+    const first = top.current?.nextElementSibling;
+    if (first) keep.current = { el: first, at: first.getBoundingClientRect().top };
+    if (from > 0) setFromId(shown![Math.max(0, from - SHOWN)]!.e.id);
+    else earlier?.();
+  };
+  // the owner scrolls on while an earlier page loads: the message keeps the place it has when the page comes
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const moved = () => void (keep.current && (keep.current.at = keep.current.el.getBoundingClientRect().top));
+    el.addEventListener('scroll', moved, { passive: true });
+    return () => el.removeEventListener('scroll', moved);
+  }, [box.current]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const k = keep.current;
+    if (el && k?.el.isConnected) el.scrollTop += k.el.getBoundingClientRect().top - k.at;
+    keep.current = null;
+    if (going.current !== null) {
+      const ev = going.current;
+      going.current = null;
+      // in the frame after the one that lays out the messages come in above, once the end the box kept has settled
+      requestAnimationFrame(() => requestAnimationFrame(() => goToMessage(ev)));
+    }
+  }, [from, n]);
+  // the earliest shown comes into view (or stands there still after more came): more comes above
+  useEffect(() => {
+    const el = top.current;
+    if (!more || !el || !box.current) return;
+    const io = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && back(), { root: box.current, rootMargin: '600px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, from, n, earlier]);
+  // a message asked for that does not show: it shows from there, loading earlier pages of the log until it is among them
+  const seeking = useRef<string | null>(null);
+  const seek = (ev: string) => {
+    const at = shown?.findIndex((x) => String(x.e.id) === ev || String(x.then?.e.id) === ev) ?? -1;
+    if (at >= 0 && at < from) {
+      seeking.current = null;
+      going.current = ev;
+      // a few before it too, so that going there does not bring the earliest shown into view, which brings more
+      setFromId(shown![Math.max(0, at - SHOWN / 4)]!.e.id);
+    } else if (at < 0 && earlier && /^\d+$/.test(ev) && Number(ev) < (shown?.[0]?.e.id ?? 0)) {
+      seeking.current = ev;
+      earlier();
+    } else seeking.current = null;
+  };
+  useEffect(() => onSought((ev) => seek(String(ev))), [shown, from, earlier]);
+  useEffect(() => void (seeking.current !== null && seek(seeking.current)), [shown]);
+  return {
+    from,
+    top: more && (
+      <div className="talk-earlier" ref={top}>
+        <button className="hint" onClick={back}>
+          {t.talk.earlier} ↑
+        </button>
+      </div>
+    ),
+  };
+}
+
+/** The open card's log as the `CardLog` around it loads it: the lines so far, and how to bring the page before them. */
+interface LoadedLog {
+  events: CardEvent[] | null;
+  /** Loads the page of lines before the earliest loaded; undefined once there is none. */
+  earlier?: () => void;
+}
+
+const Log = createContext<LoadedLog>({ events: null });
 
 /**
  * Loads and follows the log of the open card `id` once for everything inside that reads it
@@ -827,34 +954,64 @@ export function CardLog({ id, children }: { id: string | undefined; children: Re
   return <Log.Provider value={useEvents(id)}>{children}</Log.Provider>;
 }
 
-/** The open card's log, live; null while the history loads. */
-export const useCardLog = () => useContext(Log);
+/** The open card's log, live; null while the history loads. A long one holds its latest page first, and earlier ones once the conversation brings them (`useEarlier`). */
+export const useCardLog = () => useContext(Log).events;
 
-/** A card's log, live; null while the history loads. It loads anew once the connection is back: what was pushed meanwhile never came. */
-function useEvents(cardId: string | undefined): CardEvent[] | null {
-  const [events, setEvents] = useState<CardEvent[] | null>(null);
+/** Loads the page of the open card's log before what is loaded; undefined once all of it is. */
+const useEarlier = () => useContext(Log).earlier;
+
+/** Whether a page of the log, `LOG_PAGE` long, may have more before it. */
+const full = (page: CardEvent[]) => page.length >= LOG_PAGE;
+
+/**
+ * A card's log, live; null while the history loads. It loads its latest page first, earlier ones on
+ * `earlier`, and the latest anew once the connection is back: what was pushed meanwhile never came.
+ */
+/** Two runs of a log as one, by id, a line in both as `b` has it. */
+const merged = (a: CardEvent[], b: CardEvent[]) => {
+  const byId = new Map(a.map((e) => [e.id, e]));
+  for (const e of b) byId.set(e.id, e);
+  return [...byId.values()].sort((x, y) => x.id - y.id);
+};
+
+function useEvents(cardId: string | undefined): LoadedLog {
+  // the lines loaded, and whether the log goes back further than them
+  const [log, setLog] = useState<{ events: CardEvent[] | null; more: boolean }>({ events: null, more: false });
+  const setEvents = (fn: (cur: CardEvent[] | null) => CardEvent[] | null) => setLog((l) => ({ ...l, events: fn(l.events) }));
+  // this card's log while it is open (`visit`): a page asked for during an earlier visit, or of another card, comes too late;
+  // lines taken out meanwhile stay out of pages that come later
+  const visit = useRef(0);
+  const fetching = useRef<number | null>(null);
+  const gone = useRef(new Set<number>());
   // another card's log is not shown for a moment while this one loads
   const [of, setOf] = useState(cardId);
   if (of !== cardId) {
     setOf(cardId);
-    setEvents(null);
+    setLog({ events: null, more: false });
   }
   useEffect(() => {
     if (!cardId) return;
     let alive = true;
+    visit.current++;
+    fetching.current = null;
+    gone.current = new Set();
     // lines pushed while the history loads are merged in afterwards, without those taken out meanwhile
-    let loading: { early: CardEvent[]; gone: Set<number> } | null = null;
+    let loading: { early: CardEvent[] } | null = null;
     const load = () => {
-      const now = { early: [] as CardEvent[], gone: new Set<number>() };
+      const now = { early: [] as CardEvent[] };
       loading = now;
       api.events(cardId).then(
         (list) => {
           if (!alive || loading !== now) return;
           loading = null;
           // what came meanwhile is newer than what the history says of the same line
-          const fresh = new Map(now.early.map((e) => [e.id, e]));
-          const seen = new Set(list.map((e) => e.id));
-          setEvents([...list.map((e) => fresh.get(e.id) ?? e), ...now.early.filter((e) => !seen.has(e.id))].filter((e) => !now.gone.has(e.id)));
+          const latest = merged(list, now.early).filter((e) => !gone.current.has(e.id));
+          setLog((l) => {
+            // earlier pages loaded before the connection went stay where they join the latest one; more came
+            // meanwhile than a page holds, the lines between would be missing: the conversation starts afresh
+            const joins = full(list) && !!l.events?.length && l.events.at(-1)!.id >= list[0]!.id;
+            return joins ? { events: merged(l.events!.filter((e) => e.id < list[0]!.id), latest), more: l.more } : { events: latest, more: full(list) };
+          });
         },
         () => {
           // the connection went again: the next one loads it
@@ -864,14 +1021,17 @@ function useEvents(cardId: string | undefined): CardEvent[] | null {
     };
     const off = onCardEvent((e) => {
       if (e.cardId !== cardId) return;
-      // a line comes again once it changed (the agent read the owner's words)
-      const known = (list: CardEvent[]) => [...list.filter((x) => x.id !== e.id), e].sort((a, b) => a.id - b.id);
       loading?.early.push(e);
-      setEvents((cur) => cur && (cur.some((x) => x.id === e.id) ? known(cur) : [...cur, e]));
+      setEvents((cur) => {
+        if (!cur) return cur;
+        // a line comes again once it changed (the agent read the owner's words); one of a page not loaded yet comes with it
+        if (cur.some((x) => x.id === e.id)) return merged(cur, [e]);
+        return cur.length && e.id < cur[0]!.id ? cur : [...cur, e];
+      });
     });
     const offGone = onCardEventGone((c, id) => {
       if (c !== cardId) return;
-      loading?.gone.add(id);
+      gone.current.add(id);
       setEvents((cur) => cur && cur.filter((x) => x.id !== id));
     });
     const offBack = onReconnect(load);
@@ -883,7 +1043,29 @@ function useEvents(cardId: string | undefined): CardEvent[] | null {
       offBack();
     };
   }, [cardId]);
-  return events;
+  const { events, more } = log;
+  const first = events?.[0]?.id;
+  const earlier = useMemo(
+    () =>
+      more && cardId && first !== undefined
+        ? () => {
+            const v = visit.current;
+            if (fetching.current === v) return;
+            fetching.current = v;
+            const done = () => void (fetching.current === v && (fetching.current = null));
+            api.events(cardId, first).then(
+              (page) => {
+                done();
+                if (visit.current !== v) return;
+                setLog((l) => (l.events ? { events: merged(page.filter((e) => !gone.current.has(e.id)), l.events), more: full(page) } : l));
+              },
+              done,
+            );
+          }
+        : undefined,
+    [more, cardId, first],
+  );
+  return useMemo(() => ({ events, ...(earlier ? { earlier } : {}) }), [events, earlier]);
 }
 
 /** The owner's words for a logged error: the text for its code, else the server's text. */

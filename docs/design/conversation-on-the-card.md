@@ -34,6 +34,14 @@ owner says more. Once no agent works on the card and no question is open, steps 
 message stand where they happened, the agent's last words among them as its message. A card that was
 an idea continues the idea's conversation.
 
+A long conversation opens at its latest 40 messages; scrolling up to the earliest shown (or a click
+on "Earlier messages ↑" above them) brings the 40 before, which come in above without moving what is
+in view. The page loads the card's log 500 lines at a time, the latest first, and the page before
+once every loaded message shows, back to the task at its start. Opening a card, and each line that
+comes in while it is open, so costs about the same however long its conversation has grown. A
+message further back that is asked for (a quote's link to the message it replies to, the first one
+unseen on the phone, where a paused agent stopped) shows with everything after it.
+
 Each message and each line between them says when it came: the time for today's, the day and time
 for an earlier day's (with the year when it was another), so a conversation spread over days reads
 as one (issue #94, 2026-11-14). The Coordinator's conversation does the same.
@@ -490,6 +498,15 @@ image.
 
 ### Decisions
 
+- **A long conversation shows its latest part, and the rest as the owner scrolls back** (issue
+  #102, 2026-11-30): every message was laid out when the card opened and again for each line that
+  came in, so a conversation of 400 messages took 1.2 s to open and froze the page 0.6 s per line
+  on a processor six times slower than the owner's Mac; and only the latest 500 lines of the log
+  ever reached the page, so a longer conversation lost its beginning, the task's text included.
+  Rejected: laying out only the messages in view as the archive's list does (a message's height is
+  known only once laid out, and the conversation keeps its end in view as it grows, which a list of
+  guessed heights would make jump); loading the whole log at once (a phone on a slow line waits for
+  a few megabytes it rarely scrolls back to). The browser's own search finds only what shows.
 - **A text too long for a message goes as a file** (owner, 2026-11-14): pasting a long log emptied
   the field and said "Please enter some text first.", since the length check answered as the empty
   one and the field cleared on any refusal. A pasted text becomes a file at once, as the owner asked;

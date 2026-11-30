@@ -433,6 +433,10 @@ describe('workers', () => {
     expect(runtime.last.call('reply', { text: 'Mache ich: Excel kommt als zweites Format dazu.' })).toBe('Shown to the owner.');
     expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'talk', author: 'worker', text: 'Mache ich: Excel kommt als zweites Format dazu.' });
     expect(state(c.id)).toBe('working');
+    // the reply is the agent's latest word on the card's face, its first line without Markdown, until the next status line
+    runtime.last.call('report', { status: 'Lese den Export' });
+    runtime.last.call('reply', { text: '**Excel** geht auch.\n\nDetails: …' });
+    expect(board.item(c.id)!.statusLine).toBe('Excel geht auch.');
     // a reply is no handover: the turn ending after it is nudged
     runtime.last.emit({ type: 'text', text: 'Excel ist eingebaut.' });
     const before = runtime.last.inbox.length;
@@ -523,6 +527,10 @@ describe('workers', () => {
     expect(result).toContain('hand it over again');
     expect(result).toContain('Und die Spaltennamen auf Deutsch.');
     expect(s.toolStep()).toBeUndefined();
+    // the handover's start is the card's status line, for its face; a reply in the same turn takes its place
+    expect(board.item(c.id)!.statusLine).toBe('Export als CSV.');
+    s.call('reply', { text: 'Mache ich: deutsche Spaltennamen.' });
+    expect(board.item(c.id)!.statusLine).toBe('Mache ich: deutsche Spaltennamen.');
   });
 
   test('a note the turn ended before taking in starts the next turn', async () => {

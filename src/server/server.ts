@@ -694,7 +694,13 @@ function canvasRoutes(x: Routing) {
     '/api/c/:canvas/cards/:id/act': { POST: on(async (c, req) => c.press(req.params.id!, (await fields(req)) as unknown as CardAction)) },
     // a script acting as the card's agent, in a scratch Obeya whose workers are idle (scripts/scratch-obeya.ts --say)
     '/api/c/:canvas/cards/:id/stand-in': { POST: on(async (c, req) => ({ result: await c.standIn(req.params.id!, (await fields(req)) as Parameters<typeof c.standIn>[1]) })) },
-    '/api/c/:canvas/cards/:id/events': { GET: on((c, req) => c.board.events(req.params.id!)) },
+    // a card's log, its latest page; `?before=<id>` the page before that line
+    '/api/c/:canvas/cards/:id/events': {
+      GET: on((c, req) => {
+        const before = Number(new URL(req.url).searchParams.get('before'));
+        return c.board.events(req.params.id!, Number.isInteger(before) && before > 0 ? before : undefined);
+      }),
+    },
     // the skills the owner can ask the card's agent for by `/name`, for the field's menu
     '/api/c/:canvas/cards/:id/skills': { GET: on((c, req) => c.skillsOf(req.params.id!)) },
     // what the card's work changes: its files with lines added and removed, with `?full` the diff too

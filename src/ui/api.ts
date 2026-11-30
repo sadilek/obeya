@@ -343,7 +343,8 @@ export const api = {
     const blob = await res.blob();
     return new File([blob], path.split(/[\\/]/).at(-1)!, { type: blob.type });
   },
-  events: (id: string) => call<CardEvent[]>('GET', cardAt(id, '/events')),
+  /** The card's latest lines (`LOG_PAGE` of them), or (`before`) those logged before that line. */
+  events: (id: string, before?: number) => call<CardEvent[]>('GET', cardAt(id, before === undefined ? '/events' : `/events?before=${before}`)),
   /** The skills the owner can ask the card's agent for by `/name`. */
   skills: (id: string) => call<Skill[]>('GET', cardAt(id, '/skills')),
   /** Whether the app in the card's workspace answers now. */

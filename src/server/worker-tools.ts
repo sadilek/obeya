@@ -28,6 +28,7 @@ import { dimensions, outside, tagsOf } from '../core/page-tags';
 import type { CardRow } from './db';
 import { parsePrUrl, sameRepo } from './forge';
 import { clip, messageOf, tooLong, oneLine } from '../core/text';
+import { gist } from '../core/plain';
 import type { OwnCommits, ReviewCards } from './review-cards';
 import type { WorkerBriefing } from './worker-briefing';
 import { PROPOSAL_QUESTIONS, proposalQuestions, proposalTask, retractedText } from './proposals';
@@ -284,6 +285,9 @@ export class WorkerTools {
           // a reply may end the turn on a handover: what the owner chose for later is made before it
           const owed = this.w.reviews.owedTasks(cardId);
           if (owed) return `Not shown: first make the follow-up tasks the owner chose, for ${owed}; then reply.`;
+          // the reply is the agent's latest word on the card's face, as a status line is, until the next one
+          const said = gist(s);
+          if (said) this.o.board.work(cardId, { status_line: clip(said, 200) });
           this.o.board.log(cardId, 'talk', 'worker', s);
           live.turn.answered = true;
           live.turn.spoke = true;
@@ -1025,8 +1029,9 @@ export class WorkerTools {
     const answered = !demo && !!row.detail && !!fromJson(row.detail).answering;
     // approved work does not wait for the owner again: it stays with Obeya until its turn has ended
     this.o.board.work(cardId, {
-      // the worker's last status line is about the work it hands over: it would show again once the card is at work
-      ...(approved ? { status_line: review ? this.o.board.t.worker.mergingPr(review.number) : this.o.board.t.worker.landing } : { state: 'waiting', need: demo || kept ? 'demo' : 'review', status_line: null }),
+      // the worker's last status line is about the work it hands over: the handover's start takes its place on the card's
+      // face, until a reply or the next stretch of work
+      ...(approved ? { status_line: review ? this.o.board.t.worker.mergingPr(review.number) : this.o.board.t.worker.landing } : { state: 'waiting', need: demo || kept ? 'demo' : 'review', status_line: clip(gist(s), 200) || null }),
       // approving work that changes nothing makes the card done, which the owner sees before approving; where work
       // lands that its own branch decides, likewise
       detail: toJson({ summary: report, ...(work ? (own ? { lands: own } : {}) : { noChange: true, ...(follows ? { followsPrs: follows } : {}) }), ...(h.upstreamNew ? { upstreamNew: h.upstreamNew } : {}), ...(answered && !approved ? { answered: true } : {}) }),

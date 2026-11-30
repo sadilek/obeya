@@ -11,6 +11,7 @@ import { stamp, t } from './strings';
 import type { Quoted } from './reply';
 import { clip } from '../core/text';
 import { isWalkthrough } from '../core/walkthrough';
+import { signal } from './signal';
 import { WalkthroughButton, WalkthroughPlayer } from './walkthrough';
 
 /**
@@ -78,6 +79,10 @@ export function Msg({
 /** Under the owner's words while the Coordinator reads them, in the sheet and on a card alike. */
 export const Reading = () => <Msg by="coordinator" className="thinking" who={`${t.author.coordinator} ${t.talk.reading}`} />;
 
+/** A message asked for that the conversation does not show yet (`goToMessage`). */
+const sought = signal<[ev: number | string]>();
+export const onSought = sought.on;
+
 /**
  * Scrolls the conversation to a message (`ev` in `Msg`), which lights up once, so the eye finds it;
  * one that does not stand there as a message goes to `orElse` instead (a question asked again that
@@ -85,7 +90,8 @@ export const Reading = () => <Msg by="coordinator" className="thinking" who={`${
  */
 export function goToMessage(ev: number | string, orElse?: string) {
   const el = document.querySelector<HTMLElement>(`.talk [data-ev="${ev}"]`) ?? (orElse ? document.querySelector<HTMLElement>(`.talk ${orElse}`) : null);
-  if (!el) return;
+  // a message further back than the conversation shows yet: it shows from there, then goes to it
+  if (!el) return void sought.emit(ev);
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   el.classList.remove('flash');
   void el.offsetWidth;

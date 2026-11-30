@@ -178,6 +178,11 @@ in the project's sheet and the queue, and an edge indicator for one that needs t
 the project. Nothing around it moves. Collapsing is stored in this Obeya, not in the plan doc, so it
 holds across reloads, devices and the archive.
 
+A card's face says, under its title, where it stands: why it waits (snoozed, the usage limit, the
+queue, the question it asks), else its agent's latest words: the status line while it works (its
+latest `report` or `reply`), and once it handed over, the first line of its latest handover, or of a
+reply since then; a card no agent has spoken on shows the first line of its text.
+
 A planned or queued card shows a play button under the pointer that starts it without unfolding.
 
 Every wait between cards on the canvas shows at all times as a thin, solid, grey arrow from the card
@@ -461,6 +466,11 @@ for developers (a failed start's log entry carries the code too). The UI shows i
 code, a generic one otherwise.
 
 ### Decisions
+
+- **A card's face shows its agent's latest words, not its task** (issue #102, 2026-11-30): a
+  handed-over card showed its task's first line, and one at work its last `report` though the agent
+  had replied since, so the canvas showed what was asked rather than what came of it. Rejected:
+  asking agents to `report` after every reply (one more rule they forget).
 
 - **A group's name stands along its territory's edge, at every zoom** (2026-11-12; its colour
   closer in kept by the owner, 2026-11-13): at the territory's centre and drawn over the cards it

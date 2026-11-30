@@ -124,7 +124,8 @@ test("--say and --artifact act as a staged card's agent, through the server", as
     ['say', 'Ran it with --dry first.'],
     ['say', '--force is gone.'],
   ]);
-  expect((await card('A')).statusLine).toBe('Writing tests');
+  // the reply after the status line is the agent's latest word on the card
+  expect((await card('A')).statusLine).toBe('Done with the parser.');
   expect(run('--say', String(port), 'A', 'shout', 'x').stderr.toString()).toContain('usage');
   // the artifact handed over again, its file rewritten in the scratch Obeya's copy, not in the stage's
   const before = (await card('H')).demo!;

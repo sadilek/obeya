@@ -4,7 +4,7 @@
 // An asterisk opens emphasis only before a non-space and closes it only after one, so `5 * 3` and
 // a list's `* ` stay as they are; neither may touch a word outside, so `a*b*c` stays too.
 
-import { createContext, Fragment, type ReactNode, useContext, useRef } from 'react';
+import { createContext, Fragment, memo, type ReactNode, useContext, useRef } from 'react';
 import { CopyIcon } from './cardNumber';
 import { useCopied } from './copy';
 import { t } from './strings';
@@ -361,7 +361,8 @@ export function sourceAt(md: string, text: string, nth: number, offset: number):
  * Text from a plan doc or an agent, as markdown: each line a paragraph, a blank line one empty line,
  * lists (list items as a checklist), tables, code, quotes, and headings as bold lines.
  */
-export function Body({ md }: { md: string }) {
+// the same text draws the same, so a long conversation does not lay out every message anew for each line that comes in
+export const Body = memo(function Body({ md }: { md: string }) {
   const nodes = (bs: Block[]): ReactNode[] =>
     bs.map((b, i) => {
       switch (b.t) {
@@ -406,7 +407,7 @@ export function Body({ md }: { md: string }) {
       }
     });
   return <>{nodes(blocks(md, { breaks: true }))}</>;
-}
+});
 
 /**
  * A code block, with a button in its corner that puts its text on the clipboard as it is (a command,

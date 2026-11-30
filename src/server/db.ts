@@ -1226,10 +1226,11 @@ export class Store {
     return rows.reverse().map(eventOf);
   }
 
-  events(cardId: string, limit = 500): CardEvent[] {
+  /** The card's latest lines, oldest first; with `before`, the latest of those logged before that line. */
+  events(cardId: string, limit = 500, before?: number): CardEvent[] {
     const rows = this.db
-      .query(`SELECT ${EVENT_COLUMNS} FROM events WHERE card_id = $c ORDER BY id DESC LIMIT $limit`)
-      .all({ c: cardId, limit }) as EventRow[];
+      .query(`SELECT ${EVENT_COLUMNS} FROM events WHERE card_id = $c${before === undefined ? '' : ' AND id < $before'} ORDER BY id DESC LIMIT $limit`)
+      .all({ c: cardId, limit, ...(before === undefined ? {} : { before }) }) as EventRow[];
     return rows.reverse().map(eventOf);
   }
 

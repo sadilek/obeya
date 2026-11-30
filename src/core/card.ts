@@ -4,6 +4,9 @@ import { type Language, LANGUAGES } from './locale';
 import { MESSAGES, type Messages } from './messages';
 import type { Awaited, AwaitedState, CanvasSnapshot, CardEvent, CardState, Demo, Item, Question, Talk } from './types';
 
+/** How many lines of a card's log a page of it brings: the latest when the conversation opens, earlier ones as the owner scrolls back. */
+export const LOG_PAGE = 500;
+
 /** A card whose work is over: `live` once it landed, `done` when it needed no change to the code (a demo, an analysis). */
 export const finished = (s: CardState) => s === 'live' || s === 'done';
 /**

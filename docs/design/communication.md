@@ -8,10 +8,11 @@ visible on a card.
 ### A worker's tools
 
 - `report(status)`: a status line on the card, belonging to the stretch of work it reports on: a
-  handover or an approval clears it, and a line reported while pausing for a restart gives way to
-  the one from before.
+  handover puts its own first line (without Markdown) in its place, an approval clears it, and a
+  line reported while pausing for a restart gives way to the one from before.
 - `reply(text)`: its answer to a note or feedback. It does not end the turn; with no work left, the
-  turn ends with it and the card goes on waiting for approval.
+  turn ends with it and the card goes on waiting for approval. Its first line (without Markdown) is
+  the card's status line too, until the next one, so the card's face shows what the agent said last.
 - `ask(question, options, multiple, pick, pick_why, demo)`: returns at once; the worker ends its
   turn and the answer is its next message. `demo` is what the owner is to look at to answer (drafts
   side by side), shown on the card as a handover's demo is (see The demo on the card in Demos). The

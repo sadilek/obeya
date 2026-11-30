@@ -15,7 +15,7 @@ import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
 import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardPatch, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
 import { TurnClock } from './turn-clock';
-import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, MARKABLE_STATES, needsYou, pausableNow, plannedToStart } from '../core/card';
+import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
 import type { CardRow, DecisionRow, Friction, FrictionNote, GroupRow, NewEvent, NewRow, RowUpdate, Store } from './db';
 import { History } from './history';
@@ -513,9 +513,13 @@ export class Board {
     return this.store.talkOf(cardId, limit);
   }
 
-  events(cardId: string): CardEvent[] {
+  /**
+   * The card's log as its conversation loads it: its latest `LOG_PAGE` lines, or (`before`) the
+   * page before that line, which the conversation loads once the owner scrolls back to it.
+   */
+  events(cardId: string, before?: number): CardEvent[] {
     this.own(cardId);
-    return this.resolveEvents(this.store.events(cardId));
+    return this.resolveEvents(this.store.events(cardId, LOG_PAGE, before));
   }
 
   row(id: string): CardRow {

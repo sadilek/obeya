@@ -530,6 +530,7 @@ const de = {
     reply: 'Antworten',
     replyCancel: 'Nicht mehr darauf antworten',
     toQuoted: 'Zur Nachricht springen',
+    earlier: 'Frühere Nachrichten',
     // the button at text marked in the conversation, which puts it into the field as a quote, and what goes there
     cite: 'Zitieren',
     citeHint: 'Den markierten Text in Anführungszeichen in deine Nachricht übernehmen',
@@ -2989,6 +2990,7 @@ const en: Strings = {
     reply: 'Reply',
     replyCancel: 'Don’t reply to it',
     toQuoted: 'Go to the message',
+    earlier: 'Earlier messages',
     cite: 'Quote',
     citeHint: 'Put the marked text into your message, in quotation marks',
     cited: (text: string) => `“${text}” - `,

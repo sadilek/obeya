@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { boundsOf, onCanvas, PROJECT_COLLAPSED, sizeOf } from '../core/layout';
 import type { Item } from '../core/types';
-import { archivedWithDone, archiveRefusal } from '../core/card';
+import { archivedWithDone, archiveRefusal, LOG_PAGE } from '../core/card';
 import { type PlanDoc, parsePlanDoc } from '../core/plan-doc';
 import { BadRequest, Board, type PlanRead } from './board';
 import { pathOfRef, repoOfRef } from './plan-ref';
@@ -1131,4 +1131,18 @@ describe('the shared cards', () => {
     expect(board.shownCards(rows)).toEqual(asCards);
   });
 
+});
+
+test("a long card's log comes a page at a time: its latest lines, then those before a line, back to its first", () => {
+  const c = board.create({ title: 'Long talk', x: 0, y: 0 });
+  // creating the card may log lines of its own
+  const own = board.events(c.id).length;
+  for (let i = 0; i < LOG_PAGE + 10; i++) board.log(c.id, 'activity', 'worker', `step ${i}`);
+  const latest = board.events(c.id);
+  expect(latest).toHaveLength(LOG_PAGE);
+  expect(latest.at(-1)!.text).toBe(`step ${LOG_PAGE + 9}`);
+  const before = board.events(c.id, latest[0]!.id);
+  expect(before).toHaveLength(10 + own);
+  expect(before.at(-1)!.id).toBeLessThan(latest[0]!.id);
+  expect(board.events(c.id, before[0]!.id)).toEqual([]);
 });

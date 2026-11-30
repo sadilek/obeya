@@ -4,6 +4,7 @@
 import { memo, useRef } from 'react';
 import { type Bounds, shapeOf } from '../core/layout';
 import { clip } from '../core/text';
+import { gist } from '../core/plain';
 import type { Item, PullRequest } from '../core/types';
 import { answering, archiveRefusal, finishingUp, handedOver, needsYou, openQuestions, pausable, halted, titleFrom } from '../core/card';
 import { api } from './api';
@@ -170,7 +171,9 @@ const CheckMeta = ({ note }: { note: string }) => (
 
 /**
  * What a card says on its face, on the canvas and in the phone view's lists alike: its kind (after
- * `where` it is, its repository or canvas), its title, a line of its text, its state line in its
+ * `where` it is, its repository or canvas), its title, a line of where it stands (what it waits for, its
+ * agent's latest words: a status line or reply while at work, the handover or a reply since once handed
+ * over; else its text), its state line in its
  * state's colour after its number (`since` after it) and the pin while it needs the owner. A `chip`, a delivered
  * workstream, shows only its title, after its label, so it still reads as its workstream. A face
  * `inButton` (a list's entry that opens the card) shows the number without copying it (its sheet does), in its top
@@ -193,7 +196,10 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
       ? item.statusLine && excerpt(item.statusLine)
       : item.state === 'inPr'
         ? `${item.rollbackOf ? `${t.pr.rollbackShort} · ` : ''}${openPrs(item).map(prShort).join(' | ')}`
-        : undefined;
+        : handedOver(item)
+          ? // what the agent said last: the handover's start, or a reply since (its status line), else the report's start
+            (item.statusLine ? excerpt(item.statusLine) : gist(item.summary ?? '')) || undefined
+          : undefined;
   // a proposal being reworked says that in place of its state: the kind line above already calls it a proposal
   const revising = item.state === 'proposal' && item.proposal?.revising;
   const asked = openQuestions(item)[0]?.text;

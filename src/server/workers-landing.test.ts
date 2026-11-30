@@ -25,8 +25,8 @@ describe('landing through a pull request', () => {
     runtime.last.call('report', { status: 'Demo fertig, übergebe' });
     await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
     expect(board.item(c.id)!.noChange).toBeUndefined();
-    // the line was about the work handed over: it would show again once the card is at work
-    expect(board.item(c.id)!.statusLine).toBeUndefined();
+    // the line was about the work handed over: the handover's start takes its place
+    expect(board.item(c.id)!.statusLine).toBe('S');
     await workers.approve(c.id);
     expect(state(c.id)).toBe('inPr');
     expect(git(main, 'log', '--format=%s', '-1')).toBe('init');
