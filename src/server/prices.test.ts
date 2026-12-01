@@ -11,6 +11,7 @@ test("a Codex model's tokens at its list price: input uncached, cached or writte
 
 test("a model the table lacks: the newest of its family the table has, else the preset family's", () => {
   expect(codexCost('gpt-7-luna', million)).toBe(codexCost('gpt-6-luna', million));
-  expect(codexCost('gpt-6.2-sol', million)).toBe(codexCost('gpt-6.1-sol', million));
-  expect(codexCost('codex-auto-review', million)).toBe(codexCost('gpt-6.1-sol', million));
+  expect(codexCost('gpt-6.3-astra', million)).toBe(codexCost('gpt-6.2-astra', million));
+  expect(codexCost('gpt-6.2-astra', million)).not.toBe(codexCost('gpt-6-astra', million));
+  expect(codexCost('codex-auto-review', million)).toBe(codexCost('gpt-6.2-sol', million));
 });

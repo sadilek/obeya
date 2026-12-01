@@ -15,10 +15,13 @@ interface Price {
 
 /**
  * OpenAI's standard-tier list prices for prompts up to 272K tokens, as
- * https://developers.openai.com/api/docs/pricing listed them on 2026-11-08 (cache writes at the
- * default 30-minute lifetime). gpt-5.6-sol's is a promotion until 2026-11-30.
+ * https://developers.openai.com/api/docs/pricing listed them on 2026-12-01 (cache writes at the
+ * default 30-minute lifetime). gpt-5.6-sol's was a promotion until 2026-11-30 that the page still
+ * lists, naming no price after it. gpt-reserve and codex-auto-review have no list price.
  */
 const PRICES: Record<string, Price> = {
+  'gpt-6.2-sol': { input: 2, cached: 0.1, cacheWrite: 2.5, output: 10 },
+  'gpt-6.2-astra': { input: 8, cached: 0.4, cacheWrite: 10, output: 40 },
   'gpt-6.1-sol': { input: 2, cached: 0.1, cacheWrite: 2.5, output: 10 },
   'gpt-6-astra': { input: 10, cached: 1, cacheWrite: 12.5, output: 50 },
   'gpt-6.1-terra': { input: 1, cached: 0.05, cacheWrite: 1.25, output: 5 },
