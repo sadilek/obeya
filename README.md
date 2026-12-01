@@ -30,7 +30,8 @@ your repository, on this machine or on another one that Obeya reaches over SSH. 
 decision, it asks on the card. When it is done, it hands over its work with a demo. Usually that is a
 narrated screen recording of the change, or a silent one with subtitles in as many languages as
 you like. When the result is a layout or several variants side by side, the demo is a page to look
-at instead. A report or another file the agent made for you shows beside its conversation.
+at instead. A report or another file the agent made for you shows beside its conversation. A
+change to documents alone comes without a demo.
 
 You approve the demo or say what to change. If your feedback is about one moment in the video,
 pause it there and type or say it. The agent gets that frame and the sentence narrated there along
