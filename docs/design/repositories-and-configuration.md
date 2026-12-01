@@ -673,11 +673,17 @@ handovers, idea briefs, card titles, Question-card answers, proposals, work retr
 Coordinator's replies and confirmations. Each agent answers in the language of the owner's most
 recent words to it, typed or spoken, even where its work is in English; words that tell no language
 (an option's letter, "ok") change nothing. Before that it uses "Conversation language", which follows
-the interface language until chosen. It is an instruction in the prompts, not detection code. A task
-the owner wrote (or the Coordinator put in from their words) counts as their first words; one from a
-plan doc, a proposal, an idea's brief or the work retrospective does not, nor do the docs a worker reads
-or the owner's standing preferences (the owner, 2026-10-20: an English task answered in German looked
-wrong; 2026-10-21: a worker took German from German preferences). Agents without the owner's words (conflict reasons, proposed rules) use the
+the interface language until chosen. It is an instruction in the prompts. A worker's task is where
+its conversation with the owner starts when the owner wrote it (or the Coordinator put it in from
+their words), and also when an agent wrote it for them in their language: a proposal they took on, an
+idea's brief, a work retrospective's card. A task from a plan doc is not (it is in the repository's
+language), nor are the docs a worker reads or the owner's standing preferences (the owner,
+2026-10-20: an English task answered in German looked wrong; 2026-10-21: a worker took German from
+German preferences). Where the task's own words tell its language, the worker's instructions name
+it outright: its most common words decide, without what it quotes (code, quoted lines, passages in
+quotation marks), since a pasted bug report or log is in its author's language. Where they tell
+none, the instructions point to the task, with the conversation language for a task that tells none
+either. Agents without the owner's words (conflict reasons, proposed rules) use the
 conversation language; the card namer uses the task's. The Coordinator knows the owner's words for
 its cards in both languages, takes examples in the conversation language, names Obeya's own cards
 ("Add to CLAUDE.md") in the interface language, and starts its session afresh when either language changes. An analysis
@@ -858,3 +864,15 @@ its status lines in German).
   setting, switching the UI to English turned every agent English. Rejected: two machine-wide
   settings (they follow neither the owner's spoken language nor keep git English); a per-canvas
   override, which mirroring the owner's words covers.
+- **A worker's instructions name the language of its task outright** (2026-12-01): told to write "in
+  the language the card's task is written in, since the owner wrote it themselves: they told you
+  their language with it", the worker on an English bug report quoting a user's "84,50" wrote its
+  first status line in German in 8 of 30 runs, mostly in reply to Claude Code's nudge to say what it
+  is doing; named "English", in none of 40. Without the machine's global CLAUDE.md it was German more
+  often (12 of 30), so the cue came from the task, not from the context around it. And a proposal
+  counts as where the conversation starts: its worker writes it in the owner's language, and a
+  worker told that a German proposal's language "tells nothing" about the owner's asked them in
+  English, the conversation language of an English interface, in an otherwise German conversation.
+  Rejected: telling agents not to write German (a prohibition for what the instruction caused);
+  having the Coordinator record the owner's language with each card (a task typed on a card has no
+  agent in between).

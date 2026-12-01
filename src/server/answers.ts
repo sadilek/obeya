@@ -23,8 +23,9 @@ import type { AgentRuntime, OnLimit } from './runtime';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
 import { describeTool, SPOKEN } from './agent-lines';
 import { clip, messageOf } from '../core/text';
-import { AnswerWalkthrough, prepareWalkthrough, readWalkthrough, type Told, type Voicing, WALKTHROUGH_RULES, writtenIn } from './walkthrough';
+import { AnswerWalkthrough, prepareWalkthrough, readWalkthrough, type Told, type Voicing, WALKTHROUGH_RULES } from './walkthrough';
 import { isWalkthrough, type Walkthrough } from '../core/walkthrough';
+import { writtenIn } from '../core/locale';
 import type { Place } from '../core/layout';
 
 export interface AnswerOptions {

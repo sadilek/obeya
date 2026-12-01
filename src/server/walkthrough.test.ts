@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Walkthrough } from '../core/walkthrough';
 import { fakeVoicing, removeDir, silentWav, until } from './testing';
-import { AnswerWalkthrough, readWalkthrough, Voicing, writtenIn } from './walkthrough';
+import { AnswerWalkthrough, readWalkthrough, Voicing } from './walkthrough';
 import { estimatedStarts } from '../core/walkthrough';
 
 let dir: string;
@@ -140,12 +140,6 @@ describe('a walkthrough handed over slide by slide', () => {
   test('a title slide without the language of its narration is refused', () => {
     const { language: _, ...bare } = TITLE;
     expect(hand(told(), bare)).toStartWith('Not shown: language: ');
-  });
-
-  test('the language of an answer it is to tell shows in its common words', () => {
-    expect(writtenIn('Eine Präferenz wirkt nur, während ein Agent ohnehin arbeitet. Review-Karten entstehen nur auf dein Wort hin.')).toBe('de');
-    expect(writtenIn('A preference only applies while an agent is working anyway. Review cards for pull requests come only when you say so.')).toBe('en');
-    expect(writtenIn('Review-Karten, PRs.')).toBeUndefined();
   });
 });
 

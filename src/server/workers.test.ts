@@ -653,16 +653,35 @@ describe('workers', () => {
     expect(words(d.id).at(-1)).toBe('say: Weiter mit den Tests.');
   });
 
-  test("a task the owner wrote tells the worker the language they talk in; one from a plan doc tells nothing", async () => {
+  test("a task the owner wrote names the language they talk in outright; one from a plan doc tells nothing", async () => {
+    // the conversation language is German here: the task's English goes first
     const c = board.create({ title: 'Contributing guide', body: 'Add a CONTRIBUTING.md.', x: 0, y: 0 });
     await workers.start(c.id);
-    expect(runtime.last.spec.system).toContain("until they have said anything, the language the card's task is written in, since the owner wrote it themselves: they told you their language with it (only where it tells none, German).");
-    expect(runtime.last.inbox[0]).toContain('Add a CONTRIBUTING.md.\n\nThe owner wrote this task themselves: write to them in its language.');
+    expect(runtime.last.spec.system).toContain("until they have said anything, English, the language the card's task is written in. What you write to the owner");
+    expect(runtime.last.inbox[0]).toContain('Add a CONTRIBUTING.md.\n\nThe owner wrote this task themselves.');
     await workers.stop(c.id);
+    // a task whose words tell no language leaves it to the agent, the conversation language where it tells none
+    const bare = board.create({ title: 'Contributing guide', body: 'CONTRIBUTING.md', x: 0, y: 0 });
+    await workers.start(bare.id);
+    expect(runtime.last.spec.system).toContain("until they have said anything, the language the card's task is written in (where it tells none, German).");
+    await workers.stop(bare.id);
     const w = board.snapshot().items.find((i) => i.label === 'W1')!;
     await workers.start(w.id);
     expect(runtime.last.spec.system).toContain("until they have said anything, German. What you write to the owner is in the owner's language, also where what you work on is in another. The card's task comes from the project's plan doc, not from the owner: its language tells nothing about theirs.");
     expect(runtime.last.inbox[0]).not.toContain('The owner wrote this task themselves');
+  });
+
+  test("a proposal's task, written in the owner's language, names that language to the worker that takes it on", async () => {
+    setConversation('en');
+    const c = manual();
+    await workers.start(c.id);
+    runtime.last.call('propose_card', { title: 'Ernte ausführen', task: 'Heute ist die Ernte geplant: bei jedem Kind verkaufen und sofort ein Stück weniger zurückkaufen.', reason: 'Termin.' });
+    const p = board.snapshot().items.find((i) => i.state === 'proposal')!;
+    board.accept(p.id);
+    await workers.stop(c.id);
+    await workers.start(p.id);
+    expect(runtime.last.spec.system).toContain("until they have said anything, German, the language the card's task is written in.");
+    expect(runtime.last.spec.system).not.toContain('tells nothing');
   });
 
   test("a workstream's question goes straight to the owner, too", async () => {

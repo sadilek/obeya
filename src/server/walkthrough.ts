@@ -14,7 +14,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { LANGUAGES, type Language } from '../core/locale';
+import { LANGUAGES, type Language, writtenIn } from '../core/locale';
 import type { AnswerFile } from '../core/types';
 import { type Clip, estimatedStarts, heardStarts, itemsOf, type Slide, type SlideContent, type Walkthrough, WALKTHROUGH_SUFFIX } from '../core/walkthrough';
 import { clip, messageOf } from '../core/text';
@@ -464,24 +464,6 @@ export function walkthroughFile(dir: string, title: string): string {
  * narration will most likely be in, until the title slide says.
  */
 export const prepareWalkthrough = (dir: string, question: string, language: Language) => Told.begin(walkthroughFile(dir, question), language, '');
-
-/** Words frequent in prose of one language and rare in the other's. */
-const COMMON: Record<Language, Set<string>> = {
-  de: new Set('der die das und ist nicht ein eine einen dem den des mit auf für sich auch wird werden wenn dann noch nur oder aber wie bei zu im zum zur von sie es er ich du wir'.split(' ')),
-  en: new Set('the and is not a of to with on for it its this that be are when then only or but how at from by they you we what which'.split(' ')),
-};
-
-/**
- * The language a text of some sentences is written in, as far as its most common words tell (an
- * answer a walkthrough is to tell, so the voice for it can load before the title slide names it);
- * `undefined` where they tell none.
- */
-export function writtenIn(text: string): Language | undefined {
-  const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
-  const hits = LANGUAGES.map((l) => words.filter((w) => COMMON[l].has(w)).length);
-  const best = Math.max(...hits);
-  return best && hits.filter((h) => h === best).length === 1 ? LANGUAGES[hits.indexOf(best)] : undefined;
-}
 
 /** Whether `clipsDir` is the directory Obeya made beside the walkthrough `name` for its clips. */
 const ownClips = (dir: string, name: string, clipsDir: string) => {

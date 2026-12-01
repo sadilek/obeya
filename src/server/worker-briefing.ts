@@ -4,10 +4,10 @@
 
 import { basename } from 'node:path';
 import { DEFAULT_DEMO_DIRECTORY } from '../../plugin/skills/demo/lib/settings.ts';
-import { type Language, LANGUAGE_NAMES, ownersLanguage, repositoryLanguage } from '../core/locale';
+import { type Language, LANGUAGE_NAMES, ownersLanguage, ownWords, repositoryLanguage, writtenIn } from '../core/locale';
 import { dimensions } from '../core/page-tags';
 import type { AdoptedBranch, Item, Mock, UpstreamRef } from '../core/types';
-import { type TaskAuthor, taskAuthor } from '../core/card';
+import { taskAuthor } from '../core/card';
 import type { Harness } from '../core/agents';
 import { decisionLog } from './advisor';
 import type { Board } from './board';
@@ -19,13 +19,8 @@ import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
 import type { AdoptStart } from './workspaces';
 
 
-/** What a worker hears of a card's task someone else than the owner wrote: its language tells nothing of the owner's (`ownersLanguage`). */
-const TASK_BY: Record<Exclude<TaskAuthor, 'owner'>, string> = {
-  plan: "The card's task comes from the project's plan doc, not from the owner: its language tells nothing about theirs.",
-  coordinator: "Obeya's work retrospective wrote the card's task, not the owner: its language tells nothing about theirs.",
-  idea: "The idea's agent wrote the card's task, not the owner: its language tells nothing about theirs.",
-  proposal: "A worker proposed the card's task and the owner took it on: its language tells nothing about theirs.",
-};
+/** What a worker on a workstream hears of the language of its task. */
+const PLAN_TASK = "The card's task comes from the project's plan doc, not from the owner: its language tells nothing about theirs.";
 
 /** What the briefing needs of the workers: where a review card's PR head is fetched from, and the boards a card's proposals may be on. */
 export interface BriefingHost {
@@ -58,14 +53,19 @@ export class WorkerBriefing {
   }
 
   system(preferences: string, harness: Harness, prototype = false, card?: Item): string {
-    // a task the owner wrote is their first words to the worker; one an agent or a plan doc wrote is not
+    // a task the owner wrote, or an agent wrote for them in their language (a proposal, a brief, a
+    // retrospective's card), is where the worker's conversation with the owner starts; a plan doc's is not
     const by = card?.body.trim() ? taskAuthor(card) : undefined;
     // a Question card made a task: the owner's words in its conversation are their first words to the worker
     const asked = !!card && !by && !!this.o.questionHistory?.(card.id);
-    const language =
-      by === 'owner' || asked
-        ? ownersLanguage(this.o.board.conversation(), asked ? "their words in the card's conversation as a question" : "the card's task")
-        : `${ownersLanguage(this.o.board.conversation())}${by ? ` ${TASK_BY[by]}` : ''}`;
+    const conversation = this.o.board.conversation();
+    const language = asked
+      ? ownersLanguage(conversation, "their words in the card's conversation as a question")
+      : by === 'plan'
+        ? `${ownersLanguage(conversation)} ${PLAN_TASK}`
+        : by
+          ? ownersLanguage(conversation, "the card's task", writtenIn(ownWords(card!.body)))
+          : ownersLanguage(conversation);
     const folder = !!this.folder;
     return `
 You are a worker agent directed through Obeya, a canvas on which the owner directs coding agents like an engineering director directs a team. ${
@@ -150,8 +150,7 @@ ${idea.idea.brief}` : '',
         asked,
         "Your task is what the owner asked for in this conversation, above all in their latest words, with what its answers found out. The owner's words there are their own: write to them in their language. Where it leaves open what to do, ask.",
       );
-    // the owner's own words: the language the worker writes them in until they say more (`ownersLanguage`)
-    if (card.body.trim() && taskAuthor(card) === 'owner') parts.push('The owner wrote this task themselves: write to them in its language.');
+    if (card.body.trim() && taskAuthor(card) === 'owner') parts.push('The owner wrote this task themselves.');
     if (card.mocks?.length) parts.push(mocksText(card.mocks));
     if (card.builtOn) parts.push(this.builtOnPrototype(card.builtOn, !!card.parent));
     // the card it follows up on may be on another canvas (a proposal from a worker there)
