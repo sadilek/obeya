@@ -261,7 +261,10 @@ files"; where the card shows its change list, the size stands below the list ins
 included; after, what the landing put on the default branch (an archived card keeps it). A click
 shows the whole diff over the page; "Copy path" copies the workspace's directory (`host:/dir` on
 another machine), on a page that may not write the clipboard too, as a code block's button does
-(so do the share link's "Copy" and the setup's copy buttons). The owner rarely reads code, so it stays a quiet line.
+(so do the share link's "Copy" and the setup's copy buttons). Beside it, "Open folder" opens that
+directory in the file manager of the machine Obeya runs on; it shows only in a browser on that
+machine and outside the phone view, and not for a workspace on another machine, since from
+anywhere else it would open a window no one sees. The owner rarely reads code, so it stays a quiet line.
 
 #### The files beside the demo
 

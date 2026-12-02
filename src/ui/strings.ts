@@ -562,6 +562,8 @@ const de = {
     truncated: 'Das Diff ist hier abgeschnitten, weil es zu groß ist; die übrigen Dateien stehen oben in der Liste.',
     copyPath: 'Pfad kopieren',
     copied: '✓ Pfad kopiert',
+    openFolder: 'Ordner öffnen',
+    openFolderHint: 'Öffnet den Ordner, in dem der Agent arbeitet, im Dateimanager dieses Rechners',
   },
   folder: {
     changed: 'Im Ordner geändert',
@@ -3018,6 +3020,8 @@ const en: Strings = {
     truncated: 'The diff is cut off here because it is too large; the remaining files are in the list at the top.',
     copyPath: 'Copy path',
     copied: '✓ Path copied',
+    openFolder: 'Open folder',
+    openFolderHint: 'Opens the folder the agent works in, in this computer’s file manager',
   },
   folder: {
     changed: 'Changed in the folder',

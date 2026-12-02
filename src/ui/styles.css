@@ -1531,6 +1531,7 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .f-count { margin-left: 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .f-cancel { margin-left: 6px; color: var(--error); font-weight: 700; }
 .link.copied { color: var(--approved); font-weight: 600; }
+.workspace-links { white-space: nowrap; }
 .diff-view { position: fixed; inset: 0; z-index: 1000; background: var(--dim); display: flex; justify-content: center;
   padding: 3vh 3vw; animation: fade .15s ease-out; }
 .d-sheet { display: flex; flex-direction: column; width: min(100%, 1500px); background: var(--panel); border-radius: 3px; box-shadow: var(--lift); min-height: 0; }

@@ -812,11 +812,12 @@ function fileRoutes(x: Routing) {
         return c ? serveCardFile(tail(req, '/files/'), new URL(req.url).searchParams.has('download'), req, (path) => c.cardFile(req.params.id, path)) : null;
       }),
     },
-    // opens a file of the card's work with the system's app (`show`: in its folder), on this machine only: from another device the browser downloads it
+    // opens a file of the card's work with the system's app (`show`: in its folder), or without `file` its workspace, on this machine only: from another device the browser downloads it
     '/api/c/:canvas/cards/:id/open': {
       POST: here(
         on(async (c, req) => {
           const { file, show } = await someFields(req);
+          if (file === undefined) return void (await c.openWorkspace(req.params.id!));
           if (typeof file !== 'string') throw new BadRequest('invalid', 'file must be a path');
           await c.openCardFile(req.params.id!, file, show === true);
         }),
