@@ -1,0 +1,313 @@
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { modelChoices, providerGroups } from '../core/agents';
+import type { ToolCall } from './folder';
+import { git } from './git';
+import { Harnesses } from './harnesses';
+import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
+import type { AgentEvent, AgentSession, AgentSpec } from './runtime';
+import { gitRepo, until } from './testing';
+
+const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
+const dirs: string[] = [];
+const sessions: AgentSession[] = [];
+afterEach(() => {
+  for (const s of sessions.splice(0)) s.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-opencode-'));
+  dirs.push(dir);
+  return dir;
+};
+
+// the owner's own OpenCode configuration, for every test of this file: one with a local server's provider
+const own = mkdtempSync(join(tmpdir(), 'obeya-opencode-own-'));
+beforeAll(() => {
+  mkdirSync(join(own, 'opencode'), { recursive: true });
+  writeFileSync(
+    join(own, 'opencode', 'opencode.jsonc'),
+    '{\n  // LM Studio on this machine\n  "provider": { "lmstudio": { "options": { "baseURL": "http://localhost:1234/v1" } }, },\n  "plugin": ["some-plugin"],\n  "permission": { "bash": "ask" },\n}\n',
+  );
+  process.env.XDG_CONFIG_HOME = own;
+  process.env.OBEYA_OPENCODE = FAKE;
+});
+
+/** A session on the stand-in `opencode acp`, with what it reports and what OpenCode was asked. */
+function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number } = {}, first?: string) {
+  const home = o.home ?? scratch();
+  const cwd = o.cwd ?? join(home, 'work');
+  mkdirSync(cwd, { recursive: true });
+  const log = join(home, `requests-${Math.random().toString(36).slice(2)}.jsonl`);
+  const events: AgentEvent[] = [];
+  const spec: AgentSpec = {
+    cwd,
+    system: 'You are a test agent.',
+    tools: [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a) => `shown: ${a.status}` }],
+    onEvent: (e) => events.push(e),
+    ...o,
+    env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
+  };
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined) });
+  const session = runtime.start(spec, first);
+  sessions.push(session);
+  const requests = () => {
+    try {
+      return readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as { method: string; params: Record<string, any> });
+    } catch {
+      return [];
+    }
+  };
+  const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
+  const idles = () => events.filter((e) => e.type === 'idle').length;
+  return { session, events, requests, texts, idles, home, cwd };
+}
+
+describe.skipIf(process.platform === 'win32')('an OpenCode session through opencode acp', () => {
+  test("starts with Obeya's instructions on the model chosen, with the nearest effort its variants take, in build mode", async () => {
+    const s = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash', effort: 'max' }, 'hello');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['echo: hello']);
+    const opened = s.requests().find((r) => r.method === 'session/new')!.params;
+    expect(opened.cwd).toBe(s.cwd);
+    expect(opened._meta.systemPrompt.append).toBe('You are a test agent.');
+    const set = s.requests().filter((r) => r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value]);
+    expect(set).toEqual([
+      ['model', 'openrouter/deepseek/deepseek-v4.1-flash'],
+      ['effort', 'xhigh'],
+    ]);
+    expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('build');
+    expect(s.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'openrouter/deepseek/deepseek-v4.1-flash', effort: 'xhigh' });
+  });
+
+  test("runs on Obeya's own configuration directory, with the owner's providers but not their plugins or rules, and without the repository's own", async () => {
+    const home = scratch();
+    const plugin = join(home, 'plugin');
+    mkdirSync(join(plugin, 'skills', 'demo'), { recursive: true });
+    const s = start({ home, plugins: [plugin] }, 'hello');
+    await until(() => s.idles() === 1);
+    const env = s.requests().find((r) => r.method === 'env')!.params;
+    expect(env.configDir).toBe(join(home, 'opencode'));
+    expect(env.projectConfig).toBe('1');
+    expect(JSON.parse(env.content).mcp.obeya).toMatchObject({ type: 'remote', codemode: false, url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/\S+$/) });
+    const config = JSON.parse(readFileSync(join(home, 'opencode', 'opencode.json'), 'utf8'));
+    expect(config.provider).toEqual({ lmstudio: { options: { baseURL: 'http://localhost:1234/v1' } } });
+    expect(config.plugin).toBeUndefined();
+    expect(config.permission).toEqual({ question: 'deny' });
+    expect(config.skills).toEqual([join(plugin, 'skills')]);
+    expect(readFileSync(join(home, 'opencode', 'plugins', 'obeya.js'), 'utf8')).toBe(PLUGIN);
+  });
+
+  test("OpenCode's own default runs a group that chose none, a model without variants with no effort", async () => {
+    const s = start({ effort: 'high' }, 'hello');
+    await until(() => s.idles() === 1);
+    expect(s.requests().filter((r) => r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value])).toEqual([['effort', 'high']]);
+    expect(s.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'opencode/big-pickle', effort: 'high' });
+    const t = start({ model: 'ollama/qwen3-coder:30b', effort: 'high' }, 'hello');
+    await until(() => t.idles() === 1);
+    expect(t.requests().filter((r) => r.method === 'session/set_config_option').map((r) => r.params.configId)).toEqual(['model']);
+    expect(t.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'ollama/qwen3-coder:30b' });
+  });
+
+  test('a model OpenCode does not offer fails the start, rather than run on its own choice', async () => {
+    const s = start({ model: 'openrouter/gone/model' }, 'hello');
+    await until(() => s.events.some((e) => e.type === 'error'));
+    expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('does not offer the model openrouter/gone/model') });
+    expect(s.requests().some((r) => r.method === 'session/prompt')).toBe(false);
+  });
+
+  test("calls Obeya's tools through their MCP server, named as on every harness, with what changed meanwhile", async () => {
+    let updates = 0;
+    const s = start({ contextUpdate: () => (updates++ === 0 ? 'The owner wrote meanwhile.' : undefined) }, 'tool report {"status":"half done"}');
+    await until(() => s.idles() === 1);
+    expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__obeya__report', input: { status: 'half done' } });
+    expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
+  });
+
+  test('a resumed session goes on by its id, with its mode set again', async () => {
+    const s = start({ resume: 'opencode:ses_7' }, 'hello');
+    await until(() => s.idles() === 1);
+    expect(s.requests().find((r) => r.method === 'session/resume')!.params.sessionId).toBe('ses_7');
+    expect(s.requests().some((r) => r.method === 'session/new')).toBe(false);
+    expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('build');
+    expect(s.events[0]).toMatchObject({ type: 'session', id: 'opencode:ses_7' });
+  });
+
+  test('writing inside the workspace runs, outside it the file tool is refused and the agent reads why', async () => {
+    const s = start({}, 'write notes.txt one');
+    await until(() => s.idles() === 1);
+    expect(readFileSync(join(s.cwd, 'notes.txt'), 'utf8')).toBe('one');
+    // outside the temp directory, which agents write to as they do to the workspace
+    const away = join(homedir(), `.obeya-opencode-test-${process.pid}`);
+    dirs.push(away);
+    const outside = join(away, 'elsewhere.txt');
+    s.session.send(`write ${outside} two`);
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toStartWith(`denied: Obeya refuses writing outside your workspace (${join(outside, '..')}/*)`);
+    expect(s.events).toContainEqual({ type: 'denied', name: 'Write', input: { file_path: outside }, by: 'workspace' });
+  });
+
+  test("the demo directory and a worktree's git directory are written to as the workspace is", async () => {
+    const home = scratch();
+    const repo = gitRepo(join(home, 'repo'));
+    const worktree = join(home, 'wt');
+    git(repo, 'worktree', 'add', '-q', '-b', 'card', worktree);
+    const s = start({ home, cwd: worktree }, `write ${join(home, 'demos', 'demo.txt')} take`);
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual([`wrote ${join(home, 'demos', 'demo.txt')}`]);
+    s.session.send(`write ${join(realpathSync(repo), '.git', 'obeya-probe')} x`);
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toStartWith('wrote ');
+  });
+
+  test('commands run, but a long wait in the foreground, which the agent reads why', async () => {
+    const s = start({}, 'run echo fine');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['ran: fine']);
+    expect(s.events).toContainEqual({ type: 'tool', name: 'Bash', input: { command: 'echo fine' } });
+    s.session.send('run sleep 600');
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toBe(`denied: ${WAIT_REFUSED}`);
+    expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
+  });
+
+  test("OpenCode's own question tool is refused: the agent asks through Obeya", async () => {
+    const s = start({}, 'question');
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toContain("Ask the owner through Obeya's ask tool");
+  });
+
+  test('a read-only agent runs in plan mode, and is refused what does more than read', async () => {
+    const s = start({ readOnly: true, tools: [] }, 'run echo no');
+    await until(() => s.idles() === 1);
+    expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('plan');
+    expect(s.texts()).toEqual(['denied: This agent only reads: it changes no file and runs no command.']);
+  });
+
+  test('a folder’s watch hears of each call before it runs and after', async () => {
+    const seen: string[] = [];
+    const watch = { before: async (c: ToolCall) => void seen.push(`before ${c.name} ${String(c.input.file_path ?? c.input.command)}`), after: async (c: ToolCall) => void seen.push(`after ${c.name} ${String(c.input.file_path ?? c.input.command)}`) };
+    const home = scratch();
+    const file = join(home, 'work', 'notes.txt');
+    const s = start({ home, watch }, `write ${file} one`);
+    await until(() => s.idles() === 1);
+    expect(seen).toEqual([`before Write ${file}`, `after Write ${file}`]);
+  });
+
+  test('a message during a turn steers it, at once rather than at its end', async () => {
+    const s = start({}, 'wait');
+    await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
+    s.session.send('go on');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['steered: go on']);
+    expect(s.requests().filter((r) => r.method === '_session/steering')).toHaveLength(1);
+  });
+
+  test('without steering, a message during a turn cancels it and goes in as the next', async () => {
+    const s = start({ env: { FAKE_OPENCODE_NO_STEERING: '1' } }, 'wait');
+    await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
+    s.session.send('go on');
+    await until(() => s.idles() === 2);
+    expect(s.requests().some((r) => r.method === 'session/cancel')).toBe(true);
+    expect(s.events.filter((e) => e.type === 'idle')[0]).toEqual({ type: 'idle', background: 0, more: true });
+    expect(s.texts()).toEqual(['echo: go on']);
+  });
+
+  test("reports the session's cost as OpenCode counts it, and a turn's failure in OpenCode's words", async () => {
+    const s = start({}, 'usage 1000 100000');
+    await until(() => s.idles() === 1);
+    expect(s.events).toContainEqual({ type: 'spend', session: 'opencode:ses_1', usd: 0.0123 });
+    s.session.send('fail');
+    await until(() => s.idles() === 2);
+    expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('OpenRouter: 401 User not found.') });
+  });
+
+  test("a local server's context nearly full is told once, until it has room again; a cloud model's is not", async () => {
+    const s = start({ model: 'ollama/qwen3-coder:30b', context: 32768 }, 'usage 20000 262144');
+    await until(() => s.idles() === 1);
+    s.session.send('usage 27000 262144');
+    await until(() => s.idles() === 2);
+    s.session.send('usage 30000 262144');
+    await until(() => s.idles() === 3);
+    expect(s.events.filter((e) => e.type === 'context')).toEqual([{ type: 'context', used: 27000, size: 32768, model: 'ollama/qwen3-coder:30b' }]);
+    const t = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash' }, 'usage 99000 100000');
+    await until(() => t.idles() === 1);
+    expect(t.events.some((e) => e.type === 'context')).toBe(false);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
+  test('every model it lists, with its name, provider, where it serves from, whether it is free, and the efforts it takes', async () => {
+    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE });
+    expect(models).toEqual([
+      { id: 'ollama/qwen3-coder:30b', efforts: [], provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434' } },
+      { id: 'openrouter/deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', efforts: ['low', 'high', 'xhigh'], provider: { id: 'openrouter', name: 'OpenRouter' } },
+      { id: 'openrouter/nvidia/nemotron-3-ultra:free', name: 'Nemotron 3 Ultra (free)', efforts: ['medium', 'high'], provider: { id: 'openrouter', name: 'OpenRouter' }, free: true },
+      // a router passes on the price of the model it picks
+      { id: 'openrouter/openrouter/auto', name: 'Auto Router', efforts: [], provider: { id: 'openrouter', name: 'OpenRouter' } },
+      { id: 'opencode/big-pickle', name: 'Big Pickle', efforts: ['low', 'high', 'max'], provider: { id: 'opencode', name: 'OpenCode Zen' }, free: true, isDefault: true },
+    ]);
+  });
+
+  test('the menu groups them: on this machine first, then the providers with free models, the free ones first in each', () => {
+    const models = opencodeModelsOf(
+      ['zeta/paid', 'openrouter/b-paid', 'openrouter/a-free', 'ollama/qwen3:8b'],
+      {
+        models: [
+          { providerID: 'zeta', id: 'paid', name: 'Paid', cost: [{ input: 1, output: 2 }] },
+          { providerID: 'openrouter', id: 'b-paid', name: 'B', cost: [{ input: 1, output: 2 }] },
+          { providerID: 'openrouter', id: 'a-free', name: 'Z free', cost: [{ input: 0, output: 0 }] },
+        ],
+        providers: [
+          { id: 'ollama', name: 'Ollama', settings: { baseURL: 'http://127.0.0.1:11434/v1' } },
+          { id: 'openrouter', name: 'OpenRouter' },
+          { id: 'zeta', name: 'Alpha Cloud' },
+        ],
+      },
+    );
+    const groups = providerGroups(modelChoices({ id: 'opencode', ready: true, models }));
+    expect(groups.map((g) => [g.provider.local ?? g.provider.name, g.models.map((m) => m.value)])).toEqual([
+      ['localhost:11434', ['ollama/qwen3:8b']],
+      ['OpenRouter', ['openrouter/a-free', 'openrouter/b-paid']],
+      ['Alpha Cloud', ['zeta/paid']],
+    ]);
+  });
+
+  test("OpenCode's default chosen stands in the menu with the efforts of the model it is", () => {
+    const models = opencodeModelsOf(['opencode/big-pickle'], { models: [{ providerID: 'opencode', id: 'big-pickle', variants: [{ id: 'low' }, { id: 'max' }] }], providers: [], default: { providerID: 'opencode', id: 'big-pickle' } });
+    expect(modelChoices({ id: 'opencode', ready: true, models }, 'default').at(-1)).toEqual({ value: 'default', efforts: ['low', 'max'] });
+  });
+
+  test('the Configuration offers them once OpenCode is found, all of them', async () => {
+    const h = new Harnesses({ cwd: '/tmp', claude: async () => null, codex: async () => null, gemini: async () => null, opencode: async () => ({ version: '2.4.4', loggedIn: true }), opencodeModels: async () => opencodeModelsOf(['a/x-1', 'a/x-2'], { models: [], providers: [] }) });
+    await h.refresh();
+    const view = (await h.view()).find((x) => x.id === 'opencode')!;
+    expect(view).toMatchObject({ ready: true, version: '2.4.4' });
+    expect(view.models.map((m) => m.id)).toEqual(['a/x-1', 'a/x-2']);
+    expect(h.preferred()).toBe('opencode');
+  });
+});
+
+test('a provider serving from this machine is told by its address', () => {
+  expect(localAddress('http://127.0.0.1:11434/v1')).toBe('localhost:11434');
+  expect(localAddress('http://localhost:1234/v1')).toBe('localhost:1234');
+  expect(localAddress('https://openrouter.ai/api/v1')).toBeUndefined();
+  expect(localAddress(undefined)).toBeUndefined();
+});
+
+test("OpenCode's configuration is read with its comments and trailing commas", () => {
+  expect(parseJsonc('{ // a\n "a": "//not", /* b */ "b": [1,], }')).toEqual({ a: '//not', b: [1] });
+});
+
+test("OpenCode's tool calls read as Claude Code's", () => {
+  expect(opencodeCall('1', 'shell', { command: 'ls' })).toEqual({ id: '1', name: 'Bash', input: { command: 'ls' } });
+  expect(opencodeCall('2', 'edit', { path: '/w/a.ts' })).toEqual({ id: '2', name: 'Edit', input: { file_path: '/w/a.ts' } });
+  expect(opencodeCall('3', 'obeya_report', { status: 'x' })).toEqual({ id: '3', name: 'mcp__obeya__report', input: { status: 'x' } });
+});

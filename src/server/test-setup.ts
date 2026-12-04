@@ -34,6 +34,8 @@ const claude = (process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'obey
 // the machine's own Antigravity CLI is never asked (its look at the login's quota takes seconds): a
 // test that needs one names a fake of its own
 process.env.OBEYA_AGY = join(run, 'no-agy');
+// nor the machine's own OpenCode (listing its models starts its server)
+process.env.OBEYA_OPENCODE = join(run, 'no-opencode');
 
 afterAll(() => {
   removeTemplates();
