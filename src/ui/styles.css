@@ -2369,6 +2369,8 @@ button.link:hover { text-decoration: underline; }
 .ph-notify .btn { margin-top: 0; }
 .ph-section { margin-top: 22px; }
 .ph-section h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font: 600 21px/1.15 var(--serif); }
+/* the count beside "Needs you" keeps the figures of the counts in the rows, not the heading's serif, whose figures sit high in the pill */
+.ph-section h2 .waits { font-family: var(--cond); letter-spacing: normal; }
 /* the lists' rows are the cards of the canvas, as wide as the screen: the state's rule across the top, an idea's
    stock, the owner's turn framed and pinned, the state line in its colour */
 /* one column held upright, two (or more) side by side once the screen is wide enough, the phone turned, say */
