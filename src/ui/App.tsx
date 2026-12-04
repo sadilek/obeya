@@ -34,6 +34,7 @@ import { SearchPill } from './search';
 import { depsOf, holdsAmong, loopsAmong, waitKinds, waitsAmong } from './deps';
 import { collect, keep, type Kept, leaveSheet, restore, type SideSheet, takeKept, takeSheetLeft } from './keep';
 import { Sign, Wordmark } from './logo';
+import { FindBar } from './findBar';
 import { DOUBLE_CLICK_KNOWN, Help, HelpButton, HELP_KEY_KNOWN, HowToHint, SEARCH_KEY_KNOWN } from './help';
 import { local, readJson, writeJson, useKnown } from './stored';
 import { movesWith, shifted } from './selection';
@@ -1558,6 +1559,7 @@ function Canvas({
         />
         <div id="dim" className={dim ? 'on' : undefined} onClick={() => closeCard()} />
         {helpOn && <Help note={helpNote} onClose={() => setHelpOn(false)} />}
+        {window.obeyaApp && <FindBar />}
         <WishDialog />
         {newHintOn && <HowToHint label={t.newCard} text={t.newCardHint.text} onClose={() => setNewHintOn(false)} />}
         {searchHintOn && <HowToHint label={t.search.field} text={t.search.hint} onClose={() => setSearchHintOn(false)} />}

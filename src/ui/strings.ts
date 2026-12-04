@@ -129,6 +129,7 @@ const de = {
           { keys: [['Doppelklick']], text: 'Neue Aufgabe an dieser Stelle' },
           { keys: [['N']], text: 'Neue Aufgabe in der Mitte' },
           { keys: [['/']], text: 'Karten suchen, auf der Leinwand und im Archiv' },
+          { keys: [['⌘ / Strg', 'F']], text: 'Text auf der Seite suchen' },
           { keys: [['Tab']], text: 'Zur nächsten Karte, die dich braucht, oder zu Obeyas Antwort' },
           { keys: [['Esc']], text: 'Karte, Projekt oder Obeya-Chat schließen' },
         ],
@@ -2431,6 +2432,16 @@ const de = {
     /** Under the list before the first word, the cards beyond the shown. */
     moreAll: (n: number) => (n === 1 ? '1 weitere: ein Wort eingeben, um sie zu finden' : `${n} weitere: ein Wort eingeben, um sie zu finden`),
   },
+  /** In the app, whose webview has no find bar of its own: the page's own, opened with Cmd or Ctrl+F. */
+  find: {
+    field: 'Auf der Seite suchen',
+    /** The match shown, of all on the page. */
+    count: (i: number, n: number) => `${i} von ${n}`,
+    none: 'Keine Treffer',
+    previous: 'Vorheriger Treffer (Umschalt+Enter)',
+    next: 'Nächster Treffer (Enter)',
+    close: 'Suche schließen (Esc)',
+  },
   idea: {
     status: { open: 'Idee', parked: 'Idee · geparkt', dropped: 'Idee · verworfen' } satisfies Record<Idea['status'], string>,
     yourTurn: 'Idee · du bist dran',
@@ -2649,6 +2660,7 @@ const en: Strings = {
           { keys: [['Double-click']], text: 'New task right there' },
           { keys: [['N']], text: 'New task in the middle' },
           { keys: [['/']], text: 'Search cards, on the canvas and in the archive' },
+          { keys: [['⌘ / Ctrl', 'F']], text: 'Find text on the page' },
           { keys: [['Tab']], text: 'Next card that needs you, or Obeya’s answer' },
           { keys: [['Esc']], text: 'Close the card, project or Obeya chat' },
         ],
@@ -4767,6 +4779,16 @@ const en: Strings = {
     noMatch: (q: string) => `No card matches “${q}”.`,
     more: (n: number) => (n === 1 ? '1 more: search more precisely to see it' : `${n} more: search more precisely to see them`),
     moreAll: (n: number) => (n === 1 ? '1 more: type a word to find it' : `${n} more: type a word to find them`),
+  },
+  /** In the app, whose webview has no find bar of its own: the page's own, opened with Cmd or Ctrl+F. */
+  find: {
+    field: 'Find on the page',
+    /** The match shown, of all on the page. */
+    count: (i: number, n: number) => `${i} of ${n}`,
+    none: 'No matches',
+    previous: 'Previous match (Shift+Enter)',
+    next: 'Next match (Enter)',
+    close: 'Close the search (Esc)',
   },
   idea: {
     status: { open: 'Idea', parked: 'Idea · parked', dropped: 'Idea · dropped' },

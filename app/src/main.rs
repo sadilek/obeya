@@ -19,6 +19,8 @@
 // - The page gets the microphone without asking (it records only while Space or the mic button is
 //   held); the system asks once for the app. WebKitGTK has media streams off until turned on here.
 // - Downloads go into the Downloads folder and are shown there.
+// - The webview has no find on the page: the page brings its own (src/ui/findBar.tsx), which the Mac's
+//   Edit menu opens too (Find…, Find Next, Find Previous).
 // - A newer release is downloaded in the background, shown in the bar and installed when the owner
 //   says so, once the workers paused (update.rs).
 // - What waits for the owner shows as a number on the app's icon: the Dock's badge on a Mac (badge.rs).
@@ -55,7 +57,7 @@ use std::{
 };
 
 use tauri::{
-  menu::{Menu, MenuItem, MenuItemKind},
+  menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
   webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse},
   AppHandle, DragDropEvent, Manager, PhysicalPosition, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
   WindowEvent,
@@ -759,6 +761,13 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
   if let Some(MenuItemKind::Submenu(file)) = items.get(1) {
     file.insert(&browser, 0)?;
   }
+  // the Edit menu finds on the page: the webview has no find of its own, the page brings it (src/ui/findBar.tsx)
+  if let Some(MenuItemKind::Submenu(edit)) = items.get(2) {
+    edit.append(&PredefinedMenuItem::separator(app)?)?;
+    edit.append(&MenuItem::with_id(app, "find", say("Suchen …", "Find…"), true, Some("CmdOrCtrl+F"))?)?;
+    edit.append(&MenuItem::with_id(app, "find-next", say("Weitersuchen", "Find Next"), true, Some("CmdOrCtrl+G"))?)?;
+    edit.append(&MenuItem::with_id(app, "find-previous", say("Rückwärts suchen", "Find Previous"), true, Some("CmdOrCtrl+Shift+G"))?)?;
+  }
   // the default Quit (the app menu's last item) ends the app at once, which a Mac does not let an app
   // put off: this one stops Obeya first, as closing the window does elsewhere
   if let Some(MenuItemKind::Submenu(own)) = items.first() {
@@ -800,6 +809,15 @@ fn main() {
           }
         } else if event.id() == "quit" && !quit(app, &for_menu) {
           app.exit(0);
+        } else if let Some(what) = match event.id().as_ref() {
+          "find" => Some("open"),
+          "find-next" => Some("next"),
+          "find-previous" => Some("previous"),
+          _ => None,
+        } {
+          if let Some(w) = main_window(app) {
+            let _ = w.eval(format!("window.obeyaFind?.({what:?})"));
+          }
         }
       });
       window(&handle, for_setup.clone(), placed.as_ref())?;

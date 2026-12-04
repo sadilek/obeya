@@ -62,6 +62,21 @@ the window is closed.
 
 The page gets the microphone without a webview prompt (the system asks once for the app).
 
+The webview has no find on the page of its own (WebKit on macOS and Linux has none to show; WebView2
+would show Edge's), so in the app the page brings one, the same on every platform: Cmd+F on a Mac,
+Ctrl+F elsewhere, and Find…, Find Next and Find Previous in the Mac's Edit menu, open a field at the
+bottom right, where it covers neither the bar nor an open card's head. It looks through the text the
+owner sees, as a browser's find does: hidden text, text clipped away and text covered (the canvas
+under an open card) do not count, text a pane can scroll to does. Typing marks every match and shows
+the count ("3 of 12"); Enter and Shift+Enter (Cmd/Ctrl+G, F3) step through them, scrolling the panes
+around the current one so it shows, never the canvas; the matches follow the page as it changes. Esc
+closes it and gives the focus back. A word split by markup (a bold part) is found; a match never runs
+from one block into the next. The marks are painted on a layer of their own over the page, not with
+the CSS Custom Highlight API: WebKit paints no highlight on text that cannot be selected (the canvas's
+cards) nor anew on an element with a layer of its own, and puts a range's boxes in an SVG text (a
+group's name) far off its letters, so most matches on the canvas stayed unmarked in the app though
+not in Chrome (2026-12-04). A browser keeps its own find.
+
 macOS grants the local network and the microphone to the app a process counts as part of (its
 "responsible" process): the app that started it, or started what started it, so the server and every
 worker, shell and tool under it count as the app's. A server that outlives the app that started it
