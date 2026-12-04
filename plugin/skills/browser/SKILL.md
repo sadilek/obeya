@@ -74,8 +74,9 @@ with the clicks, drags and keys after it until its `up:` (`"down:Shift" "click:@
 
 For pages that record audio, `start --fake-mic speech.wav` grants the microphone and plays the WAV
 in a loop as its input. The page has to be a secure context (`https`, or `localhost` /
-`127.0.0.1`). Make the WAV with any text-to-speech that writes one: on macOS
-`say -o speech.wav --data-format=LEI16@48000 "…"`, on Linux `espeak-ng -w speech.wav "…"`.
+`127.0.0.1`). `start` checks that a page gets it and otherwise fails with the reason (on a Mac: the
+app the session runs in has no permission to record audio, so the system holds the request). Make
+the WAV with any text-to-speech that writes one: on macOS `say -o speech.wav --data-format=LEI16@48000 "…"`, on Linux `espeak-ng -w speech.wav "…"`.
 
 Plain JS through `eval` covers the rest; it runs arbitrary JS in the page and awaits promises:
 
