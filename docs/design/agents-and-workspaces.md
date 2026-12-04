@@ -180,8 +180,10 @@ yet: a card that would start there says OpenCode runs on this machine only), wit
 started with `session/new` or resumed after a restart with `session/resume` by its id (kept as
 `opencode:<id>`; OpenCode resumes a session of the same project in the directory it lives in,
 whatever directory it is resumed in, so a session resumed in another workspace, a finished card's
-fresh clone say, is first moved there through OpenCode's own server), the instructions appended to OpenCode's system prompt
-(`_meta.systemPrompt.append`), Obeya's tools as an MCP server over HTTP on the loopback, given with
+fresh clone say, is first moved there through OpenCode's own server, which takes effect at the
+session's next run), the instructions in a file of the session's own that the configuration's
+`instructions` names (OpenCode's ACP takes no system prompt; the file goes when the session ends),
+Obeya's tools as an MCP server over HTTP on the loopback, given with
 every start and resume, so a resumed session has them as they are now. They are given as tools of
 their own, not through OpenCode's Code Mode (a script that calls them, which small models get
 wrong), without a time limit per call (a question to the owner waits). The model is the one the
@@ -195,7 +197,8 @@ OpenCode reads AGENTS.md and CLAUDE.md itself.
 
 A message to an idle session starts a turn. One during a turn goes into it after the step under way,
 through OpenCode's steering extension (`_session/steering`, offered in `initialize`); where the turn
-ended meanwhile, it starts the next. One that came just as the turn ended OpenCode keeps for the
+ended meanwhile, it starts the next, and messages that OpenCode was not ready to take yet (its first
+prompt still being prepared) are tried again in the order they came. One that came just as the turn ended OpenCode keeps for the
 session's next turn without starting it: where the agent shows no sign of it before its turn ends,
 a turn starts that tells it to go on with it. An OpenCode without that extension has the turn cancelled
 (`session/cancel`) and the message starts the next turn at once, since a local model's turn can run
@@ -214,7 +217,10 @@ stay out; the logins (OpenCode's data directory) stay the owner's. A repository'
 configuration stays out as well, and so does a configuration file Obeya's environment names
 (`OPENCODE_CONFIG`): its plugins would run on this machine before anyone trusted them. OpenCode does not update itself
 in a session. In Obeya's directory: the skills of Obeya's plugin, OpenCode's own question tool
-refused (no one answers it there: the agent asks through Obeya), and Obeya's OpenCode plugin.
+refused (no one answers it there: the agent asks through Obeya), and Obeya's OpenCode plugin. The
+plugin reports itself loaded when OpenCode starts; where it does not within 30 seconds (a policy of
+the machine blocks it, say), the agent does not start and the card says why, since nothing would
+guard what it does.
 
 OpenCode has no sandbox; what runs and what is refused, Obeya's plugin decides. It posts every tool
 call before and after it runs, and every permission OpenCode evaluates, to the session's server on
