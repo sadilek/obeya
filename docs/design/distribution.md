@@ -73,7 +73,11 @@ line, which lies below the card, out of sight.
 Text the pointer passes through (a group's name) counts where nothing else lies over it. Typing marks every match and shows
 the count ("3 of 12"); Enter and Shift+Enter (Cmd/Ctrl+G, F3) step through them, scrolling the panes
 around the current one so it shows, never the canvas; the matches follow the page as it changes. Esc
-closes it and gives the focus back. A word split by markup (a bold part) is found; a match never runs
+closes it and gives the focus back. On a Mac, Cmd+E (Use Selection for Find in the Edit menu, as in
+Safari) makes the text marked on the page or in a text field the search text and searches at once,
+opening the field if it is closed; the match of the marked text becomes the current one and the focus
+stays where it was, so Cmd+G goes on from there. With nothing marked it does nothing; Windows and
+Linux have no such key. A word split by markup (a bold part) is found; a match never runs
 from one block into the next. The marks are painted on a layer of their own over the page, not with
 the CSS Custom Highlight API: WebKit paints no highlight on text that cannot be selected (the canvas's
 cards) nor anew on an element with a layer of its own, and puts a range's boxes in an SVG text (a

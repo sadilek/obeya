@@ -20,7 +20,7 @@
 //   held); the system asks once for the app. WebKitGTK has media streams off until turned on here.
 // - Downloads go into the Downloads folder and are shown there.
 // - The webview has no find on the page: the page brings its own (src/ui/findBar.tsx), which the Mac's
-//   Edit menu opens too (Find…, Find Next, Find Previous).
+//   Edit menu opens too (Find…, Find Next, Find Previous, Use Selection for Find).
 // - A newer release is downloaded in the background, shown in the bar and installed when the owner
 //   says so, once the workers paused (update.rs).
 // - What waits for the owner shows as a number on the app's icon: the Dock's badge on a Mac (badge.rs).
@@ -767,6 +767,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     edit.append(&MenuItem::with_id(app, "find", say("Suchen …", "Find…"), true, Some("CmdOrCtrl+F"))?)?;
     edit.append(&MenuItem::with_id(app, "find-next", say("Weitersuchen", "Find Next"), true, Some("CmdOrCtrl+G"))?)?;
     edit.append(&MenuItem::with_id(app, "find-previous", say("Rückwärts suchen", "Find Previous"), true, Some("CmdOrCtrl+Shift+G"))?)?;
+    edit.append(&MenuItem::with_id(app, "find-selection", say("Auswahl für Suche verwenden", "Use Selection for Find"), true, Some("CmdOrCtrl+E"))?)?;
   }
   // the default Quit (the app menu's last item) ends the app at once, which a Mac does not let an app
   // put off: this one stops Obeya first, as closing the window does elsewhere
@@ -813,6 +814,7 @@ fn main() {
           "find" => Some("open"),
           "find-next" => Some("next"),
           "find-previous" => Some("previous"),
+          "find-selection" => Some("selection"),
           _ => None,
         } {
           if let Some(w) = main_window(app) {
