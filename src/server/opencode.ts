@@ -247,6 +247,8 @@ class OpencodeSession implements AgentSession {
   private sending: Promise<unknown> = Promise.resolve();
   /** Each tool call's tool, by its id, as the plugin reported it before it ran. */
   private calls = new Map<string, string>();
+  /** Each tool call's input, by its id, as the plugin reported it before it ran. */
+  private inputs = new Map<string, Record<string, unknown>>();
   /** Where the agent may write besides its workspace. */
   private writable: string[] = [];
 
@@ -328,6 +330,7 @@ class OpencodeSession implements AgentSession {
     if (spec.resume) {
       this.id = spec.resume.slice(OPENCODE_SESSION.length);
       await acp.request('session/resume', { sessionId: this.id, ...session });
+      console.log(`Obeya: OpenCode session ${this.id} resumed in a new process`);
     } else {
       const opened = await acp.request<{ sessionId?: string }>('session/new', session);
       this.id = opened.sessionId;
@@ -414,6 +417,7 @@ class OpencodeSession implements AgentSession {
     if (this.closed) return h.event === 'permission' ? { effect: 'deny', message: 'The session has ended.' } : {};
     if (h.event === 'before' || h.event === 'after') {
       if (h.id && h.tool) this.calls.set(h.id, h.tool);
+      if (h.id && h.input) this.inputs.set(h.id, h.input);
       const call = opencodeCall(h.id ?? '', h.tool ?? '', h.input ?? {});
       // the card's log takes each call from here: ACP reports a call of Code Mode (Obeya's tools among them) only as its script
       if (h.event === 'before' && h.tool !== 'execute' && h.id && !this.seen.has(h.id)) {
@@ -443,7 +447,8 @@ class OpencodeSession implements AgentSession {
     const outside = resources.filter((r) => !this.mayWrite(r));
     if (writes && (h.action === 'external_directory' || h.action === 'edit') && outside.length) {
       console.log(`Obeya: OpenCode refused ${tool} outside the workspace: ${outside.join(', ')}`);
-      this.emit({ type: 'denied', name: opencodeCall('', tool, {}).name, input: { file_path: outside[0]! }, by: 'rule', reason: 'outside the workspace' });
+      const refused = opencodeCall(h.id ?? '', tool, (h.id && this.inputs.get(h.id)) || {});
+      this.emit({ type: 'denied', name: refused.name, input: refused.input.file_path ? refused.input : { file_path: outside[0]! }, by: 'workspace' });
       return { effect: 'deny', message: `Obeya refuses writing outside your workspace (${outside.join(', ')}). Write inside ${this.spec.cwd} instead.` };
     }
     return { effect: 'allow' };

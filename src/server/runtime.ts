@@ -89,7 +89,7 @@ export interface TurnLimit {
 export const lostEvent = (host: string): AgentEvent => ({ type: 'lost', message: `the connection to ${host} was lost` });
 
 /** Who refused a tool call (`SDKPermissionDeniedMessage.decision_reason_type`, sorted). */
-export type DeniedBy = 'rule' | 'classifier' | 'mode' | 'hook' | 'obeya' | 'other';
+export type DeniedBy = 'rule' | 'classifier' | 'mode' | 'hook' | 'obeya' | 'workspace' | 'other';
 
 /** A tool call the settings want a person to confirm (an `ask` rule, a safety check). */
 export interface PermissionRequest {
