@@ -111,21 +111,27 @@ const cut = (a: Box, b: Box): Box | null => {
   return c.r > c.l && c.b > c.t ? c : null;
 };
 const boxOf = (r: DOMRect): Box => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
-const clips = (s: CSSStyleDeclaration) => s.overflowX !== 'visible' || s.overflowY !== 'visible';
+/** Whether the element cuts off what overflows it: overflow applies to neither an inline box nor an
+ *  element without a box of its own. */
+const clips = (s: CSSStyleDeclaration) => (s.overflowX !== 'visible' || s.overflowY !== 'visible') && s.display !== 'inline' && s.display !== 'contents';
 const scrolls = (e: Element, s: CSSStyleDeclaration) =>
   (/auto|scroll/.test(s.overflowY) && e.scrollHeight > e.clientHeight) || (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth);
 
 /** The match, if the owner sees it now or once a pane scrolls to it; none when hidden, clipped away or
- *  covered. Probed where it shows, or for one scrolled away, where its pane shows. */
+ *  covered. What clips it starts at the element holding its text: a title cut off after two lines
+ *  (`line-clamp`) clips its own text, whose rest lies below it, out of sight. Probed on its letters
+ *  where they show, or for one scrolled away, where its pane shows. */
 function sees(range: Range, css: (e: Element) => CSSStyleDeclaration, except: Element | null): Match | null {
   const el = range.startContainer.parentElement;
-  const r = around(textRects(range));
+  const rects = textRects(range);
+  const r = around(rects);
   if (!el || !r || (r.r <= r.l && r.b <= r.t)) return null;
   let box: Box | null = r;
-  let target: Element = el;
+  const own = holder(el, css);
+  let target = own;
   let now = true;
   const clipping: Element[] = [];
-  for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+  for (let a: Element | null = el; a && a !== document.documentElement; a = a.parentElement) {
     const s = css(a);
     const fixed = s.position === 'fixed';
     if (!clips(s)) {
@@ -147,16 +153,33 @@ function sees(range: Range, css: (e: Element) => CSSStyleDeclaration, except: El
   }
   box = cut(box, { l: 0, t: 0, r: innerWidth, b: innerHeight });
   if (!box) return null;
-  const hit = document.elementsFromPoint((box.l + box.r) / 2, (box.t + box.b) / 2).find((h) => !except?.contains(h));
-  if (!hit || !(target.contains(hit) || hit.contains(target))) return null;
-  return { range, clips: clipping, inView: now };
+  // on the letters of a line that shows, not the middle of the box around them, which for a match over
+  // two lines can lie beside the element holding it
+  const probe = now ? rects.map((t) => cut(boxOf(t), box!)).find((b) => b) : box;
+  if (!probe) return null;
+  const hit = document.elementsFromPoint((probe.l + probe.r) / 2, (probe.t + probe.b) / 2).find((h) => !except?.contains(h));
+  if (!hit) return null;
+  if (target.contains(hit)) return { range, clips: clipping, inView: now };
+  // text the pointer passes through (a group's name on the canvas) is never hit itself, only what lies
+  // under it: it shows unless something else is hit there, which covers it
+  if (target === own && css(own).pointerEvents === 'none' && hit.contains(own)) return { range, clips: clipping, inView: now };
+  return null;
+}
+
+/** The element whose box holds the text of `el`: itself, or for one without a box of its own, the
+ *  nearest around it that has one. */
+function holder(el: Element, css: (e: Element) => CSSStyleDeclaration): Element {
+  let e = el;
+  while (css(e).display === 'contents' && e.parentElement) e = e.parentElement;
+  return e;
 }
 
 /** Scrolls the panes around the match so it shows, in the middle of each that has it out of sight or
- *  under `cover` (the find bar). Panes that only clip (the canvas) are left as they are. */
+ *  under `cover` (the find bar), starting with the element holding its text. Panes that only clip
+ *  (the canvas) are left as they are. */
 export function reveal(range: Range, cover: Element | null) {
   const el = range.startContainer.parentElement;
-  for (let a = el?.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+  for (let a: Element | null = el; a && a !== document.documentElement; a = a.parentElement) {
     const s = getComputedStyle(a);
     if (!scrolls(a, s)) continue;
     const r = around(textRects(range));

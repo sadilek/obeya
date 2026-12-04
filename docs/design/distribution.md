@@ -67,7 +67,10 @@ would show Edge's), so in the app the page brings one, the same on every platfor
 Ctrl+F elsewhere, and Find…, Find Next and Find Previous in the Mac's Edit menu, open a field at the
 bottom right, where it covers neither the bar nor an open card's head. It looks through the text the
 owner sees, as a browser's find does: hidden text, text clipped away and text covered (the canvas
-under an open card) do not count, text a pane can scroll to does. Typing marks every match and shows
+under an open card) do not count, text a pane can scroll to does. Clipped away includes what the
+element holding the text cuts off itself: the rest of a card's title or description after its last
+line, which lies below the card, out of sight.
+Text the pointer passes through (a group's name) counts where nothing else lies over it. Typing marks every match and shows
 the count ("3 of 12"); Enter and Shift+Enter (Cmd/Ctrl+G, F3) step through them, scrolling the panes
 around the current one so it shows, never the canvas; the matches follow the page as it changes. Esc
 closes it and gives the focus back. A word split by markup (a bold part) is found; a match never runs
