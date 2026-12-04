@@ -63,6 +63,8 @@
 .dp-screen { position: relative; }
 .dp video { width: 100%; display: block; background: #000; cursor: pointer; }
 .dp-slot { display: contents; }
+/* the frame a paused video was moved to, over the picture WebKit leaves standing (video-player.ts) */
+.dp-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 /* in full screen the picture takes what the caption and the controls leave */
 .dp.full { display: flex; flex-direction: column; border-radius: 0; }
 .dp.full .dp-screen { flex: 1; min-height: 0; display: flex; background: #000; }

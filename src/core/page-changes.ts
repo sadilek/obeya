@@ -37,6 +37,7 @@ export const PAGE_CHANGES = [
   { id: '2026-11-09-pointer', kinds: ['video'] },
   { id: '2026-11-09-word-times', kinds: ['video'] },
   { id: '2026-11-19-artifact-address', kinds: ['html'] },
+  { id: '2026-12-04-paused-frame', kinds: ['video'] },
 ] as const satisfies readonly PageChange[];
 
 export type KnownChange = (typeof PAGE_CHANGES)[number];
@@ -52,7 +53,7 @@ export const THEME_CHANGED = 'theme';
 export type OutdatedBy = PageChangeId | typeof THEME_CHANGED;
 
 /** The sample pages' hash (`pagesHash` in site-pages.ts) the changes above account for. */
-export const PAGES_HASH = { video: '4fffa67faa75', html: '2f89ad628265', stacked: '67074c602880' };
+export const PAGES_HASH = { video: 'e4b62dd3e620', html: '2f89ad628265', stacked: '6877e9b89a66' };
 
 /** The version a page published now gets: the newest change; '' while there is none. */
 export const pagesVersion = (changes: readonly PageChange[] = PAGE_CHANGES): string => changes.at(-1)?.id ?? '';

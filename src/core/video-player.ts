@@ -248,6 +248,35 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   on(cc, 'pointerenter', () => (ccHint.hidden = stored(CAPTIONS_KEY_KNOWN) === '1'));
   on(video, 'click', toggle);
 
+  // the frame a paused video stands at, drawn over it: WebKit (Safari, the Mac app's window) seeks a
+  // paused video, but leaves the picture it shows at the frame it paused on until it plays again
+  const still = document.createElement('canvas');
+  still.className = 'dp-still';
+  still.hidden = true;
+  video.after(still);
+  const drawStill = () => {
+    if (!video.paused || video.readyState < 2 || !video.videoWidth) return void (still.hidden = true);
+    const scale = Math.min(1, 1920 / video.videoWidth);
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
+    if (still.width !== width || still.height !== height) [still.width, still.height] = [width, height];
+    try {
+      still.getContext('2d')!.drawImage(video, 0, 0, width, height);
+      still.hidden = false;
+    } catch {
+      still.hidden = true;
+    }
+  };
+  on(video, 'seeked', drawStill);
+  // playing again, it goes once the video shows a frame of its own: until then the frozen picture would show
+  const unstill = () => (still.hidden = true);
+  on(video, 'play', () => {
+    if (still.hidden) return;
+    if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(() => !video.paused && unstill());
+    else video.addEventListener('timeupdate', unstill, { once: true });
+  });
+  on(video, 'emptied', unstill);
+
   // the captions: one track at a time, in the language picked, drawn under the picture rather than over it
   let track: TextTrack | null = null;
   const tracks = () => [...video.textTracks];
@@ -462,6 +491,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
       if (i >= 0) players.splice(i, 1);
       caption.remove();
       controls.remove();
+      still.remove();
       root.removeAttribute('data-captions');
     },
   };
