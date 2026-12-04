@@ -3,7 +3,7 @@
 // session of each of them. One picker under the card's buttons names it, whichever button starts the
 // agent, and changes it in one place. One component for every card that starts an agent.
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CardAction, Item } from '../core/types';
 import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups } from '../core/agents';
@@ -337,6 +337,12 @@ const shortName = (m: ModelChoice) => {
 function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[]; checked: string | undefined; onModel: (model: string) => void }) {
   const [query, setQuery] = useState('');
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
+  const field = useRef<HTMLInputElement>(null);
+  // the menu keeps the width it opened with while a search narrows it to shorter names
+  useLayoutEffect(() => {
+    const menu = field.current?.closest<HTMLElement>('.agent-menu');
+    if (menu) menu.style.minWidth = `${menu.offsetWidth}px`;
+  }, []);
   const p = t.agentPick;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   // OpenCode's own default stands above the providers, while no search narrows them
@@ -347,6 +353,7 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
   return (
     <>
       <input
+        ref={field}
         className="agent-search"
         type="search"
         placeholder={p.search}

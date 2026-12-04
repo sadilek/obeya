@@ -237,10 +237,13 @@ seconds.
 
 A local server gives a model less context than OpenCode counts with (Ollama 32k by default, whatever
 the model takes) and, beyond it, cuts the start of the conversation off without an error, Obeya's
-instructions with it. After each turn OpenCode reports the context used; once it reaches 80 % of
-what the local server gives the model (Ollama's `/api/ps`), the card says so in its log, with how to
-give more (the server's context length setting), once until the context has room again. A cloud
-model's context OpenCode compacts by itself; it gets no such line.
+instructions with it, and reports only what it kept. So Obeya's plugin measures each request to the
+model as it leaves (its size in characters, about four to a token: 16,400 estimated for 15,600
+counted); once a request reaches 80 % of what the local server gives the model (Ollama's `/api/ps`),
+the card says so in its log, with how to give more (the server's context length setting), once until
+the context has room again. Obeya's instructions with OpenCode's own take some 15,000 tokens, so a
+server set to 8k cuts them off at the first request. A cloud model's context OpenCode compacts by
+itself; it gets no such line.
 
 ### Harnesses, models and effort
 

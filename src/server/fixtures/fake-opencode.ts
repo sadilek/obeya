@@ -13,6 +13,7 @@
 // - `usage <used> <size>`: reports the context used of the model's and a cost, says `done`.
 // - `wait`: the turn goes on until steered (`_session/steering`: it says `steered: <text>`) or
 //   cancelled (`session/cancel`, without a word).
+// - `big <chars>`: a request to the model of that size, posted as Obeya's plugin does; says `big done`.
 // - `slow`: the turn takes 300 ms, says `slow done`.
 // - `fail`: the turn fails with a provider's error.
 // - anything else: says `echo: <text>`.
@@ -181,6 +182,10 @@ function acp() {
       const how = await new Promise<string | null>((done) => (turn = { steer: (t) => done(t), cancel: () => done(null) }));
       if (how === null) return { stopReason: 'cancelled' };
       say(sessionId, `steered: ${how}`);
+    } else if (verb === 'big') {
+      // a request to the model of that many characters, as Obeya's plugin posts its size
+      await post({ event: 'request', session: sessionId, size: Number(arg) });
+      say(sessionId, 'big done');
     } else if (verb === 'slow') {
       await new Promise((done) => setTimeout(done, 300));
       say(sessionId, 'slow done');

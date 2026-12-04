@@ -274,15 +274,22 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: expect.stringContaining('OpenRouter: 401 User not found.') }]);
   });
 
-  test("a local server's context nearly full is told once, until it has room again; a cloud model's is not", async () => {
-    const s = start({ model: 'ollama/qwen3-coder:30b', context: 32768 }, 'usage 20000 262144');
+  test("a local server's context nearly full is told once, by the size of the requests, until it has room again; a cloud model's is not", async () => {
+    // about four characters to a token
+    const s = start({ model: 'ollama/qwen3-coder:30b', context: 32768 }, 'big 80000');
     await until(() => s.idles() === 1);
-    s.session.send('usage 27000 262144');
+    s.session.send('big 108000');
     await until(() => s.idles() === 2);
-    s.session.send('usage 30000 262144');
+    s.session.send('big 120000');
     await until(() => s.idles() === 3);
     expect(s.events.filter((e) => e.type === 'context')).toEqual([{ type: 'context', used: 27000, size: 32768, model: 'ollama/qwen3-coder:30b' }]);
-    const t = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash' }, 'usage 99000 100000');
+    // compacted: room again, and told again once it nears the end
+    s.session.send('big 40000');
+    await until(() => s.idles() === 4);
+    s.session.send('big 110000');
+    await until(() => s.idles() === 5);
+    expect(s.events.filter((e) => e.type === 'context')).toHaveLength(2);
+    const t = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash' }, 'big 990000');
     await until(() => t.idles() === 1);
     expect(t.events.some((e) => e.type === 'context')).toBe(false);
   });

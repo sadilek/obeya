@@ -370,7 +370,7 @@ const de = {
     movedLimit: (from: string, when: string, to: string) => `${from} hat sein Nutzungslimit erreicht (bis ${when}): Der Agent dieser Karte läuft stattdessen auf ${to}.`,
     /** An OpenCode agent's conversation nears the context its local server gives the model, beyond which the server cuts its start off. */
     contextFull: (used: string, size: string, model: string) =>
-      `Das Gespräch des Agenten füllt ${used} der ${size} Tokens Kontext, die der lokale Server ${model} gibt. Darüber schneidet der Server den Anfang des Gesprächs ab, Obeyas Anweisungen eingeschlossen, ohne Fehlermeldung: Der Agent arbeitet dann ohne sie weiter. Mehr Kontext gibt die Kontextlänge in den Einstellungen des Servers (bei Ollama: „Context length“), ab dem nächsten Laden des Modells.`,
+      `Das Gespräch des Agenten braucht etwa ${used} Tokens Kontext, der lokale Server gibt ${model} ${size}. Darüber schneidet der Server den Anfang des Gesprächs ab, Obeyas Anweisungen eingeschlossen, ohne Fehlermeldung: Der Agent arbeitet dann ohne sie weiter. Mehr Kontext gibt die Kontextlänge in den Einstellungen des Servers (bei Ollama: „Context length“), ab dem nächsten Laden des Modells.`,
     movedOutage: (from: string, when: string, to: string) => `${from} ist gerade nicht erreichbar (neuer Versuch ${when}): Der Agent dieser Karte läuft stattdessen auf ${to}.`,
     /** The owner clicked "Continue with …": an agent on the other harness takes over. */
     movedByOwner: (from: string, to: string) => `Statt auf ${from} zu warten, macht ein Agent auf ${to} weiter. Er bekommt die Unterhaltung dieser Karte und das Protokoll des Agenten vor ihm.`,
@@ -981,7 +981,7 @@ const en: Messages = {
     limitStatusUntil: (when: string) => `Usage limit · continues ${when}`,
     movedLimit: (from: string, when: string, to: string) => `${from} has reached its usage limit (until ${when}): this card's agent runs on ${to} instead.`,
     contextFull: (used: string, size: string, model: string) =>
-      `The agent's conversation fills ${used} of the ${size} tokens of context the local server gives ${model}. Beyond that, the server cuts off the conversation's start, Obeya's instructions included, without an error: the agent then works on without them. More context comes from the context length in the server's settings (Ollama: “Context length”), from the model's next load.`,
+      `The agent's conversation needs about ${used} tokens of context, and the local server gives ${model} ${size}. Beyond that, the server cuts off the conversation's start, Obeya's instructions included, without an error: the agent then works on without them. More context comes from the context length in the server's settings (Ollama: “Context length”), from the model's next load.`,
     movedOutage: (from: string, when: string, to: string) => `${from} cannot be reached right now (tries again ${when}): this card's agent runs on ${to} instead.`,
     movedByOwner: (from: string, to: string) => `Instead of waiting for ${from}, an agent on ${to} goes on. It gets this card's conversation and the transcript of the agent before it.`,
     outageStatus: 'Claude not reachable',

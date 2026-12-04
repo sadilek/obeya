@@ -232,7 +232,8 @@ async function withServer<T>(bin: string, env: Env, ask: (get: <V>(path: string,
 
 /** Obeya's plugin in OpenCode's terms (its plugin API): every tool call and permission posted to the session's server, whose answer decides the permission. */
 export const PLUGIN = `// Obeya's OpenCode plugin: posts every tool call before and after it runs, and every permission
-// OpenCode evaluates, to the session's server (OBEYA_OPENCODE_HOOK); its answer decides the permission.
+// OpenCode evaluates, and the size of every request to the model, to the session's server
+// (OBEYA_OPENCODE_HOOK); its answer decides the permission.
 // Without that server (OpenCode started by someone else), it does nothing; where it cannot be asked,
 // a permission is refused.
 const url = process.env.OBEYA_OPENCODE_HOOK;
@@ -263,6 +264,14 @@ export default {
         if (a.message) e.message = a.message;
       }
     });
+    // how large each of the agent's requests to its model is, before a local server may cut it short
+    if (ctx.session && ctx.session.hook) {
+      await ctx.session.hook('http.request', async (e) => {
+        if (e.kind !== 'primary' || !e.request) return;
+        const body = await e.request.clone().text().catch(() => '');
+        if (body) await post({ event: 'request', session: e.sessionID, size: body.length });
+      });
+    }
   },
 };
 `;
@@ -364,13 +373,15 @@ class OpencodeDir {
 
 /** What Obeya's plugin posts. */
 interface HookCall {
-  event?: 'before' | 'after' | 'permission';
+  event?: 'before' | 'after' | 'permission' | 'request';
   tool?: string;
   id?: string;
   input?: Record<string, unknown>;
   action?: string;
   resources?: string[];
   status?: string;
+  /** A request's size to the model, in characters. */
+  size?: number;
 }
 
 /** Where a session's plugin posts: a server on the loopback that only this session's token opens. */
@@ -493,6 +504,9 @@ const QUIET_MS = 10_000;
 
 /** What starts a turn for a message steered in as the turn before ended, which OpenCode then gives the agent first. */
 const STEERED_LATE = 'Your turn ended just as the message above came in: go on with it.';
+
+/** Characters of a request to the model per token, about: JSON with English text and code. */
+const CHARS_PER_TOKEN = 4;
 
 /** How full a session's context gets before its card says so: of what the model has. */
 const CONTEXT_FULL = 0.8;
@@ -872,24 +886,23 @@ class OpencodeSession implements AgentSession {
         return;
       case 'usage_update':
         if (u.cost?.currency === 'USD' && typeof u.cost.amount === 'number') this.cost = u.cost.amount;
-        if (typeof u.used === 'number') void this.context(u.used, u.size);
         return;
     }
   }
 
   /**
-   * How full the session's context is, after each step: once it nears what the model has, the card is
-   * told, once until it has room again. What the model has is the least of what OpenCode counts with
-   * and what a local server gives it, which may be less (Ollama's context length): there the
-   * conversation's start, Obeya's instructions with it, would be cut off without a word.
+   * How full the session's context is, by the size of each request to the model: once it nears what a
+   * local server gives the model (Ollama's context length, which may be far less than the model takes),
+   * the card is told, once until it has room again. Beyond it the server cuts the conversation's start
+   * off, Obeya's instructions with it, without a word, and counts only what it kept: so the request is
+   * measured as it leaves, not by what the server says it read. A cloud model's context OpenCode
+   * compacts by itself as it fills.
    */
-  private async context(used: number, size: number | undefined) {
-    const server = await (this.o.localContext ?? ollamaContext())(this.model).catch(() => undefined);
-    const has = Math.min(size && size > 0 ? size : Infinity, server ?? Infinity);
-    if (!Number.isFinite(has) || this.closed) return;
-    if (used < has * CONTEXT_FULL / 2) this.toldFull = false;
-    // a cloud model's context OpenCode compacts by itself as it fills: only a local server's is told of
-    if (this.toldFull || used < has * CONTEXT_FULL || server === undefined) return;
+  private async context(used: number) {
+    const has = await (this.o.localContext ?? ollamaContext())(this.model).catch(() => undefined);
+    if (!has || this.closed) return;
+    if (used < (has * CONTEXT_FULL) / 2) this.toldFull = false;
+    if (this.toldFull || used < has * CONTEXT_FULL) return;
     this.toldFull = true;
     this.emit({ type: 'context', used, size: has, model: this.model });
   }
@@ -937,6 +950,10 @@ class OpencodeSession implements AgentSession {
         const update = this.spec.contextUpdate?.();
         if (update) this.send(update);
       }
+      return {};
+    }
+    if (h.event === 'request') {
+      if (typeof h.size === 'number') await this.context(Math.round(h.size / CHARS_PER_TOKEN));
       return {};
     }
     if (h.event !== 'permission') return {};
