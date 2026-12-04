@@ -1555,6 +1555,9 @@ const de = {
       notReady: (name: string) => `${name} (nicht eingerichtet)`,
       /** Where a harness is not set up: what makes it one to choose. */
       setUp: 'Einrichten unter Einrichtung → Agenten.',
+      /** The local model server OpenCode's agents reach, set once per machine. */
+      local: 'Lokaler Modell-Server (OpenCode)',
+      localHint: 'OpenAI-kompatible API auf diesem Rechner (Ollama, LM Studio, llama.cpp, vLLM). Seine Modelle stehen bei OpenCode obenan. Befehle von OpenCode-Agenten laufen ohne Sandbox.',
       roles: {
         coordinator: { name: 'Obeya', hint: 'Befehle, Planung, Nachschlagen, Projekt-Agenten, Lernen' },
         worker: { name: 'Agenten an Aufgaben', hint: 'bauen die Aufgaben' },
@@ -2253,15 +2256,15 @@ const de = {
   },
   /** The plan's usage limits in the bar (src/ui/usage.tsx), and the setting that shows or hides them. */
   /** The harnesses agents run on, by their names. */
-  harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } satisfies Record<Harness, string>,
+  harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
   usage: {
     /** The two groups of limits by name, for a limit of a kind the list does not know. */
     groups: { session: 'Sitzung', weekly: 'Woche' } as Record<string, string>,
     title: 'Nutzungslimits deiner Abos',
     /** Beside a plan's meters in the bar, once there are two plans. */
-    short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } satisfies Record<Harness, string>,
+    short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
     /** A plan's heading in the list. */
-    plans: { claude: 'Claude-Abo', codex: 'ChatGPT-Abo (Codex)', gemini: 'Google-AI-Abo (Gemini)' } satisfies Record<Harness, string>,
+    plans: { claude: 'Claude-Abo', codex: 'ChatGPT-Abo (Codex)', gemini: 'Google-AI-Abo (Gemini)', opencode: 'OpenCode' } satisfies Record<Harness, string>,
     /** Beside a plan no group of agents runs on, which the bar leaves out. */
     /** A limit by its kind, in the list under the bar's button. */
     kinds: { session: 'Sitzung (5 Stunden)', weekly_all: 'Woche, alle Modelle' } as Record<string, string>,
@@ -3952,6 +3955,8 @@ const en: Strings = {
       wait: 'Wait',
       notReady: (name: string) => `${name} (not set up)`,
       setUp: 'Set it up under Setup → Agents.',
+      local: 'Local model server (OpenCode)',
+      localHint: 'An OpenAI-compatible API on this machine (Ollama, LM Studio, llama.cpp, vLLM). Its models come first for OpenCode. Commands of OpenCode agents run without a sandbox.',
       roles: {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
         worker: { name: 'Agents on tasks', hint: 'build the tasks' },
@@ -4644,12 +4649,12 @@ const en: Strings = {
       `\`${checkout}\` has uncommitted changes to files the new commits change: ${files}. Commit them or put them aside with \`git stash\`; then "git pull" here brings in the commits.`,
     failed: (error: string) => `"git pull" failed: ${error}`,
   },
-  harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' },
+  harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' },
   usage: {
     groups: { session: 'Session', weekly: 'Week' },
     title: 'Usage limits of your plans',
-    short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' },
-    plans: { claude: 'Claude plan', codex: 'ChatGPT plan (Codex)', gemini: 'Google AI plan (Gemini)' },
+    short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' },
+    plans: { claude: 'Claude plan', codex: 'ChatGPT plan (Codex)', gemini: 'Google AI plan (Gemini)', opencode: 'OpenCode' },
     kinds: { session: 'Session (5 hours)', weekly_all: 'Week, all models' },
     scoped: (scope: string) => `Week, ${scope} only`,
     resets: (when: string) => `resets ${when}`,

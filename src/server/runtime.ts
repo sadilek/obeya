@@ -188,7 +188,7 @@ export const CODEX_SESSION = 'codex:';
 export const GEMINI_SESSION = 'gemini:';
 
 /** The harness a kept session runs on: Codex's threads and Gemini's sessions carry their marks (`CODEX_SESSION`, `GEMINI_SESSION`). */
-export const sessionHarness = (session: string): Harness => (session.startsWith(CODEX_SESSION) ? 'codex' : session.startsWith(GEMINI_SESSION) ? 'gemini' : 'claude');
+export const sessionHarness = (session: string): Harness => (session.startsWith(CODEX_SESSION) ? 'codex' : session.startsWith(GEMINI_SESSION) ? 'gemini' : session.startsWith('opencode:') ? 'opencode' : 'claude');
 
 /** What a fallback asks of a harness: whether it is at its limit now, and whether it is ready here (installed, logged in). */
 export interface Availability {
@@ -443,7 +443,7 @@ export interface ToolsHeard {
  * its session lists Obeya's tools anew from their server at every resume.
  */
 export function toolNews(heard: Record<string, string>, tools: AgentTool[], harness: Harness): string | undefined {
-  if (harness === 'gemini') return undefined;
+  if (harness === 'gemini' || harness === 'opencode') return undefined;
   const named = (name: string) => (harness === 'claude' ? `mcp__obeya__${name}` : name);
   const changed = tools.filter((t) => heard[t.name] !== undefined && heard[t.name] !== UNREACHABLE && heard[t.name] !== toolPrint(t));
   const added = harness === 'codex' ? tools.filter((t) => heard[t.name] === undefined) : [];

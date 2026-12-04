@@ -5,7 +5,7 @@
 
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type DemoSettings, type DemoSettingsView, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
-import { AGENT_ROLES, type AgentRole, HARNESSES } from '../core/agents';
+import { AGENT_ROLES, type AgentRole, type AgentsView, HARNESSES } from '../core/agents';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { knownLanguage, LANGUAGES } from '../core/locale';
@@ -983,6 +983,19 @@ function ToggleSetting({ on, load, save, text }: { on: boolean; load: () => Prom
  * agent that starts. A harness not set up on this machine is shown but not offered; at the limit
  * only the other harness's models are, after "Wait".
  */
+/** The local model server OpenCode's agents reach: a URL, saved as it is left. */
+function LocalModels({ view, onSave }: { view: AgentsView; onSave: (url: string) => void }) {
+  const a = t.config.agents;
+  const [url, setUrl] = useState(view.localModels ?? '');
+  return (
+    <label className="cfg-local">
+      <span>{a.local}</span>
+      <input type="url" placeholder="http://localhost:11434" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => url !== (view.localModels ?? '') && onSave(url)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+      <span className="hint">{a.localHint}</span>
+    </label>
+  );
+}
+
 function AgentsBlock({ on }: { on: boolean }) {
   const [view, setView] = useLoaded(on, api.agents);
   const { status, busy, act } = useAct();
@@ -1048,6 +1061,7 @@ function AgentsBlock({ on }: { on: boolean }) {
       {HARNESSES.map((h) => (
         <HarnessUpdate key={h} harness={h} view={view} onView={setView} />
       ))}
+      <LocalModels view={view} onSave={(url) => act(async () => setView(await api.saveLocalModels(url)))} />
       {unready.length > 0 && <p className="hint">{`${unready.map((h) => a.notReady(t.harnesses[h.id])).join(', ')}. ${a.setUp}`}</p>}
       {status && <p className="hint c-status">{status}</p>}
     </>

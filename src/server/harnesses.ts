@@ -23,6 +23,7 @@ import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex'
 import { geminiExecutable, geminiLogin, geminiModels, geminiVersion, geminiOn } from './gemini';
 import type { SshHost } from './hosts';
 import { idleClaude } from './claude';
+import { opencodeModels, opencodeVersion } from './opencode';
 import { messageOf } from '../core/text';
 
 /** What a look at a harness found. */
@@ -67,7 +68,7 @@ export interface HostHarness {
   update?(): Promise<void>;
 }
 
-const NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
 /**
  * A harness installed on one machine, this one or a host: its version as last looked at, the
@@ -200,7 +201,7 @@ export class Harnesses extends Listeners {
   /** The models Codex and Gemini list here, as last asked. */
   private models: Partial<Record<Harness, { at: number; list: Promise<HarnessModel[]> }>> = {};
   /** When each harness here was last looked at. */
-  private lookedAt: Record<Harness, number> = { claude: Date.now(), codex: Date.now(), gemini: Date.now() };
+  private lookedAt: Record<Harness, number> = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
   /** Each harness on this machine. */
   private here: Record<Harness, Install>;
   /**
@@ -220,6 +221,8 @@ export class Harnesses extends Listeners {
       /** Looks at Gemini; none: `findGemini`. */
       gemini?: () => Promise<HarnessFound | null>;
       geminiModels?: () => Promise<HarnessModel[]>;
+      /** The local model server OpenCode's agents reach, as set now. */
+      opencodeLocal?: () => string | undefined;
       /** Asks Claude Code which models it has; none: the aliases go without a version. */
       claudeModels?: (cwd: string) => Promise<ClaudeListed[]>;
       /** The newest Claude Code there is, of the channel given (none: the one this machine's Claude Code updates from); none: no update is offered. */
@@ -275,14 +278,24 @@ export class Harnesses extends Listeners {
         ready: () => this.ready('gemini'),
         changed,
       }),
+      opencode: new Install({
+        harness: 'opencode',
+        look: async () => {
+          const opencode = await findOpencode();
+          this.lookedAt.opencode = Date.now();
+          this.set({ opencode });
+        },
+        ready: () => this.ready('opencode'),
+        changed,
+      }),
     };
   }
 
   /** Looks at the harnesses again. */
   async refresh(): Promise<void> {
-    this.lookedAt = { claude: Date.now(), codex: Date.now(), gemini: Date.now() };
-    const [claude, codex, gemini] = await Promise.all([this.o.claude?.(), (this.o.codex ?? findCodex)(), (this.o.gemini ?? findGemini)()]);
-    this.set({ ...(claude !== undefined ? { claude } : {}), codex, gemini });
+    this.lookedAt = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
+    const [claude, codex, gemini, opencode] = await Promise.all([this.o.claude?.(), (this.o.codex ?? findCodex)(), (this.o.gemini ?? findGemini)(), findOpencode()]);
+    this.set({ ...(claude !== undefined ? { claude } : {}), codex, gemini, opencode });
   }
 
   /** What a look found (null: not installed). */
@@ -291,10 +304,11 @@ export class Harnesses extends Listeners {
     this.found = { ...this.found, ...found };
     if (JSON.stringify(this.found) === JSON.stringify(before)) return;
     // another Codex or Gemini may list other models
-    for (const h of ['codex', 'gemini'] as const) if (!this.ready(h) || this.found[h]?.version !== before[h]?.version) delete this.models[h];
+    for (const h of ['codex', 'gemini', 'opencode'] as const) if (!this.ready(h) || this.found[h]?.version !== before[h]?.version) delete this.models[h];
     this.here.claude.found(this.found.claude?.version);
     this.here.codex.found(this.found.codex?.version);
     this.here.gemini.found(this.found.gemini?.version);
+    this.here.opencode.found(this.found.opencode?.version);
     this.emit();
   }
 
@@ -386,7 +400,9 @@ export class Harnesses extends Listeners {
     const [codexListed, geminiListed] = await Promise.all((['codex', 'gemini'] as const).map((h) => (this.ready(h) ? this.listed(h) : [])));
     const codex: HarnessView = { id: 'codex', ready: this.ready('codex'), ...this.version('codex'), models: newestOfFamilies(codexListed!), ...this.updates('codex') };
     const gemini: HarnessView = { id: 'gemini', ready: this.ready('gemini'), ...this.version('gemini'), models: newestOfFamilies(geminiListed!), ...this.updates('gemini') };
-    return [claude, codex, gemini];
+    const opencodeListed = this.ready('opencode') ? await this.listed('opencode') : [];
+    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: opencodeListed };
+    return [claude, codex, gemini, opencode];
   }
 
   private version(h: Harness) {
@@ -427,11 +443,16 @@ export class Harnesses extends Listeners {
     (host === undefined ? this.here[harness] : this.there.get(`${harness} ${host}`)?.install)?.update();
   }
 
+  /** Forgets the models a harness lists, so the next view asks again (OpenCode's, after the local server changed). */
+  forget(h: 'codex' | 'gemini' | 'opencode') {
+    delete this.models[h];
+  }
+
   /** The models Codex or Gemini lists here, asked again once they are ten minutes old. */
-  private async listed(h: 'codex' | 'gemini'): Promise<HarnessModel[]> {
+  private async listed(h: 'codex' | 'gemini' | 'opencode'): Promise<HarnessModel[]> {
     const kept = this.models[h];
     if (kept && Date.now() - kept.at <= MODELS_FOR_MS) return kept.list;
-    const ask = h === 'codex' ? () => (this.o.codexModels ?? codexModels)(this.o.cwd) : () => (this.o.geminiModels ?? geminiModels)();
+    const ask = h === 'codex' ? () => (this.o.codexModels ?? codexModels)(this.o.cwd) : h === 'opencode' ? () => opencodeModels(this.o.opencodeLocal?.()) : () => (this.o.geminiModels ?? geminiModels)();
     const list = ask().catch((e) => {
       console.warn(`Obeya: ${NAMES[h]} did not list its models: ${messageOf(e)}`);
       delete this.models[h];
@@ -449,6 +470,12 @@ export async function findCodex(env: Record<string, string | undefined> = proces
   if (!bin || !version) return null;
   const login = await codexLogin(bin, env);
   return { version, loggedIn: login.loggedIn, ...(login.how ? { how: login.how } : {}) };
+}
+
+/** OpenCode on this machine: its version; it counts as logged in once installed (its providers each have their own login, a local server none). */
+export async function findOpencode(): Promise<HarnessFound | null> {
+  const version = await opencodeVersion();
+  return version ? { version, loggedIn: true, how: 'OpenCode' } : null;
 }
 
 /** Gemini on this machine (the Antigravity CLI): its version and whether it is logged in; null where it is not installed. */
@@ -531,6 +558,8 @@ function onHost(host: SshHost): Record<Harness, HostHarness> {
       claude: { name: host.name, harness: 'claude', reachable, look: () => host.claude(), models: () => claudeModels('/', host), update: () => host.updateClaude() },
       codex: { name: host.name, harness: 'codex', reachable, look: () => host.codex(), update: () => host.updateCodex() },
       gemini: { name: host.name, harness: 'gemini', reachable, look: () => geminiOn(host) },
+      // spike: OpenCode on hosts comes later
+      opencode: { name: host.name, harness: 'opencode', reachable, look: async () => null },
     };
     onHosts.set(host, them);
   }

@@ -5,7 +5,7 @@
 export const AGENT_ROLES = ['coordinator', 'worker', 'explorer', 'chores'] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 /** The coding agents Obeya runs its agents on, each on the machine's own installation and login. */
-export const HARNESSES = ['claude', 'codex', 'gemini'] as const;
+export const HARNESSES = ['claude', 'codex', 'gemini', 'opencode'] as const;
 export type Harness = (typeof HARNESSES)[number];
 /** Claude Code's models a setting may name: its default, or one of its aliases, each the newest of its family; the menus offer the aliases. */
 export const AGENT_MODELS = ['default', 'fable', 'opus', 'sonnet', 'haiku'] as const;
@@ -56,7 +56,11 @@ export const GEMINI_MODEL = /^gemini-(?=[^#]*#?[^#]*$)[\w.#-]{1,72}$/;
 /** The Gemini family a group runs on until the owner chooses another: Neon. */
 export const GEMINI_PRESET = 'gemini-#-neon';
 /** The harnesses whose models are chosen by family (`modelFamily`), each start resolving it to the newest of the family. */
-export const byFamily = (h: Harness): boolean => h !== 'claude';
+export const byFamily = (h: Harness): boolean => h !== 'claude' && h !== 'opencode';
+/** An OpenCode model as a setting names it: `<provider>/<model>` as OpenCode lists it (`ollama/qwen3-coder:30b`). */
+export const OPENCODE_MODEL = /^[\w.-]+\/\S{1,120}$/;
+/** The OpenCode model a group runs on until the owner chooses another (spike: a cloud model through OpenRouter). */
+export const OPENCODE_PRESET = 'openrouter/deepseek/deepseek-v4.1-flash';
 /** A Codex model id's family and version: `gpt-6.1-sol` is `gpt-#-sol` 6.1; none for an id without a number. */
 function codexVersion(id: string): { family: string; version: number[] } | null {
   const m = /^(\D*?)(\d+(?:\.\d+)*)(.*)$/.exec(id);
@@ -100,6 +104,7 @@ export function cardAgentOf(stored: string): CardAgent {
 export const modelFits = (harness: Harness, model: string): boolean => {
   if (harness === 'claude') return AGENT_MODELS.some((m) => m === model);
   if (harness === 'gemini') return model === 'default' || GEMINI_MODEL.test(model);
+  if (harness === 'opencode') return model === 'default' || OPENCODE_MODEL.test(model);
   return CODEX_MODEL.test(model) && (model === 'default' || !AGENT_MODELS.some((m) => m === model));
 };
 /** What applies until the owner chooses otherwise: Opus throughout, high effort for workers and exploration agents. */
@@ -124,16 +129,16 @@ export function replacement(group: AgentSetting, on: Harness, effort: AgentEffor
 }
 
 /** The harnesses by their names, the same in every language. */
-export const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+export const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
 /** An agent's harness and model as the card's conversation names them: Codex · Sol, Gemini · Neon, Claude Code · Opus. */
 export function agentName(s: { harness: Harness; model: string }): string {
-  const model = byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : `${s.model[0]!.toUpperCase()}${s.model.slice(1)}`;
+  const model = s.harness === 'opencode' ? s.model : byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : `${s.model[0]!.toUpperCase()}${s.model.slice(1)}`;
   return `${HARNESS_NAMES[s.harness]} · ${model}`;
 }
 
 /** The family a harness's agents run on until the owner chooses another: Codex's Sol, Gemini's Neon; none for Claude Code, whose presets name an alias. */
-export const PRESET_FAMILY: Partial<Record<Harness, string>> = { codex: CODEX_PRESET, gemini: GEMINI_PRESET };
+export const PRESET_FAMILY: Partial<Record<Harness, string>> = { codex: CODEX_PRESET, gemini: GEMINI_PRESET, opencode: OPENCODE_PRESET };
 
 /** The default of a group on a harness: the preset's effort, with the harness's preset model (Codex's Sol family, Gemini's Neon). */
 export function agentDefault(role: AgentRole, harness: Harness): AgentSetting {
@@ -262,4 +267,6 @@ export interface AgentsView {
   harnesses: HarnessView[];
   /** What a group the owner chose nothing for runs on here: Claude Code, unless it is not ready and Codex (else Gemini) is. */
   preset: Harness;
+  /** The local model server OpenCode's agents reach (`http://localhost:11434`); null: none set. */
+  localModels?: string | null;
 }

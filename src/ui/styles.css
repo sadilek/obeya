@@ -1875,6 +1875,9 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .cfg-hosts > .btn.small { margin-top: 0; }
 .cfg-host-rows + .btn.small { margin-top: 6px !important; }
 .cfg-agents { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(220px, 1fr) minmax(220px, 1fr); gap: 0 14px; align-items: center; max-width: 1100px; }
+.cfg-local { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr); gap: 4px 14px; align-items: center; max-width: 1100px; margin-top: 14px; }
+.cfg-local input { font: inherit; padding: 5px 8px; border: 1px solid var(--line, #ccc); border-radius: 6px; background: transparent; color: inherit; }
+.cfg-local .hint { grid-column: 2; }
 /* a picker that opens the menu of models (agentPick.tsx), looking like the dialog's selects */
 .model-picker { display: block; min-width: 0; }
 .model-picker-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; font: inherit; font-size: 13px; padding: 6px 12px 6px 9px; border-radius: 2px; text-align: left; cursor: pointer;
