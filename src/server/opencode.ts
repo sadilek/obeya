@@ -1,21 +1,22 @@
 // Agents on OpenCode (spike): the machine's own `opencode` and its login, driven through `opencode
 // acp` (acp.ts), one process per session, behind the same interface as the other harnesses. Every
-// model OpenCode reaches can run an agent: the providers of its own login, and a local model server
-// behind an OpenAI-compatible API (Ollama, LM Studio, llama.cpp, vLLM), whose URL is set once per
-// machine in Obeya's settings (`localModels`) and which Obeya enters as the provider `local`.
+// model OpenCode reaches can run an agent: the providers of its own login, a local server OpenCode
+// finds by itself (Ollama), and any provider the owner set up in OpenCode's own configuration (a
+// local LM Studio, llama.cpp or vLLM behind an OpenAI-compatible API, say). Obeya has no setting of
+// its own for models: what OpenCode lists, the menus offer.
 //
 // Every session runs OpenCode on a configuration directory of Obeya's own (`OPENCODE_CONFIG_DIR`,
-// `<OBEYA_HOME>/opencode`): the owner's own configuration (its plugins, MCP servers, permission
-// rules) stays out, while the login (OpenCode's data directory) stays the owner's. There: the
-// provider `local`, and Obeya's plugin (`plugins/obeya.js`), which posts every tool call before and
-// after it runs, and every permission OpenCode evaluates, to the session's server on the loopback
-// (`OBEYA_OPENCODE_HOOK`). Without a sandbox, the plugin's answers decide: anything goes inside the
-// workspace and the places workers may write to on the other harnesses too (the worktree's git
-// directory, the temporary directory, the demo directory); a tool that writes elsewhere is refused;
-// commands run without asking.
+// `<OBEYA_HOME>/opencode`), which takes the place of the owner's: of the owner's configuration only
+// its providers come along, while its plugins, MCP servers and permission rules stay out, and the
+// login (OpenCode's data directory) stays the owner's. There too: Obeya's plugin (`plugins/obeya.js`),
+// which posts every tool call before and after it runs, and every permission OpenCode evaluates, to
+// the session's server on the loopback (`OBEYA_OPENCODE_HOOK`). Without a sandbox, the plugin's
+// answers decide: anything goes inside the workspace and the places workers may write to on the
+// other harnesses too (the worktree's git directory, the temporary directory, the demo directory);
+// a tool that writes elsewhere is refused; commands run without asking.
 
-import { mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { messageOf } from '../core/text';
@@ -32,9 +33,6 @@ type Env = Record<string, string | undefined>;
 /** A session's id as Obeya keeps it, told apart from the other harnesses'. */
 export const OPENCODE_SESSION = 'opencode:';
 
-/** The provider id a local model server goes under in Obeya's OpenCode configuration. */
-export const LOCAL_PROVIDER = 'local';
-
 /** The OpenCode the agents run on: `OBEYA_OPENCODE`, else `opencode` on the PATH. */
 export function opencodeExecutable(env: Env = process.env): string | null {
   return env.OBEYA_OPENCODE || which('opencode', env);
@@ -48,34 +46,33 @@ export async function opencodeVersion(env: Env = process.env): Promise<string | 
   return r?.code === 0 ? (r.stdout.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null) : null;
 }
 
-/** The models a local server lists (`/v1/models`, OpenAI's shape), by their ids; none where it does not answer. */
-export async function localModels(url: string): Promise<string[]> {
-  try {
-    const res = await fetch(`${url.replace(/\/+$/, '')}/v1/models`, { signal: AbortSignal.timeout(3_000) });
-    if (!res.ok) return [];
-    const body = (await res.json()) as { data?: { id: string }[] };
-    return (body.data ?? []).map((m) => m.id);
-  } catch {
-    return [];
-  }
-}
+/** Providers that run on this machine: OpenCode finds Ollama and LM Studio by itself. */
+const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio', 'llama.cpp', 'llamacpp', 'vllm']);
+
+/** Whether a provider of the owner's configuration serves from this machine. */
+const onThisMachine = (p: unknown): boolean => {
+  const url = (p as { options?: { baseURL?: unknown } } | undefined)?.options?.baseURL;
+  return typeof url === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
+};
 
 /**
- * The models the menus offer for OpenCode: the local server's first, then those of OpenCode's own
- * login (`opencode models`), as `<provider>/<model>`.
+ * The models the menus offer for OpenCode, as `<provider>/<model>`: those OpenCode lists under
+ * Obeya's configuration directory (`opencode models`), the ones served on this machine first.
  */
-export async function opencodeModels(local: string | undefined, env: Env = process.env): Promise<HarnessModel[]> {
-  const own = local ? (await localModels(local)).map((id) => ({ id: `${LOCAL_PROVIDER}/${id}`, name: `${id} · ${new URL(local).host}` })) : [];
+export async function opencodeModels(dir: string, env: Env = process.env): Promise<HarnessModel[]> {
   const bin = opencodeExecutable(env);
-  let listed: string[] = [];
-  if (bin) {
-    const r = await spawnOutput([bin, 'models'], { env: cleanEnv(env), timeout: 60_000, cwd: tmpdir() }).catch(() => null);
-    listed = (r?.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
-  }
-  // the spike's menu: a few providers of the login, not all of them (the searchable menu comes later)
+  if (!bin) return [];
+  const own = await prepareDir(dir);
+  const r = await spawnOutput([bin, 'models', '--standalone'], { env: { ...cleanEnv(env), OPENCODE_CONFIG_DIR: dir, OPENCODE_DISABLE_AUTOUPDATE: '1' }, timeout: 60_000, cwd: tmpdir() }).catch(() => null);
+  const listed = (r?.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+  const local = listed.filter((id) => {
+    const provider = id.slice(0, id.indexOf('/'));
+    return LOCAL_PROVIDERS.has(provider) || onThisMachine(own[provider]);
+  });
+  // the spike's menu: of the cloud, a few models, not all of them (the searchable menu comes later)
   const picked = ['openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/qwen/qwen3-coder', 'openrouter/moonshotai/kimi-k3.1-pro', 'openrouter/z-ai/glm-5.3', 'openrouter/minimax/minimax-m4'];
   const cloud = picked.filter((id) => listed.includes(id));
-  return [...own, ...cloud.map((id) => ({ id }))];
+  return [...local, ...cloud].map((id) => ({ id }));
 }
 
 /** Obeya's plugin in OpenCode's terms (the V2 plugin API): every tool call and permission posted to the session's server. */
@@ -112,23 +109,58 @@ export default {
 };
 `;
 
-/** Obeya's OpenCode configuration directory: the provider `local` where a local server is set, and the plugin. */
-async function prepareDir(dir: string, local: string | undefined) {
-  await mkdir(join(dir, 'plugins'), { recursive: true });
-  const provider: Record<string, unknown> = {};
-  if (local) {
-    const models = await localModels(local);
-    provider[LOCAL_PROVIDER] = {
-      npm: '@ai-sdk/openai-compatible',
-      name: `Local (${new URL(local).host})`,
-      options: { baseURL: `${local.replace(/\/+$/, '')}/v1` },
-      models: Object.fromEntries(models.map((id) => [id, { name: id, tool_call: true }])),
-    };
+/** OpenCode's own configuration directory, the owner's. */
+const ownConfigDir = (env: Env = process.env): string => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
+
+/** JSON with comments and trailing commas, as OpenCode's configuration allows (`opencode.jsonc`). */
+function parseJsonc(text: string): unknown {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      i = text.indexOf('*/', i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += c;
   }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+/** The providers of the owner's own OpenCode configuration, by their ids; none where it has none. */
+async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
+  for (const name of ['opencode.jsonc', 'opencode.json', 'config.json']) {
+    const text = await readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null);
+    if (text === null) continue;
+    try {
+      const provider = (parseJsonc(text) as { provider?: unknown }).provider;
+      return provider && typeof provider === 'object' ? (provider as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+/**
+ * Obeya's OpenCode configuration directory: the providers of the owner's configuration, and the
+ * plugin. Returns those providers.
+ */
+async function prepareDir(dir: string): Promise<Record<string, unknown>> {
+  await mkdir(join(dir, 'plugins'), { recursive: true });
+  const provider = await ownProviders();
   // the agent asks the owner through Obeya (`ask`), not OpenCode's own question tool, which no one answers here
-  const config = { $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { question: 'deny' }, ...(local ? { provider } : {}) };
+  const config = { $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { question: 'deny' }, ...(Object.keys(provider).length ? { provider } : {}) };
   await writeFile(join(dir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);
   await writeFile(join(dir, 'plugins', 'obeya.js'), PLUGIN);
+  return provider;
 }
 
 /** What Obeya's plugin posts. */
@@ -214,10 +246,10 @@ const toolServer = new McpToolServer();
 
 /**
  * Runs agents through `opencode acp` on this machine's OpenCode login, with `dir` as Obeya's own
- * OpenCode configuration directory. `local`: the local model server's URL, asked at each start.
+ * OpenCode configuration directory.
  * `writable`: directories outside every workspace agents write to as well (the demo directory).
  */
-export function opencodeRuntime(o: { dir: string; local: () => string | undefined; writable?: () => string[] }): AgentRuntime {
+export function opencodeRuntime(o: { dir: string; writable?: () => string[] }): AgentRuntime {
   return { start: (spec, firstMessage, images) => new OpencodeSession(spec, o, firstMessage, images) };
 }
 
@@ -255,7 +287,7 @@ class OpencodeSession implements AgentSession {
 
   constructor(
     private spec: AgentSpec,
-    private o: { dir: string; local: () => string | undefined; writable?: () => string[] },
+    private o: { dir: string; writable?: () => string[] },
     firstMessage: string | undefined,
     images: string[] | undefined,
   ) {
@@ -296,8 +328,7 @@ class OpencodeSession implements AgentSession {
     const spec = this.spec;
     const bin = opencodeExecutable({ ...process.env, ...spec.env });
     if (!bin) throw new Error('OpenCode is not installed on this machine: no `opencode` on the PATH');
-    const local = this.o.local();
-    await prepareDir(this.o.dir, local);
+    await prepareDir(this.o.dir);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
     this.writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), '/tmp', '/private/tmp', ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
     if (this.closed) return;

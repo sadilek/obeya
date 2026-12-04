@@ -14,7 +14,7 @@
 // (Obeya's own looks at its version, models and quota are such runs, here and on the hosts), at most
 // every 15 minutes.
 
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_MODELS, type AgentModel, HARNESSES, type Harness, type HarnessHost, type HarnessUpdate, type HarnessModel, type HarnessView, modelName, modelVersion, newestOfFamilies } from '../core/agents';
 import { Kept } from '../core/kept';
@@ -222,7 +222,7 @@ export class Harnesses extends Listeners {
       gemini?: () => Promise<HarnessFound | null>;
       geminiModels?: () => Promise<HarnessModel[]>;
       /** The local model server OpenCode's agents reach, as set now. */
-      opencodeLocal?: () => string | undefined;
+      opencodeDir?: string;
       /** Asks Claude Code which models it has; none: the aliases go without a version. */
       claudeModels?: (cwd: string) => Promise<ClaudeListed[]>;
       /** The newest Claude Code there is, of the channel given (none: the one this machine's Claude Code updates from); none: no update is offered. */
@@ -452,7 +452,7 @@ export class Harnesses extends Listeners {
   private async listed(h: 'codex' | 'gemini' | 'opencode'): Promise<HarnessModel[]> {
     const kept = this.models[h];
     if (kept && Date.now() - kept.at <= MODELS_FOR_MS) return kept.list;
-    const ask = h === 'codex' ? () => (this.o.codexModels ?? codexModels)(this.o.cwd) : h === 'opencode' ? () => opencodeModels(this.o.opencodeLocal?.()) : () => (this.o.geminiModels ?? geminiModels)();
+    const ask = h === 'codex' ? () => (this.o.codexModels ?? codexModels)(this.o.cwd) : h === 'opencode' ? () => opencodeModels(this.o.opencodeDir ?? join(tmpdir(), 'obeya-opencode')) : () => (this.o.geminiModels ?? geminiModels)();
     const list = ask().catch((e) => {
       console.warn(`Obeya: ${NAMES[h]} did not list its models: ${messageOf(e)}`);
       delete this.models[h];

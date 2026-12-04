@@ -28,8 +28,6 @@ interface Settings {
   /** The on/off choices (`SWITCHES`), each only where it differs from its default. */
   usageMeter?: boolean;
   costs?: boolean;
-  /** The local model server OpenCode's agents reach (an OpenAI-compatible API, `http://localhost:11434`); absent: none. */
-  localModels?: string;
 }
 
 /**
@@ -109,7 +107,7 @@ export function saveSwitch(home: string, key: Switch, input: unknown): UsageMete
 }
 
 /** Saves one of the owner's choices, or with `null` takes it out; the other settings in the file stay. */
-function save<K extends 'language' | 'conversationLanguage' | 'theme' | 'remote' | 'usageMeter' | 'costs' | 'localModels'>(home: string, key: K, value: Settings[K] | null, what: string) {
+function save<K extends 'language' | 'conversationLanguage' | 'theme' | 'remote' | 'usageMeter' | 'costs'>(home: string, key: K, value: Settings[K] | null, what: string) {
   write(home, { ...read(home), [key]: value ?? undefined });
   console.log(`Obeya: ${what} saved to ${join(home, SETTINGS_FILE)}`);
 }
@@ -178,7 +176,7 @@ export function agentSetting(home: string, role: AgentRole, fallback: Harness = 
 /** Each group's setting, with the harnesses this machine has (`Harnesses.view`). */
 export function agentsView(home: string, harnesses: HarnessView[] = [], fallback?: Harness): AgentsView {
   const agents = Object.fromEntries(AGENT_ROLES.map((r) => [r, agentSetting(home, r, fallback)])) as Record<AgentRole, AgentSetting>;
-  return { file: join(home, SETTINGS_FILE), agents, harnesses, preset: fallback ?? 'claude', localModels: localModelsUrl(home) ?? null };
+  return { file: join(home, SETTINGS_FILE), agents, harnesses, preset: fallback ?? 'claude' };
 }
 
 /**
@@ -246,21 +244,4 @@ export function saveRemote(home: string, input: unknown): RemoteSetting | null {
   if (given !== null && !remote) throw new BadRequest('invalid', 'remote must be null, { via: "tailscale" } or { via: "address", address }, each with an optional awake: "always"');
   save(home, 'remote', remote, `other devices ${remote ? `reach it ${remote.via === 'tailscale' ? 'through Tailscale' : `at ${remote.address}`}` : 'do not reach it'},`);
   return remote;
-}
-
-/** The local model server's URL, where the owner set one. */
-export const localModelsUrl = (home: string): string | undefined => (typeof read(home).localModels === 'string' && read(home).localModels) || undefined;
-
-/** Saves the local model server's URL; empty takes it out. */
-export function saveLocalModels(home: string, input: unknown): { url: string | null } {
-  const url = typeof input === 'object' && input && typeof (input as { url?: unknown }).url === 'string' ? (input as { url: string }).url.trim().replace(/\/+$/, '') : '';
-  if (url) {
-    try {
-      new URL(url);
-    } catch {
-      throw new BadRequest('invalid', 'the local model server is a URL, e.g. http://localhost:11434');
-    }
-  }
-  save(home, 'localModels', url || null, 'local model server');
-  return { url: url || null };
 }

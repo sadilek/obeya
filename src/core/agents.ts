@@ -267,6 +267,4 @@ export interface AgentsView {
   harnesses: HarnessView[];
   /** What a group the owner chose nothing for runs on here: Claude Code, unless it is not ready and Codex (else Gemini) is. */
   preset: Harness;
-  /** The local model server OpenCode's agents reach (`http://localhost:11434`); null: none set. */
-  localModels?: string | null;
 }

@@ -93,7 +93,7 @@ import { qwen3Serve, speak, voiceSpec } from '../../plugin/skills/demo/lib/voice
 import { Voicing } from './walkthrough';
 import { ScratchEnd } from './scratch';
 import type { Language } from '../core/locale';
-import { agentSetting, conversationLanguage, localModelsUrl, ownerLanguage, switchView } from './settings';
+import { agentSetting, conversationLanguage, ownerLanguage, switchView } from './settings';
 import { loginLink } from './owner';
 import { Stalls } from './stalls';
 import { hideConsoleWindows, oneStartAtATime } from './spawn';
@@ -331,7 +331,7 @@ const harnesses = new Harnesses({
     return c.version ? { version: c.version, loggedIn: c.loggedIn } : null;
   },
   claudeModels,
-  opencodeLocal: () => localModelsUrl(home),
+  opencodeDir: join(home, 'opencode'),
   claudeNewest: (channel) => claudeNewest(channel),
   updateClaude: () => updateClaude(),
   codexNewest,
@@ -383,7 +383,7 @@ function agentRuntime() {
   const atLimit = (h: Harness, r: AgentRuntime) => (fake === h ? limitedRuntime(Date.now() + 2 * 3_600_000) : r);
   // a worker's demos and artifacts go to the demo directory, outside its workspace
   const gemini = geminiRuntime({ dir: join(home, 'gemini'), writable: () => [demoDirectory(readDemoSettings(home))] });
-  const opencode = opencodeRuntime({ dir: join(home, 'opencode'), local: () => localModelsUrl(home), writable: () => [demoDirectory(readDemoSettings(home))] });
+  const opencode = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [demoDirectory(readDemoSettings(home))] });
   const live = byHarness({ claude: atLimit('claude', withRest(newest, rest)), codex: atLimit('codex', withRest(codexRuntime, rest)), gemini: atLimit('gemini', withRest(gemini, rest)), opencode: withRest(opencode, rest) });
   if (values.record) return recordingRuntime(live, resolve(values.record), home);
   if (!values.replay) return live;

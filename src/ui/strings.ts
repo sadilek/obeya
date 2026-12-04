@@ -1556,8 +1556,6 @@ const de = {
       /** Where a harness is not set up: what makes it one to choose. */
       setUp: 'Einrichten unter Einrichtung → Agenten.',
       /** The local model server OpenCode's agents reach, set once per machine. */
-      local: 'Lokaler Modell-Server (OpenCode)',
-      localHint: 'OpenAI-kompatible API auf diesem Rechner (Ollama, LM Studio, llama.cpp, vLLM). Seine Modelle stehen bei OpenCode obenan. Befehle von OpenCode-Agenten laufen ohne Sandbox.',
       roles: {
         coordinator: { name: 'Obeya', hint: 'Befehle, Planung, Nachschlagen, Projekt-Agenten, Lernen' },
         worker: { name: 'Agenten an Aufgaben', hint: 'bauen die Aufgaben' },
@@ -3955,8 +3953,6 @@ const en: Strings = {
       wait: 'Wait',
       notReady: (name: string) => `${name} (not set up)`,
       setUp: 'Set it up under Setup → Agents.',
-      local: 'Local model server (OpenCode)',
-      localHint: 'An OpenAI-compatible API on this machine (Ollama, LM Studio, llama.cpp, vLLM). Its models come first for OpenCode. Commands of OpenCode agents run without a sandbox.',
       roles: {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
         worker: { name: 'Agents on tasks', hint: 'build the tasks' },

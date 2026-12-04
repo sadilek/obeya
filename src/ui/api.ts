@@ -200,7 +200,6 @@ export const api = {
   saveCosts: (on: boolean) => call<CostsView>('PUT', '/api/costs', { on }),
   /** The model and effort of each group of agents. */
   agents: () => call<AgentsView>('GET', '/api/agents'),
-  saveLocalModels: (url: string) => call<AgentsView>('PUT', '/api/agents/local', { url }),
   /** Saves the model or the effort of one group. */
   saveAgents: (role: AgentRole, choice: Partial<Omit<AgentSetting, 'fallback'>> & { fallback?: AgentFallback | null }) => call<AgentsView>('PUT', '/api/agents', { [role]: choice }),
   /** Updates Claude Code in the background, here or on the host named; the view says how far it got. */
