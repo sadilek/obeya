@@ -247,8 +247,8 @@ instructions with it, and reports only what it kept. So Obeya's plugin measures 
 model as it leaves (its size in characters, about four to a token: 16,400 estimated for 15,600
 counted); once a request reaches 80 % of what the local server gives the model (Ollama's `/api/ps`),
 the card says so in its log, with how to give more (the server's context length setting), once until
-the context has room again. Obeya's instructions with OpenCode's own take some 15,000 tokens, so a
-server set to 8k cuts them off at the first request. A cloud model's context OpenCode compacts by
+the context has room again. Obeya's instructions with OpenCode's own take some 17,000 tokens, so a
+server set to 16k cuts them off at the first request. A cloud model's context OpenCode compacts by
 itself; it gets no such line.
 
 ### Harnesses, models and effort
