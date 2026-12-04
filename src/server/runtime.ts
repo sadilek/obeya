@@ -74,7 +74,13 @@ export type AgentEvent =
    * limit (or, with `outage`, cannot be reached) until `until` (milliseconds): it started there, or
    * a turn there stopped before the agent did anything and it started afresh on the fallback.
    */
-  | { type: 'moved'; from: Harness; to: AgentSetting; until: number; outage?: true };
+  | { type: 'moved'; from: Harness; to: AgentSetting; until: number; outage?: true }
+  /**
+   * The session's conversation nears what its model has of context on the local server that runs it
+   * (`size` tokens, `used` of them): beyond it, that server cuts the conversation's start off (Ollama).
+   * Told once, until it has room again.
+   */
+  | { type: 'context'; used: number; size: number; model: string };
 
 /**
  * What keeps a turn from going on until `resetsAt` (milliseconds, where known): the account's usage
@@ -186,9 +192,11 @@ export const CODEX_SESSION = 'codex:';
 
 /** A Gemini session's id as Obeya keeps it for a session (`AgentEvent` `session`), told apart from the others'. */
 export const GEMINI_SESSION = 'gemini:';
+/** An OpenCode session's id as Obeya keeps it (`opencode:<id>`). */
+export const OPENCODE_SESSION = 'opencode:';
 
 /** The harness a kept session runs on: Codex's threads and Gemini's sessions carry their marks (`CODEX_SESSION`, `GEMINI_SESSION`). */
-export const sessionHarness = (session: string): Harness => (session.startsWith(CODEX_SESSION) ? 'codex' : session.startsWith(GEMINI_SESSION) ? 'gemini' : session.startsWith('opencode:') ? 'opencode' : 'claude');
+export const sessionHarness = (session: string): Harness => (session.startsWith(CODEX_SESSION) ? 'codex' : session.startsWith(GEMINI_SESSION) ? 'gemini' : session.startsWith(OPENCODE_SESSION) ? 'opencode' : 'claude');
 
 /** What a fallback asks of a harness: whether it is at its limit now, and whether it is ready here (installed, logged in). */
 export interface Availability {
@@ -528,7 +536,7 @@ export function limitedRuntime(resetsAt: number): AgentRuntime {
       let closed = false;
       let ended!: () => void;
       const done = new Promise<void>((r) => (ended = r));
-      const id = `${spec.harness === 'codex' ? CODEX_SESSION : spec.harness === 'gemini' ? GEMINI_SESSION : ''}${crypto.randomUUID()}`;
+      const id = `${spec.harness === 'codex' ? CODEX_SESSION : spec.harness === 'gemini' ? GEMINI_SESSION : spec.harness === 'opencode' ? OPENCODE_SESSION : ''}${crypto.randomUUID()}`;
       const turn = () =>
         setTimeout(() => {
           if (closed) return;

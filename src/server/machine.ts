@@ -32,7 +32,7 @@ import { parseRemote, repoInfo } from './repo';
 import { COMPILED } from './resources';
 import { claudeExecutable, machineClaude, runClaudeHere } from './claude';
 import { codexExecutable, CodexLogins, type CodexLoginState, runCodex, spawnOptions, startArgv } from './codex';
-import { findCodex, findGemini, type HarnessFound, type Harnesses } from './harnesses';
+import { findCodex, findGemini, findOpencode, type HarnessFound, type Harnesses } from './harnesses';
 import { geminiExecutable } from './gemini';
 import { extendPath, freshPath, which } from './path';
 import { failureText } from './spawn';
@@ -54,10 +54,12 @@ const INSTALLERS = {
 const AGY_INSTALL = 'https://antigravity.google/docs/install';
 
 /** How to install what the needed parts and pull requests need, on this platform. */
-export function machineHint(id: 'claude' | 'codex' | 'gemini' | 'uv' | 'git' | 'gh', platform: string, family: LinuxFamily, brew: boolean): NonNullable<MachineItem['install']> {
+export function machineHint(id: 'claude' | 'codex' | 'gemini' | 'opencode' | 'uv' | 'git' | 'gh', platform: string, family: LinuxFamily, brew: boolean): NonNullable<MachineItem['install']> {
   const win = platform === 'win32';
   // the Antigravity CLI by its own installer, into ~/.local/bin
   if (id === 'gemini') return { commands: win ? [] : ['curl -fsSL https://antigravity.google/cli/install.sh | bash'], url: AGY_INSTALL };
+  // OpenCode by npm's package, the same on every platform
+  if (id === 'opencode') return { commands: ['npm install -g @opencode/cli'], url: 'https://opencode.ai/docs' };
   // Codex has no installer of its own: Homebrew's cask on a Mac, else npm's package
   if (id === 'codex') return { commands: [platform === 'darwin' && brew ? 'brew install --cask codex' : 'npm install -g @openai/codex'], url: 'https://developers.openai.com/codex/cli' };
   if (id === 'claude' || id === 'uv') {
@@ -355,6 +357,8 @@ export interface MachineOptions {
   findCodex?: (env: Env) => Promise<HarnessFound | null>;
   /** Looks at Gemini; tests give their own. */
   findGemini?: (env: Env) => Promise<HarnessFound | null>;
+  /** Looks at OpenCode; none: `findOpencode`. */
+  findOpencode?: (env: Env) => Promise<HarnessFound | null>;
 }
 
 /** What the check found, with how Obeya acts on each piece. */
@@ -401,7 +405,7 @@ export class MachineSetup {
     const arch = this.o.arch ?? process.arch;
     const family = platform === 'linux' ? linuxFamily() : null;
     const brew = platform === 'darwin' && !!which('brew', env);
-    const hint = (id: 'claude' | 'codex' | 'gemini' | 'uv' | 'git' | 'gh') => machineHint(id, platform, family, brew);
+    const hint = (id: 'claude' | 'codex' | 'gemini' | 'opencode' | 'uv' | 'git' | 'gh') => machineHint(id, platform, family, brew);
     /** A missing piece, offered at a click where its first command runs without a password. */
     const missing = (item: Omit<MachineItem, 'state'>): MachineItem => {
       const command = item.install?.commands[0];
@@ -410,8 +414,13 @@ export class MachineSetup {
     const logins: Found['logins'] = {};
 
     const agentsPart = async (): Promise<MachineItem[]> => {
-      const [claude, codex, gemini] = await Promise.all([findClaude(env, this.o.compiled ?? COMPILED, platform, arch), (this.o.findCodex ?? findCodex)(env), (this.o.findGemini ?? findGemini)(env)]);
-      this.o.harnesses?.set({ claude: claude.version ? { version: claude.version, loggedIn: claude.loggedIn } : null, codex, gemini });
+      const [claude, codex, gemini, opencode] = await Promise.all([
+        findClaude(env, this.o.compiled ?? COMPILED, platform, arch),
+        (this.o.findCodex ?? findCodex)(env),
+        (this.o.findGemini ?? findGemini)(env),
+        (this.o.findOpencode ?? findOpencode)(env),
+      ]);
+      this.o.harnesses?.set({ claude: claude.version ? { version: claude.version, loggedIn: claude.loggedIn } : null, codex, gemini, opencode });
       const claudeItems: MachineItem[] = [];
       if (claude.sdk) claudeItems.push({ id: 'claude', state: 'ok', found: `${CHECKED_CLAUDE} (Agent SDK)` });
       else claudeItems.push(claude.version ? { id: 'claude', state: 'ok', found: claude.version } : missing({ id: 'claude', install: hint('claude') }));
@@ -434,10 +443,12 @@ export class MachineSetup {
       if (gemini?.loggedIn) geminiItems.push({ id: 'geminiLogin', state: 'ok', ...(gemini.how ? { found: gemini.how } : {}) });
       else if (gemini) geminiItems.push(missing({ id: 'geminiLogin', install: { commands: ['agy acp --login'] }, act: 'login' }));
       else geminiItems.push({ id: 'geminiLogin', state: 'missing' });
-      // one harness with its login is enough: the others' pieces are then not needed, nor Codex's and Gemini's while none is ready
+      // OpenCode needs no login of its own: each provider it reaches has its own, a local server none
+      const opencodeItems: MachineItem[] = [opencode ? { id: 'opencode', state: 'ok', found: opencode.version! } : missing({ id: 'opencode', install: hint('opencode') })];
+      // one harness with its login is enough: the others' pieces are then not needed, nor Codex's, Gemini's and OpenCode's while none is ready
       const ready = (items: MachineItem[]) => items.every((i) => i.state === 'ok');
       const either = (items: MachineItem[]) => items.map((i): MachineItem => (i.state === 'ok' ? i : { ...i, or: true }));
-      const all = [claudeItems, codexItems, geminiItems];
+      const all = [claudeItems, codexItems, geminiItems, opencodeItems];
       const first = all.find(ready) ?? claudeItems;
       return all.flatMap((items) => (items === first ? items : either(items)));
     };

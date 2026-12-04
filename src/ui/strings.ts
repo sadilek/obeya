@@ -282,6 +282,12 @@ const de = {
     effort: 'Effort',
     /** The effort chosen, beside the harness and model in the line beside the button. */
     chosenEffort: (effort: string) => `Effort ${effort}`,
+    /** OpenCode's part of the menu: its search field, its providers' groups, a free model, the rest of a group. */
+    search: 'Modell suchen …',
+    local: (address: string) => `Lokal · ${address}`,
+    free: 'kostenlos',
+    more: (n: number) => `${n} weitere`,
+    none: 'Kein Modell passt.',
   },
   /** A newer version of a harness (`name`: Claude Code, Codex) that is out, in a card's menu of models and in the Configuration's agents. */
   harnessUpdate: {
@@ -1545,7 +1551,7 @@ const de = {
       title: 'Agenten und Modelle',
       /** By what a group the owner chose nothing for runs on here (`AgentsView.preset`). */
       hint: (preset: Harness) =>
-        `Worauf jede Gruppe von Agenten läuft (Claude Code, Codex oder Gemini, mit deinem Abo dort), welches Modell sie nimmt und wie viel es nachdenkt (Effort). Voreingestellt ist überall ${preset === 'codex' ? 'Codex mit Sol, da auf diesem Rechner Claude Code nicht eingerichtet ist' : preset === 'gemini' ? 'Gemini mit Neon, da auf diesem Rechner nur Gemini eingerichtet ist' : 'Claude Code mit Opus'}, mit hohem Effort für Agenten an Aufgaben und Explorations-Agenten, sonst mittlerem. Ein Codex- oder Gemini-Modell steht für seine Familie: Ein Agent läuft auf ihrer neuesten Version auf dem Rechner, auf dem er arbeitet. Gilt sofort für jeden Agenten, der danach startet; einer, der gerade arbeitet, bleibt bei dem, womit er begann. „Am Limit“: Worauf eine Gruppe ausweicht, solange die Laufzeit, auf der sie läuft, an ihrem Nutzungslimit oder nicht erreichbar ist; mit „Warten“ warten ihre Agenten bis dahin.`,
+        `Worauf jede Gruppe von Agenten läuft (Claude Code, Codex oder Gemini, mit deinem Abo dort, oder OpenCode, auf jedem Modell, das es erreicht), welches Modell sie nimmt und wie viel es nachdenkt (Effort). Voreingestellt ist überall ${preset === 'codex' ? 'Codex mit Sol, da auf diesem Rechner Claude Code nicht eingerichtet ist' : preset === 'gemini' ? 'Gemini mit Neon, da auf diesem Rechner nur Gemini eingerichtet ist' : preset === 'opencode' ? 'OpenCode mit seinem Standardmodell, da auf diesem Rechner nur OpenCode eingerichtet ist' : 'Claude Code mit Opus'}, mit hohem Effort für Agenten an Aufgaben und Explorations-Agenten, sonst mittlerem. Ein Codex- oder Gemini-Modell steht für seine Familie: Ein Agent läuft auf ihrer neuesten Version auf dem Rechner, auf dem er arbeitet. Gilt sofort für jeden Agenten, der danach startet; einer, der gerade arbeitet, bleibt bei dem, womit er begann. „Am Limit“: Worauf eine Gruppe ausweicht, solange die Laufzeit, auf der sie läuft, an ihrem Nutzungslimit oder nicht erreichbar ist; mit „Warten“ warten ihre Agenten bis dahin.`,
       harness: 'Läuft auf',
       /** The column of each group's fallback while its harness is at its usage limit. */
       fallback: 'Am Limit',
@@ -1555,7 +1561,11 @@ const de = {
       notReady: (name: string) => `${name} (nicht eingerichtet)`,
       /** Where a harness is not set up: what makes it one to choose. */
       setUp: 'Einrichten unter Einrichtung → Agenten.',
-      /** The local model server OpenCode's agents reach, set once per machine. */
+      /** Under the groups while one of them (or its fallback) runs on OpenCode: what its agents run without, and what to expect of small models. */
+      opencodeHint:
+        'OpenCode läuft ohne Sandbox: Befehle der Agenten laufen ohne Abschirmung auf diesem Rechner. Obeya lehnt Schreiben außerhalb des Workspace nur beim Datei-Werkzeug ab; ein Shell-Befehl kann das umgehen. Kleine und kostenlose Modelle ziehen Aufgaben oft nicht sauber durch: Sie schweifen ab, ändern ungefragt Dateien oder bleiben in Schleifen hängen.',
+      /** OpenCode's own default model, where a group runs on it (`default`). */
+      opencodeDefault: 'OpenCode-Standardmodell',
       roles: {
         coordinator: { name: 'Obeya', hint: 'Befehle, Planung, Nachschlagen, Projekt-Agenten, Lernen' },
         worker: { name: 'Agenten an Aufgaben', hint: 'bauen die Aufgaben' },
@@ -2062,7 +2072,7 @@ const de = {
     readyLater: 'geht, der Rest lädt beim ersten Gebrauch',
     open: (n: number) => (n === 1 ? '1 fehlt' : `${n} fehlen`),
     sections: {
-      needed: { title: 'Agenten', hint: 'Ohne Claude Code, Codex oder Gemini, und ohne git, arbeitet kein Agent. Eins davon reicht: Claude Code läuft auf deinem Claude-Abo, Codex auf deinem ChatGPT-Abo, Gemini (die Antigravity CLI) auf deinem Google-AI-Abo; welche Agenten worauf laufen, wählst du in der Konfiguration unter Agenten und Modelle. Die Agenten committen unter deinem Namen.' },
+      needed: { title: 'Agenten', hint: 'Ohne Claude Code, Codex, Gemini oder OpenCode, und ohne git, arbeitet kein Agent. Eins davon reicht: Claude Code läuft auf deinem Claude-Abo, Codex auf deinem ChatGPT-Abo, Gemini (die Antigravity CLI) auf deinem Google-AI-Abo, OpenCode auf jedem Modell, das es erreicht (auch lokalen, etwa in Ollama); welche Agenten worauf laufen, wählst du in der Konfiguration unter Agenten und Modelle. Die Agenten committen unter deinem Namen.' },
       pr: { title: 'Pull Requests', hint: 'Freigegebene Arbeit geht als Pull Request auf GitHub, außer die Einstellungen eines Repositorys sagen etwas anderes. Nötig erst bei der ersten Freigabe.' },
       voice: { title: 'Sprachbefehle', hint: 'Leertaste halten und sagen, was zu tun ist. Obeya bestätigt schriftlich: auf der Karte oder in Obeyas Fenster (Schaltfläche oben rechts, Taste C).' },
       demos: { title: 'Demos', hint: 'Agenten zeigen ihre Arbeit als vertontes Video. Ohne das schicken sie eine Zusammenfassung.' },
@@ -2074,6 +2084,7 @@ const de = {
       codexLogin: 'Anmeldung bei Codex',
       gemini: 'Gemini (Antigravity CLI)',
       geminiLogin: 'Anmeldung bei Google (Gemini)',
+      opencode: 'OpenCode',
       git: 'git',
       gitUser: 'Name und E-Mail für Commits',
       gh: 'GitHub CLI (gh)',
@@ -2803,6 +2814,11 @@ const en: Strings = {
     reset: 'Use the settings',
     effort: 'Effort',
     chosenEffort: (effort: string) => `effort ${effort}`,
+    search: 'Search models …',
+    local: (address: string) => `Local · ${address}`,
+    free: 'free',
+    more: (n: number) => `${n} more`,
+    none: 'No model matches.',
   },
   harnessUpdate: {
     out: (name: string, version: string, host?: string, now?: string) => (host ? `${name} ${version} is out, ${host} has ${now}` : `${name} ${version} is out`),
@@ -3947,12 +3963,15 @@ const en: Strings = {
     agents: {
       title: 'Agents and models',
       hint: (preset: Harness) =>
-        `What each group of agents runs on (Claude Code, Codex or Gemini, with your plan there), which model it uses and how much it thinks (effort). Preset is ${preset === 'codex' ? 'Codex with Sol throughout, since Claude Code is not set up on this machine' : preset === 'gemini' ? 'Gemini with Neon throughout, since only Gemini is set up on this machine' : 'Claude Code with Opus throughout'}, with high effort for agents on tasks and exploration agents, medium for the rest. A Codex or Gemini model stands for its family: an agent runs on its newest version on the machine it works on. Applies at once to every agent that starts afterwards; one at work keeps what it started with. “At the limit”: what a group switches to while the harness it runs on is at its usage limit or cannot be reached; with “Wait” its agents wait until then.`,
+        `What each group of agents runs on (Claude Code, Codex or Gemini, with your plan there, or OpenCode, on any model it reaches), which model it uses and how much it thinks (effort). Preset is ${preset === 'codex' ? 'Codex with Sol throughout, since Claude Code is not set up on this machine' : preset === 'gemini' ? 'Gemini with Neon throughout, since only Gemini is set up on this machine' : preset === 'opencode' ? 'OpenCode with its default model throughout, since only OpenCode is set up on this machine' : 'Claude Code with Opus throughout'}, with high effort for agents on tasks and exploration agents, medium for the rest. A Codex or Gemini model stands for its family: an agent runs on its newest version on the machine it works on. Applies at once to every agent that starts afterwards; one at work keeps what it started with. “At the limit”: what a group switches to while the harness it runs on is at its usage limit or cannot be reached; with “Wait” its agents wait until then.`,
       harness: 'Runs on',
       fallback: 'At the limit',
       wait: 'Wait',
       notReady: (name: string) => `${name} (not set up)`,
       setUp: 'Set it up under Setup → Agents.',
+      opencodeHint:
+        'OpenCode runs without a sandbox: the agents’ commands run unshielded on this machine. Obeya refuses writing outside the workspace only for the file tool; a shell command can get around it. Small and free models often do not carry a task through cleanly: they wander off, change files nobody asked for or get stuck in loops.',
+      opencodeDefault: 'OpenCode’s default model',
       roles: {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
         worker: { name: 'Agents on tasks', hint: 'build the tasks' },
@@ -4459,7 +4478,7 @@ const en: Strings = {
     readyLater: 'works, the rest loads on first use',
     open: (n: number) => `${n} missing`,
     sections: {
-      needed: { title: 'Agents', hint: 'Without Claude Code, Codex or Gemini, and without git, no agent works. One of them is enough: Claude Code runs on your Claude subscription, Codex on your ChatGPT subscription, Gemini (the Antigravity CLI) on your Google AI subscription; which agents run on which you choose in the configuration under Agents and models. The agents commit under your name.' },
+      needed: { title: 'Agents', hint: 'Without Claude Code, Codex, Gemini or OpenCode, and without git, no agent works. One of them is enough: Claude Code runs on your Claude subscription, Codex on your ChatGPT subscription, Gemini (the Antigravity CLI) on your Google AI subscription, OpenCode on any model it reaches (local ones too, in Ollama, say); which agents run on which you choose in the configuration under Agents and models. The agents commit under your name.' },
       pr: { title: 'Pull requests', hint: 'Approved work goes out as a pull request on GitHub, unless a repository’s settings say otherwise. Needed only at the first approval.' },
       voice: { title: 'Voice commands', hint: 'Hold Space and say what to do. Obeya confirms in writing: on the card or in Obeya’s panel (button at the top right, key C).' },
       demos: { title: 'Demos', hint: 'Agents show their work as a narrated video. Without it they send a summary.' },
@@ -4471,6 +4490,7 @@ const en: Strings = {
       codexLogin: 'Codex login',
       gemini: 'Gemini (Antigravity CLI)',
       geminiLogin: 'Google login (Gemini)',
+      opencode: 'OpenCode',
       git: 'git',
       gitUser: 'Name and e-mail for commits',
       gh: 'GitHub CLI (gh)',

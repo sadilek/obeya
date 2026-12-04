@@ -113,8 +113,10 @@ export function opencodeModelsOf(ids: string[], details: { models: ListedModel[]
     const p = providers.get(providerId);
     const local = localAddress(p?.settings?.baseURL);
     const provider: ModelProvider = { id: providerId, name: PROVIDER_NAMES[providerId] ?? p?.name ?? providerId, ...(local ? { local } : {}) };
-    // free: a cloud model whose every price is zero; a local server's models are free anyway and go as local
-    const free = !local && !!m?.cost?.length && m.cost.every((c) => !c.input && !c.output);
+    // free: a cloud model whose every price is zero; a local server's models are free anyway and go as
+    // local; OpenRouter's routers list no price of their own but pass on that of the model they pick
+    const router = providerId === 'openrouter' && id.startsWith('openrouter/openrouter/') && !/free$/.test(id);
+    const free = !local && !router && !!m?.cost?.length && m.cost.every((c) => !c.input && !c.output);
     const efforts = AGENT_EFFORTS.filter((e) => m?.variants?.some((v) => v.id === e));
     return {
       id,
@@ -136,14 +138,19 @@ export async function opencodeModels(dir: string, env: Env = process.env): Promi
   const bin = opencodeExecutable(env);
   if (!bin) return [];
   await opencodeDir(dir).prepare([]);
-  const [r, details] = await Promise.all([runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000), serverDetails(bin, opencodeEnv(dir, env)).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null))]);
+  const r = await runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000);
   if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
   const ids = r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+  const details = await serverDetails(bin, opencodeEnv(dir, env), ids).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
   return opencodeModelsOf(ids, details ?? { models: [], providers: [] });
 }
 
-/** What OpenCode's server says of its models and providers: a server of its own on the loopback, asked until it has its catalog (half a minute at most), then ended. */
-async function serverDetails(bin: string, env: Env): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
+/**
+ * What OpenCode's server says of its models and providers: a server of its own on the loopback, asked
+ * until it has every model of `ids` (half a minute at most: it finds local servers' models a moment
+ * after the others), then ended.
+ */
+async function serverDetails(bin: string, env: Env, ids: string[]): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
   const password = randomBytes(24).toString('base64url');
   const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
   const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, ...spawnOptions(argv) });
@@ -164,11 +171,19 @@ async function serverDetails(bin: string, env: Env): Promise<{ models: ListedMod
     if (!url) throw new Error('it did not start within 20 seconds');
     const headers = { Authorization: `Basic ${btoa(`opencode:${password}`)}` };
     const get = async <T>(path: string): Promise<T> => ((await (await fetch(`${url}${path}`, { headers, signal: AbortSignal.timeout(20_000) })).json()) as { data: T }).data;
-    // the catalog loads after the server listens: an empty list is one not loaded yet
+    // the catalog loads after the server listens, a local server's models last
     const until = Date.now() + 30_000;
+    const wanted = new Set(ids.map((id) => id.slice(0, id.indexOf('/'))));
     let models: ListedModel[] = [];
-    while (!(models = await get<ListedModel[]>('/api/model')).length && Date.now() < until) await Bun.sleep(250);
-    const [providers, fallback] = await Promise.all([get<ListedProvider[]>('/api/provider'), get<{ id: string; providerID: string } | null>('/api/model/default').catch(() => null)]);
+    let providers: ListedProvider[] = [];
+    for (;;) {
+      [models, providers] = await Promise.all([get<ListedModel[]>('/api/model'), get<ListedProvider[]>('/api/provider')]);
+      const listed = new Set(models.map((m) => `${m.providerID}/${m.id}`));
+      const all = ids.every((id) => listed.has(id)) && [...wanted].every((w) => providers.some((p) => p.id === w));
+      if (all || Date.now() > until) break;
+      await Bun.sleep(250);
+    }
+    const fallback = await get<{ id: string; providerID: string } | null>('/api/model/default').catch(() => null);
     return { models, providers, ...(fallback ? { default: fallback } : {}) };
   } finally {
     p.stdin?.end();

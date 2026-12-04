@@ -1049,6 +1049,8 @@ function AgentsBlock({ on }: { on: boolean }) {
         <HarnessUpdate key={h} harness={h} view={view} onView={setView} />
       ))}
       {unready.length > 0 && <p className="hint">{`${unready.map((h) => a.notReady(t.harnesses[h.id])).join(', ')}. ${a.setUp}`}</p>}
+      {/* what agents on OpenCode run without, once a group or its fallback runs there */}
+      {AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode') && <p className="hint cfg-warn">{a.opencodeHint}</p>}
       {status && <p className="hint c-status">{status}</p>}
     </>
   );

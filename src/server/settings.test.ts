@@ -192,7 +192,7 @@ test('byHarness starts each agent on the runtime of the harness its spec names, 
   const claude = new FakeRuntime();
   const codex = new FakeRuntime();
   const gemini = new FakeRuntime();
-  const runtime = byHarness({ claude, codex, gemini });
+  const runtime = byHarness({ claude, codex, gemini, opencode: new FakeRuntime() });
   const spec = { cwd: '/r', system: '', tools: [], onEvent: () => {} };
   runtime.start({ ...spec, harness: 'codex' });
   runtime.start(spec);

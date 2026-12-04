@@ -384,7 +384,7 @@ function agentRuntime() {
   // a worker's demos and artifacts go to the demo directory, outside its workspace
   const gemini = geminiRuntime({ dir: join(home, 'gemini'), writable: () => [demoDirectory(readDemoSettings(home))] });
   const opencode = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [demoDirectory(readDemoSettings(home))] });
-  const live = byHarness({ claude: atLimit('claude', withRest(newest, rest)), codex: atLimit('codex', withRest(codexRuntime, rest)), gemini: atLimit('gemini', withRest(gemini, rest)), opencode: withRest(opencode, rest) });
+  const live = byHarness({ claude: atLimit('claude', withRest(newest, rest)), codex: atLimit('codex', withRest(codexRuntime, rest)), gemini: atLimit('gemini', withRest(gemini, rest)), opencode: atLimit('opencode', withRest(opencode, rest)) });
   if (values.record) return recordingRuntime(live, resolve(values.record), home);
   if (!values.replay) return live;
   const refusedFile = join(home, 'replay-refused.txt');

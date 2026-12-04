@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CardAction, Item } from '../core/types';
-import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName } from '../core/agents';
+import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, providerGroups } from '../core/agents';
 import { useMenuClose, usePlaced } from './menu';
 import { api, failText } from './api';
 import { usePoll } from './act';
@@ -19,8 +19,19 @@ import { t } from './strings';
 let last: AgentsView | null = null;
 const agentsView = () => api.agents().then((v) => (last = v));
 
-/** A model as a picker names it, without its version: Claude's by Obeya's names for them, Codex's and Gemini's by their family's name, else its id. */
-export const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'name'>) => (harness === 'claude' ? (t.config.agents.models[m.value as AgentModel] ?? m.value) : (m.name ?? m.value));
+/** A model as a picker names it, without its version: Claude's by Obeya's names for them, Codex's and Gemini's by their family's name, OpenCode's by the name OpenCode gives it, else its id. */
+export const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'name'>) =>
+  harness === 'claude'
+    ? (t.config.agents.models[m.value as AgentModel] ?? m.value)
+    : harness === 'opencode'
+      ? m.value === 'default'
+        ? t.config.agents.opencodeDefault
+        : // a local server's model OpenCode names by its id alone, without its provider in front
+          (m.name ?? m.value.slice(m.value.indexOf('/') + 1))
+      : (m.name ?? m.value);
+
+/** Harnesses whose models a picker names by what the harness lists (a family's name, OpenCode's model names), not by their id. */
+const named = (h: Harness) => byFamily(h) || h === 'opencode';
 
 /** The efforts a model of `choices` takes; every effort for one that does not say. */
 export const effortsOf = (choices: ModelChoice[], model: string) => choices.find((m) => m.value === model)?.efforts ?? AGENT_EFFORTS;
@@ -28,7 +39,7 @@ export const effortsOf = (choices: ModelChoice[], model: string) => choices.find
 /** A harness and model as the owner knows them: "Claude Code · Opus", "Codex · Sol", "Gemini · Neon" (a family by its name, without a version). */
 export function agentLabel(view: AgentsView | null, harness: Harness, model: string): string {
   if (harness === 'claude' && model === 'default') return t.config.agents.models.default;
-  const choice = byFamily(harness) ? modelChoices(view?.harnesses.find((h) => h.id === harness), model).find((c) => c.value === model) : undefined;
+  const choice = named(harness) ? modelChoices(view?.harnesses.find((h) => h.id === harness), model).find((c) => c.value === model) : undefined;
   return `${t.harnesses[harness]} · ${modelLabel(harness, choice ?? { value: model })}`;
 }
 
@@ -259,6 +270,13 @@ export function ModelMenu({
               {t.config.agents.notReady(t.harnesses[h])}
             </div>
           );
+        if (h === 'opencode')
+          return (
+            <div key={h} className="agent-group" role="group" aria-label={t.harnesses[h]}>
+              <div className="snooze-h agent-h">{t.harnesses[h]}</div>
+              <OpencodeModels choices={choices(h)} checked={on?.harness === h ? on.model : undefined} onModel={(m) => onModel(h, m)} />
+            </div>
+          );
         return (
           <div key={h} className="agent-group" role="group" aria-label={t.harnesses[h]}>
             <div className="snooze-h agent-h">{t.harnesses[h]}</div>
@@ -276,7 +294,8 @@ export function ModelMenu({
           </div>
         );
       })}
-      {on && (
+      {/* a model that takes no effort (an OpenCode model without variants) offers none */}
+      {on && takes.length > 0 && (
         <>
           <div className="snooze-h agent-h agent-effort-h">{t.agentPick.effort}</div>
           <div className="agent-efforts" role="group" aria-label={t.agentPick.effort}>
@@ -292,11 +311,75 @@ export function ModelMenu({
   );
 }
 
-/** A harness, model and effort as a picker's button names them: "Codex · Sol 6.1 · effort high". */
+/** A harness, model and effort as a picker's button names them: "Codex · Sol 6.1 · effort high"; without the effort for a model that takes none. */
 export function onModelLabel(view: AgentsView, on: OnModel): string {
   const choice = modelChoices(view.harnesses.find((h) => h.id === on.harness), on.model).find((c) => c.value === on.model);
   const model = `${modelLabel(on.harness, choice ?? { value: on.model })}${choice?.version ? ` ${choice.version}` : ''}`;
-  return [t.harnesses[on.harness], model, t.agentPick.chosenEffort(t.config.agents.efforts[on.effort])].join(' · ');
+  const effort = !choice || choice.efforts.length ? t.agentPick.chosenEffort(t.config.agents.efforts[on.effort]) : '';
+  return [t.harnesses[on.harness], model, effort].filter(Boolean).join(' · ');
+}
+
+/** How many models of a provider OpenCode's menu shows before "N more", unless one more or two would be all. */
+const SHOWN = 5;
+
+/** A model's name in OpenCode's menu, where "free" stands beside it: without the "(free)" or "Free" its name may end with. */
+const shortName = (m: ModelChoice) => {
+  const name = modelLabel('opencode', m);
+  return m.free ? name.replace(/\s*\(free\)$|\s+free$/i, '') || name : name;
+};
+
+/**
+ * OpenCode's part of a menu of models: a search field over every model it lists, and the models by
+ * provider (`providerGroups`: those on this machine first, then the free ones before the others),
+ * each provider's first few with "N more" for the rest, all of them while a search narrows them. The
+ * one checked shows in its group in any case.
+ */
+function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[]; checked: string | undefined; onModel: (model: string) => void }) {
+  const [query, setQuery] = useState('');
+  const [all, setAll] = useState<ReadonlySet<string>>(new Set());
+  const p = t.agentPick;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = words.length ? choices.filter((c) => words.every((w) => `${c.name ?? ''} ${c.value} ${c.provider?.name ?? ''}`.toLowerCase().includes(w))) : choices;
+  const groups = providerGroups(hits);
+  return (
+    <>
+      <input
+        className="agent-search"
+        type="search"
+        placeholder={p.search}
+        aria-label={p.search}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        // the menu's own keys (Escape aside) are the field's while it has the focus
+        onKeyDown={(e) => e.key !== 'Escape' && e.stopPropagation()}
+      />
+      {!groups.length && <div className="agent-none">{p.none}</div>}
+      {groups.map(({ provider, models }) => {
+        const whole = words.length > 0 || all.has(provider.id) || models.length <= SHOWN + 2;
+        const first = whole ? models : models.slice(0, SHOWN);
+        // the one checked, where it is not among the first
+        const shown = first.some((m) => m.value === checked) ? first : [...first, ...models.filter((m) => m.value === checked)];
+        return (
+          <div key={provider.id} className="agent-group" role="group" aria-label={provider.local ? p.local(provider.local) : provider.name}>
+            <div className="snooze-h agent-provider">{provider.local ? p.local(provider.local) : `${provider.name} · ${models.length}`}</div>
+            {shown.map((m) => (
+              <button key={m.value} className="snooze-opt" role="menuitemradio" aria-checked={m.value === checked} title={m.value} onClick={() => onModel(m.value)}>
+                <Check on={m.value === checked} />
+                {shortName(m)}
+                {m.free && <span className="agent-version">{p.free}</span>}
+              </button>
+            ))}
+            {shown.length < models.length && (
+              <button className="snooze-opt agent-more" onClick={() => setAll(new Set([...all, provider.id]))}>
+                <Check on={false} />
+                {p.more(models.length - shown.length)}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
 /**
@@ -433,8 +516,8 @@ export function RunsOn({ item }: { item: Item }) {
   // a card whose buttons start its agent names that among them, once (`AgentChoice`)
   const among = (item.state === 'planned' && !item.queue) || item.state === 'proposal' || (item.state === 'idea' && !item.archivedAt);
   const starting = !item.runsOn && (item.state === 'working' || (item.state === 'planned' && !!item.queue));
-  // Codex's and Gemini's models go by the names their harness gives them, as in the menu and before the session started
-  const codex = !!item.runsOn && byFamily(item.runsOn.harness);
+  // Codex's, Gemini's and OpenCode's models go by the names their harness gives them, as in the menu and before the session started
+  const codex = !!item.runsOn && named(item.runsOn.harness);
   const [view, setView] = useState<AgentsView | null>(last);
   useEffect(() => {
     if (!starting && !codex) return;

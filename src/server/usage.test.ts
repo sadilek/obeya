@@ -167,7 +167,7 @@ test("the meters of the harnesses: each runs while its harness has a login, and 
   claude.answers.push(usage(30));
   const codex = fakeSource();
   codex.answers.push(usage(60));
-  const ready: Record<Harness, boolean> = { claude: true, codex: false, gemini: false };
+  const ready: Record<Harness, boolean> = { claude: true, codex: false, gemini: false, opencode: false };
   const meters = new UsageMeters(
     [
       { harness: 'claude', meter: new UsageMeter(claude.open, { everyMs: 60_000, lingerMs: 0 }) },

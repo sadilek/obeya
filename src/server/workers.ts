@@ -3195,6 +3195,10 @@ export class Workers {
   private onEvent(cardId: string, live: Live, e: AgentEvent) {
     if (this.live.get(cardId) !== live) return;
     if (e.type === 'background') return this.backgroundChanged(cardId, live, e.tasks);
+    if (e.type === 'context') {
+      const n = (x: number) => x.toLocaleString(this.o.board.t === MESSAGES.de ? 'de-DE' : 'en-US');
+      return void this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.contextFull(n(e.used), n(e.size), e.model.replace(/^[^/]+\//, '')));
+    }
     // a turn may also start without a message from Obeya (a finished background command)
     this.setBusy(live, e.type !== 'idle');
     this.stopWaiting(live);
