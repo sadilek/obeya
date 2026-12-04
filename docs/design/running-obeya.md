@@ -485,9 +485,10 @@ server's own stalls out of `stalls.log`.
 ### Setup assistant
 
 One list of what Obeya needs on this machine, in four parts: *Agents* (Claude Code and its login,
-Codex and its login, git, and git's name and e-mail, without which an agent's commit fails; either
-harness with its login is enough, the other one's pieces then marked as not needed, and while
-neither is ready Claude Code is the one asked for, Codex offered instead); *Pull requests* (gh and its login,
+Codex and its login, Gemini and its login, OpenCode, git, and git's name and e-mail, without which
+an agent's commit fails; any one harness with its login is enough, the others' pieces then marked
+as not needed, and while none is ready Claude Code is the one asked for, the others offered instead;
+OpenCode needs no login of Obeya's, its providers each have their own, a local server none); *Pull requests* (gh and its login,
 needed at the first approval in a repository on GitHub); *Voice commands* and *Demos* (the
 configuration dialog's checks, each with the size still to download; uv above the speech recognition,
 whose "Install" waits for it; see The Voice input settings). Where agents run on the

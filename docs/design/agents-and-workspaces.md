@@ -4,9 +4,10 @@ A chapter of the [design doc](../design.md), whose header says how it is written
 
 ### Agents
 
-Agents run on one of three harnesses, each the machine's own installation on its own login (the
+Agents run on one of four harnesses, each the machine's own installation on its own login (the
 owner's subscription, no API key): Claude Code through the Agent SDK, Codex through
-`codex app-server` (see Codex), or Gemini through Antigravity's `agy acp` (see Gemini). Each group
+`codex app-server` (see Codex), Gemini through Antigravity's `agy acp` (see Gemini), or OpenCode
+through `opencode acp`, on any model OpenCode reaches, local ones included (see OpenCode). Each group
 of agents runs on the harness the owner chose for it (see Harnesses, models and effort). The rest of
 this section describes Claude Code. The compiled app
 runs the machine's own (`claude` on the `PATH`, else `~/.local/bin`, or `OBEYA_CLAUDE`); the
@@ -172,18 +173,75 @@ yet). A missing login ("Authentication required") offers to log in again on the 
 on this machine (`agy acp --login`, a code pasted there; for a session on a host, the terminal runs
 it there over SSH). On a host, see Hosts.
 
+#### OpenCode
+
+An OpenCode session is one `opencode acp` process on this machine (OpenCode on hosts is not offered
+yet: a card that would start there says OpenCode runs on this machine only), with one session,
+started with `session/new` or resumed after a restart with `session/resume` by its id (kept as
+`opencode:<id>`), the instructions appended to OpenCode's system prompt
+(`_meta.systemPrompt.append`), Obeya's tools as an MCP server over HTTP on the loopback, given with
+every start and resume, so a resumed session has them as they are now. They are given as tools of
+their own, not through OpenCode's Code Mode (a script that calls them, which small models get
+wrong), without a time limit per call (a question to the owner waits). The model is the one the
+group or card chose, set right after opening; one OpenCode does not list fails the start with the
+reason on the card, rather than run on OpenCode's own choice. Where none is chosen, the session runs
+on OpenCode's own default (see Harnesses, models and effort). The effort is the nearest one the
+model's variants take, none for a model without variants. Then the mode: `build` for agents that
+act, `plan` for read-only ones. OpenCode's tool calls reach the card as Claude Code's would (a
+command as `Bash`, a file written as `Write`, edited as `Edit`, Obeya's tools as `mcp__obeya__…`).
+OpenCode reads AGENTS.md and CLAUDE.md itself.
+
+A message to an idle session starts a turn. One during a turn goes into it after the step under way,
+through OpenCode's steering extension (`_session/steering`, offered in `initialize`); where the turn
+ended meanwhile, it starts the next. An OpenCode without that extension has the turn cancelled
+(`session/cancel`) and the message starts the next turn at once, since a local model's turn can run
+for minutes: a note from the owner, or Obeya's word that it restarts, never waits for the turn's end.
+What changed since the instructions were built goes with the result of Obeya's next tool, or after
+any other step as a message that steers the turn.
+
+Every session runs OpenCode on a configuration directory of Obeya's own (`OPENCODE_CONFIG_DIR`,
+`opencode/` in Obeya's home), so the owner's own OpenCode configuration stays untouched and only
+what Obeya needs runs: of the owner's global configuration only its providers are carried over (a
+local server set up there, a llama.cpp or vLLM server behind an OpenAI-compatible API), while its
+plugins, MCP servers and permission rules stay out; the logins (OpenCode's data directory) stay the
+owner's. A repository's own OpenCode configuration stays out as well (`OPENCODE_DISABLE_PROJECT_CONFIG`):
+its plugins would run on this machine before anyone trusted them. OpenCode does not update itself
+in a session. In Obeya's directory: the skills of Obeya's plugin, OpenCode's own question tool
+refused (no one answers it there: the agent asks through Obeya), and Obeya's OpenCode plugin.
+
+OpenCode has no sandbox; what runs and what is refused, Obeya's plugin decides. It posts every tool
+call before and after it runs, and every permission OpenCode evaluates, to the session's server on
+the loopback, whose URL with its token only that OpenCode process has (`OBEYA_OPENCODE_HOOK`).
+Anything runs inside the workspace and the places workers write to on the other harnesses too (the
+git directory a worktree commits into, the agent's extra directories, the temporary directory, the
+demo directory); a file tool writing elsewhere is refused, with the reason the agent reads. Commands
+run, except a foreground wait too long (see Waiting without blocking); a command that writes outside
+the workspace is not caught, which the Configuration says (see Harnesses, models and effort). The
+same call a third time in a row (OpenCode's `doom_loop`) is refused with the reason, so a small model
+stuck in a loop moves on. Read-only agents are refused every tool that does more than read. A
+folder's watch hears of each call before and after it (see Folders without git). A turn that fails
+ends with the provider's error on the card (a missing login at OpenRouter, say).
+
+A local server gives a model less context than OpenCode counts with (Ollama 32k by default, whatever
+the model takes) and, beyond it, cuts the start of the conversation off without an error, Obeya's
+instructions with it. After each step OpenCode reports the context used; once it reaches 80 % of
+what the local server gives the model (Ollama's `/api/ps`), the card says so in its log, with how to
+give more (the server's context length setting), once until the context has room again. A cloud
+model's context OpenCode compacts by itself; it gets no such line.
+
 ### Harnesses, models and effort
 
 Every agent belongs to one of four groups: the Coordinator (voice commands, estimates and schedules,
 look-ups, project agents, learner, retrospective, proposal rewrites), workers, ideas' exploration agents,
 and small jobs (the work retrospective's notes and proposals, a shared demo page's text, a card's
 title). The Configuration dialog's "Agents and models" sets for each group, in column "Runs on", the
-harness (Claude Code, Codex or Gemini; one not installed or not logged in is shown, not offered), the
+harness (Claude Code, Codex, Gemini or OpenCode; one not installed or not logged in is shown, not offered), the
 model (for Claude Code an alias: Fable, Opus, Sonnet, Haiku; for Codex a model family, Sol, Terra,
 Luna and whatever else its catalog for the login on this machine lists; for Gemini one of Gemini's
 own families agy lists, Neon, Argon, Hydrogen, Flash, while the Claude and GPT models agy also
-offers are left out, since they repeat what the other harnesses run directly) and the effort (low to
-max, for a Codex or Gemini family those its newest model here takes), all three in one picker that names them ("Claude
+offers are left out, since they repeat what the other harnesses run directly; for OpenCode every
+model it lists, see below) and the effort (low to max, for a Codex or Gemini family those its newest
+model here takes, for an OpenCode model the variants it has, none for one without), all three in one picker that names them ("Claude
 Code · Opus 5.5 · effort medium") and opens the same menu as the chip button among a card's buttons (see below), and marks the presets: Claude Code with Opus
 throughout, high effort for workers and exploration agents, medium otherwise. A Codex family shows
 by its name (Sol, Terra; Codex Max for `gpt-#-codex-max`; one named only by its version, as `o#`,
@@ -206,15 +264,29 @@ A family is the model id with its version number taken out (`gpt-6.1-sol` and `g
 an id without a number is a family of its own), so families with other names (`gpt-#-codex`, `o#`)
 work alike. Claude Code's default is no entry of its own; Codex's needs none. A family the catalog no
 longer lists stays shown as chosen. Another harness starts from its own preset model (for Codex the
-Sol family, for Gemini Neon) and keeps the effort. A group the owner chose no harness for runs on
-Claude Code, unless it is not ready on this machine and Codex is (else Gemini); there the presets
-are Codex with Sol (Gemini with Neon), and the dialog's hint says so. Stored in `settings.json` under `agents` (`{ "worker": { "harness": "codex", "model":
+Sol family, for Gemini Neon, for OpenCode its own default) and keeps the effort. A group the owner
+chose no harness for runs on Claude Code, unless it is not ready on this machine and Codex is (else
+Gemini, else OpenCode); there the presets are Codex with Sol (Gemini with Neon, OpenCode on its
+default), and the dialog's hint says so. Stored in `settings.json` under `agents` (`{ "worker": { "harness": "codex", "model":
 "gpt-#-terra" } }`), only where it differs from the preset; a model belongs to the harness stored
 beside it, Claude Code's where none is. A Codex or Gemini model id stored there (or with a card)
 reads as its family and `default` as the harness's preset; the next save writes the family. The API takes a model id as well and
 stores its family. Saving restarts nothing; agents starting afterwards take it, a
 running session keeps its own, except the voice commands' session, which reopens when the
 Coordinator's setting changes (as for another language).
+
+OpenCode's models are not families: each of the several hundred OpenCode lists for the providers it
+is logged in to, the local servers it finds and those the owner's OpenCode configuration names
+(`opencode models`, with names, providers, prices and variants from OpenCode's own server, `opencode
+serve`) is an entry of its own, stored by its id (`ollama/qwen3-coder:30b`). In the menu they stand
+under their provider ("Local · localhost:11434" for a server on this machine, else the provider's
+name and how many models it has), local servers first, then providers with free models, then the
+rest, free models first within each; each provider shows its first five with "N more", and a search
+field above filters all of them by name and id. OpenCode's own default (whatever its configuration or
+the last model used names) is the preset, "OpenCode's default model", shown with the model it is.
+The Configuration says under "Agents and models", while any group runs on OpenCode, that its agents'
+commands run without a sandbox, that writing outside the workspace is refused for the file tool
+only, and that small and free models often do not carry a task through cleanly.
 
 #### At the limit
 
@@ -313,7 +385,8 @@ so one updated on the command line shows its version and models then.
 Gemini gets no such line: agy updates itself, looking for a newer version each time it runs as a
 command, at most every 15 minutes, in the background, and Obeya's own looks at it (its version, its
 models, its quota for the bar; on a host its version and login) are such runs. Obeya looks at it
-again as at the others, so the version it shows follows.
+again as at the others, so the version it shows follows. OpenCode gets none either: it is updated
+the way it was installed, and Obeya shows the version it finds.
 
 Sessions on a host run that host's own `claude`, `codex` and `agy`, which Obeya looks at over the
 connection, each host the configuration names: as Obeya starts, again ten minutes after the last
@@ -339,7 +412,8 @@ each turn its harness reports the session's estimated cost in US dollars so far,
 (Claude Code's `total_cost_usd` on each result, its own estimate at API list prices; for Codex the
 thread's tokens from `thread/tokenUsage/updated`, priced at OpenAI's list prices in a table Obeya
 keeps, `src/server/prices.ts`; for Gemini the tokens each turn reports, added up over the session's
-process, priced at Google's list prices in a table of the same file). A session's cost is its latest total; a total below the one before
+process, priced at Google's list prices in a table of the same file; for OpenCode the session's cost
+it reports itself after each step, at its providers' prices, nothing for a local or free model). A session's cost is its latest total; a total below the one before
 means the harness started counting afresh (a resume without the earlier total, a cleared context),
 and what it had counted stays. The cost of an agent working for a card (its worker, an idea's
 exploration agent, a project's agent, the rewrite of its proposal) counts to that card, any other
@@ -860,7 +934,8 @@ session that never started there starts anew with its first message); a
 card waiting for the owner needs no session until their next message. The resumed session first ends
 the one the drop may have left running there, by the pid it wrote, never itself (a restarted host,
 a container say, reuses pids). A host needs git, Claude Code, Codex or Gemini (Codex and Gemini with
-their own logins and curl for their hooks), and what the repository's work needs.
+their own logins and curl for their hooks), and what the repository's work needs. OpenCode runs on
+this machine only.
 
 ### Decisions
 
@@ -991,6 +1066,37 @@ their own logins and curl for their hooks), and what the repository's work needs
   directly); "any ACP agent" in the menus (no need named; the protocol part stands apart for the
   next one). This replaces the decision of 2026-11-05 that Claude Code and Codex were the only
   harnesses, which named GitHub Copilot's ACP as the first candidate for a third.
+- **OpenCode as a fourth harness, through `opencode acp`, for local and other models** (owner,
+  2026-12-04): agents on a model of the owner's choosing, a local one on Ollama or LM Studio, a
+  llama.cpp or vLLM server behind an OpenAI-compatible API, OpenRouter's free models. OpenCode
+  reaches all of them with its own logins and configuration, speaks ACP, and steers a turn under
+  way. Rejected: Codex with a local provider (local models only); Claude Code with
+  `ANTHROPIC_BASE_URL` (needs a server that speaks Anthropic's API); an agent loop of Obeya's own;
+  "any ACP agent" as a setting; a setting of Obeya's own for a local model server (OpenCode finds
+  local servers itself, and the owner's own OpenCode configuration names the rest).
+- **Every model OpenCode lists in the menus, by provider, with a search** (owner, 2026-12-04): what
+  the owner set up in OpenCode is what they want to run on. Rejected: a short list Obeya picks
+  (whichever it leaves out is someone's model); families as for Codex (OpenCode's ids name no
+  versions to follow).
+- **OpenCode on a configuration directory of Obeya's own, the repository's left out** (2026-12-04):
+  OpenCode takes plugins from its global and the project's configuration, and a plugin runs on this
+  machine as OpenCode starts. The owner's providers come along, so the menus show what the owner's
+  OpenCode does. Rejected: the owner's configuration as it is (their plugins and permission rules
+  would decide over Obeya's); a repository's `opencode.json` (a plugin in a cloned repository would
+  run unasked).
+- **Without a sandbox, Obeya's plugin decides; no rules for commands** (owner, 2026-12-04): OpenCode
+  has no sandbox, and its permission prompts would make every command a question to the owner. The
+  workspace is allowed, a file tool writing outside it refused, commands run, and the Configuration
+  says so plainly. Rejected: guessing from a command's text what it writes (a heuristic that misses
+  as much as it catches, and gives a false sense of safety); approving every call to a person.
+- **A message during an OpenCode turn steers it, else cancels it** (2026-12-04): a local model's
+  turn ran for five minutes, during which the owner's note and Obeya's restart waited. OpenCode's
+  steering extension puts the message in after the step under way; without it, cancelling the turn
+  loses the step under way but not the session.
+- **A local model's context nearly full is said on the card** (2026-12-04): Ollama gives a model
+  32k unless set otherwise and drops the conversation's start beyond it without an error, so an agent
+  went on without Obeya's instructions. Rejected: setting the server's context from Obeya (a server
+  setting of the owner's, and a larger context needs memory the machine may not have).
 - **A Gemini directory of Obeya's own** (2026-11-20): agy reads hooks only from files (the
   workspace's `.agents/`, its global configuration, plugins), none per session or process, and its
   sandbox's grants only from a project's settings. Obeya's own `--gemini-dir` holds them without
