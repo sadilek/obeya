@@ -73,7 +73,8 @@ export async function opencodeModels(local: string | undefined, env: Env = proce
     listed = (r?.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
   }
   // the spike's menu: a few providers of the login, not all of them (the searchable menu comes later)
-  const cloud = listed.filter((id) => /^openrouter\/(deepseek|qwen|moonshotai|z-ai|minimax)\//.test(id)).slice(0, 25);
+  const picked = ['openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/qwen/qwen3-coder', 'openrouter/moonshotai/kimi-k3.1-pro', 'openrouter/z-ai/glm-5.3', 'openrouter/minimax/minimax-m4'];
+  const cloud = picked.filter((id) => listed.includes(id));
   return [...own, ...cloud.map((id) => ({ id }))];
 }
 
