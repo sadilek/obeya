@@ -57,10 +57,14 @@ export const GEMINI_MODEL = /^gemini-(?=[^#]*#?[^#]*$)[\w.#-]{1,72}$/;
 export const GEMINI_PRESET = 'gemini-#-neon';
 /** The harnesses whose models are chosen by family (`modelFamily`), each start resolving it to the newest of the family. */
 export const byFamily = (h: Harness): boolean => h !== 'claude' && h !== 'opencode';
-/** An OpenCode model as a setting names it: `<provider>/<model>` as OpenCode lists it (`ollama/qwen3-coder:30b`). */
-export const OPENCODE_MODEL = /^[\w.-]+\/\S{1,120}$/;
-/** The OpenCode model a group runs on until the owner chooses another (spike: a cloud model through OpenRouter). */
-export const OPENCODE_PRESET = 'openrouter/deepseek/deepseek-v4.1-flash';
+/**
+ * An OpenCode model as a setting names it: `<provider>/<model>` as OpenCode lists it
+ * (`ollama/qwen3-coder:30b`, `openrouter/deepseek/deepseek-v4.1-flash`), each a model of its own:
+ * OpenCode's models are not chosen by family.
+ */
+export const OPENCODE_MODEL = /^[\w.-]+\/\S{1,160}$/;
+/** The OpenCode model a group runs on until the owner chooses another: OpenCode's own default (`default`), whatever it picks on the machine. */
+export const OPENCODE_PRESET = 'default';
 /** A Codex model id's family and version: `gpt-6.1-sol` is `gpt-#-sol` 6.1; none for an id without a number. */
 function codexVersion(id: string): { family: string; version: number[] } | null {
   const m = /^(\D*?)(\d+(?:\.\d+)*)(.*)$/.exec(id);
@@ -178,6 +182,17 @@ export interface HarnessModel {
   efforts?: AgentEffort[];
   /** The one the harness takes by default (Codex's), which a family no longer listed runs on. */
   isDefault?: true;
+  /** The provider it is reached through, where a harness reaches models of several (OpenCode). */
+  provider?: ModelProvider;
+  /** It costs nothing to run: a free model of a cloud provider (OpenCode's). */
+  free?: true;
+}
+
+/** A provider of models (OpenCode's): its id and name, and where it serves from this machine, its address (`localhost:11434`). */
+export interface ModelProvider {
+  id: string;
+  name: string;
+  local?: string;
 }
 
 /**
@@ -190,7 +205,11 @@ export interface ModelChoice {
   name?: string;
   /** The version it runs on here (`5.5`), shown after the name; absent where unknown or the name holds it. */
   version?: string;
+  /** The efforts it takes; none for a model that takes no effort (an OpenCode model without variants). */
   efforts: readonly AgentEffort[];
+  /** Its provider and whether it is free, where the harness says (OpenCode). */
+  provider?: ModelProvider;
+  free?: true;
 }
 
 /**
@@ -199,6 +218,7 @@ export interface ModelChoice {
  * a version, which `version` carries.
  */
 export function modelChoices(harness: HarnessView | undefined, chosen?: string): ModelChoice[] {
+  if (harness?.id === 'opencode') return opencodeChoices(harness.models, chosen);
   const families = !!harness && byFamily(harness.id);
   const listed: ModelChoice[] = newestOfFamilies(harness?.models ?? []).map((m) => {
     const name = families ? familyName(modelFamily(m.id), m.name ?? m.id) : undefined;
@@ -213,6 +233,44 @@ export function modelChoices(harness: HarnessView | undefined, chosen?: string):
   });
   if (chosen === undefined || listed.some((c) => c.value === chosen)) return listed;
   return [...listed, { value: chosen, ...(families ? { name: familyName(chosen) } : {}), efforts: AGENT_EFFORTS }];
+}
+
+/**
+ * OpenCode's models as a picker offers them: every model it lists, each by its own id and name, with
+ * its provider, whether it is free, and the efforts its variants take (none where it has none); the
+ * one chosen among them where no longer listed (OpenCode's own default, `default`, among them).
+ */
+function opencodeChoices(models: HarnessModel[], chosen?: string): ModelChoice[] {
+  const listed: ModelChoice[] = models.map((m) => ({
+    value: m.id,
+    ...(m.name ? { name: m.name } : {}),
+    efforts: m.efforts ?? [],
+    ...(m.provider ? { provider: m.provider } : {}),
+    ...(m.free ? { free: true as const } : {}),
+  }));
+  if (chosen === undefined || listed.some((c) => c.value === chosen)) return listed;
+  // OpenCode's default takes the efforts of the model it stands for here
+  const stands = chosen === 'default' ? models.find((m) => m.isDefault) : undefined;
+  return [...listed, { value: chosen, efforts: stands ? (stands.efforts ?? []) : AGENT_EFFORTS }];
+}
+
+/**
+ * OpenCode's models grouped as its menu shows them: the providers serving from this machine first,
+ * then those with free models, then the others, each by name; in a group the free models first,
+ * then by name. A model without a provider goes with the others.
+ */
+export function providerGroups(choices: ModelChoice[]): { provider: ModelProvider; models: ModelChoice[] }[] {
+  const groups = new Map<string, { provider: ModelProvider; models: ModelChoice[] }>();
+  for (const c of choices) {
+    const p = c.provider ?? { id: c.value.split('/')[0] ?? '', name: c.value.split('/')[0] ?? '' };
+    let g = groups.get(p.id);
+    if (!g) groups.set(p.id, (g = { provider: p, models: [] }));
+    g.models.push(c);
+  }
+  const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
+  const rank = (g: { provider: ModelProvider; models: ModelChoice[] }) => (g.provider.local ? 0 : g.models.some((m) => m.free) ? 1 : 2);
+  for (const g of groups.values()) g.models.sort((a, b) => Number(!a.free) - Number(!b.free) || byName(a.name ?? a.value, b.name ?? b.value));
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || byName(a.provider.name, b.provider.name));
 }
 
 /**
@@ -234,7 +292,7 @@ export interface HarnessView {
   ready: boolean;
   /** Its version, once found. */
   version?: string;
-  /** The models it offers to choose from: Claude Code's aliases; Codex's and Gemini's, of each family the newest. */
+  /** The models it offers to choose from: Claude Code's aliases; Codex's and Gemini's, of each family the newest; every model OpenCode lists. */
   models: HarnessModel[];
   /** Its update on this machine. */
   update?: HarnessUpdate;

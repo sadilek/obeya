@@ -1,86 +1,187 @@
-// Agents on OpenCode (spike): the machine's own `opencode` and its login, driven through `opencode
-// acp` (acp.ts), one process per session, behind the same interface as the other harnesses. Every
-// model OpenCode reaches can run an agent: the providers of its own login, a local server OpenCode
-// finds by itself (Ollama), and any provider the owner set up in OpenCode's own configuration (a
-// local LM Studio, llama.cpp or vLLM behind an OpenAI-compatible API, say). Obeya has no setting of
-// its own for models: what OpenCode lists, the menus offer.
+// Agents on OpenCode: the machine's own `opencode` and its logins, driven through `opencode acp`
+// (acp.ts), one process per session, behind the same interface as the other harnesses. Every model
+// OpenCode reaches can run an agent: the providers of its own logins, a local server OpenCode finds
+// by itself (Ollama, LM Studio), and any provider the owner set up in OpenCode's own configuration (a
+// llama.cpp or vLLM server behind an OpenAI-compatible API, say). Obeya has no setting of its own for
+// models: what OpenCode lists, the menus offer.
 //
 // Every session runs OpenCode on a configuration directory of Obeya's own (`OPENCODE_CONFIG_DIR`,
-// `<OBEYA_HOME>/opencode`), which takes the place of the owner's: of the owner's configuration only
-// its providers come along, while its plugins, MCP servers and permission rules stay out, and the
-// login (OpenCode's data directory) stays the owner's. There too: Obeya's plugin (`plugins/obeya.js`),
-// which posts every tool call before and after it runs, and every permission OpenCode evaluates, to
-// the session's server on the loopback (`OBEYA_OPENCODE_HOOK`). Without a sandbox, the plugin's
-// answers decide: anything goes inside the workspace and the places workers may write to on the
-// other harnesses too (the worktree's git directory, the temporary directory, the demo directory);
-// a tool that writes elsewhere is refused; commands run without asking.
+// `opencode/` in Obeya's home), which takes the place of the owner's: of the owner's configuration
+// only its providers come along, while its plugins, MCP servers and permission rules stay out, and
+// the logins (OpenCode's data directory) stay the owner's. A repository's own OpenCode configuration
+// stays out too (its plugins would run outside any check); its instructions (AGENTS.md, CLAUDE.md)
+// OpenCode reads. In Obeya's directory: Obeya's plugin (`plugins/obeya.js`), which posts every tool
+// call before and after it runs, and every permission OpenCode evaluates, to the session's server on
+// the loopback (`OBEYA_OPENCODE_HOOK`). Without a sandbox, the plugin's answers decide: anything goes
+// inside the workspace and the places workers write to on the other harnesses too (the git directory
+// a worktree commits into, the temporary directory, the demo directory); a file tool that writes
+// elsewhere is refused; commands run, but for a long wait in the foreground.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
+import { within } from '../core/late';
 import { messageOf } from '../core/text';
-import type { AgentEffort, HarnessModel } from '../core/agents';
-import { OPENCODE_PRESET } from '../core/agents';
-import { AcpConnection, AcpError, type AcpPermissionOption, McpToolServer, pickPermission, promptOf } from './acp';
+import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
+import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
 import { which } from './path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, OPENCODE_SESSION, withStderr } from './runtime';
+import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { spawnOutput } from './spawn';
 
 type Env = Record<string, string | undefined>;
 
-/** A session's id as Obeya keeps it, told apart from the other harnesses'. */
-export const OPENCODE_SESSION = 'opencode:';
+/** What a start fails with where OpenCode is not on this machine. */
+const NOT_INSTALLED = 'OpenCode is not installed on this machine';
 
 /** The OpenCode the agents run on: `OBEYA_OPENCODE`, else `opencode` on the PATH. */
 export function opencodeExecutable(env: Env = process.env): string | null {
   return env.OBEYA_OPENCODE || which('opencode', env);
 }
 
-/** OpenCode's version, or null where it does not answer. */
+/** Runs OpenCode's CLI once; its exit code and output, or null where it did not answer in time. */
+async function runOpencode(bin: string, args: string[], env: Env, ms: number): Promise<{ code: number | null; stdout: string; stderr: string } | null> {
+  const argv = startArgv(bin, args);
+  const r = await within(spawnOutput(argv, { env, timeout: ms, killSignal: 'SIGKILL', cwd: tmpdir(), ...spawnOptions(argv) }).catch(() => null), ms);
+  return r ? { code: r.code, stdout: r.stdout, stderr: r.stderr } : null;
+}
+
+/** OpenCode's version (`2.4.4`), or null where it is not installed or does not answer. */
 export async function opencodeVersion(env: Env = process.env): Promise<string | null> {
   const bin = opencodeExecutable(env);
   if (!bin) return null;
-  const r = await spawnOutput([bin, '--version'], { env, timeout: 15_000 }).catch(() => null);
-  return r?.code === 0 ? (r.stdout.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null) : null;
+  const r = await runOpencode(bin, ['--version'], env, 15_000);
+  return r?.code === 0 ? (`${r.stdout}${r.stderr}`.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null) : null;
 }
 
-/** Providers that run on this machine: OpenCode finds Ollama and LM Studio by itself. */
-const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio', 'llama.cpp', 'llamacpp', 'vllm']);
+/** The environment every OpenCode process of Obeya's gets: Obeya's configuration directory in place of the owner's, a repository's own configuration left out, no update of its own. */
+const opencodeEnv = (dir: string, env: Env = process.env): Env => ({
+  ...cleanEnv(env),
+  OPENCODE_CONFIG_DIR: dir,
+  OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+  OPENCODE_DISABLE_AUTOUPDATE: '1',
+});
 
-/** Whether a provider of the owner's configuration serves from this machine. */
-const onThisMachine = (p: unknown): boolean => {
-  const url = (p as { options?: { baseURL?: unknown } } | undefined)?.options?.baseURL;
-  return typeof url === 'string' && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
-};
+/** A model as OpenCode's server lists it (`GET /api/model`); only what Obeya reads of it. */
+interface ListedModel {
+  id: string;
+  providerID: string;
+  name?: string;
+  variants?: { id: string }[];
+  cost?: { input?: number; output?: number }[];
+}
+
+/** A provider as OpenCode's server lists it (`GET /api/provider`). */
+interface ListedProvider {
+  id: string;
+  name?: string;
+  settings?: { baseURL?: unknown };
+}
+
+/** OpenCode's own name for its gateway of models (`opencode`), as its docs call it. */
+const PROVIDER_NAMES: Record<string, string> = { opencode: 'OpenCode Zen' };
+
+/** A provider's address where it serves from this machine (`localhost:11434`); none for one elsewhere. */
+export function localAddress(baseURL: unknown): string | undefined {
+  if (typeof baseURL !== 'string') return undefined;
+  try {
+    const url = new URL(baseURL);
+    if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)) return undefined;
+    return `localhost:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * The models the menus offer for OpenCode, as `<provider>/<model>`: those OpenCode lists under
- * Obeya's configuration directory (`opencode models`), the ones served on this machine first.
+ * OpenCode's models as the menus offer them, from what OpenCode lists: the ids `opencode models`
+ * prints (the models a session can be set to), each with what OpenCode's server says of it (name,
+ * provider and where it serves, whether it is free, the efforts its variants take; none where it has
+ * no variants). OpenCode's own default is marked. Where the server says nothing, the ids alone.
+ */
+export function opencodeModelsOf(ids: string[], details: { models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }): HarnessModel[] {
+  const providers = new Map(details.providers.map((p) => [p.id, p]));
+  const known = new Map(details.models.map((m) => [`${m.providerID}/${m.id}`, m]));
+  const fallbackDefault = details.default ? `${details.default.providerID}/${details.default.id}` : undefined;
+  return ids.map((id): HarnessModel => {
+    const m = known.get(id);
+    const providerId = m?.providerID ?? id.slice(0, id.indexOf('/'));
+    const p = providers.get(providerId);
+    const local = localAddress(p?.settings?.baseURL);
+    const provider: ModelProvider = { id: providerId, name: PROVIDER_NAMES[providerId] ?? p?.name ?? providerId, ...(local ? { local } : {}) };
+    // free: a cloud model whose every price is zero; a local server's models are free anyway and go as local
+    const free = !local && !!m?.cost?.length && m.cost.every((c) => !c.input && !c.output);
+    const efforts = AGENT_EFFORTS.filter((e) => m?.variants?.some((v) => v.id === e));
+    return {
+      id,
+      ...(m?.name && m.name !== m.id ? { name: m.name } : {}),
+      efforts,
+      provider,
+      ...(free ? { free: true as const } : {}),
+      ...(id === fallbackDefault ? { isDefault: true as const } : {}),
+    };
+  });
+}
+
+/**
+ * The models the menus offer for OpenCode on this machine: those `opencode models` lists under
+ * Obeya's configuration directory, with what OpenCode's own server (`opencode serve --stdio`, a
+ * password of its own, asked once and ended) says of each.
  */
 export async function opencodeModels(dir: string, env: Env = process.env): Promise<HarnessModel[]> {
   const bin = opencodeExecutable(env);
   if (!bin) return [];
-  const own = await prepareDir(dir);
-  const r = await spawnOutput([bin, 'models', '--standalone'], { env: { ...cleanEnv(env), OPENCODE_CONFIG_DIR: dir, OPENCODE_DISABLE_AUTOUPDATE: '1' }, timeout: 60_000, cwd: tmpdir() }).catch(() => null);
-  const listed = (r?.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
-  const local = listed.filter((id) => {
-    const provider = id.slice(0, id.indexOf('/'));
-    return LOCAL_PROVIDERS.has(provider) || onThisMachine(own[provider]);
-  });
-  // the spike's menu: of the cloud, a few models, the free ones first, not all of them (the searchable menu comes later)
-  const picked = ['openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/recursive/flint-v1.1:free', 'openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/qwen/qwen3-coder', 'openrouter/moonshotai/kimi-k3.1-pro', 'openrouter/z-ai/glm-5.3', 'openrouter/minimax/minimax-m4'];
-  const cloud = picked.filter((id) => listed.includes(id));
-  return [...local, ...cloud].map((id) => ({ id }));
+  await opencodeDir(dir).prepare([]);
+  const [r, details] = await Promise.all([runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000), serverDetails(bin, opencodeEnv(dir, env)).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null))]);
+  if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
+  const ids = r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+  return opencodeModelsOf(ids, details ?? { models: [], providers: [] });
 }
 
-/** Obeya's plugin in OpenCode's terms (the V2 plugin API): every tool call and permission posted to the session's server. */
-const PLUGIN = `// Obeya's OpenCode plugin: posts every tool call before and after it runs, and every permission
+/** What OpenCode's server says of its models and providers: a server of its own on the loopback, asked until it has its catalog (half a minute at most), then ended. */
+async function serverDetails(bin: string, env: Env): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
+  const password = randomBytes(24).toString('base64url');
+  const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
+  const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, ...spawnOptions(argv) });
+  try {
+    const url = await within(
+      new Promise<string>((done, failed) => {
+        let out = '';
+        p.stdout!.setEncoding('utf8').on('data', (d: string) => {
+          out += d;
+          const line = out.split('\n').find((l) => l.trim().startsWith('{'));
+          if (line) done(String((JSON.parse(line) as { url?: unknown }).url));
+        });
+        p.once('error', failed);
+        p.once('exit', () => failed(new Error('it ended before it listened')));
+      }),
+      20_000,
+    );
+    if (!url) throw new Error('it did not start within 20 seconds');
+    const headers = { Authorization: `Basic ${btoa(`opencode:${password}`)}` };
+    const get = async <T>(path: string): Promise<T> => ((await (await fetch(`${url}${path}`, { headers, signal: AbortSignal.timeout(20_000) })).json()) as { data: T }).data;
+    // the catalog loads after the server listens: an empty list is one not loaded yet
+    const until = Date.now() + 30_000;
+    let models: ListedModel[] = [];
+    while (!(models = await get<ListedModel[]>('/api/model')).length && Date.now() < until) await Bun.sleep(250);
+    const [providers, fallback] = await Promise.all([get<ListedProvider[]>('/api/provider'), get<{ id: string; providerID: string } | null>('/api/model/default').catch(() => null)]);
+    return { models, providers, ...(fallback ? { default: fallback } : {}) };
+  } finally {
+    p.stdin?.end();
+    endTree(p);
+  }
+}
+
+/** Obeya's plugin in OpenCode's terms (its plugin API): every tool call and permission posted to the session's server, whose answer decides the permission. */
+export const PLUGIN = `// Obeya's OpenCode plugin: posts every tool call before and after it runs, and every permission
 // OpenCode evaluates, to the session's server (OBEYA_OPENCODE_HOOK); its answer decides the permission.
+// Without that server (OpenCode started by someone else), it does nothing.
 const url = process.env.OBEYA_OPENCODE_HOOK;
 async function post(body) {
-  if (!url) return {};
   try {
     const res = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     return res.ok ? await res.json().catch(() => ({})) : {};
@@ -113,7 +214,7 @@ export default {
 const ownConfigDir = (env: Env = process.env): string => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
 
 /** JSON with comments and trailing commas, as OpenCode's configuration allows (`opencode.jsonc`). */
-function parseJsonc(text: string): unknown {
+export function parseJsonc(text: string): unknown {
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -135,7 +236,7 @@ function parseJsonc(text: string): unknown {
 }
 
 /** The providers of the owner's own OpenCode configuration, by their ids; none where it has none. */
-async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
+export async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
   for (const name of ['opencode.jsonc', 'opencode.json', 'config.json']) {
     const text = await readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null);
     if (text === null) continue;
@@ -149,18 +250,52 @@ async function ownProviders(env: Env = process.env): Promise<Record<string, unkn
   return {};
 }
 
+/** Obeya's OpenCode configuration directory, one per path, written as sessions need it. */
+const dirs = new Map<string, OpencodeDir>();
+const opencodeDir = (dir: string) => dirs.get(dir) ?? (dirs.set(dir, new OpencodeDir(dir)), dirs.get(dir)!);
+
 /**
- * Obeya's OpenCode configuration directory: the providers of the owner's configuration, and the
- * plugin. Returns those providers.
+ * Obeya's OpenCode configuration directory: its configuration (the owner's providers, the skills of
+ * Obeya's plugin and the plugins a session loads, OpenCode's own question tool refused, since no one
+ * answers it here: the agent asks through Obeya) and Obeya's plugin. Each file is written where it
+ * changed, by a rename, so a session starting meanwhile reads it whole.
  */
-async function prepareDir(dir: string): Promise<Record<string, unknown>> {
-  await mkdir(join(dir, 'plugins'), { recursive: true });
-  const provider = await ownProviders();
-  // the agent asks the owner through Obeya (`ask`), not OpenCode's own question tool, which no one answers here
-  const config = { $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { question: 'deny' }, ...(Object.keys(provider).length ? { provider } : {}) };
-  await writeFile(join(dir, 'opencode.json'), `${JSON.stringify(config, null, 2)}\n`);
-  await writeFile(join(dir, 'plugins', 'obeya.js'), PLUGIN);
-  return provider;
+class OpencodeDir {
+  /** The skill directories of the plugins sessions loaded so far: a session's skills stay for the next one. */
+  private skills = new Set<string>();
+  private writing: Promise<unknown> = Promise.resolve();
+
+  constructor(readonly dir: string) {}
+
+  /** Writes what the directory holds, with the skills of `plugins` among them; the owner's providers it took. */
+  prepare(plugins: string[]): Promise<Record<string, unknown>> {
+    for (const p of plugins) this.skills.add(join(p, 'skills'));
+    const done = this.writing.then(async () => {
+      await mkdir(join(this.dir, 'plugins'), { recursive: true });
+      const provider = await ownProviders();
+      const config = {
+        $schema: 'https://opencode.ai/config.json',
+        autoupdate: false,
+        share: 'disabled',
+        permission: { question: 'deny' },
+        ...(Object.keys(provider).length ? { provider } : {}),
+        ...(this.skills.size ? { skills: [...this.skills] } : {}),
+      };
+      await this.write('opencode.json', `${JSON.stringify(config, null, 2)}\n`);
+      await this.write(join('plugins', 'obeya.js'), PLUGIN);
+      return provider;
+    });
+    this.writing = done.catch(() => {});
+    return done;
+  }
+
+  private async write(name: string, text: string) {
+    const file = join(this.dir, name);
+    if ((await readFile(file, 'utf8').catch(() => null)) === text) return;
+    const temp = `${file}.${randomBytes(4).toString('hex')}.tmp`;
+    await writeFile(temp, text);
+    await rename(temp, file);
+  }
 }
 
 /** What Obeya's plugin posts. */
@@ -210,10 +345,24 @@ class Hooks {
 /** OpenCode's tools that write files. */
 const WRITES = /^(?:write|edit|multiedit|patch|apply_patch)$/;
 
+/** OpenCode's tools that only read, the ones a read-only agent may call. */
+const READS = /^(?:read|grep|glob|list|webfetch|websearch|codesearch|skill|todoread)$/;
+
 /** Obeya's tools as OpenCode names them (`<server>_<tool>`). */
 const OBEYA_TOOL = /^obeya_(.+)$/;
 
-/** An OpenCode tool call as Claude Code's would be (the card's log reads them alike). */
+/** Why a command that waits too long in the foreground is not run, in OpenCode's terms. */
+export const WAIT_REFUSED = waitRefusal(
+  `Wait in commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\`, and run one again until what you wait for is there. For anything longer, snooze (snooze) and end your turn: Obeya wakes you then.`,
+);
+
+/** Why OpenCode's own question tool is refused: no one answers it here. */
+const ASK_THROUGH_OBEYA = "No one answers this tool here. Ask the owner through Obeya's ask tool instead, then end your turn.";
+
+/** Why the same call a third time in a row is refused (OpenCode's `doom_loop`): it gives the same result again. */
+const LOOP_REFUSED = 'You made this same call three times in a row; a fourth gives the same result. Do something else, or ask the owner (ask) and end your turn.';
+
+/** An OpenCode tool call as Claude Code's would be (the card's log and a folder's watch read them alike). */
 export function opencodeCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const obeya = OBEYA_TOOL.exec(name);
@@ -236,6 +385,10 @@ export function opencodeCall(id: string, name: string, args: Record<string, unkn
     case 'glob':
     case 'list':
       return { id, name: 'Glob', input: { pattern: str(args.pattern ?? args.path) } };
+    case 'webfetch':
+      return { id, name: 'WebFetch', input: { url: str(args.url) } };
+    case 'websearch':
+      return { id, name: 'WebSearch', input: { query: str(args.query) } };
     default:
       return { id, name, input: args };
   }
@@ -244,12 +397,39 @@ export function opencodeCall(id: string, name: string, args: Record<string, unkn
 /** Obeya's tools for every OpenCode session, one server for all of them. */
 const toolServer = new McpToolServer();
 
+/** How much context a model of a local server has there, where that server says (Ollama's loaded models); none where unknown. */
+export type LocalContext = (model: string) => Promise<number | undefined>;
+
 /**
- * Runs agents through `opencode acp` on this machine's OpenCode login, with `dir` as Obeya's own
- * OpenCode configuration directory.
- * `writable`: directories outside every workspace agents write to as well (the demo directory).
+ * The context Ollama gives a model it has loaded (`/api/ps`, `context_length`), which may be less than
+ * the model takes and OpenCode counts with: beyond it Ollama cuts the start of the conversation off,
+ * Obeya's instructions with it, without an error. `model`: OpenCode's id (`ollama/qwen3-coder:30b`).
  */
-export function opencodeRuntime(o: { dir: string; writable?: () => string[] }): AgentRuntime {
+export function ollamaContext(env: Env = process.env): LocalContext {
+  return async (model) => {
+    if (!model.startsWith('ollama/')) return undefined;
+    const name = model.slice('ollama/'.length);
+    const host = env.OLLAMA_HOST ? (/^https?:\/\//.test(env.OLLAMA_HOST) ? env.OLLAMA_HOST : `http://${env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434';
+    try {
+      const ps = (await (await fetch(`${host.replace(/\/$/, '')}/api/ps`, { signal: AbortSignal.timeout(3000) })).json()) as { models?: { name?: string; model?: string; context_length?: number }[] };
+      const m = ps.models?.find((x) => x.name === name || x.model === name);
+      return typeof m?.context_length === 'number' && m.context_length > 0 ? m.context_length : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+/** How full a session's context gets before its card says so: of what the model has. */
+const CONTEXT_FULL = 0.8;
+
+/**
+ * Runs agents through `opencode acp` on this machine's OpenCode and its logins, with `dir` as Obeya's
+ * own OpenCode configuration directory. `writable`: directories outside every workspace agents write
+ * to as well (the demo directory). `localContext`: what a local server gives a model, which a session
+ * nearing it is told of (Ollama's, unless given).
+ */
+export function opencodeRuntime(o: { dir: string; writable?: () => string[]; localContext?: LocalContext }): AgentRuntime {
   return { start: (spec, firstMessage, images) => new OpencodeSession(spec, o, firstMessage, images) };
 }
 
@@ -257,8 +437,20 @@ export function opencodeRuntime(o: { dir: string; writable?: () => string[] }): 
 async function gitCommonDir(cwd: string): Promise<string | undefined> {
   const r = await spawnOutput(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, timeout: 10_000 }).catch(() => null);
   const out = r?.code === 0 ? r.stdout.trim() : '';
-  return out && !out.startsWith(resolve(cwd)) ? out : undefined;
+  return out && !resolve(out).startsWith(resolve(cwd)) ? resolve(out) : undefined;
 }
+
+/** What OpenCode says at the start of a session (`initialize`), with its extension for steering a turn. */
+type Initialized = AcpInitialized & { _meta?: { steering?: { supported?: boolean } } };
+
+/** A session's configuration as OpenCode reports it: its model, effort and mode, each with the values it takes. */
+type ConfigOptions = NonNullable<AcpSessionOpened['configOptions']>;
+
+/** The efforts a session's model takes, from its configuration (OpenCode's variants of the model that are efforts). */
+const effortsOf = (options: ConfigOptions | undefined): AgentEffort[] => {
+  const effort = options?.find((o) => o.id === 'effort');
+  return AGENT_EFFORTS.filter((e) => effort?.options?.some((v) => v.value === e));
+};
 
 class OpencodeSession implements AgentSession {
   readonly done: Promise<void>;
@@ -268,14 +460,21 @@ class OpencodeSession implements AgentSession {
   private closed = false;
   private id: string | undefined;
   private open = false;
+  /** OpenCode takes a message during a turn into it (its `_session/steering`); without, the turn is cancelled for it. */
+  private steers = false;
   private queue: { text: string; images?: string[] }[] = [];
-  private prompts = 0;
+  /** A turn is under way (its `session/prompt` unanswered). */
+  private turn = false;
+  /** The turn under way was cancelled for a message that waits (an OpenCode without steering). */
+  private cancelled = false;
   private text = '';
   private seen = new Set<string>();
   private model = '';
   private effort: AgentEffort | undefined;
   /** The session's cost so far, as OpenCode reports it (`usage_update`). */
   private cost = 0;
+  /** The context the card was told is nearly full, until it has room again (OpenCode compacted it). */
+  private toldFull = false;
   private failure: { message: string } | undefined;
   private sending: Promise<unknown> = Promise.resolve();
   /** Each tool call's tool, by its id, as the plugin reported it before it ran. */
@@ -284,10 +483,11 @@ class OpencodeSession implements AgentSession {
   private inputs = new Map<string, Record<string, unknown>>();
   /** Where the agent may write besides its workspace. */
   private writable: string[] = [];
+  private watching: Promise<void> = Promise.resolve();
 
   constructor(
     private spec: AgentSpec,
-    private o: { dir: string; writable?: () => string[] },
+    private o: { dir: string; writable?: () => string[]; localContext?: LocalContext },
     firstMessage: string | undefined,
     images: string[] | undefined,
   ) {
@@ -317,6 +517,7 @@ class OpencodeSession implements AgentSession {
     this.queue = [];
     const acp = this.acp;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
+    // what the agent left running (a dev server) ends with the session
     setTimeout(() => acp?.close(), 1500).unref?.();
   }
 
@@ -326,11 +527,12 @@ class OpencodeSession implements AgentSession {
 
   private async run() {
     const spec = this.spec;
+    if (spec.cwd.startsWith('ssh://')) throw new Error('OpenCode runs agents on this machine only, not on a host');
     const bin = opencodeExecutable({ ...process.env, ...spec.env });
-    if (!bin) throw new Error('OpenCode is not installed on this machine: no `opencode` on the PATH');
-    await prepareDir(this.o.dir);
+    if (!bin) throw new Error(`${NOT_INSTALLED}: no \`opencode\` on the PATH`);
+    await opencodeDir(this.o.dir).prepare(spec.plugins ?? []);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
-    this.writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), '/tmp', '/private/tmp', ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
+    this.writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp']), ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
     if (this.closed) return;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
@@ -339,41 +541,48 @@ class OpencodeSession implements AgentSession {
       args: ['acp'],
       cwd: spec.cwd,
       env: {
-        ...cleanEnv(),
-        ...spec.env,
-        OPENCODE_CONFIG_DIR: this.o.dir,
-        OPENCODE_DISABLE_AUTOUPDATE: '1',
+        ...opencodeEnv(this.o.dir, { ...process.env, ...spec.env }),
         OBEYA_OPENCODE_HOOK: hooks.url,
         // Obeya's tools as tools of their own rather than through Code Mode (a script that calls
-        // them), which small local models get wrong; and with no 5-second limit per call
+        // them), which small models get wrong; and with no limit per call (a question to the owner)
         ...(this.tools ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: { obeya: { type: 'remote', url: this.tools.url, codemode: false, timeout: 3_600_000 } } }) } : {}),
       },
     }));
     if (this.closed) return acp.close();
     acp.onNotification = (method, params) => this.heard(method, params);
     acp.onRequest = (method, params) => this.asked(method, params);
-    await acp.initialize();
+    const init = (await acp.initialize()) as Initialized;
+    this.steers = !!init._meta?.steering?.supported;
     const session = {
       cwd: spec.cwd,
       mcpServers: [],
       ...(spec.dirs?.length ? { additionalDirectories: spec.dirs } : {}),
-      _meta: { systemPrompt: { append: spec.systemFor?.('opencode') ?? spec.system } },
+      _meta: { systemPrompt: { append: spec.system } },
     };
+    let opened: AcpSessionOpened;
     if (spec.resume) {
       this.id = spec.resume.slice(OPENCODE_SESSION.length);
-      await acp.request('session/resume', { sessionId: this.id, ...session });
-      console.log(`Obeya: OpenCode session ${this.id} resumed in a new process`);
+      opened = await acp.request<AcpSessionOpened>('session/resume', { sessionId: this.id, ...session });
     } else {
-      const opened = await acp.request<{ sessionId?: string }>('session/new', session);
+      opened = await acp.request<AcpSessionOpened>('session/new', session);
       this.id = opened.sessionId;
     }
     if (!this.id) throw new Error('OpenCode opened no session');
-    this.model = spec.model && spec.model !== 'default' ? spec.model : OPENCODE_PRESET;
-    await acp.request('session/set_config_option', { sessionId: this.id, configId: 'model', value: this.model });
-    if (this.effort) {
-      // the model's variants decide which efforts it takes; one it does not take stays at its default
-      await acp.request('session/set_config_option', { sessionId: this.id, configId: 'effort', value: this.effort }).catch(() => (this.effort = undefined));
+    let options = opened.configOptions;
+    const wanted = spec.model && spec.model !== OPENCODE_PRESET ? spec.model : undefined;
+    if (wanted) {
+      // a model OpenCode does not list fails the start rather than run on OpenCode's own choice
+      const set = await acp.request<{ configOptions?: ConfigOptions }>('session/set_config_option', { sessionId: this.id, configId: 'model', value: wanted }).catch((e) => {
+        throw new Error(`OpenCode does not offer the model ${wanted} on this machine, so the agent did not start (${messageOf(e)})`);
+      });
+      options = set.configOptions ?? options;
     }
+    this.model = wanted ?? options?.find((o) => o.id === 'model')?.currentValue ?? 'default';
+    // the model's variants decide which efforts it takes: the nearest one, none for a model without
+    const takes = effortsOf(options);
+    this.effort = this.effort && takes.length ? nearestEffort(this.effort, takes) : undefined;
+    if (this.effort) await acp.request('session/set_config_option', { sessionId: this.id, configId: 'effort', value: this.effort });
+    // the mode is the session's own, and a resumed one is back at the default: set at every start
     await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.readOnly ? 'plan' : 'build' }).catch(() => {});
     if (this.closed) return acp.close();
     this.open = true;
@@ -384,19 +593,43 @@ class OpencodeSession implements AgentSession {
     acp.close();
   }
 
+  /**
+   * Starts a turn with what waits, or takes it into the turn under way: OpenCode's steering puts it
+   * into the turn after the step under way; an OpenCode without steering has the turn cancelled, and
+   * what waits starts the next one at once.
+   */
   private pump() {
     const acp = this.acp;
-    // OpenCode refuses a second prompt while one runs ("Session already has an active ACP prompt"):
-    // what comes during a turn waits for its end (steering a turn is OpenCode's own extension, not used yet)
-    if (!acp || !this.open || this.closed || !this.queue.length || this.prompts > 0) return;
-    const waiting = this.queue.splice(0);
+    if (!acp || !this.open || this.closed || !this.queue.length) return;
     const id = this.id;
-    this.prompts++;
+    if (this.turn) {
+      if (!this.steers) {
+        if (!this.cancelled) acp.notify('session/cancel', { sessionId: id });
+        this.cancelled = true;
+        return;
+      }
+      const waiting = this.queue.splice(0);
+      this.sending = this.sending.then(async () => {
+        if (this.closed) return;
+        const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
+        if (this.closed) return;
+        const r = await acp.request<{ outcome?: string }>('_session/steering', { sessionId: id, prompt }).catch(() => ({ outcome: 'failed' }));
+        // the turn ended meanwhile: what came goes as the next one
+        if (r.outcome !== 'injected') {
+          this.queue.unshift(...waiting);
+          this.pump();
+        }
+      });
+      return;
+    }
+    const waiting = this.queue.splice(0);
+    this.turn = true;
     this.sending = this.sending.then(async () => {
+      // closed while its images were read: nothing goes to a session that ends
       if (this.closed) return;
       const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
       if (this.closed) return;
-      acp.request('session/prompt', { sessionId: id, prompt }).then(
+      acp.request<{ stopReason?: string }>('session/prompt', { sessionId: id, prompt }).then(
         () => this.settled(),
         (e) => {
           this.failure ??= { message: messageOf(e) };
@@ -406,8 +639,11 @@ class OpencodeSession implements AgentSession {
     });
   }
 
+  /** The turn's answer: it ends, with its cost and its error, if any; what waits starts the next. */
   private settled() {
-    if (--this.prompts > 0 || this.closed) return;
+    this.turn = false;
+    this.cancelled = false;
+    if (this.closed) return;
     this.flush();
     if (this.cost > 0) this.emit({ type: 'spend', session: `${OPENCODE_SESSION}${this.id}`, usd: this.cost });
     const failure = this.failure;
@@ -425,15 +661,33 @@ class OpencodeSession implements AgentSession {
 
   private heard(method: string, p: Record<string, unknown>) {
     if (method !== 'session/update' || this.closed || p.sessionId !== this.id) return;
-    const u = p.update as { sessionUpdate?: string; content?: { type?: string; text?: string }; cost?: { amount?: number; currency?: string } };
+    const u = p.update as { sessionUpdate?: string; content?: { type?: string; text?: string }; used?: number; size?: number; cost?: { amount?: number; currency?: string } };
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         if (u.content?.type === 'text' && u.content.text) this.text += u.content.text;
         return;
       case 'usage_update':
         if (u.cost?.currency === 'USD' && typeof u.cost.amount === 'number') this.cost = u.cost.amount;
+        if (typeof u.used === 'number') void this.context(u.used, u.size);
         return;
     }
+  }
+
+  /**
+   * How full the session's context is, after each step: once it nears what the model has, the card is
+   * told, once until it has room again. What the model has is the least of what OpenCode counts with
+   * and what a local server gives it, which may be less (Ollama's context length): there the
+   * conversation's start, Obeya's instructions with it, would be cut off without a word.
+   */
+  private async context(used: number, size: number | undefined) {
+    const server = await (this.o.localContext ?? ollamaContext())(this.model).catch(() => undefined);
+    const has = Math.min(size && size > 0 ? size : Infinity, server ?? Infinity);
+    if (!Number.isFinite(has) || this.closed) return;
+    if (used < has * CONTEXT_FULL / 2) this.toldFull = false;
+    // a cloud model's context OpenCode compacts by itself as it fills: only a local server's is told of
+    if (this.toldFull || used < has * CONTEXT_FULL || server === undefined) return;
+    this.toldFull = true;
+    this.emit({ type: 'context', used, size: has, model: this.model });
   }
 
   /** Whether `path` lies in a place the agent may write to. */
@@ -442,10 +696,20 @@ class OpencodeSession implements AgentSession {
     return this.writable.some((d) => p === d || p.startsWith(d.endsWith(sep) ? d : `${d}${sep}`));
   }
 
+  /** Tells the folder's watch of a step, after those before it; settles once it is done. */
+  private watch(step: (w: NonNullable<AgentSpec['watch']>) => Promise<void>): Promise<void> {
+    const w = this.spec.watch!;
+    this.watching = this.watching.then(() => step(w)).catch((e) => console.error(`Obeya: a folder's watch failed: ${messageOf(e)}`));
+    return this.watching;
+  }
+
   /**
-   * The plugin's report: a tool call before or after it runs (a folder's watch hears of it), or a
-   * permission OpenCode evaluates, which this decides: a read-only agent changes nothing, a tool that
-   * writes outside the places the agent may write to is refused, anything else is allowed.
+   * The plugin's report: a tool call before or after it runs (the card's log and a folder's watch hear
+   * of it, what changed meanwhile steers the turn after it), or a permission OpenCode evaluates, which
+   * this decides: Obeya's own tools run; a read-only agent changes nothing; OpenCode's question tool
+   * and a call made a third time in a row are refused, as is a command that waits too long in the
+   * foreground and a file tool that writes outside the places the agent may write to; anything else
+   * runs.
    */
   private async hook(h: HookCall): Promise<unknown> {
     if (this.closed) return h.event === 'permission' ? { effect: 'deny', message: 'The session has ended.' } : {};
@@ -453,17 +717,15 @@ class OpencodeSession implements AgentSession {
       if (h.id && h.tool) this.calls.set(h.id, h.tool);
       if (h.id && h.input) this.inputs.set(h.id, h.input);
       const call = opencodeCall(h.id ?? '', h.tool ?? '', h.input ?? {});
-      // the card's log takes each call from here: ACP reports a call of Code Mode (Obeya's tools among them) only as its script
-      if (h.event === 'before' && h.tool !== 'execute' && h.id && !this.seen.has(h.id)) {
+      if (h.event === 'before' && h.id && !this.seen.has(h.id)) {
         this.seen.add(h.id);
         this.flush();
         this.emit({ type: 'tool', name: call.name, input: call.input });
       }
-      console.log(`Obeya: OpenCode ${h.event} ${call.name} ${JSON.stringify(call.input).slice(0, 200)}${h.status ? ` (${h.status})` : ''}`);
-      if (this.spec.watch) await (h.event === 'before' ? this.spec.watch.before(call) : this.spec.watch.after(call)).catch(() => {});
+      if (this.spec.watch) await this.watch((w) => (h.event === 'before' ? w.before(call) : w.after(call)));
       // what changed meanwhile (the owner's note) steers the turn after the step, as for Codex;
       // Obeya's own tools carry it with their result already
-      if (h.event === 'after' && !OBEYA_TOOL.test(h.tool ?? '') && h.tool !== 'execute') {
+      if (h.event === 'after' && !OBEYA_TOOL.test(h.tool ?? '')) {
         const update = this.spec.contextUpdate?.();
         if (update) this.send(update);
       }
@@ -471,18 +733,24 @@ class OpencodeSession implements AgentSession {
     }
     if (h.event !== 'permission') return {};
     const tool = (h.id && this.calls.get(h.id)) ?? '';
+    const input = (h.id && this.inputs.get(h.id)) || {};
     const resources = h.resources ?? [];
     if (OBEYA_TOOL.test(tool)) return { effect: 'allow' };
-    if (this.spec.readOnly && (WRITES.test(tool) || h.action === 'edit' || h.action === 'shell')) {
-      this.emit({ type: 'denied', name: opencodeCall('', tool, {}).name, input: {}, by: 'mode' });
+    if (h.action === 'question') return { effect: 'deny', message: ASK_THROUGH_OBEYA };
+    if (h.action === 'doom_loop') return { effect: 'deny', message: LOOP_REFUSED };
+    const call = opencodeCall(h.id ?? '', tool, input);
+    if (this.spec.readOnly && (WRITES.test(tool) || h.action === 'edit' || h.action === 'shell' || h.action === 'bash' || (!!tool && !READS.test(tool)))) {
+      this.emit({ type: 'denied', name: call.name, input: call.input, by: 'mode' });
       return { effect: 'deny', message: 'This agent only reads: it changes no file and runs no command.' };
+    }
+    if (call.name === 'Bash' && foregroundSleep(String(call.input.command ?? '')) > FOREGROUND_SLEEP_LIMIT) {
+      this.emit({ type: 'denied', name: 'Bash', input: call.input, by: 'obeya' });
+      return { effect: 'deny', message: WAIT_REFUSED };
     }
     const writes = WRITES.test(tool) || h.action === 'edit';
     const outside = resources.filter((r) => !this.mayWrite(r));
     if (writes && (h.action === 'external_directory' || h.action === 'edit') && outside.length) {
-      console.log(`Obeya: OpenCode refused ${tool} outside the workspace: ${outside.join(', ')}`);
-      const refused = opencodeCall(h.id ?? '', tool, (h.id && this.inputs.get(h.id)) || {});
-      this.emit({ type: 'denied', name: refused.name, input: refused.input.file_path ? refused.input : { file_path: outside[0]! }, by: 'workspace' });
+      this.emit({ type: 'denied', name: call.name, input: call.input.file_path ? call.input : { file_path: outside[0]! }, by: 'workspace' });
       return { effect: 'deny', message: `Obeya refuses writing outside your workspace (${outside.join(', ')}). Write inside ${this.spec.cwd} instead.` };
     }
     return { effect: 'allow' };
