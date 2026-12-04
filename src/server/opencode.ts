@@ -19,7 +19,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
@@ -31,7 +31,7 @@ import type { ToolCall } from './folder';
 import { which } from './path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, OPENCODE_SESSION, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
-import { spawnOutput } from './spawn';
+import { OWN_GROUP, spawnOutput } from './spawn';
 
 type Env = Record<string, string | undefined>;
 
@@ -55,7 +55,7 @@ async function runOpencode(bin: string, args: string[], env: Env, ms: number): P
     let stderr = '';
     let p: ChildProcess;
     try {
-      p = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...spawnOptions(argv) });
+      p = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     } catch {
       return done(null);
     }
@@ -201,7 +201,8 @@ async function serverDetails(bin: string, env: Env, ids: string[]): Promise<{ mo
 async function withServer<T>(bin: string, env: Env, ask: (get: <V>(path: string, body?: unknown) => Promise<V>) => Promise<T>): Promise<T> {
   const password = randomBytes(24).toString('base64url');
   const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
-  const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, ...spawnOptions(argv) });
+  // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
+  const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
   try {
     const url = await within(
       new Promise<string>((done, failed) => {
@@ -272,6 +273,8 @@ export default {
         if (body) await post({ event: 'request', session: e.sessionID, size: body.length });
       });
     }
+    // Obeya starts no turn before it hears this: without the plugin nothing would check what runs
+    await post({ event: 'ready' });
   },
 };
 `;
@@ -310,17 +313,23 @@ const PROVIDER_KEYS = ['provider', 'providers', 'enabled_providers', 'disabled_p
  * lists of providers it turns on or off; none where it has none.
  */
 export async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
-  for (const name of ['opencode.jsonc', 'opencode.json', 'config.json']) {
+  // OpenCode reads each of its files, the later one's keys over the earlier one's
+  const own: Record<string, unknown> = {};
+  for (const name of ['config.json', 'opencode.json', 'opencode.jsonc']) {
     const text = await readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null);
     if (text === null) continue;
     try {
       const config = parseJsonc(text) as Record<string, unknown>;
-      return Object.fromEntries(PROVIDER_KEYS.flatMap((k) => (config[k] && typeof config[k] === 'object' ? [[k, config[k]]] : [])));
+      for (const k of PROVIDER_KEYS) {
+        const v = config[k];
+        if (!v || typeof v !== 'object') continue;
+        own[k] = Array.isArray(v) ? v : { ...((own[k] as Record<string, unknown> | undefined) ?? {}), ...(v as Record<string, unknown>) };
+      }
     } catch {
-      return {};
+      // a file OpenCode could not read either
     }
   }
-  return {};
+  return own;
 }
 
 /** Obeya's OpenCode configuration directory, one per path, written as sessions need it. */
@@ -373,7 +382,7 @@ class OpencodeDir {
 
 /** What Obeya's plugin posts. */
 interface HookCall {
-  event?: 'before' | 'after' | 'permission' | 'request';
+  event?: 'before' | 'after' | 'permission' | 'request' | 'ready';
   tool?: string;
   id?: string;
   input?: Record<string, unknown>;
@@ -496,6 +505,12 @@ export function ollamaContext(env: Env = process.env): LocalContext {
   };
 }
 
+/** How long a session waits for Obeya's plugin to say it loaded in OpenCode. */
+const PLUGIN_WAIT_MS = 30_000;
+
+/** What a start fails with where Obeya's plugin did not load (a policy of OpenCode's that blocks it, an OpenCode too old for it). */
+const PLUGIN_MISSING = "Obeya's plugin did not load in OpenCode, so the agent did not start: without it, nothing would check what the agent runs";
+
 /** How long after a steer OpenCode refused (the turn's prompt not there yet) it is tried again. */
 const STEER_AGAIN_MS = 500;
 
@@ -517,7 +532,7 @@ const CONTEXT_FULL = 0.8;
  * to as well (the demo directory). `localContext`: what a local server gives a model, which a session
  * nearing it is told of (Ollama's, unless given).
  */
-export function opencodeRuntime(o: { dir: string; writable?: () => string[]; localContext?: LocalContext }): AgentRuntime {
+export function opencodeRuntime(o: RuntimeOptions): AgentRuntime {
   return { start: (spec, firstMessage, images) => new OpencodeSession(spec, o, firstMessage, images) };
 }
 
@@ -527,17 +542,26 @@ export function opencodeRuntime(o: { dir: string; writable?: () => string[]; loc
  */
 export async function realPath(path: string): Promise<string> {
   let head = resolve(path);
-  const rest: string[] = [];
-  for (;;) {
+  // the parts not there yet, the last one first
+  let rest: string[] = [];
+  for (let links = 0; links < 40; ) {
     try {
-      return join(await realpath(head), ...rest.reverse());
+      return join(await realpath(head), ...[...rest].reverse());
     } catch {
+      // a link to what does not exist yet: a write through it lands where it points
+      const target = await readlink(head).catch(() => null);
+      if (target !== null) {
+        links++;
+        head = resolve(dirname(head), target);
+        continue;
+      }
       const up = dirname(head);
       if (up === head) return resolve(path);
-      rest.push(basename(head));
+      rest = [...rest, basename(head)];
       head = up;
     }
   }
+  return resolve(path);
 }
 
 /** The directory each session lives in, as far as this process opened or moved it. */
@@ -558,6 +582,14 @@ async function moveSession(bin: string, env: Env, id: string, cwd: string) {
     if (!there || (await realPath(there)) !== (await realPath(cwd))) await get(`/api/session/${encodeURIComponent(id)}/move`, { directory: cwd });
   });
   sessionDirs.set(id, cwd);
+}
+
+/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, is for tests. */
+interface RuntimeOptions {
+  dir: string;
+  writable?: () => string[];
+  localContext?: LocalContext;
+  pluginWaitMs?: number;
 }
 
 /** The git directory a worktree commits into, outside the worktree itself; nothing for a clone. */
@@ -589,7 +621,9 @@ class OpencodeSession implements AgentSession {
   private open = false;
   /** OpenCode takes a message during a turn into it (its `_session/steering`); without, the turn is cancelled for it. */
   private steers = false;
-  private queue: { text: string; images?: string[] }[] = [];
+  /** What waits to go to the agent, each with its place in the order it came in. */
+  private queue: { text: string; images?: string[]; at: number }[] = [];
+  private arrived = 0;
   /** A turn is under way (its `session/prompt` unanswered). */
   private turn = false;
   /** The turn under way was cancelled for a message that waits (an OpenCode without steering). */
@@ -606,6 +640,13 @@ class OpencodeSession implements AgentSession {
   private ended = false;
   /** Ends a turn OpenCode started by itself once it has been quiet a while. */
   private quiet: ReturnType<typeof setTimeout> | undefined;
+  /** The file OpenCode reads Obeya's instructions from. */
+  private instructions: string | undefined;
+  /** The tool calls running, by their ids. */
+  private running = new Set<string>();
+  /** Obeya's plugin has loaded in OpenCode. */
+  private loaded: () => void = () => {};
+  private pluginLoaded = new Promise<true>((done) => (this.loaded = () => done(true)));
   private text = '';
   private seen = new Set<string>();
   private model = '';
@@ -626,7 +667,7 @@ class OpencodeSession implements AgentSession {
 
   constructor(
     private spec: AgentSpec,
-    private o: { dir: string; writable?: () => string[]; localContext?: LocalContext },
+    private o: RuntimeOptions,
     firstMessage: string | undefined,
     images: string[] | undefined,
   ) {
@@ -641,12 +682,13 @@ class OpencodeSession implements AgentSession {
       .finally(() => {
         this.hooks?.close();
         this.tools?.close();
+        if (this.instructions) void rm(this.instructions, { force: true });
       });
   }
 
   send(text: string, images?: string[]) {
     if (this.closed) return;
-    this.queue.push({ text, ...(images?.length ? { images } : {}) });
+    this.queue.push({ text, ...(images?.length ? { images } : {}), at: ++this.arrived });
     this.pump();
   }
 
@@ -680,6 +722,10 @@ class OpencodeSession implements AgentSession {
     this.writable = [...new Set([...writable, ...(await Promise.all(writable.map(realPath)))])];
     if (this.closed) return;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    // a file of this session's own, read by OpenCode with each request, gone with the session
+    const instructions = (this.instructions = join(this.o.dir, 'instructions', `${randomBytes(9).toString('hex')}.md`));
+    await mkdir(dirname(instructions), { recursive: true });
+    await writeFile(instructions, spec.system);
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
     const acp = (this.acp = new AcpConnection({
       bin,
@@ -688,9 +734,14 @@ class OpencodeSession implements AgentSession {
       env: {
         ...opencodeEnv(this.o.dir, { ...process.env, ...spec.env }),
         OBEYA_OPENCODE_HOOK: hooks.url,
-        // Obeya's tools as tools of their own rather than through Code Mode (a script that calls
-        // them), which small models get wrong; and with no limit per call (a question to the owner)
-        ...(this.tools ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: { obeya: { type: 'remote', url: this.tools.url, codemode: false, timeout: 3_600_000 } } }) } : {}),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          // Obeya's instructions, with every request: OpenCode's ACP takes no system prompt of a
+          // client's, and a first message would go with the conversation's start when it compacts
+          instructions: [instructions],
+          // Obeya's tools as tools of their own rather than through Code Mode (a script that calls
+          // them), which small models get wrong; and with no limit per call (a question to the owner)
+          ...(this.tools ? { mcp: { obeya: { type: 'remote', url: this.tools.url, codemode: false, timeout: 3_600_000 } } } : {}),
+        }),
       },
     }));
     if (this.closed) return acp.close();
@@ -702,12 +753,12 @@ class OpencodeSession implements AgentSession {
       cwd: spec.cwd,
       mcpServers: [],
       ...(spec.dirs?.length ? { additionalDirectories: spec.dirs } : {}),
-      _meta: { systemPrompt: { append: spec.system } },
     };
     let opened: AcpSessionOpened;
     if (spec.resume) {
       this.id = spec.resume.slice(OPENCODE_SESSION.length);
-      await moveSession(bin, opencodeEnv(this.o.dir, { ...process.env, ...spec.env }), this.id, spec.cwd).catch((e) => {
+      // with the session's hook: what OpenCode's server may run for the session meanwhile, Obeya decides on
+      await moveSession(bin, { ...opencodeEnv(this.o.dir, { ...process.env, ...spec.env }), OBEYA_OPENCODE_HOOK: hooks.url }, this.id, spec.cwd).catch((e) => {
         throw new Error(`OpenCode could not move the session to this workspace, so it did not resume there (${messageOf(e)})`);
       });
       opened = await acp.request<AcpSessionOpened>('session/resume', { sessionId: this.id, ...session });
@@ -733,6 +784,8 @@ class OpencodeSession implements AgentSession {
     if (this.effort) await acp.request('session/set_config_option', { sessionId: this.id, configId: 'effort', value: this.effort });
     // the mode is the session's own, and a resumed one is back at the default: set at every start
     await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.readOnly ? 'plan' : 'build' }).catch(() => {});
+    if (this.closed) return acp.close();
+    if (!(await within(this.pluginLoaded, this.o.pluginWaitMs ?? PLUGIN_WAIT_MS))) throw new Error(PLUGIN_MISSING);
     if (this.closed) return acp.close();
     this.open = true;
     this.emit({ type: 'session', id: `${OPENCODE_SESSION}${this.id}`, model: this.model, ...(this.effort ? { effort: this.effort } : {}) });
@@ -770,27 +823,30 @@ class OpencodeSession implements AgentSession {
         // as OpenCode answers: where the turn's answer came first, it ended before the message went in,
         // and OpenCode keeps it for the next turn; else what the agent does after, it does with it
         let late = false;
-        let mark = 0;
         const r = await acp
-          .request<{ outcome?: string }>('_session/steering', { sessionId: id, prompt }, () => {
-            late = this.answered;
-            mark = this.activity;
+          .request<{ outcome?: string }>('_session/steering', { sessionId: id, prompt }, (answer) => {
+            if ((answer as { outcome?: string } | undefined)?.outcome !== 'injected') return;
+            // marked as it is read, before the turn's own answer after it settles the turn
+            if (this.answered) late = true;
+            else this.steeredAt = this.activity;
           })
           .catch(() => ({ outcome: 'failed' }));
         if (this.closed) return;
         if (r.outcome !== 'injected') {
           // no turn running there: what came goes as the next one, or once the turn under way here has
           // its prompt there (a moment after it was sent)
-          this.queue.unshift(...waiting);
+          this.queue.push(...waiting);
+          this.queue.sort((a, b) => a.at - b.at);
           if (this.turn) setTimeout(() => this.turn && this.pump(), STEER_AGAIN_MS);
           else this.pump();
         } else if (late) this.steeredLate();
-        else this.steeredAt = mark;
       });
       return;
     }
     const waiting = this.queue.splice(0);
     this.turn = true;
+    // a turn OpenCode started by itself ends with this one's answer
+    clearTimeout(this.quiet);
     this.prompted = false;
     this.answered = false;
     this.sending = this.sending.then(async () => {
@@ -820,7 +876,7 @@ class OpencodeSession implements AgentSession {
    * rather than starting one, so a turn starts for it.
    */
   private steeredLate() {
-    this.queue.push({ text: STEERED_LATE });
+    this.queue.push({ text: STEERED_LATE, at: ++this.arrived });
     // the turn here ends a moment after OpenCode's did, and the next one starts then
     if (!this.turn) this.pump();
   }
@@ -841,7 +897,7 @@ class OpencodeSession implements AgentSession {
     this.failure = undefined;
     if (failure) this.emit({ type: 'error', ...failure });
     // a message steered in that the agent showed no sign of: OpenCode keeps it for the next turn
-    if (this.steeredAt !== undefined && this.activity === this.steeredAt) this.queue.push({ text: STEERED_LATE });
+    if (this.steeredAt !== undefined && this.activity === this.steeredAt) this.queue.push({ text: STEERED_LATE, at: ++this.arrived });
     this.steeredAt = undefined;
     this.emit({ type: 'idle', background: 0, ...(this.queue.length ? { more: true } : {}) });
     this.pump();
@@ -855,7 +911,8 @@ class OpencodeSession implements AgentSession {
     if (this.turn) return;
     clearTimeout(this.quiet);
     this.quiet = setTimeout(() => {
-      if (this.turn || this.closed) return;
+      // a tool still running: its end arms it again
+      if (this.turn || this.closed || this.running.size) return;
       this.flush();
       if (this.cost > 0) this.emit({ type: 'spend', session: `${OPENCODE_SESSION}${this.id}`, usd: this.cost });
       this.emit({ type: 'idle', background: 0, ...(this.queue.length ? { more: true } : {}) });
@@ -937,7 +994,9 @@ class OpencodeSession implements AgentSession {
       if (h.id && h.tool) this.calls.set(h.id, h.tool);
       if (h.id && h.input) this.inputs.set(h.id, h.input);
       const call = opencodeCall(h.id ?? '', h.tool ?? '', h.input ?? {});
-      if (h.event === 'before') this.outside();
+      if (h.id && h.event === 'before') this.running.add(h.id);
+      if (h.id && h.event === 'after') this.running.delete(h.id);
+      this.outside();
       if (h.event === 'before' && h.id && !this.seen.has(h.id)) {
         this.seen.add(h.id);
         this.flush();
@@ -950,6 +1009,10 @@ class OpencodeSession implements AgentSession {
         const update = this.spec.contextUpdate?.();
         if (update) this.send(update);
       }
+      return {};
+    }
+    if (h.event === 'ready') {
+      this.loaded();
       return {};
     }
     if (h.event === 'request') {

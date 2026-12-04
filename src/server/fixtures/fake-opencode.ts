@@ -24,7 +24,7 @@
 // a steer wait for the turn to end and then be kept for the next turn, as OpenCode does with one that
 // comes just as the turn ends. `serve` also tells of a session (it lives in
 // `FAKE_OPENCODE_SESSION_DIR`, else `/elsewhere`) and moves one, which goes to the log as `move`.
-// `FAKE_OPENCODE_VERSION` is the version it says.
+// `FAKE_OPENCODE_VERSION` is the version it says; `FAKE_OPENCODE_NO_PLUGIN` loads no Obeya plugin.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -115,6 +115,8 @@ function acp() {
     if (!hookUrl) return {};
     return (await (await fetch(hookUrl, { method: 'POST', body: JSON.stringify(body) })).json()) as { effect?: string; message?: string };
   };
+  // Obeya's plugin, loaded: it says so
+  if (!process.env.FAKE_OPENCODE_NO_PLUGIN) void post({ event: 'ready' });
   let model = `${DEFAULT.providerID}/${DEFAULT.id}`;
   let calls = 0;
   const options = () => {

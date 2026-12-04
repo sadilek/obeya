@@ -52,7 +52,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
     ...o,
     env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
   };
-  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined) });
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000 });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -77,7 +77,12 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()).toEqual(['echo: hello']);
     const opened = s.requests().find((r) => r.method === 'session/new')!.params;
     expect(opened.cwd).toBe(s.cwd);
-    expect(opened._meta.systemPrompt.append).toBe('You are a test agent.');
+    // with every request, from a file of the session's own: OpenCode's ACP takes no system prompt
+    const env = s.requests().find((r) => r.method === 'env')!.params;
+    const [instructions] = JSON.parse(env.content).instructions as string[];
+    expect(readFileSync(instructions!, 'utf8')).toBe('You are a test agent.');
+    s.session.close();
+    await until(() => !existsSync(instructions!));
     const set = s.requests().filter((r) => r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value]);
     expect(set).toEqual([
       ['model', 'openrouter/deepseek/deepseek-v4.1-flash'],
@@ -161,6 +166,27 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     await until(() => s.events.some((e) => e.type === 'error'));
     expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('OpenCode 1.19.6 is too old') });
     expect(s.requests()).toEqual([]);
+  });
+
+  test("an OpenCode that did not load Obeya's plugin runs no agent: nothing would check what it runs", async () => {
+    const s = start({ env: { FAKE_OPENCODE_NO_PLUGIN: '1' } }, 'hello');
+    await until(() => s.events.some((e) => e.type === 'error'));
+    expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining("Obeya's plugin did not load in OpenCode") });
+    expect(s.requests().some((r) => r.method === 'session/prompt')).toBe(false);
+  });
+
+  test('a link in the workspace to a file not there yet, outside, lets no write through', async () => {
+    const home = scratch();
+    const cwd = join(home, 'work');
+    const away = join(homedir(), `.obeya-opencode-dangling-${process.pid}`);
+    dirs.push(away);
+    mkdirSync(away, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    symlinkSync(join(away, 'later.txt'), join(cwd, 'later.txt'));
+    const s = start({ home, cwd }, 'write later.txt sneaked');
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toStartWith('denied: Obeya refuses writing outside your workspace');
+    expect(existsSync(join(away, 'later.txt'))).toBe(false);
   });
 
   test('a link in the workspace to a directory outside lets no write through', async () => {

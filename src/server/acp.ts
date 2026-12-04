@@ -42,7 +42,7 @@ const ENDED = 'the ACP agent ended';
 export class AcpConnection {
   private proc: AcpProcess;
   private next = 0;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; read?: () => void }>();
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; read?: (result: unknown) => void }>();
   private buffer = '';
   private dead = false;
   /** Started here, rather than given (one over `ssh`, say). */
@@ -90,7 +90,7 @@ export class AcpConnection {
    * of the agent's messages, before any message after it (the promise settles a moment later, when
    * those may have been read too).
    */
-  request<T = Record<string, unknown>>(method: string, params: unknown = {}, read?: () => void): Promise<T> {
+  request<T = Record<string, unknown>>(method: string, params: unknown = {}, read?: (result: unknown) => void): Promise<T> {
     if (this.dead) return Promise.reject(new AcpError(withStderr(ENDED, this.stderr)));
     const id = ++this.next;
     return new Promise<T>((resolve, reject) => {
@@ -131,7 +131,7 @@ export class AcpConnection {
       else if (typeof m.id === 'number') {
         const p = this.pending.get(m.id);
         this.pending.delete(m.id);
-        p?.read?.();
+        p?.read?.(m.error ? undefined : m.result);
         if (m.error) p?.reject(new AcpError(acpMessage(m.error), m.error.code, m.error.data));
         else p?.resolve(m.result);
       }
