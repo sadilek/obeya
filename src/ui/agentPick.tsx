@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CardAction, Item } from '../core/types';
-import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, providerGroups } from '../core/agents';
+import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups } from '../core/agents';
 import { useMenuClose, usePlaced } from './menu';
 import { api, failText } from './api';
 import { usePoll } from './act';
@@ -339,7 +339,10 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
   const p = t.agentPick;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = words.length ? choices.filter((c) => words.every((w) => `${c.name ?? ''} ${c.value} ${c.provider?.name ?? ''}`.toLowerCase().includes(w))) : choices;
+  // OpenCode's own default stands above the providers, while no search narrows them
+  const fallback = choices.find((c) => c.value === OPENCODE_PRESET);
+  const models = choices.filter((c) => c !== fallback);
+  const hits = words.length ? models.filter((c) => words.every((w) => `${c.name ?? ''} ${c.value} ${c.provider?.name ?? ''}`.toLowerCase().includes(w))) : models;
   const groups = providerGroups(hits);
   return (
     <>
@@ -353,6 +356,13 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
         // the menu's own keys (Escape aside) are the field's while it has the focus
         onKeyDown={(e) => e.key !== 'Escape' && e.stopPropagation()}
       />
+      {fallback && !words.length && (
+        <button className="snooze-opt" role="menuitemradio" aria-checked={checked === fallback.value} onClick={() => onModel(fallback.value)}>
+          <Check on={checked === fallback.value} />
+          {modelLabel('opencode', fallback)}
+          {fallback.version && <span className="agent-version">{fallback.version}</span>}
+        </button>
+      )}
       {!groups.length && <div className="agent-none">{p.none}</div>}
       {groups.map(({ provider, models }) => {
         const whole = words.length > 0 || all.has(provider.id) || models.length <= SHOWN + 2;
@@ -531,7 +541,8 @@ export function RunsOn({ item }: { item: Item }) {
     const { harness, model, effort } = item.runsOn;
     // not the id first and the name a moment later
     if (codex && !view) return null;
-    const name = codex ? (view?.harnesses.find((h) => h.id === harness)?.models.find((m) => m.id === model)?.name ?? model) : modelName(model);
+    const listed = view?.harnesses.find((h) => h.id === harness)?.models.find((m) => m.id === model);
+    const name = harness === 'opencode' ? modelLabel(harness, { value: model, ...(listed?.name ? { name: listed.name } : {}) }) : codex ? (listed?.name ?? model) : modelName(model);
     return (
       <span className="runs-on" title={t.talk.runsOn(t.harnesses[harness], model, effort && efforts[effort])}>
         {/* Gemini's models carry their harness's name already (Gemini 4 Neon) */}

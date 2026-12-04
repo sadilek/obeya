@@ -248,10 +248,11 @@ function opencodeChoices(models: HarnessModel[], chosen?: string): ModelChoice[]
     ...(m.provider ? { provider: m.provider } : {}),
     ...(m.free ? { free: true as const } : {}),
   }));
-  if (chosen === undefined || listed.some((c) => c.value === chosen)) return listed;
-  // OpenCode's default takes the efforts of the model it stands for here
-  const stands = chosen === 'default' ? models.find((m) => m.isDefault) : undefined;
-  return [...listed, { value: chosen, efforts: stands ? (stands.efforts ?? []) : AGENT_EFFORTS }];
+  // OpenCode's own default, first, with the efforts and name of the model it stands for here
+  const stands = models.find((m) => m.isDefault);
+  const fallback: ModelChoice = { value: OPENCODE_PRESET, efforts: stands ? (stands.efforts ?? []) : AGENT_EFFORTS, ...(stands ? { version: stands.name ?? stands.id.slice(stands.id.indexOf('/') + 1) } : {}) };
+  const unlisted = chosen !== undefined && chosen !== OPENCODE_PRESET && !listed.some((c) => c.value === chosen) ? [{ value: chosen, efforts: AGENT_EFFORTS }] : [];
+  return [fallback, ...listed, ...unlisted];
 }
 
 /**

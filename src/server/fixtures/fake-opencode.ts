@@ -13,12 +13,17 @@
 // - `usage <used> <size>`: reports the context used of the model's and a cost, says `done`.
 // - `wait`: the turn goes on until steered (`_session/steering`: it says `steered: <text>`) or
 //   cancelled (`session/cancel`, without a word).
+// - `slow`: the turn takes 300 ms, says `slow done`.
 // - `fail`: the turn fails with a provider's error.
 // - anything else: says `echo: <text>`.
 //
 // As the CLI: `--version` says `opencode v2.4.4`; `models --standalone` lists the models below;
 // `serve --stdio` serves them with their names, providers and variants until its stdin closes.
-// `FAKE_OPENCODE_NO_STEERING` makes `initialize` offer no steering.
+// `FAKE_OPENCODE_NO_STEERING` makes `initialize` offer no steering; `FAKE_OPENCODE_LATE_STEER` makes
+// a steer wait for the turn to end and then be kept for the next turn, as OpenCode does with one that
+// comes just as the turn ends. `serve` also tells of a session (it lives in
+// `FAKE_OPENCODE_SESSION_DIR`, else `/elsewhere`) and moves one, which goes to the log as `move`.
+// `FAKE_OPENCODE_VERSION` is the version it says.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -43,7 +48,7 @@ const DEFAULT = MODELS[4]!;
 const ids = MODELS.map((m) => `${m.providerID}/${m.id}`);
 
 if (args[0] === '--version') {
-  console.log('opencode v2.4.4');
+  console.log(`opencode v${process.env.FAKE_OPENCODE_VERSION ?? '2.4.4'}`);
   process.exit(0);
 }
 if (args[0] === 'models') {
@@ -58,6 +63,15 @@ if (args[0] === 'serve') {
     fetch(req) {
       if (req.headers.get('authorization') !== `Basic ${btoa(`opencode:${password}`)}`) return Response.json({ _tag: 'UnauthorizedError' }, { status: 401 });
       const path = new URL(req.url).pathname;
+      const moved = /^\/api\/session\/([^/]+)\/move$/.exec(path);
+      if (moved && req.method === 'POST') {
+        return req.json().then((body) => {
+          if (process.env.FAKE_OPENCODE_LOG) appendFileSync(process.env.FAKE_OPENCODE_LOG, `${JSON.stringify({ method: 'move', params: { sessionID: moved[1], ...(body as object) } })}\n`);
+          return new Response(null, { status: 204 });
+        });
+      }
+      const session = /^\/api\/session\/([^/]+)$/.exec(path);
+      if (session) return Response.json({ data: { id: session[1], location: { directory: process.env.FAKE_OPENCODE_SESSION_DIR ?? '/elsewhere' } } });
       const data =
         path === '/api/model'
           ? MODELS.map((m) => ({ ...m, variants: m.variants.map((id) => ({ id })) }))
@@ -83,7 +97,17 @@ function acp() {
   const write = (m: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...(m as object) })}\n`);
   const update = (sessionId: string, u: unknown) => write({ method: 'session/update', params: { sessionId, update: u } });
   const say = (sessionId: string, text: string) => update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
-  log({ method: 'env', params: { configDir: process.env.OPENCODE_CONFIG_DIR, projectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG, content: process.env.OPENCODE_CONFIG_CONTENT, hook: !!process.env.OBEYA_OPENCODE_HOOK } });
+  log({
+    method: 'env',
+    params: {
+      configDir: process.env.OPENCODE_CONFIG_DIR,
+      projectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
+      projectConfigToo: process.env.OPENCODE_CONFIG_PROJECT_DISABLE,
+      configFile: process.env.OPENCODE_CONFIG,
+      content: process.env.OPENCODE_CONFIG_CONTENT,
+      hook: !!process.env.OBEYA_OPENCODE_HOOK,
+    },
+  });
   const hookUrl = process.env.OBEYA_OPENCODE_HOOK;
   const mcp = (JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? '{}') as { mcp?: { obeya?: { url: string } } }).mcp?.obeya?.url;
   const post = async (body: unknown): Promise<{ effect?: string; message?: string }> => {
@@ -102,6 +126,10 @@ function acp() {
   };
   /** The turn under way: how a steer or a cancel reaches it. */
   let turn: { steer?: (text: string) => void; cancel?: () => void } | undefined;
+  /** A turn's prompt is under way, settled once it is answered. */
+  let running: Promise<void> | undefined;
+  /** Steers kept for the next turn. */
+  let kept: string[] = [];
 
   /** A tool call as OpenCode makes it with Obeya's plugin: before, its permissions, the call, after. */
   async function call(session: string, tool: string, input: Record<string, unknown>, permissions: { action: string; resources: string[] }[], run: () => Promise<string> | string): Promise<string> {
@@ -153,6 +181,9 @@ function acp() {
       const how = await new Promise<string | null>((done) => (turn = { steer: (t) => done(t), cancel: () => done(null) }));
       if (how === null) return { stopReason: 'cancelled' };
       say(sessionId, `steered: ${how}`);
+    } else if (verb === 'slow') {
+      await new Promise((done) => setTimeout(done, 300));
+      say(sessionId, 'slow done');
     } else if (verb === 'fail') {
       return { error: 'OpenRouter: 401 User not found.' };
     } else say(sessionId, `echo: ${text}`);
@@ -199,6 +230,12 @@ function acp() {
         return;
       case '_session/steering': {
         const text = (p.prompt as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n');
+        if (process.env.FAKE_OPENCODE_LATE_STEER && running) {
+          // it found the turn running, which ended before the steer went in: kept for the next turn
+          await running;
+          kept.push(text);
+          return answer({ outcome: 'injected' });
+        }
         if (!turn?.steer) return answer({ outcome: 'promptRequired', reason: 'noRunningTurn' });
         const steer = turn.steer;
         turn = undefined;
@@ -206,9 +243,14 @@ function acp() {
         return answer({ outcome: 'injected' });
       }
       case 'session/prompt': {
-        const text = (p.prompt as { type: string; text?: string }[]).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+        const text = [...kept.splice(0), ...(p.prompt as { type: string; text?: string }[]).filter((c) => c.type === 'text').map((c) => c.text)].join('\n');
+        let ended = () => {};
+        running = new Promise((done) => (ended = done));
         const r = await play(p.sessionId, text);
         turn = undefined;
+        running = undefined;
+        // its answer first, then what waited for the turn to end
+        setTimeout(ended, 20);
         if ('error' in r) return fail(r.error);
         return answer({ stopReason: r.stopReason });
       }

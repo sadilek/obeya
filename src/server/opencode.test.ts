@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -31,7 +31,7 @@ beforeAll(() => {
   mkdirSync(join(own, 'opencode'), { recursive: true });
   writeFileSync(
     join(own, 'opencode', 'opencode.jsonc'),
-    '{\n  // LM Studio on this machine\n  "provider": { "lmstudio": { "options": { "baseURL": "http://localhost:1234/v1" } }, },\n  "plugin": ["some-plugin"],\n  "permission": { "bash": "ask" },\n}\n',
+    '{\n  // LM Studio on this machine\n  "provider": { "lmstudio": { "options": { "baseURL": "http://localhost:1234/v1" } }, },\n  "providers": { "llama": { "endpoint": "http://localhost:8080/v1" } },\n  "disabled_providers": ["groq"],\n  "plugin": ["some-plugin"],\n  "permission": { "bash": "ask" },\n}\n',
   );
   process.env.XDG_CONFIG_HOME = own;
   process.env.OBEYA_OPENCODE = FAKE;
@@ -91,14 +91,19 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const home = scratch();
     const plugin = join(home, 'plugin');
     mkdirSync(join(plugin, 'skills', 'demo'), { recursive: true });
-    const s = start({ home, plugins: [plugin] }, 'hello');
+    const s = start({ home, plugins: [plugin], env: { OPENCODE_CONFIG: join(home, 'repo-config.json'), OPENCODE_CONFIG_PROJECT_DISABLE: '0' } }, 'hello');
     await until(() => s.idles() === 1);
     const env = s.requests().find((r) => r.method === 'env')!.params;
     expect(env.configDir).toBe(join(home, 'opencode'));
     expect(env.projectConfig).toBe('1');
+    expect(env.projectConfigToo).toBe('1');
+    // a configuration file named in Obeya's environment is not read either
+    expect(env.configFile).toBeUndefined();
     expect(JSON.parse(env.content).mcp.obeya).toMatchObject({ type: 'remote', codemode: false, url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/\S+$/) });
     const config = JSON.parse(readFileSync(join(home, 'opencode', 'opencode.json'), 'utf8'));
     expect(config.provider).toEqual({ lmstudio: { options: { baseURL: 'http://localhost:1234/v1' } } });
+    expect(config.providers).toEqual({ llama: { endpoint: 'http://localhost:8080/v1' } });
+    expect(config.disabled_providers).toEqual(['groq']);
     expect(config.plugin).toBeUndefined();
     expect(config.permission).toEqual({ question: 'deny' });
     expect(config.skills).toEqual([join(plugin, 'skills')]);
@@ -131,13 +136,45 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
   });
 
-  test('a resumed session goes on by its id, with its mode set again', async () => {
+  test('a resumed session goes on by its id, with its mode set again, moved to the workspace it resumes in', async () => {
     const s = start({ resume: 'opencode:ses_7' }, 'hello');
     await until(() => s.idles() === 1);
     expect(s.requests().find((r) => r.method === 'session/resume')!.params.sessionId).toBe('ses_7');
+    // it lived elsewhere: its commands would have run there
+    expect(s.requests().filter((r) => r.method === 'move')).toEqual([{ method: 'move', params: { sessionID: 'ses_7', directory: s.cwd } }]);
+    expect(s.requests().findIndex((r) => r.method === 'move')).toBeLessThan(s.requests().findIndex((r) => r.method === 'session/resume'));
     expect(s.requests().some((r) => r.method === 'session/new')).toBe(false);
     expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('build');
     expect(s.events[0]).toMatchObject({ type: 'session', id: 'opencode:ses_7' });
+  });
+
+  test('a session resumed where it lives stays there', async () => {
+    const home = scratch();
+    const cwd = join(home, 'work');
+    const s = start({ home, cwd, resume: 'opencode:ses_8', env: { FAKE_OPENCODE_SESSION_DIR: cwd } }, 'hello');
+    await until(() => s.idles() === 1);
+    expect(s.requests().some((r) => r.method === 'move')).toBe(false);
+  });
+
+  test('an OpenCode older than 2 runs no agent: it would not run Obeya\'s plugin', async () => {
+    const s = start({ env: { FAKE_OPENCODE_VERSION: '1.19.6' } }, 'hello');
+    await until(() => s.events.some((e) => e.type === 'error'));
+    expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('OpenCode 1.19.6 is too old') });
+    expect(s.requests()).toEqual([]);
+  });
+
+  test('a link in the workspace to a directory outside lets no write through', async () => {
+    const home = scratch();
+    const cwd = join(home, 'work');
+    const away = join(homedir(), `.obeya-opencode-link-${process.pid}`);
+    dirs.push(away);
+    mkdirSync(away, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+    symlinkSync(away, join(cwd, 'out'));
+    const s = start({ home, cwd }, 'write out/x.txt sneaked');
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toStartWith('denied: Obeya refuses writing outside your workspace');
+    expect(existsSync(join(away, 'x.txt'))).toBe(false);
   });
 
   test('writing inside the workspace runs, outside it the file tool is refused and the agent reads why', async () => {
@@ -210,6 +247,14 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.requests().filter((r) => r.method === '_session/steering')).toHaveLength(1);
   });
 
+  test('a message steered in just as the turn ended, which OpenCode keeps for the next turn, starts that turn', async () => {
+    const s = start({ env: { FAKE_OPENCODE_LATE_STEER: '1' } }, 'slow');
+    await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
+    s.session.send('go on');
+    await until(() => s.idles() === 2);
+    expect(s.texts()).toEqual(['slow done', 'echo: go on\nYour turn ended just as the message above came in: go on with it.']);
+  });
+
   test('without steering, a message during a turn cancels it and goes in as the next', async () => {
     const s = start({ env: { FAKE_OPENCODE_NO_STEERING: '1' } }, 'wait');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
@@ -226,7 +271,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.events).toContainEqual({ type: 'spend', session: 'opencode:ses_1', usd: 0.0123 });
     s.session.send('fail');
     await until(() => s.idles() === 2);
-    expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('OpenRouter: 401 User not found.') });
+    expect(s.events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: expect.stringContaining('OpenRouter: 401 User not found.') }]);
   });
 
   test("a local server's context nearly full is told once, until it has room again; a cloud model's is not", async () => {
@@ -272,7 +317,8 @@ describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
         ],
       },
     );
-    const groups = providerGroups(modelChoices({ id: 'opencode', ready: true, models }));
+    // OpenCode's own default stands above them
+    const groups = providerGroups(modelChoices({ id: 'opencode', ready: true, models }).filter((c) => c.value !== 'default'));
     expect(groups.map((g) => [g.provider.local ?? g.provider.name, g.models.map((m) => m.value)])).toEqual([
       ['localhost:11434', ['ollama/qwen3:8b']],
       ['OpenRouter', ['openrouter/a-free', 'openrouter/b-paid']],
@@ -280,9 +326,9 @@ describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
     ]);
   });
 
-  test("OpenCode's default chosen stands in the menu with the efforts of the model it is", () => {
-    const models = opencodeModelsOf(['opencode/big-pickle'], { models: [{ providerID: 'opencode', id: 'big-pickle', variants: [{ id: 'low' }, { id: 'max' }] }], providers: [], default: { providerID: 'opencode', id: 'big-pickle' } });
-    expect(modelChoices({ id: 'opencode', ready: true, models }, 'default').at(-1)).toEqual({ value: 'default', efforts: ['low', 'max'] });
+  test("OpenCode's default stands first in the menu, with the name and efforts of the model it is, also once another was chosen", () => {
+    const models = opencodeModelsOf(['opencode/big-pickle', 'a/b'], { models: [{ providerID: 'opencode', id: 'big-pickle', name: 'Big Pickle', variants: [{ id: 'low' }, { id: 'max' }] }], providers: [], default: { providerID: 'opencode', id: 'big-pickle' } });
+    for (const chosen of ['default', 'a/b', undefined]) expect(modelChoices({ id: 'opencode', ready: true, models }, chosen)[0]).toEqual({ value: 'default', efforts: ['low', 'max'], version: 'Big Pickle' });
   });
 
   test('the Configuration offers them once OpenCode is found, all of them', async () => {
@@ -310,4 +356,27 @@ test("OpenCode's tool calls read as Claude Code's", () => {
   expect(opencodeCall('1', 'shell', { command: 'ls' })).toEqual({ id: '1', name: 'Bash', input: { command: 'ls' } });
   expect(opencodeCall('2', 'edit', { path: '/w/a.ts' })).toEqual({ id: '2', name: 'Edit', input: { file_path: '/w/a.ts' } });
   expect(opencodeCall('3', 'obeya_report', { status: 'x' })).toEqual({ id: '3', name: 'mcp__obeya__report', input: { status: 'x' } });
+});
+
+test("Obeya's plugin refuses a permission where Obeya cannot be asked, and leaves the rest to it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-opencode-plugin-'));
+  dirs.push(dir);
+  writeFileSync(join(dir, 'obeya.mjs'), PLUGIN);
+  const before = process.env.OBEYA_OPENCODE_HOOK;
+  // a port nothing listens on
+  process.env.OBEYA_OPENCODE_HOOK = 'http://127.0.0.1:9/none';
+  try {
+    const plugin = (await import(join(dir, 'obeya.mjs'))).default as { setup: (ctx: unknown) => Promise<void> };
+    const hooks: Record<string, (e: Record<string, unknown>) => Promise<void>> = {};
+    await plugin.setup({ tool: { hook: async (name: string, fn: never) => void (hooks[name] = fn) }, permission: { hook: async (name: string, fn: never) => void (hooks[`permission.${name}`] = fn) } });
+    const asked: Record<string, unknown> = { action: 'edit', resources: ['/etc/hosts'], effect: 'allow' };
+    await hooks['permission.evaluate']!(asked);
+    expect(asked).toMatchObject({ effect: 'deny', message: expect.stringContaining('Obeya could not be asked') });
+    const call: Record<string, unknown> = { tool: 'read', id: '1', input: {} };
+    await hooks['execute.before']!(call);
+    expect(call).toEqual({ tool: 'read', id: '1', input: {} });
+  } finally {
+    if (before === undefined) delete process.env.OBEYA_OPENCODE_HOOK;
+    else process.env.OBEYA_OPENCODE_HOOK = before;
+  }
 });

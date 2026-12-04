@@ -23,7 +23,7 @@ import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex'
 import { geminiExecutable, geminiLogin, geminiModels, geminiVersion, geminiOn } from './gemini';
 import type { SshHost } from './hosts';
 import { idleClaude } from './claude';
-import { opencodeModels, opencodeVersion } from './opencode';
+import { opencodeModels, opencodeSupported, opencodeVersion } from './opencode';
 import { messageOf } from '../core/text';
 
 /** What a look at a harness found. */
@@ -470,10 +470,14 @@ export async function findCodex(env: Record<string, string | undefined> = proces
   return { version, loggedIn: login.loggedIn, ...(login.how ? { how: login.how } : {}) };
 }
 
-/** OpenCode on this machine: its version; it counts as logged in once installed (each of its providers has a login of its own, a local server none, its free models none). */
+/**
+ * OpenCode on this machine: its version; it counts as logged in once installed (each of its providers
+ * has a login of its own, a local server none, its free models none). An OpenCode older than Obeya's
+ * agents run on counts as none.
+ */
 export async function findOpencode(env: Record<string, string | undefined> = process.env): Promise<HarnessFound | null> {
   const version = await opencodeVersion(env);
-  return version ? { version, loggedIn: true, how: 'OpenCode' } : null;
+  return version && opencodeSupported(version) ? { version, loggedIn: true, how: 'OpenCode' } : null;
 }
 
 /** Gemini on this machine (the Antigravity CLI): its version and whether it is logged in; null where it is not installed. */

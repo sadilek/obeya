@@ -178,7 +178,9 @@ it there over SSH). On a host, see Hosts.
 An OpenCode session is one `opencode acp` process on this machine (OpenCode on hosts is not offered
 yet: a card that would start there says OpenCode runs on this machine only), with one session,
 started with `session/new` or resumed after a restart with `session/resume` by its id (kept as
-`opencode:<id>`), the instructions appended to OpenCode's system prompt
+`opencode:<id>`; OpenCode resumes a session of the same project in the directory it lives in,
+whatever directory it is resumed in, so a session resumed in another workspace, a finished card's
+fresh clone say, is first moved there through OpenCode's own server), the instructions appended to OpenCode's system prompt
 (`_meta.systemPrompt.append`), Obeya's tools as an MCP server over HTTP on the loopback, given with
 every start and resume, so a resumed session has them as they are now. They are given as tools of
 their own, not through OpenCode's Code Mode (a script that calls them, which small models get
@@ -193,38 +195,49 @@ OpenCode reads AGENTS.md and CLAUDE.md itself.
 
 A message to an idle session starts a turn. One during a turn goes into it after the step under way,
 through OpenCode's steering extension (`_session/steering`, offered in `initialize`); where the turn
-ended meanwhile, it starts the next. An OpenCode without that extension has the turn cancelled
+ended meanwhile, it starts the next. One that came just as the turn ended OpenCode keeps for the
+session's next turn without starting it: where the agent shows no sign of it before its turn ends,
+a turn starts that tells it to go on with it. An OpenCode without that extension has the turn cancelled
 (`session/cancel`) and the message starts the next turn at once, since a local model's turn can run
 for minutes: a note from the owner, or Obeya's word that it restarts, never waits for the turn's end.
 What changed since the instructions were built goes with the result of Obeya's next tool, or after
 any other step as a message that steers the turn.
 
-Every session runs OpenCode on a configuration directory of Obeya's own (`OPENCODE_CONFIG_DIR`,
-`opencode/` in Obeya's home), so the owner's own OpenCode configuration stays untouched and only
-what Obeya needs runs: of the owner's global configuration only its providers are carried over (a
-local server set up there, a llama.cpp or vLLM server behind an OpenAI-compatible API), while its
-plugins, MCP servers and permission rules stay out; the logins (OpenCode's data directory) stay the
-owner's. A repository's own OpenCode configuration stays out as well (`OPENCODE_DISABLE_PROJECT_CONFIG`):
-its plugins would run on this machine before anyone trusted them. OpenCode does not update itself
+Agents run on OpenCode 2 or later; an older OpenCode counts as not installed (OpenCode 1 reads the
+owner's configuration beside Obeya's and does not run Obeya's plugin). Every session runs OpenCode on
+a configuration directory of Obeya's own (`OPENCODE_CONFIG_DIR`, `opencode/` in Obeya's home), so the
+owner's own OpenCode configuration stays untouched and only what Obeya needs runs: of the owner's
+global configuration only its providers are carried over (`providers`, and `provider` in OpenCode
+1's format, with the lists that turn providers on or off: a local server set up there, a llama.cpp
+or vLLM server behind an OpenAI-compatible API), while its plugins, MCP servers and permission rules
+stay out; the logins (OpenCode's data directory) stay the owner's. A repository's own OpenCode
+configuration stays out as well, and so does a configuration file Obeya's environment names
+(`OPENCODE_CONFIG`): its plugins would run on this machine before anyone trusted them. OpenCode does not update itself
 in a session. In Obeya's directory: the skills of Obeya's plugin, OpenCode's own question tool
 refused (no one answers it there: the agent asks through Obeya), and Obeya's OpenCode plugin.
 
 OpenCode has no sandbox; what runs and what is refused, Obeya's plugin decides. It posts every tool
 call before and after it runs, and every permission OpenCode evaluates, to the session's server on
-the loopback, whose URL with its token only that OpenCode process has (`OBEYA_OPENCODE_HOOK`).
+the loopback, whose URL with its token only that OpenCode process and the commands it runs have
+(`OBEYA_OPENCODE_HOOK`). A permission Obeya cannot be asked about (its server gone) is refused, and
+so is any request for permission OpenCode makes over ACP, which comes only where the plugin did not
+decide.
 Anything runs inside the workspace and the places workers write to on the other harnesses too (the
 git directory a worktree commits into, the agent's extra directories, the temporary directory, the
 demo directory); a file tool writing elsewhere is refused, with the reason the agent reads. Commands
 run, except a foreground wait too long (see Waiting without blocking); a command that writes outside
-the workspace is not caught, which the Configuration says (see Harnesses, models and effort). The
-same call a third time in a row (OpenCode's `doom_loop`) is refused with the reason, so a small model
-stuck in a loop moves on. Read-only agents are refused every tool that does more than read. A
+the workspace is not caught, which the Configuration says (see Harnesses, models and effort). A file
+tool's path counts where it really leads: a link in the workspace to a directory elsewhere lets no
+write through. Read-only agents are refused every tool that does more than read. A
 folder's watch hears of each call before and after it (see Folders without git). A turn that fails
-ends with the provider's error on the card (a missing login at OpenRouter, say).
+ends with the provider's error on the card (a missing login at OpenRouter, say). OpenCode can start a
+turn by itself, when a command it left running in the background ends: what the agent says and does
+then shows on the card as it comes, and the turn counts as ended once it has been quiet for ten
+seconds.
 
 A local server gives a model less context than OpenCode counts with (Ollama 32k by default, whatever
 the model takes) and, beyond it, cuts the start of the conversation off without an error, Obeya's
-instructions with it. After each step OpenCode reports the context used; once it reaches 80 % of
+instructions with it. After each turn OpenCode reports the context used; once it reaches 80 % of
 what the local server gives the model (Ollama's `/api/ps`), the card says so in its log, with how to
 give more (the server's context length setting), once until the context has room again. A cloud
 model's context OpenCode compacts by itself; it gets no such line.
@@ -283,7 +296,8 @@ under their provider ("Local · localhost:11434" for a server on this machine, e
 name and how many models it has), local servers first, then providers with free models, then the
 rest, free models first within each; each provider shows its first five with "N more", and a search
 field above filters all of them by name and id. OpenCode's own default (whatever its configuration or
-the last model used names) is the preset, "OpenCode's default model", shown with the model it is.
+the last model used names) is the preset, "OpenCode's default model", above the providers with the
+model it is.
 The Configuration says under "Agents and models", while any group runs on OpenCode, that its agents'
 commands run without a sandbox, that writing outside the workspace is refused for the file tool
 only, and that small and free models often do not carry a task through cleanly.

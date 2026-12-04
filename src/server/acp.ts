@@ -42,7 +42,7 @@ const ENDED = 'the ACP agent ended';
 export class AcpConnection {
   private proc: AcpProcess;
   private next = 0;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; read?: () => void }>();
   private buffer = '';
   private dead = false;
   /** Started here, rather than given (one over `ssh`, say). */
@@ -85,11 +85,16 @@ export class AcpConnection {
     return this.request<AcpInitialized>('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'obeya', title: 'Obeya', version: '1' } });
   }
 
-  request<T = Record<string, unknown>>(method: string, params: unknown = {}): Promise<T> {
+  /**
+   * Sends a request; its answer settles the promise. `read` runs as the answer is read, in the order
+   * of the agent's messages, before any message after it (the promise settles a moment later, when
+   * those may have been read too).
+   */
+  request<T = Record<string, unknown>>(method: string, params: unknown = {}, read?: () => void): Promise<T> {
     if (this.dead) return Promise.reject(new AcpError(withStderr(ENDED, this.stderr)));
     const id = ++this.next;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, ...(read ? { read } : {}) });
       this.write({ jsonrpc: '2.0', id, method, params });
     });
   }
@@ -126,6 +131,7 @@ export class AcpConnection {
       else if (typeof m.id === 'number') {
         const p = this.pending.get(m.id);
         this.pending.delete(m.id);
+        p?.read?.();
         if (m.error) p?.reject(new AcpError(acpMessage(m.error), m.error.code, m.error.data));
         else p?.resolve(m.result);
       }
