@@ -355,7 +355,9 @@ class OpencodeSession implements AgentSession {
 
   private pump() {
     const acp = this.acp;
-    if (!acp || !this.open || this.closed || !this.queue.length) return;
+    // OpenCode refuses a second prompt while one runs ("Session already has an active ACP prompt"):
+    // what comes during a turn waits for its end (steering a turn is OpenCode's own extension, not used yet)
+    if (!acp || !this.open || this.closed || !this.queue.length || this.prompts > 0) return;
     const waiting = this.queue.splice(0);
     const id = this.id;
     this.prompts++;
