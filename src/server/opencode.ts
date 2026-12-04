@@ -70,7 +70,7 @@ export async function opencodeModels(dir: string, env: Env = process.env): Promi
     return LOCAL_PROVIDERS.has(provider) || onThisMachine(own[provider]);
   });
   // the spike's menu: of the cloud, a few models, the free ones first, not all of them (the searchable menu comes later)
-  const picked = ['openrouter/recursive/flint-v1.1:free', 'opencode/deepseek-v4.1-flash-free', 'openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/qwen/qwen3-coder', 'openrouter/moonshotai/kimi-k3.1-pro', 'openrouter/z-ai/glm-5.3', 'openrouter/minimax/minimax-m4'];
+  const picked = ['openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/recursive/flint-v1.1:free', 'openrouter/deepseek/deepseek-v4.1-flash', 'openrouter/qwen/qwen3-coder', 'openrouter/moonshotai/kimi-k3.1-pro', 'openrouter/z-ai/glm-5.3', 'openrouter/minimax/minimax-m4'];
   const cloud = picked.filter((id) => listed.includes(id));
   return [...local, ...cloud].map((id) => ({ id }));
 }
