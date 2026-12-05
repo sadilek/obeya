@@ -3,14 +3,14 @@
 // gemini.ts), the decorators that wrap any of them, and what the runtimes share.
 
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
-import type { ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { hostName, remote, type SshHost } from './hosts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { filesIn } from './files';
-import { OWN_GROUP } from './spawn';
+import { belowNormal, belowNormalArgv, OWN_GROUP } from './spawn';
 import type { Messages } from '../core/messages';
 import type { ToolWatch } from './folder';
 import { agentDefault, type AgentEffort, type AgentRole, type AgentSetting, type CardAgent, type Harness, replacement, storedModel } from '../core/agents';
@@ -774,10 +774,18 @@ export function withRest(runtime: AgentRuntime, after = REST_AFTER_MS): AgentRun
 /** The harnesses' processes started on this machine that still run. */
 const here = new Set<ChildProcess>();
 
-/** Counts a process among the agents' that `endAgentsHere` ends as Obeya stops. */
-export function trackHere(p: ChildProcess) {
+/**
+ * Starts a harness's process on this machine (`spawn(argv[0], argv.slice(1), o)`) as one of the
+ * agents': below normal priority, it and all it starts (`belowNormalArgv`, `belowNormal`), and
+ * counted among those `endAgentsHere` ends as Obeya stops.
+ */
+export function startHere(argv: string[], o: SpawnOptions): ChildProcess {
+  const [program, ...args] = belowNormalArgv(argv);
+  const p = spawn(program!, args, o);
+  belowNormal(p.pid);
   here.add(p);
   p.once('exit', () => here.delete(p));
+  return p;
 }
 
 /** What a harness said last on stderr, `more` added to what was `kept`: as much as a session that ends with an error reports. */

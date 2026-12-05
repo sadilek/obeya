@@ -5,14 +5,14 @@
 // server over HTTP on the loopback, which an ACP session takes with `session/new` and again with
 // each `session/load` or `session/resume`, so a resumed session has the tools as they are now.
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { z } from 'zod';
 import { messageOf } from '../core/text';
 import { endTree, spawnOptions, startArgv } from './codex';
-import { type AgentTool, stderrTail, trackHere, withStderr } from './runtime';
+import { type AgentTool, startHere, stderrTail, withStderr } from './runtime';
 import { OWN_GROUP } from './spawn';
 
 type Env = Record<string, string | undefined>;
@@ -61,9 +61,7 @@ export class AcpConnection {
     if ('process' in o) this.proc = o.process;
     else {
       const argv = startArgv(o.bin, o.args);
-      const p = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
-      trackHere(p);
-      this.proc = p;
+      this.proc = startHere(argv, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     }
     const p = this.proc;
     this.exited = new Promise((resolve) => {

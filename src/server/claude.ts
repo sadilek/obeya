@@ -15,7 +15,6 @@ import {
   type SpawnOptions,
   tool,
 } from '@anthropic-ai/claude-agent-sdk';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -26,7 +25,7 @@ import { mediaType } from './images';
 import { COMPILED } from './resources';
 import { OWN_GROUP } from './spawn';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
-import { type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, stderrTail, trackHere, type TurnLimit, withStderr } from './runtime';
+import { type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, startHere, stderrTail, type TurnLimit, withStderr } from './runtime';
 import type { ToolCall } from './folder';
 import { messageOf } from '../core/text';
 import { within } from '../core/late';
@@ -265,8 +264,7 @@ export async function mcpSettled(q: { mcpServerStatus(): Promise<{ name: string;
  */
 export function spawnHere(stderr: (text: string) => void): (o: SpawnOptions) => SpawnedProcess {
   return (o) => {
-    const p = spawn(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP });
-    trackHere(p);
+    const p = startHere([o.command, ...o.args], { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP });
     p.stderr!.setEncoding('utf8').on('data', stderr);
     return p as SpawnedProcess;
   };

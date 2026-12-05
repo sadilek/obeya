@@ -134,6 +134,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
     calls: { existsSync: 1, mkdtempSync: 3, readFileSync: 1, readdirSync: 2, rmSync: 5, writeFileSync: 4 },
   },
   'site.ts': { why: "server path, cheap: whether a site's env file is there, asked where the canvas cannot wait (share.ts's checks, what the UI is told of sharing), and whether a deploy line's program is (the configuration's check)", calls: { existsSync: 2 } },
+  'spawn.ts': { why: 'startup: where the nice program is', calls: { existsSync: 1 } },
   'stalls.ts': {
     why: "the stall watcher: its own log, written at most once per stall; spawnSync is the wrapper that times Bun.spawnSync, not a call of its own",
     calls: { appendFileSync: 1, renameSync: 1, spawnSync: 1, statSync: 1 },
