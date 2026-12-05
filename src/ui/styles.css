@@ -2185,7 +2185,8 @@ button.link:hover { text-decoration: underline; }
 #ringback .ring.open .rhalo { transform: scale(1); opacity: 1; }
 /* while the ring is open the canvas behind it holds still: under the blur every frame of an endless
    animation there (the selection's drifting dashes, a working card's line) would re-render the whole halo,
-   and Chrome's screen capture (a screencast, a shared tab) skips about 0.27 s once that stops */
+   and Chrome's screen capture (a screencast, a shared tab) skips about 0.27 s once that stops. So it
+   does behind an open card, where nobody follows it and a busy machine needs the frames for its demo video */
 #viewport.still *, #viewport.still *::before, #viewport.still *::after { animation-play-state: paused; }
 .ball { position: absolute; left: -19px; top: -19px; width: 38px; height: 38px; border-radius: 50%;
   display: grid; place-items: center; font: 600 20px/1 var(--cond); color: var(--muted);

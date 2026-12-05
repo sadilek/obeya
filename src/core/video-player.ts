@@ -94,6 +94,8 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   /** How far ← and → jump, in seconds; how far into a chapter "previous" goes back to its start rather than to the one before. */
   const SEEK_S = 5;
   const RESTART_S = 3;
+  /** How often the bar and the caption follow the video while it plays, in ms. */
+  const TICK_MS = 100;
   const PATHS = lib.icons;
   const w = o.words;
   const stored = (key: string) => {
@@ -130,15 +132,20 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     on(b, 'click', act);
     return b;
   };
-  /** Draws a button's icon, anew only when it changes: it is asked for at every frame. */
+  /** Draws a button's icon, anew only when it changes: it is asked for at every tick. */
   const icon = (b: HTMLElement, filled: string, stroked = '') => {
     if (b.dataset.icon === filled + stroked) return;
     b.dataset.icon = filled + stroked;
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${filled ? `<path d="${filled}"/>` : ''}${stroked ? `<path class="s" d="${stroked}"/>` : ''}</svg>`;
   };
   const label = (b: HTMLElement, text: string) => {
+    if (b.title === text) return;
     b.setAttribute('aria-label', text);
     b.title = text;
+  };
+  /** Writes a property only where it changes: the player renders ten times a second, and a write that changes nothing can still cost the page a layout. */
+  const set = <T extends object, K extends keyof T>(target: T, key: K, value: T[K]) => {
+    if (target[key] !== value) target[key] = value;
   };
   /** The hint of a key beside its control, shown on hover until the key was used. */
   const hint = (parent: HTMLElement, text: string, keys: string[]) => {
@@ -201,7 +208,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     if (title) label(s, title);
     else s.setAttribute('aria-label', mmss(starts[k]!));
     on<MouseEvent>(s, 'mousedown', (e) => e.preventDefault());
-    el('i', '', el('span', '', s));
+    el('i', 'wt-fill', el('span', '', s));
     return s;
   });
   const seekHint = hint(bar, w.seekHint, ['←', '→']);
@@ -385,14 +392,15 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     const c = chapterAt(t);
     icon(play, playing ? PATHS.pause : PATHS.play);
     label(play, playing ? w.pause : w.play);
-    if (prev) prev.disabled = t < 0.5;
-    if (next) next.disabled = c >= starts.length - 1;
+    if (prev) set(prev, 'disabled', t < 0.5);
+    if (next) set(next, 'disabled', c >= starts.length - 1);
     for (const [k, s] of segs.entries()) {
-      s.style.flexGrow = String(Math.max(1, end(k) - starts[k]!));
+      set(s.style, 'flexGrow', String(Math.max(1, end(k) - starts[k]!)));
       const share = k < c ? 1 : k > c ? 0 : Math.min(1, (t - starts[k]!) / Math.max(0.1, end(k) - starts[k]!));
-      (s.firstChild!.firstChild as HTMLElement).style.width = `${share * 100}%`;
+      // scaled rather than sized: the played share moves no layout
+      set((s.firstChild!.firstChild as HTMLElement).style, 'transform', `scaleX(${Math.round(share * 1000) / 1000})`);
     }
-    count.textContent = duration() ? `${mmss(t)} / ${mmss(duration())}` : mmss(t);
+    set(count, 'textContent', duration() ? `${mmss(t)} / ${mmss(duration())}` : mmss(t));
     if (mute) {
       icon(mute, PATHS.speaker, video.muted ? 'M15.5 9.5l5 5M20.5 9.5l-5 5' : 'M15.2 9.2a4 4 0 0 1 0 5.6M17.8 6.6a7.6 7.6 0 0 1 0 10.8');
       label(mute, video.muted ? w.unmute : w.mute);
@@ -405,13 +413,18 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     }
     drawCaption();
   }
-  // while it plays, the bar and the caption follow it frame by frame
-  let frame = 0;
+  // while it plays, the bar and the caption follow it ten times a second: a step of a pixel or two on
+  // the bar, a word lasts longer. Not at every frame of the screen: on a page as large as the canvas,
+  // a change at every frame costs the browser so much that on a busy machine the video itself stalls
+  let ticking: ReturnType<typeof setInterval> | undefined;
   const tick = () => {
     render();
-    frame = !video.paused && !video.ended ? requestAnimationFrame(tick) : 0;
+    if (video.paused || video.ended) ticking = void clearInterval(ticking);
   };
-  on(video, 'play', () => frame || (frame = requestAnimationFrame(tick)));
+  on(video, 'play', () => {
+    render();
+    ticking ??= setInterval(tick, TICK_MS);
+  });
   for (const e of ['pause', 'ended', 'seeked', 'timeupdate', 'loadedmetadata', 'durationchange', 'volumechange']) on(video, e, render);
   on(document, 'fullscreenchange', render);
 
@@ -455,7 +468,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   return {
     slot,
     destroy: () => {
-      cancelAnimationFrame(frame);
+      clearInterval(ticking);
       ro.disconnect();
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
       const i = players.indexOf(me);
