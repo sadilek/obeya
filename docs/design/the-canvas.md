@@ -568,6 +568,10 @@ code, a generic one otherwise.
   once it stops, the capture drops all changes for about 0.27 s. Hence the canvas holds still behind
   the colour ring and the group wave stays under a second. Rejected: dropping the halo's blur, which
   would leave the cards' text readable behind the ring's names.
+- **The canvas holds still behind an open card** (2026-12-05): its endless animations (a working
+  card's line, the selection's dashes) pause under the grey while a card is open, and go on once it
+  closes. Behind the card nobody follows them, and on a large canvas they cost the browser enough
+  that on a busy machine a demo video on the card stalled.
 - **The lasso marks cards rather than opening the colour ring** (owner, 2026-10-21): marking first,
   as in Figma or Miro, grouping a click away. Rejected: the ring on every lasso, closed by dragging a
   marked card.
