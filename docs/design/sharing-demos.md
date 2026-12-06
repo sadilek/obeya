@@ -380,6 +380,12 @@ are split at spaces outside quotes; programs and scripts are found in the reposi
 run with Obeya's Bun, so the line works on Windows. Any host that takes a directory fits: Cloudflare
 Pages, Netlify, Vercel, `aws s3 sync`, `rsync`, a Pages branch, a script.
 
+`bunx` runs with Obeya's Bun as well. bunx keeps each package it installed in a directory of its own
+under the temp directory and runs it from there without checking it; where part of that copy is gone
+(the system's cleanup of old temp files), every run fails with "Cannot find module" and a path into
+it. A deploy (and the setup of a Cloudflare site) that fails so removes that copy and runs once
+more, which installs the package afresh; the card's log says so.
+
 The site lives in `sites/<key>/` under Obeya's home, the key from the URL's host and path, shared by
 all repositories naming it. `site/` holds a directory per page (demo files, `index.html`,
 `meta.json`: kind, title, text, chapters, PR (or without one the commit: its address, and whether it is a comparison over several), first shared, last changed, a hash of the demo's own
@@ -601,6 +607,10 @@ lacking that revision with its next check and deploys it again.
   approval always sharing.
 - **Deploys run in `share/` under Obeya's home** (2026-10-05): run in the checkout, wrangler's cache
   blocked the pool workspace from being leased.
+- **A deploy whose bunx copy lost part of itself heals itself** (2026-12-06): Windows had emptied
+  most of wrangler@4's cached copy, and no demo could be shared until it was removed by hand.
+  Rejected: having bunx reinstall on every deploy (minutes and a download each time), and only
+  telling the owner to clear the cache (a step on the command line).
 - **A repository's theme is a file in it, `.obeya/theme.css`, not settings** (owner, 2026-11-01):
   a stylesheet gives full freedom (colours, fonts, spacing, a logo), and Obeya manages nothing of
   it. Rejected: single colour fields in the settings (too narrow), a `theme.html` with pieces of

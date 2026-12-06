@@ -66,6 +66,7 @@ import { artifactFiles, captionTracks, demoFiles, silentVideo } from './demo-fil
 import { artifactHeaders, artifactPath, FEED, feedXml, HEADERS, type Meta, newest, NOT_FOUND, notFoundHtml, overviewHtml, pageHtml, pageUrl, ROBOTS, robotsTxt, SITEMAP, sitemapXml, unlistedHeaders, type VersionFiles } from './site-pages';
 import { artifactCopy } from './artifact-copy';
 import { BUN_ENV } from './resources';
+import { healingBunx } from './bunx';
 import { spawnOutput } from './spawn';
 import { HERE } from './workspaces';
 import { isFolder } from './branches';
@@ -667,7 +668,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
   };
 
   /** Runs the deploy line on the directory; what it said, for the card's log. */
-  const deploy = async (env: Record<string, string>): Promise<string> => {
+  const deploy = async (env: Record<string, string>, log: (text: string) => void): Promise<string> => {
     await mkdir(dir, { recursive: true });
     const words = commandWords(site.deploy).map((a) => a.replaceAll('{dir}', dir));
     // the deploy Obeya builds in for GitHub Pages
@@ -681,21 +682,21 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     const argv = scriptArgv(words, repo);
     const cwd = join(home, SHARE_CWD);
     await mkdir(cwd, { recursive: true });
-    let out: string;
-    let code: number;
-    try {
-      const r = await spawnOutput(argv, {
-        cwd,
-        stdin: 'ignore',
-        env: { ...process.env, ...(argv[0] === process.execPath ? BUN_ENV : {}), OBEYA_HOME: home, OBEYA_REPO: repo, ...env },
-        timeout: COMMAND_TIMEOUT,
-      });
-      out = `${r.stdout}\n${r.stderr}`.trim();
-      code = r.code;
-    } catch (e) {
-      out = messageOf(e);
-      code = -1;
-    }
+    const run = async (): Promise<{ code: number; out: string }> => {
+      try {
+        const r = await spawnOutput(argv, {
+          cwd,
+          stdin: 'ignore',
+          env: { ...process.env, ...(argv[0] === process.execPath ? BUN_ENV : {}), OBEYA_HOME: home, OBEYA_REPO: repo, ...env },
+          timeout: COMMAND_TIMEOUT,
+        });
+        return { code: r.code, out: `${r.stdout}\n${r.stderr}`.trim() };
+      } catch (e) {
+        return { code: -1, out: messageOf(e) };
+      }
+    };
+    // a deploy through bunx whose cached copy of its package lost part of itself runs once more on a fresh copy
+    const { code, out } = await healingBunx(run, (r) => r.out, (pkg) => log(t.toolAfresh(pkg)));
     if (code !== 0) throw new Refused(t.deployFailed(code), { cause: out });
     return out ? tail(out) : '';
   };
@@ -768,7 +769,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
         const now = await readLive(env);
         if (now.deploy !== live.deploy) seen = false;
         else {
-          said = await deploy(env);
+          said = await deploy(env, log);
           seen = await check(expect, id, live.deploy, env);
         }
       } catch (e) {
