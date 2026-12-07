@@ -444,7 +444,8 @@ card's own worktree, where the repository makes them, stays the card's.
 A card gives its workspace back once it will not work there again, checked at every board change and
 at start: deleted; a workstream no worker is on once the plan doc on the default branch ticks it off
 or no longer has it; or a lease that outlived its card's work (finished and its worker done, or the
-card names another workspace). A clone keeps the card's branch and the rest and is free for others
+card names another workspace). What the card ran there (its app, a dev server) is stopped as before
+a folder goes (below), and another card takes the workspace only once that is done. A clone keeps the card's branch and the rest and is free for others
 once clean; a worktree goes once nothing in it is uncommitted, its branch kept. A deleted card
 brought back with the undo takes its clone back if still free, and git puts it back on the card's
 own branch, since another card may have worked there meanwhile. Where git cannot (that card left
@@ -698,6 +699,12 @@ was made, then for older ones (which can only have moved into it later) while 25
 passed; a listing that does not answer within 30 leaves the folder to go without it. Rejected:
 matching command lines alone (misses such a server), and asking each repository's stop command to
 be thorough (a fault in one leaves its apps running).
+
+On Windows git runs with `core.longpaths` on, whatever the machine's configuration says: without it
+Git for Windows fails on paths over 260 characters, which a workspace's `node_modules` easily has,
+and removing a worktree then took it off git's list but left its folder on disk ("Filename too
+long"). Where git still fails to remove a worktree, Obeya deletes the folder itself and has git
+forget it; only a folder that stays counts as a failure (2026-12-07).
 
 ### Resting agents
 
@@ -1095,6 +1102,12 @@ their own logins and curl for their hooks), and what the repository's work needs
   clone), since an agent working in the clone can change them unseen.
 - **A lease is given back from the card's state** (2026-10-21), whatever brought it there. Rejected:
   freeing only on a card's normal path, which left stopped, ticked-off workstreams holding clones.
+- **A workspace given back has what its card ran there stopped** (2026-12-07): parking stops the
+  app only of a card that waits for the owner, so the dev servers of finished cards ran on in their
+  free clones for days, some 40 GB between them on one machine; with its disk full Windows could
+  not grow the page file, and Obeya's server died of the shortage (exit code 9, see Running Obeya).
+  A clone that left the pool but stays on disk (something in it would be lost) has its app stopped
+  the same way, the folder untouched.
 - **An unreachable host fails fast** (2026-10-12): asking it on every look for a free clone (almost a
   minute with five clones there) left Obeya unresponsive while a card waited.
 - **Git frees workspaces in the background, the workspace taken until it is done** (2026-10-21):

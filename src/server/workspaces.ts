@@ -942,7 +942,7 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * A clone that left the pool: one Obeya made goes from disk, its app stopped first, unless
-   * something in it would be lost (`unlanded`); then it stays, the log says once what lies in it,
+   * something in it would be lost (`unlanded`); then it stays with its app stopped, the log says once what lies in it,
    * and the pool shows it (`kept`) until a later start finds it can go. A host that does not
    * answer is asked again at the next start. One the owner listed is never touched.
    */
@@ -976,6 +976,8 @@ export class Workspaces implements CardWorkspaces {
       }
       if (lost.length) {
         const what = lostText(lost);
+        // it stays, but what runs from it ends, as from any clone that left the pool
+        if (!after && !kept.has(path) && !taken()) await this.quiet(path);
         if (!kept.has(path) || lostText(kept.get(path)!) !== what) {
           console.log(`clone ${path} left the pool and stays on disk: ${what}`);
           kept.set(path, lost);
@@ -1304,7 +1306,7 @@ export class Workspaces implements CardWorkspaces {
     }
   }
 
-  /** Frees the workspace for other cards; a worktree stays until the card's work has landed. A clone the configuration no longer names leaves the pool. */
+  /** Frees the workspace for other cards, the card's app there stopped; a worktree stays until the card's work has landed. A clone the configuration no longer names leaves the pool. */
   release(cardId: string) {
     const path = this.leasedBy(cardId);
     if (!path) return;
@@ -1312,7 +1314,7 @@ export class Workspaces implements CardWorkspaces {
       this.releasing.add(cardId);
       return;
     }
-    this.free(path);
+    this.free(path, true);
   }
 
   /**
@@ -1341,7 +1343,7 @@ export class Workspaces implements CardWorkspaces {
         await gitAsync(path, ...AS_OBEYA, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '--no-verify', '-m', `Uncommitted work, kept by Obeya as the card's workspace went to another card\n\n${SAVED}`);
       }
       // given back meanwhile (a stop that had asked git before) and perhaps taken by another card, which waits for this
-      if (this.leasedBy(cardId) === path) this.free(path);
+      if (this.leasedBy(cardId) === path) this.free(path, true);
       return path;
     });
   }
@@ -1464,10 +1466,16 @@ export class Workspaces implements CardWorkspaces {
     }).catch(() => {});
   }
 
-  /** Frees a clone or worktree for other cards; a clone the configuration no longer names leaves the pool, and its folder goes where nothing would be lost. */
-  private free(path: string) {
+  /**
+   * Frees a clone or worktree for other cards; a clone the configuration no longer names leaves the
+   * pool, and its folder goes where nothing would be lost. `stop`: a card worked there, and what it
+   * ran there (its app, a dev server) ends (`quiet`), before another card may take it: nothing else
+   * would end it while the workspace waits in the pool, for weeks perhaps, holding its memory.
+   */
+  private free(path: string, stop = false) {
     if (!this.leaving.delete(path)) {
       this.store.setLease(path, null);
+      if (stop) void this.clearing(path, () => this.quiet(path)).catch(() => {});
       // what the card left in it decides whether the next one takes it
       if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
       return;
@@ -1492,7 +1500,7 @@ export class Workspaces implements CardWorkspaces {
       // one git is still making ready is freed once git is done
       if (this.preparing.has(by)) return false;
       if (this.cloned(path)) {
-        this.free(path);
+        this.free(path, true);
         return true;
       }
       if (existsSync(path)) {
@@ -1972,11 +1980,22 @@ export class Workspaces implements CardWorkspaces {
     await gitAsync(ws, 'push', '--quiet', '--force', 'origin', `HEAD:refs/heads/${name}`);
   }
 
-  /** Removes a card's worktree at `ws`, its processes ended first (`quiet`). */
+  /**
+   * Removes a card's worktree at `ws`, its processes ended first (`quiet`). Where git fails (on a
+   * file it cannot delete, after taking the worktree off its list), the folder goes without git and
+   * git forgets it; the failure stands only where the folder stays.
+   */
   private async removeWorktree(ws: string) {
     if (!existsSync(ws)) return;
     await this.quiet(ws);
-    await gitAsync(this.o.repoPath, 'worktree', 'remove', '--force', ws);
+    try {
+      await gitAsync(this.o.repoPath, 'worktree', 'remove', '--force', ws);
+    } catch (e) {
+      console.error(`workspace ${ws}: git could not remove it, removing the folder itself: ${messageOf(e)}`);
+      await rm(ws, { recursive: true, force: true }).catch(() => {});
+      if (existsSync(ws)) throw e;
+      await gitTry(this.o.repoPath, 'worktree', 'prune');
+    }
   }
 
   /**

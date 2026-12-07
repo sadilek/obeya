@@ -22,6 +22,16 @@ export const UPDATE = 77;
 /** The server ended for the app's shell to start it again under itself (app/src/main.rs, `orphaned`). */
 export const TAKEOVER = 78;
 
+/**
+ * What an exit code the server crashed with tells, after the code itself: on Windows Bun reports a
+ * status the system ended the process with by its lowest byte, so a fail-fast abort (0xC0000409,
+ * what runtimes do when the system refuses them memory) reads 9, as if it were the signal.
+ */
+export function endedHow(code: number, platform = process.platform): string {
+  if (platform === 'win32' && code === 9) return ': Windows aborted it (0xC0000409), most often because the machine ran out of memory; a full system disk keeps the page file from growing';
+  return '';
+}
+
 /** How long a restart waits for workers to finish their turns before it cuts them off. */
 export const RESTART_PATIENCE_MS = 15 * 60_000;
 

@@ -25,6 +25,14 @@ export class WorkspaceError extends Error {
  */
 export const GIT = gitBinary();
 
+/**
+ * Put first in every git call on this machine. On Windows, Git for Windows stops at paths longer
+ * than 260 characters unless `core.longpaths` is on, and leaves the work half done: removing a
+ * worktree with a deep `node_modules` takes it off git's list, fails on its folder ("Filename too
+ * long") and leaves that on disk.
+ */
+const HERE = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+
 function gitBinary(): string {
   if (process.platform === 'win32') {
     const r = Bun.spawnSync(['git', '--exec-path'], { stderr: 'ignore', windowsHide: true });
@@ -192,7 +200,7 @@ export async function gitRun(cwd: string, args: string[], o: { env?: Record<stri
   const call = gitLogins.length ? commandOf(cwd, args) : undefined;
   const login = call && NETWORK.has(call.command ?? '') ? await loginFor(call.dir) : null;
   const env = login ? { ...o.env, ...login.env } : o.env;
-  return spawnOutput([GIT, '-C', cwd, ...(login?.args ?? []), ...args], {
+  return spawnOutput([GIT, ...HERE, '-C', cwd, ...(login?.args ?? []), ...args], {
     ...(o.stdin !== undefined ? { stdin: new Blob([o.stdin]) } : {}),
     ...(env ? { env: { ...process.env, ...env } } : {}),
     ...(o.timeout ? { timeout: o.timeout } : {}),
@@ -274,7 +282,7 @@ export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
  * environment as it is now: on Windows each check reads PATH afresh (path.ts).
  */
 export function git(cwd: string, ...args: string[]): string {
-  const r = Bun.spawnSync([GIT, '-C', cwd, ...args], { env: process.env, stderr: 'pipe' });
+  const r = Bun.spawnSync([GIT, ...HERE, '-C', cwd, ...args], { env: process.env, stderr: 'pipe' });
   if (r.exitCode !== 0) throw new WorkspaceError(`git ${args.join(' ')} in ${cwd}: ${r.stderr.toString().trim()}`);
   return r.stdout.toString().trim();
 }
