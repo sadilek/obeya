@@ -300,7 +300,10 @@ Coordinator's setting changes (as for another language).
 OpenCode's models are not families: each of the several hundred OpenCode lists for the providers it
 is logged in to, the local servers it finds and those the owner's OpenCode configuration names
 (`opencode models`, with names, providers, prices and variants from OpenCode's own server, `opencode
-serve`) is an entry of its own, stored by its id (`ollama/qwen3-coder:30b`). In the menu they stand
+serve`) is an entry of its own, stored by its id (`ollama/qwen3-coder:30b`). OpenCode looks for a
+local server's models in the background, so its list may come before it found them (a server busy
+with a model, say): Obeya takes them from OpenCode's server too, once that has listed the same models
+for a moment, since a list it missed them in would stand for ten minutes. In the menu they stand
 under their provider ("Local · localhost:11434" for a server on this machine, else the provider's
 name and how many models it has), local servers first, then providers with free models, then the
 rest, free models first within each; each provider shows its first five with "N more", and a search

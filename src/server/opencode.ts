@@ -170,26 +170,37 @@ export async function opencodeModels(dir: string, env: Env = process.env): Promi
   if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
   const ids = r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
   const details = await serverDetails(bin, opencodeEnv(dir, env), ids).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
-  return opencodeModelsOf(ids, details ?? { models: [], providers: [] });
+  if (!details) return opencodeModelsOf(ids, { models: [], providers: [] });
+  // a local server's models the server found after `opencode models` printed its list
+  const local = new Set(details.providers.filter((p) => localAddress(p.settings?.baseURL)).map((p) => p.id));
+  const later = details.models.map((m) => `${m.providerID}/${m.id}`).filter((id) => local.has(id.slice(0, id.indexOf('/'))) && !ids.includes(id));
+  return opencodeModelsOf([...ids, ...later], details);
 }
+
+/** How long OpenCode's server lists the same models before Obeya takes them as all it finds. */
+const MODELS_SETTLED_MS = 1_500;
 
 /**
  * What OpenCode's server says of its models and providers: a server of its own on the loopback, asked
- * until it has every model of `ids` (half a minute at most: it finds local servers' models a moment
- * after the others), then ended.
+ * until it has every model of `ids` and has listed the same models for a moment (half a minute at
+ * most: it looks for local servers' models in the background, after the others, so `opencode models`
+ * may have printed its list before it found them), then ended.
  */
 async function serverDetails(bin: string, env: Env, ids: string[]): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
   return withServer(bin, env, async (get) => {
-    // the catalog loads after the server listens, a local server's models last
     const until = Date.now() + 30_000;
     const wanted = new Set(ids.map((id) => id.slice(0, id.indexOf('/'))));
     let models: ListedModel[] = [];
     let providers: ListedProvider[] = [];
+    let seen = '';
+    let since = Date.now();
     for (;;) {
       [models, providers] = await Promise.all([get<ListedModel[]>('/api/model'), get<ListedProvider[]>('/api/provider')]);
       const listed = new Set(models.map((m) => `${m.providerID}/${m.id}`));
+      const now = [...listed].sort().join('\n');
+      if (now !== seen) [seen, since] = [now, Date.now()];
       const all = ids.every((id) => listed.has(id)) && [...wanted].every((w) => providers.some((p) => p.id === w));
-      if (all || Date.now() > until) break;
+      if ((all && Date.now() - since >= MODELS_SETTLED_MS) || Date.now() > until) break;
       await Bun.sleep(250);
     }
     const fallback = await get<{ id: string; providerID: string } | null>('/api/model/default').catch(() => null);

@@ -334,6 +334,12 @@ describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
     ]);
   });
 
+  test("a local server's models OpenCode finds only after it printed its list are listed too", async () => {
+    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOCAL_LATE: '1' });
+    expect(models.find((m) => m.id === 'ollama/qwen3-coder:30b')).toEqual({ id: 'ollama/qwen3-coder:30b', efforts: [], provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434' } });
+    expect(models).toHaveLength(5);
+  });
+
   test('the menu groups them: on this machine first, then the providers with free models, the free ones first in each', () => {
     const models = opencodeModelsOf(
       ['zeta/paid', 'openrouter/b-paid', 'openrouter/a-free', 'ollama/qwen3:8b'],

@@ -25,6 +25,8 @@
 // comes just as the turn ends. `serve` also tells of a session (it lives in
 // `FAKE_OPENCODE_SESSION_DIR`, else `/elsewhere`) and moves one, which goes to the log as `move`.
 // `FAKE_OPENCODE_VERSION` is the version it says; `FAKE_OPENCODE_NO_PLUGIN` loads no Obeya plugin.
+// `FAKE_OPENCODE_LOCAL_LATE` has it find the local server's models late, as OpenCode does where that
+// server answers slowly: `models` leaves them out, `serve` lists them only after 600 ms.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -52,12 +54,16 @@ if (args[0] === '--version') {
   console.log(`opencode v${process.env.FAKE_OPENCODE_VERSION ?? '2.4.4'}`);
   process.exit(0);
 }
+const late = !!process.env.FAKE_OPENCODE_LOCAL_LATE;
+const local = (providerID: string) => providerID === 'ollama';
 if (args[0] === 'models') {
-  for (const id of ids) console.log(id);
+  for (const id of ids) if (!late || !local(id.slice(0, id.indexOf('/')))) console.log(id);
   process.exit(0);
 }
 if (args[0] === 'serve') {
   const password = process.env.OPENCODE_SERVER_PASSWORD;
+  const started = Date.now();
+  const found = (providerID: string) => !late || !local(providerID) || Date.now() - started > 600;
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -75,9 +81,9 @@ if (args[0] === 'serve') {
       if (session) return Response.json({ data: { id: session[1], location: { directory: process.env.FAKE_OPENCODE_SESSION_DIR ?? '/elsewhere' } } });
       const data =
         path === '/api/model'
-          ? MODELS.map((m) => ({ ...m, variants: m.variants.map((id) => ({ id })) }))
+          ? MODELS.filter((m) => found(m.providerID)).map((m) => ({ ...m, variants: m.variants.map((id) => ({ id })) }))
           : path === '/api/provider'
-            ? PROVIDERS
+            ? PROVIDERS.filter((p) => found(p.id))
             : path === '/api/model/default'
               ? DEFAULT
               : null;
