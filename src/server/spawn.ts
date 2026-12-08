@@ -1,5 +1,9 @@
 // A program run on this machine and waited for, with what it printed.
 
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { constants, getPriority, setPriority } from 'node:os';
+
 /**
  * Whether a process Obeya starts and ends itself goes into a process group of its own (POSIX):
  * Ctrl-C in the terminal goes to the whole foreground group. It reached every agent in the middle
@@ -9,6 +13,96 @@
  * window.
  */
 export const OWN_GROUP = process.platform !== 'win32';
+
+/**
+ * The scheduling priority the agents' processes run at (as `os.setPriority` takes it): below
+ * normal, so that the owner's browser, and Obeya's server, which serves the page and the demo
+ * videos, win when the machine is saturated with agents, their builds, tests and browsers. On
+ * Windows the below-normal priority class, which the processes an agent starts inherit (only the
+ * idle and below-normal classes are inherited); on macOS and Linux nice 5, inherited too.
+ */
+export const AGENT_PRIORITY = process.platform === 'win32' ? constants.priority.PRIORITY_BELOW_NORMAL : 5;
+
+/** The `nice` program on macOS and Linux, null where there is none (and on Windows). */
+const NICE = process.platform === 'win32' ? null : (['/usr/bin/nice', '/bin/nice'].find((p) => existsSync(p)) ?? null);
+
+/**
+ * `argv` as it starts at `AGENT_PRIORITY` from its first instruction on: through `nice` on macOS
+ * and Linux. Lowered only once it runs, a shell had started its first commands already at normal
+ * priority, and a program its threads (Linux gives each thread a nice value of its own, and lowers
+ * only the one it is given). Never above Obeya's own: POSIX lets no one without privileges raise a
+ * priority back. The process keeps its pid: `nice` becomes the program.
+ */
+export function belowNormalArgv(argv: string[]): string[] {
+  const by = AGENT_PRIORITY - getPriority();
+  return NICE && by > 0 ? [NICE, '-n', String(by), ...argv] : argv;
+}
+
+/**
+ * Lowers the process `pid` just started (through `belowNormalArgv`) where its start could not: on
+ * Windows, which takes no priority at the start through Node's `spawn`, right as it was started,
+ * before it starts anything itself (a process takes milliseconds to start there), so all it starts
+ * inherits it; on Linux also its autogroup's, where the kernel has them: a process in a session of
+ * its own (`OWN_GROUP`) is scheduled against the owner's browser as its session's autogroup, whose
+ * nice its own does not change. A process it cannot lower runs as it is; `ended` says whether it
+ * has ended by now, so that a change still waiting for its turn does not reach another process that
+ * took its number.
+ */
+export function belowNormal(pid: number | undefined, ended: () => boolean = () => false) {
+  if (!pid) return;
+  const priority = Math.max(AGENT_PRIORITY, getPriority());
+  if (!NICE) {
+    try {
+      setPriority(pid, priority);
+    } catch {
+      // ended already, or not ours to change
+    }
+  }
+  if (process.platform === 'linux') void lowerAutogroup(pid, priority, ended);
+}
+
+/**
+ * How long to wait between two autogroup changes: the kernel takes one from a process without
+ * privileges at most every tenth of a second, from any process to any group, and refuses the others.
+ */
+const AUTOGROUP_INTERVAL_MS = 120;
+
+/** The autogroup changes asked for so far, one after the other. */
+let autogroups: Promise<void> = Promise.resolve();
+
+/** A pause between two autogroup changes, which keeps no process alive that is otherwise done. */
+const pause = () => new Promise<void>((r) => setTimeout(r, AUTOGROUP_INTERVAL_MS).unref());
+
+/**
+ * Sets the nice of the autogroup the Linux process `pid` is in (see `belowNormal`). Changes go one
+ * after the other, a tenth of a second and a little more apart, and one the kernel refuses for
+ * coming too soon (`EAGAIN`: another program changed a group just before) is tried again: agents
+ * started together, all of them as Obeya starts, would otherwise keep their groups at normal
+ * priority but the first. It gives up where the process has ended (`ended`, or no such file), the
+ * kernel has no autogroups (no such file either), or it may not change it. `write` stands for the
+ * file's write in tests.
+ */
+export function lowerAutogroup(
+  pid: number,
+  nice: number,
+  ended: () => boolean = () => false,
+  write: (path: string, text: string) => Promise<void> = writeFile,
+): Promise<void> {
+  const done = autogroups.then(async () => {
+    for (let tries = 0; tries < 50 && !ended(); tries++) {
+      try {
+        await write(`/proc/${pid}/autogroup`, String(nice));
+        // the next change waits out the interval this one started
+        return await pause();
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code !== 'EAGAIN') return;
+      }
+      await pause();
+    }
+  });
+  autogroups = done;
+  return done;
+}
 
 /** Whether the process `pid` runs (one of another user's, which this process may not signal, runs too). */
 export { alive } from '../../plugin/lib/process.ts';
@@ -113,6 +207,8 @@ function tookOver(from: number, limit: number) {
 }
 export const forTests = {
   acquire,
+  /** Settles once the autogroup changes asked for so far are done. */
+  autogroups: () => autogroups,
   release,
   /** How many processes the threads have been given and not answered yet. */
   waiting: () => threads.reduce((n, t) => n + t.waiting.size, 0),

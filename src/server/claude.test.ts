@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test';
 import type { HookInput, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
 import { endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT } from './shell';
+import { AGENT_PRIORITY } from './spawn';
 
 test('background work counts renders, test runs and watchers, not housekeeping', () => {
   expect(
@@ -227,4 +229,23 @@ test.skipIf(process.platform === 'win32')("Claude Code here runs out of the term
   expect(alive()).toBe(false);
   expect(withStderr('Claude Code process exited with code 1', stderr)).toBe('Claude Code process exited with code 1. stderr: not logged in');
   expect(withStderr('x. stderr: not logged in', stderr)).toBe('x. stderr: not logged in');
+});
+
+test("Claude Code here runs below normal priority, and so does what it starts; the server keeps its own", async () => {
+  const own = getPriority();
+  // the agent and a command it runs at once, each saying its priority. On macOS and Linux a shell,
+  // which starts it within a millisecond: before a priority set once it runs would have come
+  const [command, ...args] =
+    process.platform === 'win32'
+      ? [process.execPath, '-e', "const os = require('os'); const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']); setTimeout(() => { console.log(os.getPriority(), os.getPriority(c.pid)); c.kill(); }, 300);"]
+      : ['sh', '-c', 'sleep 30 & echo $(ps -o ni= -p $$) $(ps -o ni= -p $!); kill $!'];
+  const p = spawnHere(() => {})({ command: command!, args, env: { ...process.env }, cwd: process.cwd(), signal: new AbortController().signal });
+  let out = '';
+  p.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+  // 'close', not 'exit': only then has all it printed arrived
+  expect(await new Promise<number | null>((r) => (p as unknown as ChildProcess).once('close', r))).toBe(0);
+  const lowered = Math.max(AGENT_PRIORITY, own);
+  expect(out.trim().split(/\s+/).map(Number)).toEqual([lowered, lowered]);
+  expect(AGENT_PRIORITY).toBeGreaterThan(0);
+  expect(getPriority()).toBe(own);
 });

@@ -26,7 +26,7 @@ import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, family
 import type { ToolCall } from './folder';
 import { HostError, LOST, remote, sessionFiles, type SshHost } from './hosts';
 import { which } from './path';
-import { carryTo, CODEX_SESSION, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, stderrTail, trackHere, withStderr } from './runtime';
+import { carryTo, CODEX_SESSION, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
 import { codexCost, type CodexTokens } from './prices';
 import { OWN_GROUP, spawnOutput } from './spawn';
@@ -151,9 +151,7 @@ export class AppServer {
     if ('process' in o) this.proc = o.process;
     else {
       const argv = startArgv(o.bin, ['app-server', ...(o.args ?? [])]);
-      const p = spawn(argv[0]!, argv.slice(1), { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
-      trackHere(p);
-      this.proc = p;
+      this.proc = startHere(argv, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     }
     this.exited = new Promise((resolve) => {
       this.proc.once('error', (e: Error) => ((this.stderr += e.message), resolve(null)));

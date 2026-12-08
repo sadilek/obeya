@@ -47,6 +47,19 @@ workstream's worker also its project's new decisions and the owner's notes that 
 (see Reading order). A call the settings want confirmed becomes the question the card waits on (see
 Refused and confirmed tool calls); Obeya's own tools are allowed by a `PreToolUse` hook.
 
+Every harness process Obeya starts on this machine (each worker's, the Coordinator's, every other
+agent's, on all three harnesses) runs below normal CPU priority, and with it everything the agent
+starts: its commands, test runs, builds, headless browsers. On Windows that is the below-normal
+priority class, set on the process the moment it is created, which its children inherit; on macOS
+and Linux nice 5, given through `nice` so the process starts with it (a shell lowered only once it
+runs has started its first commands already, and Linux lowers only the thread it is given). On
+Linux the agent's autogroup gets the same nice: the agent runs in a session of its own (see
+Stopping), and where the kernel groups by session, a group is weighed against the owner's browser as a
+whole, whatever its processes' own nice. Never higher than Obeya's own: an Obeya that itself runs
+lowered (a scratch Obeya started by an agent) starts its agents at its own priority. Obeya's server
+keeps normal priority: it serves the page and the demo videos. Agents on a host run as that host
+schedules them.
+
 #### Codex
 
 A Codex session is one `codex app-server` process (JSON-RPC over stdio, its experimental API on),
@@ -890,6 +903,14 @@ their own logins and curl for their hooks), and what the repository's work needs
   Chrome's folder to most processes, and Claude Code records what it found in its config anyway).
   Checked with the extension unreachable (its socket and bridge blocked): the session started as
   fast as without the flag, and its Chrome tools said the extension was not connected.
+- **Agents run below normal priority, the server at normal** (2026-12-05): on a machine saturated
+  by agents, the owner's browser competed with them at the same priority; on Windows demo videos on
+  a card stalled unless the owner moved the mouse (input lends the foreground window a boost), and
+  Obeya's server waited for seconds. Lowered a little (below normal, nice 5), not to idle or nice
+  10: agents still get the machine whenever the owner's apps leave it. Rejected: lowering Obeya as
+  a whole (its server serves the page and the videos); lowering each process once it runs on macOS
+  and Linux (what a fast program starts at once escapes it); a setting (nothing to choose for most
+  owners).
 - **Codex through its app server** (2026-11-03, GitHub issue #52): one `codex app-server` per
   session, Obeya's tools as dynamic tools. Rejected: `codex exec` per turn (no tool calls back into
   Obeya, no steering, a process per message); the Codex SDK, which wraps `codex exec`; Obeya's tools

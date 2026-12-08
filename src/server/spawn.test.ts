@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endThreads, forTests, hidden, hideConsoleWindows, onStart, spawnOutput } from './spawn';
+import { startHere } from './runtime';
+import { AGENT_PRIORITY, endThreads, forTests, hidden, hideConsoleWindows, lowerAutogroup, onStart, OWN_GROUP, spawnOutput } from './spawn';
 import { PATIENCE, removeDir } from './testing';
 
 // first in the file: after other tests have run, Bun no longer shows the wait this test is about
@@ -197,3 +198,42 @@ test('programs started on Windows run without a window, unless the call asks for
     Bun.spawnSync = spawnSync;
   }
 });
+
+test("autogroup changes go one after the other, and one the kernel refuses for coming too soon is tried again", async () => {
+  // the kernel's rule for a process without privileges: a change at most every tenth of a second
+  let last = -Infinity;
+  const taken: string[] = [];
+  const write = async (path: string, text: string) => {
+    if (performance.now() - last < 100) throw Object.assign(new Error('EAGAIN'), { code: 'EAGAIN' });
+    last = performance.now();
+    taken.push(`${path} ${text}`);
+  };
+  // another program changed a group just before
+  last = performance.now();
+  await Promise.all([11, 12, 13].map((pid) => lowerAutogroup(pid, 5, undefined, write)));
+  expect(taken).toEqual(['/proc/11/autogroup 5', '/proc/12/autogroup 5', '/proc/13/autogroup 5']);
+  // one that has ended is left alone: its number may be another process's by now
+  await lowerAutogroup(14, 5, () => true, write);
+  // one the kernel has no group of is given up after one try, and the next goes on
+  let tries = 0;
+  const gone = lowerAutogroup(15, 5, undefined, async () => {
+    tries++;
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  await Promise.all([gone, lowerAutogroup(16, 5, undefined, write)]);
+  expect(tries).toBe(1);
+  expect(taken).toEqual(['/proc/11/autogroup 5', '/proc/12/autogroup 5', '/proc/13/autogroup 5', '/proc/16/autogroup 5']);
+});
+
+test.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/autogroup'))('agents started together each get their autogroup lowered', async () => {
+  // each in a session of its own, so an autogroup of its own, as an agent
+  const started = Array.from({ length: 3 }, () => startHere(['sleep', '30'], { stdio: 'ignore', detached: OWN_GROUP }));
+  try {
+    await forTests.autogroups();
+    const lowered = Math.max(AGENT_PRIORITY, getPriority());
+    for (const p of started) expect(readFileSync(`/proc/${p.pid}/autogroup`, 'utf8').trim()).toMatch(new RegExp(` nice ${lowered}$`));
+  } finally {
+    for (const p of started) p.kill();
+    await forTests.autogroups();
+  }
+}, 10_000);
