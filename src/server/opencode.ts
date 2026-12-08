@@ -333,10 +333,11 @@ function serveThere(host: SshHost, env: Env, forwards: string[] = []): Serve {
       } as never);
       proc.attach(started as unknown as AcpProcess, here);
     });
-    // the port here takes connections once ssh listens on it, which may come after the server there printed its address
-    const reach = async (url: string) => {
+    // the port forwarded to the one it listens on there, whatever address it printed; it takes
+    // connections once ssh listens on it, which may come after the server there printed its address
+    const reach = async () => {
       for (const end = Date.now() + 10_000; !(await accepts(proc.port)) && Date.now() < end; ) await Bun.sleep(50);
-      return url.replace(/:\d+(?=\/?$)/, `:${proc.port}`);
+      return `http://127.0.0.1:${proc.port}`;
     };
     return { process: proc, end: () => proc.end(), reach };
   };
@@ -395,8 +396,18 @@ async function withServer<T>(serve: Serve, ask: (get: <V>(path: string, body?: u
         let heard = false;
         p.stdout!.setEncoding('utf8').on('data', (d: string) => {
           out += d;
-          const line = out.split('\n').find((l) => l.trim().startsWith('{'));
-          if (line && !heard && (heard = true)) reach(String((JSON.parse(line) as { url?: unknown }).url)).then(done, failed);
+          if (heard) return;
+          // a whole line only: what it prints may come in pieces (over ssh, say)
+          const line = out.split('\n').slice(0, -1).find((l) => l.trim().startsWith('{'));
+          if (!line) return;
+          heard = true;
+          let url: string;
+          try {
+            url = String((JSON.parse(line) as { url?: unknown }).url);
+          } catch {
+            return failed(new Error(`it said no address it listens on: ${line.slice(0, 200)}`));
+          }
+          reach(url).then(done, failed);
         });
         p.once('error', failed);
         p.once('exit', () => failed(new Error('it ended before it listened')));
@@ -614,22 +625,27 @@ class HostOpencodeDir {
     for (const d of skills) this.skills.add(d);
     const done = this.writing.then(async () => {
       const dir = await this.dir();
-      const read = CONFIG_FILES.map((f) => `[ -f "$c"/${sh(f)} ] && { ${section(f)}; cat "$c"/${sh(f)}; }`);
+      // a line break after each, so the next mark starts a line of its own after a file without a last one
+      const read = CONFIG_FILES.map((f) => `[ -f "$c"/${sh(f)} ] && { ${section(f)}; cat "$c"/${sh(f)}; echo; }`);
       const r = await this.host.run([`c="\${XDG_CONFIG_HOME:-$HOME/.config}/opencode"`, ...read, 'true'].join('\n'), { timeout: 30_000 });
       if (r.code === LOST) throw new HostError(`${this.host.name} does not answer`);
       const said = sectionsOf(r.stdout);
-      const own = providersOf(CONFIG_FILES.map((f) => (said.has(f) ? said.get(f)!.join('\n') : null)));
-      const put = (file: string) => `mv ${sh(`${dir}/${file}.obeya`)} ${sh(`${dir}/${file}`)}`;
+      const providers = providersOf(CONFIG_FILES.map((f) => (said.has(f) ? said.get(f)!.join('\n') : null)));
+      // each written whole under a name of this write's own and moved into place: a session reading it,
+      // or another Obeya writing it, meanwhile sees the old or the new file
+      const own = randomBytes(6).toString('hex');
+      const temp = (file: string) => sh(`${dir}/${file}.${own}.obeya`);
+      const put = (file: string) => `mv ${temp(file)} ${sh(`${dir}/${file}`)}`;
       const w = await this.host.run(
         [
           'umask 077',
           `mkdir -p ${sh(`${dir}/plugins`)} ${sh(`${dir}/instructions`)}`,
-          `printf %s ${sh(PLUGIN)} > ${sh(`${dir}/plugins/obeya.js.obeya`)}`,
+          `printf %s ${sh(PLUGIN)} > ${temp('plugins/obeya.js')}`,
           put('plugins/obeya.js'),
-          `cat > ${sh(`${dir}/opencode.json.obeya`)}`,
+          `cat > ${temp('opencode.json')}`,
           put('opencode.json'),
         ].join(' && '),
-        { input: configFile(own, [...this.skills]), timeout: 30_000 },
+        { input: configFile(providers, [...this.skills]), timeout: 30_000 },
       );
       if (w.code === LOST) throw new HostError(`${this.host.name} does not answer`);
       if (w.code !== 0) throw new Error(`Obeya's OpenCode configuration on ${this.host.name} could not be written: ${failureText(w)}`);
@@ -663,15 +679,16 @@ const REAL_PATH = `real() {
       rest=/$(basename "$p")$rest; p=$u; continue
     fi
     [ "$d" = / ] && d=
-    r=$d$f$rest; printf '%s\\n' "\${r:-/}"; return
+    r=$d$f$rest; printf '%s\\0' "\${r:-/}"; return
   done
-  printf '%s\\n' "$1"
+  printf '%s\\0' "$1"
 }`;
 
 /**
  * Where each of `paths` (absolute, there) really leads on a host, as `realPath` says here, asked in
- * one command; a path with a line break in it leads nowhere it may be written to. Fails where the
- * host does not answer.
+ * one command, each answer ended by a NUL; a path with a line break in it, as asked or where it
+ * leads, leads nowhere it may be written to (the shell's `$(…)` drops a directory name's last ones).
+ * Fails where the host does not answer.
  */
 export async function realPathsThere(host: SshHost, paths: string[]): Promise<string[]> {
   const asked = paths.filter((p) => !/[\r\n]/.test(p));
@@ -679,9 +696,13 @@ export async function realPathsThere(host: SshHost, paths: string[]): Promise<st
   const r = await host.run(`${REAL_PATH}\nfor x in ${asked.map(sh).join(' ')}; do real "$x"; done`, { timeout: 30_000 });
   if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
   if (r.code !== 0) throw new Error(`${host.name}: ${failureText(r)}`);
-  const lines = r.stdout.split('\n');
+  const answers = r.stdout.split('\0');
   let i = 0;
-  return paths.map((p) => (/[\r\n]/.test(p) ? '' : (lines[i++] ?? '')));
+  return paths.map((p) => {
+    if (/[\r\n]/.test(p)) return '';
+    const real = answers[i++] ?? '';
+    return /[\r\n]/.test(real) ? '' : real;
+  });
 }
 
 /** What Obeya's plugin posts. */
@@ -1171,8 +1192,7 @@ class OpencodeSession implements AgentSession {
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
     const env = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
     const acp = new AcpConnection({ bin, args: ['acp'], cwd: spec.cwd, env: { ...env, OBEYA_OPENCODE_HOOK: hooks.url(), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, this.tools?.url) } });
-    // with the session's hook: what OpenCode's server may run for the session meanwhile, Obeya decides on
-    const move = (id: string) => moveSession(serveHere(bin, { ...env, OBEYA_OPENCODE_HOOK: hooks.url() }), this.realPaths, '', id, spec.cwd);
+    const move = (id: string) => this.moving((own) => moveSession(serveHere(bin, { ...env, OBEYA_OPENCODE_HOOK: own.url() }), this.realPaths, '', id, spec.cwd));
     return { acp, cwd: spec.cwd, move };
   }
 
@@ -1223,12 +1243,27 @@ class OpencodeSession implements AgentSession {
     });
     const proc = start({ command: 'opencode', args: ['acp'], cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal } as never);
     const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
-    // its server there, with the session's hook through a port of its own
-    const move = (id: string) => {
-      const port = portThere();
-      return moveSession(serveThere(host, { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(port) }, [`127.0.0.1:${port}:127.0.0.1:${hooks.port}`]), this.realPaths, host.name, id, cwd);
-    };
+    // its server there, its hook reaching Obeya through a port of its own
+    const move = (id: string) =>
+      this.moving((own) => {
+        const port = portThere();
+        return moveSession(serveThere(host, { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: own.url(port) }, [`127.0.0.1:${port}:127.0.0.1:${own.port}`]), this.realPaths, host.name, id, cwd);
+      });
     return { acp, cwd, move };
+  }
+
+  /**
+   * Moves the session with OpenCode's server (`move`), its plugin there posting to a server of its own
+   * that decides as the session's does (what the server may run for the session meanwhile), but whose
+   * word that it loaded does not count for the session's own OpenCode.
+   */
+  private async moving(move: (hooks: Hooks) => Promise<void>): Promise<void> {
+    const own = new Hooks((h) => (h.event === 'ready' ? Promise.resolve({}) : this.hook(h)));
+    try {
+      await move(own);
+    } finally {
+      own.close();
+    }
   }
 
   private async run() {

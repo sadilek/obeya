@@ -83,6 +83,8 @@ describe('an OpenCode session on a host', () => {
     // the host's own OpenCode configuration, with a local server there
     mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
     writeFileSync(join(home, '.config', 'opencode', 'opencode.jsonc'), '{\n  // vLLM on that machine\n  "provider": { "vllm": { "options": { "baseURL": "http://localhost:8000/v1" } } },\n  "plugin": ["some-plugin"],\n}\n');
+    // a file without a line break at its end, before the next one
+    writeFileSync(join(home, '.config', 'opencode', 'config.json'), '{ "disabled_providers": ["groq"] }');
     const s = start('tool report {"status":"on the host"}', { model: 'ollama/qwen3-coder:30b' });
     await until(() => s.idles() === 1, 15_000);
     expect(s.texts()).toEqual(['tool said: shown: on the host']);
@@ -102,6 +104,7 @@ describe('an OpenCode session on a host', () => {
     // Obeya's configuration there: the host's providers, not its plugins; the plugin's skills as copied there; Obeya's plugin
     const config = JSON.parse(readFileSync(join(there(), 'opencode.json'), 'utf8'));
     expect(config.provider).toEqual({ vllm: { options: { baseURL: 'http://localhost:8000/v1' } } });
+    expect(config.disabled_providers).toEqual(['groq']);
     expect(config.plugin).toBeUndefined();
     expect(config.permission).toEqual({ question: 'deny' });
     expect(config.skills).toEqual([join(home, '.obeya', 'remote', 'plugin', 'skills')]);
