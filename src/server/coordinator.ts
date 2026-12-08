@@ -761,8 +761,9 @@ export class Coordinator {
       naming = this.writeTitle(card)
         .then((title) => {
           const now = this.o.board.item(cardId);
-          if (now && !now.title.trim() && title) this.o.board.patch(cardId, { title });
+          if (now && nameless(now) && title) this.o.board.patch(cardId, { title });
         })
+        .catch((e) => console.error(`naming ${cardId} failed:`, e))
         .finally(() => this.naming.delete(cardId));
       this.naming.set(cardId, naming);
     }
