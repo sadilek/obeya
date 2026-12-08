@@ -163,7 +163,11 @@ process, it would count as that process's for the system's permissions, the micr
 The bundle of the shell that still runs is moved aside on a Mac (`Obeya (checkout).app.old-…`
 beside it), not removed: macOS decides on the microphone by the file the running program was
 started from and denies it once that file is gone. A later install removes the asides nothing has
-open any more. A build that fails is logged to `app-build.log` in the home and tried again with the next change
+open any more. On a Mac the install signs the bundle with a code-signing certificate from the
+keychain where there is one, an "Apple Development" one before a "Developer ID Application" one,
+and ad hoc without either: the system keeps a permission given to the app (microphone, local
+network) only for builds that satisfy the code requirement it was given to, which with a
+certificate names the certificate and with an ad hoc signature names that one build. A build that fails is logged to `app-build.log` in the home and tried again with the next change
 of `app/`.
 
 linuxdeploy rewrites the library path of every program in an AppDir, which breaks Bun's binary (its
@@ -389,6 +393,17 @@ no list.
   passes, removed it denies. Rejected: installing the new build only once the shell ends, which
   leaves a hand-run `bun run app install` with the same fault and the Dock's copy old after a
   crash.
+- **On a Mac the checkout app is signed with the keychain's certificate where there is one**
+  (2026-12-08): signed ad hoc, every rebuild lost the permissions given before, so after each
+  self-update the window had no microphone and the workers under it neither microphone nor local
+  network until the owner granted them again; a headless browser's request for the microphone got
+  no answer at all, held by the system. With a certificate the permission's code requirement names
+  the certificate, which every rebuild satisfies. An Apple Development certificate goes first: it is
+  what a developer's Mac has, and a Developer ID one is kept for releases. Without either it stays ad
+  hoc, so building the app needs no Apple account. Windows and Linux have no such permissions tied
+  to the signature and stay unsigned. Rejected: a self-signed certificate made by the install, which
+  needs the owner to trust it in the keychain; signing only with an identity named in the
+  environment, which a self-rebuild started from the desktop would not have.
 - **The Mac app takes over a server that runs without the app that started it** (owner,
   2026-10-30): such a server left every worker without the local network until the owner quit
   Obeya, and nothing said why. It waits for the workers' turns, so none is cut off. A self-restart of

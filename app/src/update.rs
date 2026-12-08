@@ -18,7 +18,9 @@
 //   of it as of an update, which the server installs without asking, as it restarts for new code;
 //   nothing is left to install then but starting again. A server it did not start (a terminal's)
 //   runs on, and the shell starts again by itself (`start_again`). A build that failed (its output
-//   is in app-build.log in the home) is tried again for the next change of app/.
+//   is in app-build.log in the home) is tried again for the next change of app/. On a Mac each build
+//   is signed with the keychain's certificate where there is one (scripts/app-sign.ts), so the
+//   permissions given to the shell before carry over to the new build.
 // - OBEYA_UPDATE_EVERY=<seconds> asks that often instead (scripts/check-update.ts).
 
 use std::{
