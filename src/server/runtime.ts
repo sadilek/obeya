@@ -782,7 +782,7 @@ const here = new Set<ChildProcess>();
 export function startHere(argv: string[], o: SpawnOptions): ChildProcess {
   const [program, ...args] = belowNormalArgv(argv);
   const p = spawn(program!, args, o);
-  belowNormal(p.pid);
+  belowNormal(p.pid, () => p.exitCode !== null || p.signalCode !== null);
   here.add(p);
   p.once('exit', () => here.delete(p));
   return p;

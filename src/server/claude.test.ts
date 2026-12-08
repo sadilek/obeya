@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { HookInput, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -241,7 +242,8 @@ test("Claude Code here runs below normal priority, and so does what it starts; t
   const p = spawnHere(() => {})({ command: command!, args, env: { ...process.env }, cwd: process.cwd(), signal: new AbortController().signal });
   let out = '';
   p.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
-  await new Promise((r) => p.once('exit', r));
+  // 'close', not 'exit': only then has all it printed arrived
+  expect(await new Promise<number | null>((r) => (p as unknown as ChildProcess).once('close', r))).toBe(0);
   const lowered = Math.max(AGENT_PRIORITY, own);
   expect(out.trim().split(/\s+/).map(Number)).toEqual([lowered, lowered]);
   expect(AGENT_PRIORITY).toBeGreaterThan(0);
