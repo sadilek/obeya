@@ -19,7 +19,8 @@
 // - anything else: says `echo: <text>`.
 //
 // As the CLI: `--version` says `opencode v2.4.4`; `models --standalone` lists the models below;
-// `serve --stdio` serves them with their names, providers and variants until its stdin closes.
+// `serve --stdio` serves them with their names, providers and variants until its stdin closes, on
+// the port `--port` names (0: one of its own).
 // `FAKE_OPENCODE_NO_STEERING` makes `initialize` offer no steering; `FAKE_OPENCODE_LATE_STEER` makes
 // a steer wait for the turn to end and then be kept for the next turn, as OpenCode does with one that
 // comes just as the turn ends. `serve` also tells of a session (it lives in
@@ -64,9 +65,10 @@ if (args[0] === 'serve') {
   const password = process.env.OPENCODE_SERVER_PASSWORD;
   const started = Date.now();
   const found = (providerID: string) => !late || !local(providerID) || Date.now() - started > 600;
+  const at = args.indexOf('--port');
   const server = Bun.serve({
     hostname: '127.0.0.1',
-    port: 0,
+    port: at >= 0 ? Number(args[at + 1]) : 0,
     fetch(req) {
       if (req.headers.get('authorization') !== `Basic ${btoa(`opencode:${password}`)}`) return Response.json({ _tag: 'UnauthorizedError' }, { status: 401 });
       const path = new URL(req.url).pathname;

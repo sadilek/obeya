@@ -9,8 +9,8 @@
 // in the background so the menus never wait for it, and an alias stands for the newest of its family
 // among them, which an agent then runs on even where Claude Code's alias still names an older one.
 // Whether a newer Claude Code or Codex is out, npm says; Obeya updates it at the owner's click. The
-// same for Claude Code and Codex on each host, asked over the connection, and Gemini's version and
-// login there. Gemini updates itself: agy looks for a newer version each time it runs as a command
+// same for Claude Code and Codex on each host, asked over the connection, Gemini's version and
+// login there, and OpenCode's version and models there, which the menus offer beside this machine's. Gemini updates itself: agy looks for a newer version each time it runs as a command
 // (Obeya's own looks at its version, models and quota are such runs, here and on the hosts), at most
 // every 15 minutes.
 
@@ -23,7 +23,7 @@ import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex'
 import { geminiExecutable, geminiLogin, geminiModels, geminiVersion, geminiOn } from './gemini';
 import type { SshHost } from './hosts';
 import { idleClaude } from './claude';
-import { opencodeModels, opencodeSupported, opencodeVersion } from './opencode';
+import { opencodeModels, opencodeModelsOn, opencodeOn, opencodeSupported, opencodeVersion, withHostModels } from './opencode';
 import { messageOf } from '../core/text';
 
 /** What a look at a harness found. */
@@ -50,7 +50,7 @@ export interface ClaudeListed {
 /** The channel Claude Code updates from (`autoUpdatesChannel` in its settings). */
 export type ClaudeChannel = 'latest' | 'stable';
 
-/** A harness on another machine (a host, `hostClaude`, `hostCodex`), as Obeya asks it over the connection. */
+/** A harness on another machine (a host, `hostClaude`, `hostCodex`, `hostGemini`, `hostOpencode`), as Obeya asks it over the connection. */
 export interface HostHarness {
   /** The host's name. */
   name: string;
@@ -64,6 +64,8 @@ export interface HostHarness {
   look(): Promise<{ version: string; channel?: ClaudeChannel; loggedIn?: boolean } | null>;
   /** The models Claude Code lists there; none for Codex and Gemini, whose models the menus take from this machine's. */
   models?(): Promise<ClaudeListed[]>;
+  /** The models OpenCode lists there, which the menus offer beside this machine's. */
+  catalog?(): Promise<HarnessModel[]>;
   /** Brings it up to date there; none for Gemini, which updates itself. */
   update?(): Promise<void>;
 }
@@ -79,6 +81,8 @@ class Install {
   channel?: ClaudeChannel;
   /** The models it lists (Claude Code), as last heard. */
   private listed: Kept<ClaudeListed[]> | undefined;
+  /** The models it offers (OpenCode on a host), as last heard. */
+  private offered: Kept<HarnessModel[]> | undefined;
   /** The newest version npm has (of its channel), as last heard. */
   private newest: Kept<string | undefined> | undefined;
   /** An update under way, or how the last one failed. */
@@ -90,6 +94,7 @@ class Install {
       /** The host it is on; none: this machine. */
       host?: string;
       models?: () => Promise<ClaudeListed[]>;
+      catalog?: () => Promise<HarnessModel[]>;
       newest?: (channel?: ClaudeChannel) => Promise<string | undefined>;
       update?: () => Promise<void>;
       /** Looks at it again (after an update), which `found` then tells. */
@@ -101,9 +106,11 @@ class Install {
       changed: () => void;
     },
   ) {
-    const { models, newest } = o;
+    const { models, catalog, newest } = o;
     if (models)
       this.listed = new Kept(models, { forMs: MODELS_FOR_MS, failed: (e) => console.warn(`Obeya: ${this.named} did not list its models: ${messageOf(e)}`) });
+    if (catalog)
+      this.offered = new Kept(catalog, { forMs: MODELS_FOR_MS, failed: (e) => console.warn(`Obeya: ${this.named} did not list its models: ${messageOf(e)}`) });
     if (newest)
       this.newest = new Kept(() => newest(this.channel), {
         forMs: NEWEST_FOR_MS,
@@ -113,12 +120,16 @@ class Install {
 
   /** What a look found; another version may stand for other models, another channel for another newest. */
   found(version: string | undefined, channel?: ClaudeChannel) {
-    if (version !== this.version) this.listed?.expire();
+    if (version !== this.version) {
+      this.listed?.expire();
+      this.offered?.expire();
+    }
     if (channel !== this.channel) this.newest?.expire();
     this.version = version;
     this.channel = channel;
     // asked as it is first looked at, the menus have them at once
     this.models();
+    this.catalog();
     this.offer();
   }
 
@@ -168,6 +179,7 @@ class Install {
         if (this.version) console.log(`Obeya: ${this.named} is at ${this.version}`);
         // the models of the version it is at now, which the look had it asked for
         this.models();
+        this.catalog();
         await this.listed?.fresh();
         if (this.o.settle && this.o.ready()) await this.o.settle();
       } catch {}
@@ -192,6 +204,11 @@ class Install {
    */
   models(): ClaudeListed[] {
     return (this.o.ready() ? this.listed?.get() : this.listed?.last) ?? [];
+  }
+
+  /** The models it offers (OpenCode on a host) as last heard, asked again likewise; none where it is not ready. */
+  catalog(): HarnessModel[] {
+    return (this.o.ready() ? this.offered?.get() : undefined) ?? [];
   }
 }
 
@@ -341,6 +358,7 @@ export class Harnesses extends Listeners {
           harness: host.harness,
           host: host.name,
           ...(host.models ? { models: () => host.models!() } : {}),
+          ...(host.catalog ? { catalog: () => host.catalog!() } : {}),
           ...(newest ? { newest } : {}),
           ...(host.update ? { update: () => host.update!() } : {}),
           look,
@@ -403,8 +421,10 @@ export class Harnesses extends Listeners {
     const [codexListed, geminiListed, opencodeListed] = await Promise.all((['codex', 'gemini', 'opencode'] as const).map((h) => (this.ready(h) ? this.listed(h) : [])));
     const codex: HarnessView = { id: 'codex', ready: this.ready('codex'), ...this.version('codex'), models: newestOfFamilies(codexListed!), ...this.updates('codex') };
     const gemini: HarnessView = { id: 'gemini', ready: this.ready('gemini'), ...this.version('gemini'), models: newestOfFamilies(geminiListed!), ...this.updates('gemini') };
-    // every model OpenCode lists, not the newest of each family: its models are chosen one by one
-    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: opencodeListed! };
+    // every model OpenCode lists, not the newest of each family: its models are chosen one by one; and
+    // those it lists on each host, where a card may run (a local server there, its own providers)
+    const onHosts = [...this.there.values()].filter((on) => on.host.harness === 'opencode').map((on) => on.install.catalog());
+    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.updates('opencode') };
     return [claude, codex, gemini, opencode];
   }
 
@@ -560,8 +580,7 @@ function onHost(host: SshHost): Record<Harness, HostHarness> {
       claude: { name: host.name, harness: 'claude', reachable, look: () => host.claude(), models: () => claudeModels('/', host), update: () => host.updateClaude() },
       codex: { name: host.name, harness: 'codex', reachable, look: () => host.codex(), update: () => host.updateCodex() },
       gemini: { name: host.name, harness: 'gemini', reachable, look: () => geminiOn(host) },
-      // OpenCode runs agents on this machine only
-      opencode: { name: host.name, harness: 'opencode', reachable, look: async () => null },
+      opencode: { name: host.name, harness: 'opencode', reachable, look: () => opencodeOn(host), catalog: () => opencodeModelsOn(host) },
     };
     onHosts.set(host, them);
   }
@@ -576,3 +595,6 @@ export const hostCodex = (host: SshHost): HostHarness => onHost(host).codex;
 
 /** Gemini on a host, asked over its connection. */
 export const hostGemini = (host: SshHost): HostHarness => onHost(host).gemini;
+
+/** OpenCode on a host, asked over its connection. */
+export const hostOpencode = (host: SshHost): HostHarness => onHost(host).opencode;

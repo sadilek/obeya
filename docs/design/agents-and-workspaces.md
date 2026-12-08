@@ -175,8 +175,8 @@ it there over SSH). On a host, see Hosts.
 
 #### OpenCode
 
-An OpenCode session is one `opencode acp` process on this machine (OpenCode on hosts is not offered
-yet: a card that would start there says OpenCode runs on this machine only), with one session,
+An OpenCode session is one `opencode acp` process on the machine its workspace is on (this one, or a
+host over SSH, see Hosts), with one session,
 started with `session/new` or resumed after a restart with `session/resume` by its id (kept as
 `opencode:<id>`; OpenCode resumes a session of the same project in the directory it lives in,
 whatever directory it is resumed in, so a session resumed in another workspace, a finished card's
@@ -249,7 +249,9 @@ counted); once a request reaches 80 % of what the local server gives the model (
 the card says so in its log, with how to give more (the server's context length setting), once until
 the context has room again. Obeya's instructions with OpenCode's own take some 17,000 tokens, so a
 server set to 16k cuts them off at the first request. A cloud model's context OpenCode compacts by
-itself; it gets no such line.
+itself; it gets no such line. On a host, the server asked is the host's own (its `OLLAMA_HOST`
+there, else `127.0.0.1:11434`, asked there with curl or wget), and what it said stands for 30
+seconds per model, since every request to the model asks and the host is a command away.
 
 ### Harnesses, models and effort
 
@@ -303,10 +305,16 @@ is logged in to, the local servers it finds and those the owner's OpenCode confi
 serve`) is an entry of its own, stored by its id (`ollama/qwen3-coder:30b`). OpenCode looks for a
 local server's models in the background, so its list may come before it found them (a server busy
 with a model, say): Obeya takes them from OpenCode's server too, once that has listed the same models
-for a moment, since a list it missed them in would stand for ten minutes. In the menu they stand
+for a moment, since a list it missed them in would stand for ten minutes. OpenCode on each host of
+the configuration is asked the same way over the connection (its version at each look at the host's
+harnesses, its models every ten minutes, through its server there reached through a forwarded port):
+its local servers' models join the menu under the host ("gpu-box · localhost:11434"; the same
+model there and here stands in both groups, and runs where the card's workspace is), its cloud
+providers' models join this machine's under their provider where they are not listed here already;
+OpenCode's own default stays this machine's. In the menu they stand
 under their provider ("Local · localhost:11434" for a server on this machine, else the provider's
-name and how many models it has), local servers first, then providers with free models, then the
-rest, free models first within each; each provider shows its first five with "N more", and a search
+name and how many models it has), local servers first (this machine's, then the hosts'), then
+providers with free models, then the rest, free models first within each; each provider shows its first five with "N more", and a search
 field above filters all of them by name and id. OpenCode's own default (whatever its configuration or
 the last model used names) is the preset, "OpenCode's default model", above the providers with the
 model it is.
@@ -879,8 +887,8 @@ as `ssh://<host>/<path>`; a new card goes there when the machines before it have
 
 #### Running there
 
-Every git call, stack command and worker session (Claude Code, Codex's app server or agy's ACP
-server, whichever its group runs on) in such a workspace runs there through `ssh`,
+Every git call, stack command and worker session (Claude Code, Codex's app server, agy's or
+OpenCode's ACP server, whichever its group runs on) in such a workspace runs there through `ssh`,
 unseen by its callers: `ssh <target> exec sh -c '…'` with the installers' directories first on the
 `PATH`; `exec`, so a shell that forks for a command (dash) does not stay as the session's parent under
 another pid. That shell is neither a login shell nor interactive, so it lacks what a terminal there
@@ -923,7 +931,8 @@ owner's demo settings without a key file (no API key goes to a host) and without
 a clip back for its captions' times, so demos rendered there get the owner's voice, which only this
 machine runs. A Codex session's hooks reach their
 session's server here through a port of their own forwarded the same way, as do a Gemini session's
-hook and Obeya's tools (the MCP server agy connects to), each through a port of its own.
+hook and Obeya's tools (the MCP server agy connects to), and an OpenCode session's plugin and Obeya's
+tools, each through a port of its own.
 
 A Gemini session there runs agy on Obeya's Gemini directory there (`gemini` in `~/.obeya/remote`),
 written over the connection at each start as the one here is (see Gemini): Obeya's hook, the skills
@@ -935,9 +944,23 @@ host for that (those paths, the repository's own agy configuration where it wait
 its CLAUDE.md where agy reads no instructions there) is asked in one command. Images of the owner's
 messages go inline in the prompt, read here; the message names them by their copies there.
 
+An OpenCode session there runs the host's own OpenCode (2 or later; a host without it, or with an
+older one, fails the start with that reason on the card) on Obeya's OpenCode configuration directory
+there (`opencode` in `~/.obeya/remote`), written over the connection as the one here is (see
+OpenCode): the providers of the host's own OpenCode configuration, the skills of the plugins as
+copied there, OpenCode's question tool refused, and Obeya's plugin; the configuration goes on
+stdin, not on a command line, since a provider's key may be in it, and is for the owner alone
+there. The session's instructions go into a file of its own there, removed as it ends. Its checks
+are those here: the places it may write to are the workspace, the agent's extra directories, the
+temporary directory, the git directory a worktree commits into and `~/demos` there, and where a
+file tool's path really leads is asked on the host, one command per write. A session resumed in
+another workspace is moved there through OpenCode's server on the host, reached through a port
+forwarded from here, with the session's hook through a port of its own.
+
 Codex there runs on the host's own Codex login: none travels, since Codex keeps its login as a file
 whose refresh token it renews, and one login used on two machines would end the other's. When it
-lost it, the card's "Log in to Codex" renews it there (see Conversation on the card). Gemini there
+lost it, the card's "Log in to Codex" renews it there (see Conversation on the card). OpenCode
+there runs on the host's own logins and providers, the local servers on that machine included. Gemini there
 runs on the host's own agy login too: the one here lives in this machine's keyring, out of reach.
 Over SSH agy reaches no keyring and keeps the login as a file in `~/.gemini` there, which Obeya's
 Gemini directory there links to (see Gemini). Its login is agy's own over SSH (`agy acp --login` there, which prints a sign-in page and takes the
@@ -959,9 +982,9 @@ resumes the session by id with the message not yet taken, or word of the drop if
 session that never started there starts anew with its first message); a
 card waiting for the owner needs no session until their next message. The resumed session first ends
 the one the drop may have left running there, by the pid it wrote, never itself (a restarted host,
-a container say, reuses pids). A host needs git, Claude Code, Codex or Gemini (Codex and Gemini with
-their own logins and curl for their hooks), and what the repository's work needs. OpenCode runs on
-this machine only.
+a container say, reuses pids). A host needs git, Claude Code, Codex, Gemini or OpenCode (Codex and
+Gemini with their own logins and curl for their hooks; OpenCode with curl or wget for a local
+server's context), and what the repository's work needs.
 
 ### Decisions
 
@@ -1100,6 +1123,14 @@ this machine only.
   `ANTHROPIC_BASE_URL` (needs a server that speaks Anthropic's API); an agent loop of Obeya's own;
   "any ACP agent" as a setting; a setting of Obeya's own for a local model server (OpenCode finds
   local servers itself, and the owner's own OpenCode configuration names the rest).
+- **OpenCode on hosts on the host's own OpenCode, its models in the menus beside this machine's**
+  (2026-12-08): a host is often the machine with the GPU, and its local server is the reason
+  to run there. The host's local servers stand under its name, since the same server program on
+  two machines serves different models; a model is stored by its id alone and runs where the
+  card's workspace is. Rejected: the menus offering only this machine's models (a model only the
+  host serves could not be chosen); a model stored with its machine (a card's machine is decided
+  by free slots, not by the owner); reaching the host's server from OpenCode here through a tunnel
+  (the agent's commands must run where its workspace is).
 - **Every model OpenCode lists in the menus, by provider, with a search** (owner, 2026-12-04): what
   the owner set up in OpenCode is what they want to run on. Rejected: a short list Obeya picks
   (whichever it leaves out is someone's model); families as for Codex (OpenCode's ids name no

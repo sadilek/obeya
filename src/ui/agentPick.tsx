@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CardAction, Item } from '../core/types';
-import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups } from '../core/agents';
+import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups, providerKey, type ModelProvider } from '../core/agents';
 import { useMenuClose, usePlaced } from './menu';
 import { api, failText } from './api';
 import { usePoll } from './act';
@@ -348,7 +348,9 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
   // OpenCode's own default stands above the providers, while no search narrows them
   const fallback = choices.find((c) => c.value === OPENCODE_PRESET);
   const models = choices.filter((c) => c !== fallback);
-  const hits = words.length ? models.filter((c) => words.every((w) => `${c.name ?? ''} ${c.value} ${c.provider?.name ?? ''}`.toLowerCase().includes(w))) : models;
+  const hits = words.length ? models.filter((c) => words.every((w) => `${c.name ?? ''} ${c.value} ${c.provider?.name ?? ''} ${c.provider?.host ?? ''}`.toLowerCase().includes(w))) : models;
+  // a local server by where it serves from: this machine, or a host
+  const heading = (provider: ModelProvider) => (provider.local ? (provider.host ? p.onHost(provider.host, provider.local) : p.local(provider.local)) : undefined);
   const groups = providerGroups(hits);
   return (
     <>
@@ -372,13 +374,14 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
       )}
       {!groups.length && <div className="agent-none">{p.none}</div>}
       {groups.map(({ provider, models }) => {
-        const whole = words.length > 0 || all.has(provider.id) || models.length <= SHOWN + 2;
+        const key = providerKey(provider);
+        const whole = words.length > 0 || all.has(key) || models.length <= SHOWN + 2;
         const first = whole ? models : models.slice(0, SHOWN);
         // the one checked, where it is not among the first
         const shown = first.some((m) => m.value === checked) ? first : [...first, ...models.filter((m) => m.value === checked)];
         return (
-          <div key={provider.id} className="agent-group" role="group" aria-label={provider.local ? p.local(provider.local) : provider.name}>
-            <div className="snooze-h agent-provider">{provider.local ? p.local(provider.local) : `${provider.name} · ${models.length}`}</div>
+          <div key={key} className="agent-group" role="group" aria-label={heading(provider) ?? provider.name}>
+            <div className="snooze-h agent-provider">{heading(provider) ?? `${provider.name} · ${models.length}`}</div>
             {shown.map((m) => (
               <button key={m.value} className="snooze-opt" role="menuitemradio" aria-checked={m.value === checked} title={m.value} onClick={() => onModel(m.value)}>
                 <Check on={m.value === checked} />
@@ -387,7 +390,7 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
               </button>
             ))}
             {shown.length < models.length && (
-              <button className="snooze-opt agent-more" onClick={() => setAll(new Set([...all, provider.id]))}>
+              <button className="snooze-opt agent-more" onClick={() => setAll(new Set([...all, key]))}>
                 <Check on={false} />
                 {p.more(models.length - shown.length)}
               </button>

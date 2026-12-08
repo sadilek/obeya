@@ -535,11 +535,12 @@ export class SshHost {
    * stdin first. Without `files`, a session that needs nothing of Obeya's there (one that only asks
    * Claude Code for its models) starts at once, in the home there without `cwd`. A host that cannot be made ready ends the process as a lost connection would. With
    * `OBEYA_URL` in the environment (Obeya's narration server, which answers nothing else), a port
-   * there is forwarded to it, as `OBEYA_URL` there; `forwards` are more (`-R`), for the session's own hooks. `onExit`
+   * there is forwarded to it, as `OBEYA_URL` there; `forwards` are more (`-R`), for the session's own hooks, and
+   * `local` a port here forwarded to one there (`-L`, a server the session starts there). `onExit`
    * hears the exit code of `ssh` (`LOST`: the connection failed or dropped), `onStderr` what the
    * command there and ssh say on stderr.
    */
-  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
+  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; local?: string; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
     const ready = Promise.all([o.files && this.prepare(o.files), this.loginRead(o.cwd), this.pathKnown()]).then(([dir, , lost]) => {
       if (lost) throw new HostError(`${this.name}: ${failureText(lost)}`);
       return dir;
@@ -570,6 +571,7 @@ export class SshHost {
           ...(o.cwd ? { cwd: o.cwd } : {}),
           env: true,
           ...(forward.length ? { forward } : {}),
+          ...(o.local ? { local: o.local } : {}),
         });
         const child = spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP });
         // with Obeya reachable, a voice it holds loaded narrates from Obeya's machine (OBEYA_HOLDS_VOICE: no need to install it here)
@@ -601,7 +603,7 @@ export interface Forward {
 }
 
 /** `port` here if it is free on the loopback, else (or for 0) one the system picks; null if none. */
-function freePort(port: number): Promise<number | null> {
+export function freePort(port: number): Promise<number | null> {
   return new Promise((done) => {
     const server = createServer();
     server.once('error', () => done(null));
@@ -613,7 +615,7 @@ function freePort(port: number): Promise<number | null> {
 }
 
 /** Whether something here takes connections on `port`. */
-async function accepts(port: number): Promise<boolean> {
+export async function accepts(port: number): Promise<boolean> {
   try {
     const socket = await Bun.connect({ hostname: '127.0.0.1', port, socket: { data() {} } });
     socket.end();

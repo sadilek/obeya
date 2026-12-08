@@ -285,6 +285,8 @@ const de = {
     /** OpenCode's part of the menu: its search field, its providers' groups, a free model, the rest of a group. */
     search: 'Modell suchen …',
     local: (address: string) => `Lokal · ${address}`,
+    /** A local server on a host (another machine of the configuration): its name and the server's address there. */
+    onHost: (host: string, address: string) => `${host} · ${address}`,
     free: 'kostenlos',
     more: (n: number) => `${n} weitere`,
     none: 'Kein Modell passt.',
@@ -2816,6 +2818,8 @@ const en: Strings = {
     chosenEffort: (effort: string) => `effort ${effort}`,
     search: 'Search models …',
     local: (address: string) => `Local · ${address}`,
+    /** A local server on a host (another machine of the configuration): its name and the server's address there. */
+    onHost: (host: string, address: string) => `${host} · ${address}`,
     free: 'free',
     more: (n: number) => `${n} more`,
     none: 'No model matches.',

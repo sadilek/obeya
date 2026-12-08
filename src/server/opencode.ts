@@ -16,22 +16,30 @@
 // inside the workspace and the places workers write to on the other harnesses too (the git directory
 // a worktree commits into, the temporary directory, the demo directory); a file tool that writes
 // elsewhere is refused; commands run, but for a long wait in the foreground.
+//
+// On another machine (a host) the session runs there over SSH, on that host's own OpenCode, its
+// logins and providers, with Obeya's configuration directory there (`opencode` in Obeya's directory
+// there, written over the connection), its plugin and Obeya's tools reaching their servers here
+// through ports forwarded from there; the menus list the host's models beside this machine's.
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { mkdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
 import { within } from '../core/late';
 import { messageOf } from '../core/text';
-import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
+import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpProcess, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
 import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
+import { accepts, freePort, HOST_DIR, HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, OPENCODE_SESSION, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
-import { OWN_GROUP, spawnOutput } from './spawn';
+import { failureText, OWN_GROUP, spawnOutput } from './spawn';
 
 type Env = Record<string, string | undefined>;
 
@@ -79,20 +87,54 @@ export const opencodeSupported = (version: string) => Number(version.split('.')[
 /** What a start fails with on an OpenCode too old. */
 const tooOld = (version: string) => `OpenCode ${version} is too old for Obeya's agents: update it to OpenCode ${OLDEST_MAJOR} or later (npm install -g @opencode/cli)`;
 
+/** The version in what `opencode --version` says (`opencode v2.4.4`). */
+const versionIn = (said: string): string | null => said.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null;
+
 /** OpenCode's version (`2.4.4`), or null where it is not installed or does not answer. */
 export async function opencodeVersion(env: Env = process.env): Promise<string | null> {
   const bin = opencodeExecutable(env);
   if (!bin) return null;
   const r = await runOpencode(bin, ['--version'], env, 15_000);
-  return r?.code === 0 ? (`${r.stdout}${r.stderr}`.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null) : null;
+  return r?.code === 0 ? versionIn(`${r.stdout}${r.stderr}`) : null;
 }
 
-/** The environment every OpenCode process of Obeya's gets: Obeya's configuration directory in place of the owner's, a repository's own configuration left out, no update of its own. */
+/**
+ * OpenCode on a host, asked over its connection: its version where it is one Obeya runs agents on
+ * (it needs no login of its own, as here); null where it is not installed there or too old. Fails
+ * where the host does not answer.
+ */
+export async function opencodeOn(host: SshHost): Promise<{ version: string; loggedIn: true } | null> {
+  await host.readPath();
+  const r = await host.run('v=$(opencode --version 2>/dev/null) || exit 3; printf \'%s\\n\' "$v"', { timeout: 30_000 });
+  if (r.code === 3) return null;
+  if (r.code !== 0) throw new HostError(`${host.name}: ${failureText(r)}`);
+  const version = versionIn(r.stdout);
+  return version && opencodeSupported(version) ? { version, loggedIn: true } : null;
+}
+
+/** What every OpenCode process of Obeya's is set to: Obeya's configuration directory in place of the owner's, a repository's own configuration left out, no update of its own. */
+const OWN_SETTINGS = (dir: string) => ({ OPENCODE_CONFIG_DIR: dir, OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' });
+
+/** The environment every OpenCode process of Obeya's here gets (`OWN_SETTINGS`). */
 const opencodeEnv = (dir: string, env: Env = process.env): Env => {
   // what would bring another configuration back: a file of its own, the project's under its other name
   const { OPENCODE_CONFIG: _file, OPENCODE_CONFIG_CONTENT: _content, ...rest } = cleanEnv(env);
-  return { ...rest, OPENCODE_CONFIG_DIR: dir, OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_AUTOUPDATE: '1' };
+  return { ...rest, ...OWN_SETTINGS(dir) };
 };
+
+/**
+ * What an OpenCode process of Obeya's on a host is set to (`OWN_SETTINGS`), on top of the host's
+ * own environment: a configuration file or content the environment there names comes to nothing
+ * (OpenCode takes an empty one as none).
+ */
+const hostEnv = (dir: string): Env => ({ ...OWN_SETTINGS(dir), OPENCODE_CONFIG: '', OPENCODE_CONFIG_CONTENT: '' });
+
+/** The shell assignments that set `env` for one command there (`A='x' B='y' `). */
+const assignments = (env: Env) =>
+  Object.entries(env)
+    .filter((e): e is [string, string] => typeof e[1] === 'string')
+    .map(([k, v]) => `${k}=${sh(v)} `)
+    .join('');
 
 /** A model as OpenCode's server lists it (`GET /api/model`); only what Obeya reads of it. */
 interface ListedModel {
@@ -168,13 +210,53 @@ export async function opencodeModels(dir: string, env: Env = process.env): Promi
   await opencodeDir(dir).prepare([]);
   const r = await runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000);
   if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
-  const ids = r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
-  const details = await serverDetails(bin, opencodeEnv(dir, env), ids).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
+  return modelsListed(r.stdout, serveHere(bin, opencodeEnv(dir, env)));
+}
+
+/**
+ * The models the menus offer for OpenCode on a host: those `opencode models` lists there under
+ * Obeya's configuration directory there, with what OpenCode's own server there says of each; a
+ * local server there (Ollama on that machine) stands under the host's name. Fails where the host
+ * does not answer.
+ */
+export async function opencodeModelsOn(host: SshHost): Promise<HarnessModel[]> {
+  const dir = await hostDir(host).prepare([]);
+  const r = await host.run(`cd "\${TMPDIR:-/tmp}" && ${assignments(hostEnv(dir))}exec opencode models --standalone`, { timeout: 60_000 });
+  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
+  if (r.code !== 0) throw new Error(withStderr(`OpenCode on ${host.name} did not list its models`, r.stderr));
+  const models = await modelsListed(r.stdout, serveThere(host, hostEnv(dir)));
+  return models.map((m) => (m.provider?.local ? { ...m, provider: { ...m.provider, host: host.name } } : m));
+}
+
+/** The models of what `opencode models` printed (`out`), with what OpenCode's server (`serve` starts one) says of each. */
+async function modelsListed(out: string, serve: Serve): Promise<HarnessModel[]> {
+  const ids = out.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
+  const details = await serverDetails(serve, ids).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
   if (!details) return opencodeModelsOf(ids, { models: [], providers: [] });
   // a local server's models the server found after `opencode models` printed its list
   const local = new Set(details.providers.filter((p) => localAddress(p.settings?.baseURL)).map((p) => p.id));
   const later = details.models.map((m) => `${m.providerID}/${m.id}`).filter((id) => local.has(id.slice(0, id.indexOf('/'))) && !ids.includes(id));
   return opencodeModelsOf([...ids, ...later], details);
+}
+
+/**
+ * OpenCode's models for the menus: this machine's, and each host's beside them. A local server's
+ * models on a host stand under that host (the same model may be there and here); a cloud
+ * provider's that only a host lists join this machine's under their provider.
+ */
+export function withHostModels(here: HarnessModel[], hosts: HarnessModel[][]): HarnessModel[] {
+  const out = [...here];
+  const seen = new Set(here.map((m) => m.id));
+  // OpenCode's own default is this machine's
+  for (const list of hosts)
+    for (const { isDefault: _, ...m } of list) {
+      if (m.provider?.host) out.push(m);
+      else if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+  return out;
 }
 
 /** How long OpenCode's server lists the same models before Obeya takes them as all it finds. */
@@ -186,8 +268,8 @@ const MODELS_SETTLED_MS = 1_500;
  * most: it looks for local servers' models in the background, after the others, so `opencode models`
  * may have printed its list before it found them), then ended.
  */
-async function serverDetails(bin: string, env: Env, ids: string[]): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
-  return withServer(bin, env, async (get) => {
+async function serverDetails(serve: Serve, ids: string[]): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
+  return withServer(serve, async (get) => {
     const until = Date.now() + 30_000;
     const wanted = new Set(ids.map((id) => id.slice(0, id.indexOf('/'))));
     let models: ListedModel[] = [];
@@ -208,20 +290,113 @@ async function serverDetails(bin: string, env: Env, ids: string[]): Promise<{ mo
   });
 }
 
-/** Asks OpenCode's server something: one of its own on the loopback with a password of its own, ended once `ask` is done. */
-async function withServer<T>(bin: string, env: Env, ask: (get: <V>(path: string, body?: unknown) => Promise<V>) => Promise<T>): Promise<T> {
+/**
+ * Starts OpenCode's server (`opencode serve --stdio`) with the password given, on the loopback of the
+ * machine it runs on: the process, and how that server's address (as it prints it) is reached from
+ * here, once it is. It ends as its stdin closes.
+ */
+type Serve = (password: string) => { process: ServerProcess; end: () => void; reach: (url: string) => Promise<string> };
+
+/** What `withServer` reads of a server's process. */
+interface ServerProcess {
+  stdin: { end(): unknown } | null;
+  stdout: NodeJS.ReadableStream | null;
+  once(event: 'error' | 'exit', listener: (...a: any[]) => void): unknown;
+}
+
+/** OpenCode's server here. */
+function serveHere(bin: string, env: Env): Serve {
+  return (password) => {
+    const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
+    // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
+    const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
+    return { process: p as ServerProcess, end: () => endTree(p), reach: async (url) => url };
+  };
+}
+
+/**
+ * OpenCode's server on a host, on a port there that a free one here is forwarded to (`-L`), on a
+ * connection of its own that ends with it; `forwards`: ports there forwarded to servers here (the
+ * hook of the session it is for). The password travels on stdin.
+ */
+function serveThere(host: SshHost, env: Env, forwards: string[] = []): Serve {
+  return (password) => {
+    const there = portThere(forwards);
+    const proc = new PassThroughProcess();
+    void freePort(0).then((here) => {
+      if (!here) return proc.fail(new Error('no port here to reach it through'));
+      const started = host.session({ login: false, local: `localhost:${here}:127.0.0.1:${there}`, forwards })({
+        command: 'opencode',
+        args: ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', String(there)],
+        env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password },
+        signal: new AbortController().signal,
+      } as never);
+      proc.attach(started as unknown as AcpProcess, here);
+    });
+    // the port here takes connections once ssh listens on it, which may come after the server there printed its address
+    const reach = async (url: string) => {
+      for (const end = Date.now() + 10_000; !(await accepts(proc.port)) && Date.now() < end; ) await Bun.sleep(50);
+      return url.replace(/:\d+(?=\/?$)/, `:${proc.port}`);
+    };
+    return { process: proc, end: () => proc.end(), reach };
+  };
+}
+
+/** A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s (forwards given as `<bind>:<port>:…`). */
+const portThere = (taken: string[] = []) => {
+  const used = new Set(taken.map((f) => Number(f.split(':')[1])));
+  let port = 0;
+  while (!port || used.has(port)) port = 30_000 + Math.floor(Math.random() * 30_000);
+  return port;
+};
+
+/** A process over `ssh` that starts once a port here is found for it: its stdout and end as they come. */
+class PassThroughProcess {
+  readonly stdout = new PassThrough();
+  readonly stdin = new PassThrough();
+  port = 0;
+  private events = new EventEmitter();
+  private proc: AcpProcess | undefined;
+  private ended = false;
+
+  attach(proc: AcpProcess, port: number) {
+    this.port = port;
+    this.proc = proc;
+    if (this.ended) return void proc.kill();
+    this.stdin.pipe(proc.stdin!);
+    proc.stdout!.pipe(this.stdout);
+    proc.once('exit', (code: number | null) => this.events.emit('exit', code));
+  }
+
+  fail(e: Error) {
+    this.events.emit('error', e);
+  }
+
+  once(event: string, listener: (...a: any[]) => void) {
+    this.events.once(event, listener);
+    return this;
+  }
+
+  end() {
+    this.ended = true;
+    this.stdin.end();
+    this.proc?.kill();
+  }
+}
+
+/** Asks OpenCode's server something: one of its own (`serve`) with a password of its own, ended once `ask` is done. */
+async function withServer<T>(serve: Serve, ask: (get: <V>(path: string, body?: unknown) => Promise<V>) => Promise<T>): Promise<T> {
   const password = randomBytes(24).toString('base64url');
-  const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
-  // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
-  const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
+  const { process: p, end, reach } = serve(password);
   try {
     const url = await within(
       new Promise<string>((done, failed) => {
         let out = '';
+        let heard = false;
         p.stdout!.setEncoding('utf8').on('data', (d: string) => {
           out += d;
           const line = out.split('\n').find((l) => l.trim().startsWith('{'));
-          if (line) done(String((JSON.parse(line) as { url?: unknown }).url));
+          if (line && !heard && (heard = true)) reach(String((JSON.parse(line) as { url?: unknown }).url)).then(done, failed);
         });
         p.once('error', failed);
         p.once('exit', () => failed(new Error('it ended before it listened')));
@@ -238,7 +413,7 @@ async function withServer<T>(bin: string, env: Env, ask: (get: <V>(path: string,
     return await ask(get);
   } finally {
     p.stdin?.end();
-    endTree(p);
+    end();
   }
 }
 
@@ -324,10 +499,17 @@ const PROVIDER_KEYS = ['provider', 'providers', 'enabled_providers', 'disabled_p
  * lists of providers it turns on or off; none where it has none.
  */
 export async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
+  return providersOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null))));
+}
+
+/** The files of OpenCode's own configuration, in the order it reads them. */
+const CONFIG_FILES = ['config.json', 'opencode.json', 'opencode.jsonc'];
+
+/** The providers of OpenCode's own configuration (`ownProviders`), from its files' texts in `CONFIG_FILES`' order (null: no such file). */
+export function providersOf(texts: (string | null)[]): Record<string, unknown> {
   // OpenCode reads each of its files, the later one's keys over the earlier one's
   const own: Record<string, unknown> = {};
-  for (const name of ['config.json', 'opencode.json', 'opencode.jsonc']) {
-    const text = await readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null);
+  for (const text of texts) {
     if (text === null) continue;
     try {
       const config = parseJsonc(text) as Record<string, unknown>;
@@ -342,6 +524,10 @@ export async function ownProviders(env: Env = process.env): Promise<Record<strin
   }
   return own;
 }
+
+/** Obeya's OpenCode configuration: the owner's providers (`own`), the skill directories given, OpenCode's own question tool refused. */
+const configFile = (own: Record<string, unknown>, skills: string[]) =>
+  `${JSON.stringify({ $schema: 'https://opencode.ai/config.json', autoupdate: false, share: 'disabled', permission: { question: 'deny' }, ...own, ...(skills.length ? { skills } : {}) }, null, 2)}\n`;
 
 /** Obeya's OpenCode configuration directory, one per path, written as sessions need it. */
 const dirs = new Map<string, OpencodeDir>();
@@ -366,15 +552,7 @@ class OpencodeDir {
     const done = this.writing.then(async () => {
       await mkdir(join(this.dir, 'plugins'), { recursive: true });
       const own = await ownProviders();
-      const config = {
-        $schema: 'https://opencode.ai/config.json',
-        autoupdate: false,
-        share: 'disabled',
-        permission: { question: 'deny' },
-        ...own,
-        ...(this.skills.size ? { skills: [...this.skills] } : {}),
-      };
-      await this.write('opencode.json', `${JSON.stringify(config, null, 2)}\n`);
+      await this.write('opencode.json', configFile(own, [...this.skills]));
       await this.write(join('plugins', 'obeya.js'), PLUGIN);
       return own;
     });
@@ -389,6 +567,121 @@ class OpencodeDir {
     await writeFile(temp, text);
     await rename(temp, file);
   }
+}
+
+/** Marks the start of a file's text in what a host says of several (`HostOpencodeDir`, `survey`). */
+const SECTION = '@@obeya-opencode:';
+
+/** The sections of what a host said, each marked by `SECTION` and its name, by name. */
+function sectionsOf(out: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  let at: string[] | undefined;
+  for (const line of out.split('\n')) {
+    if (line.startsWith(SECTION)) sections.set(line.slice(SECTION.length), (at = []));
+    else at?.push(line);
+  }
+  return sections;
+}
+
+/** A shell line that prints `name`'s mark (`SECTION`). */
+const section = (name: string) => `printf '%s\\n' ${sh(`${SECTION}${name}`)}`;
+
+/**
+ * Obeya's OpenCode configuration directory on a host (`opencode` in Obeya's directory there), shared
+ * by every session of this Obeya on that host as the one here is, and written over the connection
+ * as sessions there need it: the providers of the host's own OpenCode configuration, the skills of
+ * the plugins as copied there, and Obeya's plugin. The configuration (which may hold a provider's
+ * key) goes on stdin, not on a command line, and is for the owner alone there.
+ */
+class HostOpencodeDir {
+  private skills = new Set<string>();
+  private writing: Promise<unknown> = Promise.resolve();
+  private where: Promise<string> | undefined;
+
+  constructor(private host: SshHost) {}
+
+  /** Its path there. */
+  private dir(): Promise<string> {
+    this.where ??= this.host.resolveDir(`~/${HOST_DIR}/opencode`).catch((e) => {
+      this.where = undefined;
+      throw e;
+    });
+    return this.where;
+  }
+
+  /** Writes what the directory holds, with `skills` (directories there) among the skills; its path there. */
+  prepare(skills: string[]): Promise<string> {
+    for (const d of skills) this.skills.add(d);
+    const done = this.writing.then(async () => {
+      const dir = await this.dir();
+      const read = CONFIG_FILES.map((f) => `[ -f "$c"/${sh(f)} ] && { ${section(f)}; cat "$c"/${sh(f)}; }`);
+      const r = await this.host.run([`c="\${XDG_CONFIG_HOME:-$HOME/.config}/opencode"`, ...read, 'true'].join('\n'), { timeout: 30_000 });
+      if (r.code === LOST) throw new HostError(`${this.host.name} does not answer`);
+      const said = sectionsOf(r.stdout);
+      const own = providersOf(CONFIG_FILES.map((f) => (said.has(f) ? said.get(f)!.join('\n') : null)));
+      const put = (file: string) => `mv ${sh(`${dir}/${file}.obeya`)} ${sh(`${dir}/${file}`)}`;
+      const w = await this.host.run(
+        [
+          'umask 077',
+          `mkdir -p ${sh(`${dir}/plugins`)} ${sh(`${dir}/instructions`)}`,
+          `printf %s ${sh(PLUGIN)} > ${sh(`${dir}/plugins/obeya.js.obeya`)}`,
+          put('plugins/obeya.js'),
+          `cat > ${sh(`${dir}/opencode.json.obeya`)}`,
+          put('opencode.json'),
+        ].join(' && '),
+        { input: configFile(own, [...this.skills]), timeout: 30_000 },
+      );
+      if (w.code === LOST) throw new HostError(`${this.host.name} does not answer`);
+      if (w.code !== 0) throw new Error(`Obeya's OpenCode configuration on ${this.host.name} could not be written: ${failureText(w)}`);
+      return dir;
+    });
+    this.writing = done.catch(() => {});
+    return done;
+  }
+}
+
+/** Obeya's OpenCode configuration directory on each host, once something there needed it. */
+const hostDirs = new WeakMap<SshHost, HostOpencodeDir>();
+const hostDir = (host: SshHost) => hostDirs.get(host) ?? (hostDirs.set(host, new HostOpencodeDir(host)), hostDirs.get(host)!);
+
+/**
+ * A shell function that prints where a path there really leads (`realPath`'s answer, there): its
+ * deepest part that exists with every link in it followed, and the rest as written.
+ */
+const REAL_PATH = `real() {
+  p=$1; rest=; n=0
+  while [ $n -lt 40 ]; do
+    if [ -L "$p" ]; then
+      t=$(readlink "$p") || break
+      u=$(dirname "$p"); case $t in /*) p=$t ;; *) [ "$u" = / ] && u=; p=$u/$t ;; esac
+      n=$((n + 1)); continue
+    fi
+    if [ -d "$p" ]; then d=$(cd -P "$p" 2>/dev/null && pwd -P) || break; f=
+    elif [ -e "$p" ]; then d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || break; f=/$(basename "$p")
+    else
+      u=$(dirname "$p"); [ "$u" = "$p" ] && break
+      rest=/$(basename "$p")$rest; p=$u; continue
+    fi
+    [ "$d" = / ] && d=
+    r=$d$f$rest; printf '%s\\n' "\${r:-/}"; return
+  done
+  printf '%s\\n' "$1"
+}`;
+
+/**
+ * Where each of `paths` (absolute, there) really leads on a host, as `realPath` says here, asked in
+ * one command; a path with a line break in it leads nowhere it may be written to. Fails where the
+ * host does not answer.
+ */
+export async function realPathsThere(host: SshHost, paths: string[]): Promise<string[]> {
+  const asked = paths.filter((p) => !/[\r\n]/.test(p));
+  if (!asked.length) return paths.map(() => '');
+  const r = await host.run(`${REAL_PATH}\nfor x in ${asked.map(sh).join(' ')}; do real "$x"; done`, { timeout: 30_000 });
+  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
+  if (r.code !== 0) throw new Error(`${host.name}: ${failureText(r)}`);
+  const lines = r.stdout.split('\n');
+  let i = 0;
+  return paths.map((p) => (/[\r\n]/.test(p) ? '' : (lines[i++] ?? '')));
 }
 
 /** What Obeya's plugin posts. */
@@ -432,8 +725,13 @@ class Hooks {
     });
   }
 
-  get url(): string {
-    return `http://127.0.0.1:${this.server.port}/${this.token}`;
+  get port(): number {
+    return this.server.port!;
+  }
+
+  /** Where the plugin posts to reach this server: here, or at the port forwarded to it from a host (`port`). */
+  url(port = this.port): string {
+    return `http://127.0.0.1:${port}/${this.token}`;
   }
 
   close() {
@@ -504,15 +802,45 @@ export type LocalContext = (model: string) => Promise<number | undefined>;
 export function ollamaContext(env: Env = process.env): LocalContext {
   return async (model) => {
     if (!model.startsWith('ollama/')) return undefined;
-    const name = model.slice('ollama/'.length);
     const host = env.OLLAMA_HOST ? (/^https?:\/\//.test(env.OLLAMA_HOST) ? env.OLLAMA_HOST : `http://${env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434';
     try {
-      const ps = (await (await fetch(`${host.replace(/\/$/, '')}/api/ps`, { signal: AbortSignal.timeout(3000) })).json()) as { models?: { name?: string; model?: string; context_length?: number }[] };
-      const m = ps.models?.find((x) => x.name === name || x.model === name);
-      return typeof m?.context_length === 'number' && m.context_length > 0 ? m.context_length : undefined;
+      return contextIn(await (await fetch(`${host.replace(/\/$/, '')}/api/ps`, { signal: AbortSignal.timeout(3000) })).json(), model);
     } catch {
       return undefined;
     }
+  };
+}
+
+/** What Ollama's `/api/ps` says of the context it gives `model` (OpenCode's id), where it has loaded it. */
+function contextIn(ps: unknown, model: string): number | undefined {
+  const name = model.slice('ollama/'.length);
+  const m = (ps as { models?: { name?: string; model?: string; context_length?: number }[] } | null)?.models?.find((x) => x.name === name || x.model === name);
+  return typeof m?.context_length === 'number' && m.context_length > 0 ? m.context_length : undefined;
+}
+
+/** How long what a host's Ollama said of a model's context stands: each request to the model asks, and a host is a command away. */
+const HOST_CONTEXT_MS = 30_000;
+
+/**
+ * `ollamaContext` for the Ollama of a host, asked there (with curl, else wget) at the address its
+ * environment there names, kept a while per model.
+ */
+export function ollamaContextOn(host: SshHost): LocalContext {
+  const kept = new Map<string, { at: number; size: number | undefined }>();
+  return async (model) => {
+    if (!model.startsWith('ollama/')) return undefined;
+    const known = kept.get(model);
+    if (known && Date.now() - known.at < HOST_CONTEXT_MS) return known.size;
+    const r = await host.run(
+      'h=${OLLAMA_HOST:-127.0.0.1:11434}; case "$h" in http://*|https://*) ;; *) h="http://$h" ;; esac; u="${h%/}/api/ps"; curl -sf --max-time 3 "$u" 2>/dev/null || wget -qO- -T 3 "$u" 2>/dev/null',
+      { timeout: 15_000 },
+    );
+    let size: number | undefined;
+    try {
+      size = r.code === 0 ? contextIn(JSON.parse(r.stdout), model) : undefined;
+    } catch {}
+    if (r.code !== LOST) kept.set(model, { at: Date.now(), size });
+    return size;
   };
 }
 
@@ -538,10 +866,12 @@ const CHARS_PER_TOKEN = 4;
 const CONTEXT_FULL = 0.8;
 
 /**
- * Runs agents through `opencode acp` on this machine's OpenCode and its logins, with `dir` as Obeya's
- * own OpenCode configuration directory. `writable`: directories outside every workspace agents write
- * to as well (the demo directory). `localContext`: what a local server gives a model, which a session
- * nearing it is told of (Ollama's, unless given).
+ * Runs agents through `opencode acp` on the OpenCode and logins of the machine they work on: this
+ * one, with `dir` as Obeya's own OpenCode configuration directory, or a host's over SSH, with
+ * Obeya's configuration directory there. `writable`: directories outside every workspace here
+ * agents write to as well (the demo directory); on a host, demos go into its `~/demos`.
+ * `localContext`: what a local server gives a model, which a session nearing it is told of (the
+ * Ollama of the machine it runs on, unless given).
  */
 export function opencodeRuntime(o: RuntimeOptions): AgentRuntime {
   return { start: (spec, firstMessage, images) => new OpencodeSession(spec, o, firstMessage, images) };
@@ -575,7 +905,7 @@ export async function realPath(path: string): Promise<string> {
   return resolve(path);
 }
 
-/** The directory each session lives in, as far as this process opened or moved it. */
+/** The directory each session lives in, as far as this process opened or moved it, by the machine it is on (a host's name, `''` for this one) and its id. */
 const sessionDirs = new Map<string, string>();
 
 /**
@@ -584,15 +914,19 @@ const sessionDirs = new Map<string, string>();
  * is resumed in, so its commands would run in a workspace another card may have by now. The move
  * takes effect as the session next runs.
  */
-async function moveSession(bin: string, env: Env, id: string, cwd: string) {
-  const known = sessionDirs.get(id);
-  if (known && (await realPath(known)) === (await realPath(cwd))) return;
-  await withServer(bin, env, async (get) => {
+async function moveSession(serve: Serve, real: (paths: string[]) => Promise<string[]>, key: string, id: string, cwd: string) {
+  const same = async (a: string, b: string) => {
+    const [x, y] = await real([a, b]);
+    return x === y;
+  };
+  const known = sessionDirs.get(`${key}\0${id}`);
+  if (known && (await same(known, cwd))) return;
+  await withServer(serve, async (get) => {
     const session = await get<{ location?: { directory?: string } }>(`/api/session/${encodeURIComponent(id)}`);
     const there = session.location?.directory;
-    if (!there || (await realPath(there)) !== (await realPath(cwd))) await get(`/api/session/${encodeURIComponent(id)}/move`, { directory: cwd });
+    if (!there || !(await same(there, cwd))) await get(`/api/session/${encodeURIComponent(id)}/move`, { directory: cwd });
   });
-  sessionDirs.set(id, cwd);
+  sessionDirs.set(`${key}\0${id}`, cwd);
 }
 
 /** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, is for tests. */
@@ -608,6 +942,50 @@ async function gitCommonDir(cwd: string): Promise<string | undefined> {
   const r = await spawnOutput(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, timeout: 10_000 }).catch(() => null);
   const out = r?.code === 0 ? r.stdout.trim() : '';
   return out && !resolve(out).startsWith(resolve(cwd)) ? resolve(out) : undefined;
+}
+
+/** What a session on a host without OpenCode fails with. */
+const notInstalledOn = (host: string) => `OpenCode is not installed on ${host}: no \`opencode\` on its PATH`;
+
+/** What a session on a host needs to know of the machine and its workspace before it starts, asked in one command. */
+interface HostSurvey {
+  /** OpenCode's version there; none where it is not installed. */
+  version?: string;
+  /** The temporary directory there, and the home. */
+  tmp: string;
+  home: string;
+  /** The git directory a worktree commits into, outside it. */
+  common?: string;
+}
+
+/** Asks the host in one command what `HostSurvey` holds, for a session in `cwd` there. */
+async function survey(host: SshHost, cwd: string): Promise<HostSurvey> {
+  const script = [
+    // where demos go there, which the agent writes to as it does to its workspace
+    'mkdir -p "$HOME/demos"',
+    section('version'),
+    'opencode --version 2>/dev/null',
+    section('tmp'),
+    'printf \'%s\\n\' "${TMPDIR:-/tmp}"',
+    section('home'),
+    'printf \'%s\\n\' "$HOME"',
+    section('common'),
+    'git rev-parse --path-format=absolute --git-common-dir 2>/dev/null',
+    'true',
+  ].join('\n');
+  const r = await host.run(script, { cwd, timeout: 60_000 });
+  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
+  if (r.code !== 0) throw new Error(`${host.name}: ${failureText(r)}`);
+  const sections = sectionsOf(r.stdout);
+  const line = (name: string) => (sections.get(name) ?? []).map((l) => l.trim()).find(Boolean);
+  const version = versionIn(line('version') ?? '');
+  const common = line('common');
+  return {
+    ...(version ? { version } : {}),
+    tmp: line('tmp') || '/tmp',
+    home: line('home') ?? '',
+    ...(common && common !== cwd && !common.startsWith(`${cwd}/`) ? { common } : {}),
+  };
 }
 
 /** What OpenCode says at the start of a session (`initialize`), with its extension for steering a turn. */
@@ -675,6 +1053,18 @@ class OpencodeSession implements AgentSession {
   /** Where the agent may write besides its workspace. */
   private writable: string[] = [];
   private watching: Promise<void> = Promise.resolve();
+  /** The host the session runs on, if not here; and whether its connection failed. */
+  private there: ReturnType<typeof remote> = null;
+  private lost = false;
+  /** For a session on a host: the files a message names, copied there, in the order the messages came. */
+  private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
+  private carrying: Promise<void>;
+  /** Lets messages to a host be carried, once the host is ready (or the session failed). */
+  private carryable: () => void = () => {};
+  /** Where paths lead on the machine the session runs on (`realPath`, here or there). */
+  private realPaths: (paths: string[]) => Promise<string[]> = (paths) => Promise.all(paths.map(realPath));
+  /** What a local server gives a model, on the machine the session runs on. */
+  private localContext: LocalContext;
 
   constructor(
     private spec: AgentSpec,
@@ -683,24 +1073,47 @@ class OpencodeSession implements AgentSession {
     images: string[] | undefined,
   ) {
     this.effort = spec.effort;
+    this.carrying = new Promise((r) => (this.carryable = r));
+    let unknownHost: unknown;
+    try {
+      this.there = remote(spec.cwd);
+    } catch (e) {
+      unknownHost = e;
+    }
+    this.localContext = o.localContext ?? (this.there ? ollamaContextOn(this.there.host) : ollamaContext());
     if (firstMessage !== undefined) this.send(firstMessage, images);
-    this.done = this.run()
+    this.done = (unknownHost ? Promise.reject(unknownHost) : this.run())
       .catch((e) => {
         if (this.closed) return;
-        this.emit({ type: 'error', message: withStderr(messageOf(e), this.acp?.stderr ?? '') });
+        if (this.there && (this.lost || e instanceof HostError)) this.emit(lostEvent(this.there.host.name));
+        else this.emit({ type: 'error', message: withStderr(messageOf(e), this.acp?.stderr ?? '') });
         this.acp?.close();
       })
       .finally(() => {
+        this.carryable();
         this.hooks?.close();
         this.tools?.close();
-        if (this.instructions) void rm(this.instructions, { force: true });
+        const file = this.instructions;
+        if (file && this.there) this.there.host.run(['rm', '-f', file]).catch(() => {});
+        else if (file) void rm(file, { force: true });
       });
   }
 
   send(text: string, images?: string[]) {
     if (this.closed) return;
-    this.queue.push({ text, ...(images?.length ? { images } : {}), at: ++this.arrived });
-    this.pump();
+    const message = { text, ...(images?.length ? { images } : {}) };
+    if (!this.there) {
+      this.queue.push({ ...message, at: ++this.arrived });
+      this.pump();
+      return;
+    }
+    // the files it names copied there first, keeping the order; its images go inline, read here
+    this.carrying = this.carrying.then(async () => {
+      const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
+      if (this.closed) return;
+      this.queue.push({ ...message, text: carried, at: ++this.arrived });
+      this.pump();
+    });
   }
 
   close() {
@@ -718,9 +1131,27 @@ class OpencodeSession implements AgentSession {
     this.spec.onEvent(e);
   }
 
-  private async run() {
+  /** The machine the session runs on, for what it says: the host's name, else this machine. */
+  private get machine(): string {
+    return this.there?.host.name ?? 'this machine';
+  }
+
+  /**
+   * What OpenCode is told with every start: Obeya's instructions, with every request (OpenCode's ACP
+   * takes no system prompt of a client's, and a first message would go with the conversation's start
+   * when it compacts), and Obeya's tools as tools of their own rather than through Code Mode (a script
+   * that calls them), which small models get wrong, with no limit per call (a question to the owner).
+   */
+  private configContent(instructions: string, tools: string | undefined): string {
+    return JSON.stringify({ instructions: [instructions], ...(tools ? { mcp: { obeya: { type: 'remote', url: tools, codemode: false, timeout: 3_600_000 } } } : {}) });
+  }
+
+  /**
+   * OpenCode here, on Obeya's configuration directory here, its plugin posting to the session's
+   * server on the loopback: the connection, the workspace, and how a session resumed moves there.
+   */
+  private async startHere(): Promise<{ acp: AcpConnection; cwd: string; move: (id: string) => Promise<void> } | undefined> {
     const spec = this.spec;
-    if (spec.cwd.startsWith('ssh://')) throw new Error('OpenCode runs agents on this machine only, not on a host');
     const bin = opencodeExecutable({ ...process.env, ...spec.env });
     if (!bin) throw new Error(`${NOT_INSTALLED}: no \`opencode\` on the PATH`);
     // OpenCode 1 would read the owner's configuration beside Obeya's and not run Obeya's plugin
@@ -731,45 +1162,96 @@ class OpencodeSession implements AgentSession {
     const writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp']), ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
     // each also where it really is (on macOS the temporary directory lies under /private)
     this.writable = [...new Set([...writable, ...(await Promise.all(writable.map(realPath)))])];
-    if (this.closed) return;
+    if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     // a file of this session's own, read by OpenCode with each request, gone with the session
     const instructions = (this.instructions = join(this.o.dir, 'instructions', `${randomBytes(9).toString('hex')}.md`));
     await mkdir(dirname(instructions), { recursive: true });
     await writeFile(instructions, spec.system);
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
-    const acp = (this.acp = new AcpConnection({
-      bin,
-      args: ['acp'],
-      cwd: spec.cwd,
-      env: {
-        ...opencodeEnv(this.o.dir, { ...process.env, ...spec.env }),
-        OBEYA_OPENCODE_HOOK: hooks.url,
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({
-          // Obeya's instructions, with every request: OpenCode's ACP takes no system prompt of a
-          // client's, and a first message would go with the conversation's start when it compacts
-          instructions: [instructions],
-          // Obeya's tools as tools of their own rather than through Code Mode (a script that calls
-          // them), which small models get wrong; and with no limit per call (a question to the owner)
-          ...(this.tools ? { mcp: { obeya: { type: 'remote', url: this.tools.url, codemode: false, timeout: 3_600_000 } } } : {}),
-        }),
-      },
-    }));
+    const env = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
+    const acp = new AcpConnection({ bin, args: ['acp'], cwd: spec.cwd, env: { ...env, OBEYA_OPENCODE_HOOK: hooks.url(), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, this.tools?.url) } });
+    // with the session's hook: what OpenCode's server may run for the session meanwhile, Obeya decides on
+    const move = (id: string) => moveSession(serveHere(bin, { ...env, OBEYA_OPENCODE_HOOK: hooks.url() }), this.realPaths, '', id, spec.cwd);
+    return { acp, cwd: spec.cwd, move };
+  }
+
+  /**
+   * OpenCode on a host, started there over the connection (`SshHost.session`) once the host has what
+   * the session needs (the plugins, Obeya's OpenCode configuration directory there), its plugin and
+   * Obeya's tools reaching their servers here through ports forwarded from there. It runs on the
+   * host's own OpenCode, with its logins and the providers of its own configuration: none travels.
+   */
+  private async startThere(there: NonNullable<ReturnType<typeof remote>>): Promise<{ acp: AcpConnection; cwd: string; move: (id: string) => Promise<void> } | undefined> {
+    const spec = this.spec;
+    const { host, path: cwd } = there;
+    const files = sessionFiles(host.o.home, spec.plugins ?? []);
+    // a host that cannot be made ready loses the connection rather than failing the session
+    const dir = await host.prepare(files);
+    if (this.closed) return undefined;
+    this.carry = (text, images) => carryTo(host, dir, text, images, join(host.o.home, 'files'));
+    this.carryable();
+    const found = await survey(host, cwd);
+    if (!found.version) throw new Error(notInstalledOn(host.name));
+    if (!opencodeSupported(found.version)) throw new Error(tooOld(found.version));
+    this.realPaths = (paths) => realPathsThere(host, paths);
+    const config = await hostDir(host).prepare((spec.plugins ?? []).map((p) => `${dir}/${basename(p)}/skills`));
+    const writable = [cwd, ...(spec.dirs ?? []), found.tmp, '/tmp', ...(spec.readOnly || !found.common ? [] : [found.common]), `${found.home}/demos`].map((d) => posix.resolve(d));
+    this.writable = [...new Set([...writable, ...(await this.realPaths(writable)).filter(Boolean)])];
+    if (this.closed) return undefined;
+    // a file of this session's own there, read by OpenCode with each request, gone with the session
+    const instructions = (this.instructions = `${config}/instructions/${randomBytes(9).toString('hex')}.md`);
+    const w = await host.run(`umask 077 && mkdir -p ${sh(`${config}/instructions`)} && cat > ${sh(instructions)}`, { input: spec.system, timeout: 30_000 });
+    if (w.code === LOST) throw new HostError(`${host.name} does not answer`);
+    if (w.code !== 0) throw new Error(`${host.name}: ${failureText(w)}`);
+    if (this.closed) return undefined;
+    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
+    // a port of its own there for each, so two forwards of one session never clash (which would end it as a lost connection)
+    const hookPort = portThere();
+    const tools = this.tools ? new URL(this.tools.url) : undefined;
+    const toolPort = portThere([`127.0.0.1:${hookPort}`]);
+    if (tools) tools.port = String(toolPort);
+    const env = hostEnv(config);
+    const start = host.session({
+      cwd,
+      files,
+      login: false,
+      forwards: [`127.0.0.1:${hookPort}:127.0.0.1:${hooks.port}`, ...(this.tools ? [`127.0.0.1:${toolPort}:127.0.0.1:${new URL(this.tools.url).port}`] : [])],
+      onExit: (code) => (this.lost = code === LOST && !this.closed),
+      onStderr: (text) => this.acp && (this.acp.stderr = stderrTail(this.acp.stderr, text)),
+    });
+    const proc = start({ command: 'opencode', args: ['acp'], cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal } as never);
+    const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
+    // its server there, with the session's hook through a port of its own
+    const move = (id: string) => {
+      const port = portThere();
+      return moveSession(serveThere(host, { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(port) }, [`127.0.0.1:${port}:127.0.0.1:${hooks.port}`]), this.realPaths, host.name, id, cwd);
+    };
+    return { acp, cwd, move };
+  }
+
+  private async run() {
+    const spec = this.spec;
+    const there = this.there;
+    const started = there ? await this.startThere(there) : await this.startHere();
+    if (!started) return;
+    const acp = (this.acp = started.acp);
     if (this.closed) return acp.close();
     acp.onNotification = (method, params) => this.heard(method, params);
     acp.onRequest = (method, params) => this.asked(method, params);
     const init = (await acp.initialize()) as Initialized;
     this.steers = !!init._meta?.steering?.supported;
     const session = {
-      cwd: spec.cwd,
+      cwd: started.cwd,
       mcpServers: [],
       ...(spec.dirs?.length ? { additionalDirectories: spec.dirs } : {}),
     };
     let opened: AcpSessionOpened;
     if (spec.resume) {
       this.id = spec.resume.slice(OPENCODE_SESSION.length);
-      // with the session's hook: what OpenCode's server may run for the session meanwhile, Obeya decides on
-      await moveSession(bin, { ...opencodeEnv(this.o.dir, { ...process.env, ...spec.env }), OBEYA_OPENCODE_HOOK: hooks.url }, this.id, spec.cwd).catch((e) => {
+      await started.move(this.id).catch((e) => {
+        if (e instanceof HostError) throw e;
         throw new Error(`OpenCode could not move the session to this workspace, so it did not resume there (${messageOf(e)})`);
       });
       opened = await acp.request<AcpSessionOpened>('session/resume', { sessionId: this.id, ...session });
@@ -778,13 +1260,13 @@ class OpencodeSession implements AgentSession {
       this.id = opened.sessionId;
     }
     if (!this.id) throw new Error('OpenCode opened no session');
-    sessionDirs.set(this.id, spec.cwd);
+    sessionDirs.set(`${there?.host.name ?? ''}\0${this.id}`, started.cwd);
     let options = opened.configOptions;
     const wanted = spec.model && spec.model !== OPENCODE_PRESET ? spec.model : undefined;
     if (wanted) {
       // a model OpenCode does not list fails the start rather than run on OpenCode's own choice
       const set = await acp.request<{ configOptions?: ConfigOptions }>('session/set_config_option', { sessionId: this.id, configId: 'model', value: wanted }).catch((e) => {
-        throw new Error(`OpenCode does not offer the model ${wanted} on this machine, so the agent did not start (${messageOf(e)})`);
+        throw new Error(`OpenCode does not offer the model ${wanted} on ${this.machine}, so the agent did not start (${messageOf(e)})`);
       });
       options = set.configOptions ?? options;
     }
@@ -804,7 +1286,10 @@ class OpencodeSession implements AgentSession {
     const code = await acp.exited;
     this.ended = true;
     clearTimeout(this.quiet);
-    if (!this.closed) this.emit({ type: 'error', message: withStderr(`opencode acp exited${code === null ? '' : ` with code ${code}`}`, acp.stderr) });
+    if (!this.closed) {
+      if (this.lost) this.emit(lostEvent(there!.host.name));
+      else this.emit({ type: 'error', message: withStderr(`opencode acp exited${code === null ? '' : ` with code ${code}`}`, acp.stderr) });
+    }
     acp.close();
   }
 
@@ -967,7 +1452,7 @@ class OpencodeSession implements AgentSession {
    * compacts by itself as it fills.
    */
   private async context(used: number) {
-    const has = await (this.o.localContext ?? ollamaContext())(this.model).catch(() => undefined);
+    const has = await this.localContext(this.model).catch(() => undefined);
     if (!has || this.closed) return;
     if (used < (has * CONTEXT_FULL) / 2) this.toldFull = false;
     if (this.toldFull || used < has * CONTEXT_FULL) return;
@@ -976,13 +1461,17 @@ class OpencodeSession implements AgentSession {
   }
 
   /**
-   * Whether `path` lies in a place the agent may write to, as written and where it really leads: a
+   * Of `resources` (paths, as OpenCode names them, a directory's ending in `/*`), those outside the
+   * places the agent may write to, as written or where they really lead on the machine it runs on: a
    * link inside the workspace to a directory elsewhere does not let a write through.
    */
-  private async mayWrite(path: string): Promise<boolean> {
-    const p = resolve(this.spec.cwd, path.replace(/[/\\]\*+$/, ''));
-    const within = (q: string) => this.writable.some((d) => q === d || q.startsWith(d.endsWith(sep) ? d : `${d}${sep}`));
-    return within(p) && within(await realPath(p));
+  private async refused(resources: string[]): Promise<string[]> {
+    const path = this.there ? posix : { resolve, sep };
+    const cwd = this.there?.path ?? this.spec.cwd;
+    const paths = resources.map((r) => path.resolve(cwd, r.replace(/[/\\]\*+$/, '')));
+    const within = (q: string) => !!q && this.writable.some((d) => q === d || q.startsWith(d.endsWith(path.sep) ? d : `${d}${path.sep}`));
+    const real = await this.realPaths(paths);
+    return resources.filter((_, i) => !(within(paths[i]!) && within(real[i]!)));
   }
 
   /** Tells the folder's watch of a step, after those before it; settles once it is done. */
@@ -1046,10 +1535,10 @@ class OpencodeSession implements AgentSession {
       return { effect: 'deny', message: WAIT_REFUSED };
     }
     const writes = WRITES.test(tool) || h.action === 'edit';
-    const outside = (await Promise.all(resources.map(async (r) => ((await this.mayWrite(r)) ? [] : [r])))).flat();
-    if (writes && (h.action === 'external_directory' || h.action === 'edit') && outside.length) {
+    const outside = writes && (h.action === 'external_directory' || h.action === 'edit') ? await this.refused(resources) : [];
+    if (outside.length) {
       this.emit({ type: 'denied', name: call.name, input: call.input.file_path ? call.input : { file_path: outside[0]! }, by: 'workspace' });
-      return { effect: 'deny', message: `Obeya refuses writing outside your workspace (${outside.join(', ')}). Write inside ${this.spec.cwd} instead.` };
+      return { effect: 'deny', message: `Obeya refuses writing outside your workspace (${outside.join(', ')}). Write inside ${this.there?.path ?? this.spec.cwd} instead.` };
     }
     return { effect: 'allow' };
   }
