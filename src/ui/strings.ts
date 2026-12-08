@@ -129,6 +129,8 @@ const de = {
           { keys: [['Doppelklick']], text: 'Neue Aufgabe an dieser Stelle' },
           { keys: [['N']], text: 'Neue Aufgabe in der Mitte' },
           { keys: [['/']], text: 'Karten suchen, auf der Leinwand und im Archiv' },
+          { keys: [['⌘ / Strg', 'F']], text: 'Text auf der Seite suchen' },
+          { keys: [['⌘', 'E']], text: 'Markierten Text als Suchtext übernehmen (nur Mac-App)' },
           { keys: [['Tab']], text: 'Zur nächsten Karte, die dich braucht, oder zu Obeyas Antwort' },
           { keys: [['Esc']], text: 'Karte, Projekt oder Obeya-Chat schließen' },
         ],
@@ -562,6 +564,8 @@ const de = {
     truncated: 'Das Diff ist hier abgeschnitten, weil es zu groß ist; die übrigen Dateien stehen oben in der Liste.',
     copyPath: 'Pfad kopieren',
     copied: '✓ Pfad kopiert',
+    openFolder: 'Ordner öffnen',
+    openFolderHint: 'Öffnet den Ordner, in dem der Agent arbeitet, im Dateimanager dieses Rechners',
   },
   folder: {
     changed: 'Im Ordner geändert',
@@ -1202,6 +1206,7 @@ const de = {
       '2026-11-09-word-times': 'Der Untertitel markiert jedes Wort in dem Moment, in dem es zu hören ist, wo das Video mit den Zeiten seiner Wörter gerendert wurde.',
       '2026-11-19-artifact-address':
         'Für Suchmaschinen hat das Artefakt eine einzige Adresse (…/artifact/): Sie führen es einmal statt auch unter …/artifact/index.html.',
+      '2026-12-04-paused-frame': 'Ein angehaltenes Video, im Fortschrittsbalken oder mit den Pfeiltasten verschoben, zeigt das Bild an der neuen Stelle, auch in Safari, wo das alte Bild stehen blieb.',
       theme: 'Theme geändert: Die Datei .obeya/theme.css des Repositorys ist neu, anders oder entfernt.',
     } satisfies Record<OutdatedBy, string>,
     pages: (n: number) => (n === 1 ? 'eine Seite' : `${n} Seiten`),
@@ -2429,6 +2434,16 @@ const de = {
     /** Under the list before the first word, the cards beyond the shown. */
     moreAll: (n: number) => (n === 1 ? '1 weitere: ein Wort eingeben, um sie zu finden' : `${n} weitere: ein Wort eingeben, um sie zu finden`),
   },
+  /** In the app, whose webview has no find bar of its own: the page's own, opened with Cmd or Ctrl+F. */
+  find: {
+    field: 'Auf der Seite suchen',
+    /** The match shown, of all on the page. */
+    count: (i: number, n: number) => `${i} von ${n}`,
+    none: 'Keine Treffer',
+    previous: 'Vorheriger Treffer (Umschalt+Enter)',
+    next: 'Nächster Treffer (Enter)',
+    close: 'Suche schließen (Esc)',
+  },
   idea: {
     status: { open: 'Idee', parked: 'Idee · geparkt', dropped: 'Idee · verworfen' } satisfies Record<Idea['status'], string>,
     yourTurn: 'Idee · du bist dran',
@@ -2647,6 +2662,8 @@ const en: Strings = {
           { keys: [['Double-click']], text: 'New task right there' },
           { keys: [['N']], text: 'New task in the middle' },
           { keys: [['/']], text: 'Search cards, on the canvas and in the archive' },
+          { keys: [['⌘ / Ctrl', 'F']], text: 'Find text on the page' },
+          { keys: [['⌘', 'E']], text: 'Use the selected text to find (Mac app only)' },
           { keys: [['Tab']], text: 'Next card that needs you, or Obeya’s answer' },
           { keys: [['Esc']], text: 'Close the card, project or Obeya chat' },
         ],
@@ -3018,6 +3035,8 @@ const en: Strings = {
     truncated: 'The diff is cut off here because it is too large; the remaining files are in the list at the top.',
     copyPath: 'Copy path',
     copied: '✓ Path copied',
+    openFolder: 'Open folder',
+    openFolderHint: 'Opens the folder the agent works in, in this computer’s file manager',
   },
   folder: {
     changed: 'Changed in the folder',
@@ -3614,6 +3633,7 @@ const en: Strings = {
       '2026-11-09-pointer': 'The caption marks the word being spoken, as in a walkthrough.',
       '2026-11-09-word-times': 'The caption marks each word the moment it is heard, where the video was rendered with the times of its words.',
       '2026-11-19-artifact-address': 'For search engines, the artifact has one address (…/artifact/): they list it once instead of also under …/artifact/index.html.',
+      '2026-12-04-paused-frame': 'A paused video moved on the progress bar or with the arrow keys shows the frame at the new place, in Safari too, where the old frame stayed.',
       theme: 'Theme changed: the repository’s .obeya/theme.css is new, different or removed.',
     },
     pages: (n: number) => (n === 1 ? 'one page' : `${n} pages`),
@@ -4763,6 +4783,16 @@ const en: Strings = {
     noMatch: (q: string) => `No card matches “${q}”.`,
     more: (n: number) => (n === 1 ? '1 more: search more precisely to see it' : `${n} more: search more precisely to see them`),
     moreAll: (n: number) => (n === 1 ? '1 more: type a word to find it' : `${n} more: type a word to find them`),
+  },
+  /** In the app, whose webview has no find bar of its own: the page's own, opened with Cmd or Ctrl+F. */
+  find: {
+    field: 'Find on the page',
+    /** The match shown, of all on the page. */
+    count: (i: number, n: number) => `${i} of ${n}`,
+    none: 'No matches',
+    previous: 'Previous match (Shift+Enter)',
+    next: 'Next match (Enter)',
+    close: 'Close the search (Esc)',
   },
   idea: {
     status: { open: 'Idea', parked: 'Idea · parked', dropped: 'Idea · dropped' },

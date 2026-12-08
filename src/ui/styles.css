@@ -1531,6 +1531,7 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .f-count { margin-left: 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .f-cancel { margin-left: 6px; color: var(--error); font-weight: 700; }
 .link.copied { color: var(--approved); font-weight: 600; }
+.workspace-links { white-space: nowrap; }
 .diff-view { position: fixed; inset: 0; z-index: 1000; background: var(--dim); display: flex; justify-content: center;
   padding: 3vh 3vw; animation: fade .15s ease-out; }
 .d-sheet { display: flex; flex-direction: column; width: min(100%, 1500px); background: var(--panel); border-radius: 3px; box-shadow: var(--lift); min-height: 0; }
@@ -1626,6 +1627,25 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .a-search .x { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 2px 8px; font-size: 17px; line-height: 1;
   color: var(--muted); background: none; border: 0; cursor: pointer; }
 .a-search .x:hover { color: var(--ink); }
+/* the app's find on the page (findBar.tsx): at the bottom right, where it covers neither the bar nor an open card's head
+   and close button, over dialogs */
+#find { position: fixed; bottom: 14px; right: calc(var(--side, 0px) + 14px); z-index: 70; width: min(360px, calc(100vw - 28px)); display: flex; align-items: center; gap: 2px;
+  padding: 6px; background: var(--panel); border-radius: 3px; box-shadow: var(--lift); }
+#find input { flex: 1; min-width: 0; padding: 6px 10px; font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 3px; outline: none; }
+#find input:focus { border-color: var(--muted); }
+#find .count { min-width: 5.2em; text-align: center; padding: 0 4px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#find button { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 3px; background: none;
+  color: var(--muted); cursor: pointer; }
+#find button.x { font-size: 19px; line-height: 1; }
+#find button:hover:not(:disabled) { background: var(--chip); color: var(--ink); }
+#find button:disabled { opacity: .35; cursor: default; }
+/* the marks over the matches (find.ts paints them): every match like a highlighter, the one shown in the colour of what
+   waits; multiplied onto the page, so the letters under them stay as dark as they were */
+#find-marks { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 69; mix-blend-mode: multiply;
+  --all: rgba(250, 214, 70, .7); --current: rgba(242, 116, 5, .75); }
+/* on dark paper the letters are light: screened on, the marks colour the paper and leave them light */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #find-marks { mix-blend-mode: screen; --all: rgba(190, 150, 20, .55); --current: rgba(255, 138, 28, .7); } }
+:root[data-theme="dark"] #find-marks { mix-blend-mode: screen; --all: rgba(190, 150, 20, .55); --current: rgba(255, 138, 28, .7); }
 .timeline .a-ttl mark { background: var(--chip); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--chip); }
 .archive-menu h4 { margin: 0; padding: 6px 0; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .timeline .a-row { position: relative; display: grid; grid-template-columns: 38px 12px 1fr; column-gap: 8px; align-items: start; padding-bottom: 8px; }
@@ -2353,6 +2373,8 @@ button.link:hover { text-decoration: underline; }
 .ph-notify .btn { margin-top: 0; }
 .ph-section { margin-top: 22px; }
 .ph-section h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font: 600 21px/1.15 var(--serif); }
+/* the count beside "Needs you" keeps the figures of the counts in the rows, not the heading's serif, whose figures sit high in the pill */
+.ph-section h2 .waits { font-family: var(--cond); letter-spacing: normal; }
 /* the lists' rows are the cards of the canvas, as wide as the screen: the state's rule across the top, an idea's
    stock, the owner's turn framed and pinned, the state line in its colour */
 /* one column held upright, two (or more) side by side once the screen is wide enough, the phone turned, say */

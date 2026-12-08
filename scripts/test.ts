@@ -28,12 +28,13 @@
 // only under parallel load, so a failure from a busy machine tells itself apart from one a change
 // caused without a second run of the whole suite. Not when the args name files (the run was that
 // small already), nor when more than `RERUN_AT_MOST` files failed (a broken tree, where reruns
-// would only double the time). A passing run prints nothing more.
+// would only double the time). A rerun that ran no file (a path Bun found nothing at) says so rather
+// than count as failing. A passing run prints nothing more.
 import { realpathSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { PATIENCE } from '../src/server/patience';
-import { type Alone, failures, namesFiles, summary } from './test-summary';
+import { type Alone, alone as verdict, failures, namesFiles, summary } from './test-summary';
 
 /** At most this many failing files run again on their own. */
 const RERUN_AT_MOST = 5;
@@ -78,8 +79,11 @@ if (run.code !== 0 && run.code !== null) {
       ? `more than ${RERUN_AT_MOST} files failed`
       : undefined;
   if (!skipped && files.length > 0) {
-    process.stderr.write(`\nRunning ${files.length === 1 ? 'the failing file' : `the ${files.length} failing files`} again, each on its own…\n`);
-    for (const file of files) alone.set(file, (await bunTest([...timeout, ...args, resolve(file)], false)).code === 0 ? 'passes' : 'fails');
+    process.stderr.write(`\nRunning ${files.length === 1 ? 'the failing file again on its own' : `the ${files.length} failing files again, each on its own`}…\n`);
+    for (const file of files) {
+      const rerun = await bunTest([...timeout, ...args, resolve(file)], false);
+      alone.set(file, verdict(rerun.code, rerun.output));
+    }
   }
   process.stderr.write(`\n${summary(failed, alone, files.length > 0 ? skipped : undefined)}\n`);
 }

@@ -168,9 +168,10 @@ export const agentListens = (i: Pick<Item, 'kind' | 'state' | 'branch' | 'protot
 
 /**
  * A card the owner left without a title but with a task (text or screenshots): Obeya names it from
- * that (`Coordinator.name`). Without either it is an empty card, dropped when closed.
+ * that (`Coordinator.name`). Without either it is an empty card, dropped when closed. A workstream's
+ * title is its plan doc's, so it is never named here.
  */
-export const nameless = (i: Pick<Item, 'kind' | 'title' | 'body' | 'images'>) => i.kind !== 'project' && !i.title.trim() && (!!i.body.trim() || !!i.images?.length);
+export const nameless = (i: Pick<Item, 'kind' | 'title' | 'body' | 'images'> & Partial<Pick<Item, 'source'>>) => i.kind !== 'project' && i.source !== 'plan' && !i.title.trim() && (!!i.body.trim() || !!i.images?.length);
 
 /** A title from a task's first words, on a card not named yet, and when Obeya's naming fails. */
 export function titleFrom(body: string): string {

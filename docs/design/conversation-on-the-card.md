@@ -261,7 +261,10 @@ files"; where the card shows its change list, the size stands below the list ins
 included; after, what the landing put on the default branch (an archived card keeps it). A click
 shows the whole diff over the page; "Copy path" copies the workspace's directory (`host:/dir` on
 another machine), on a page that may not write the clipboard too, as a code block's button does
-(so do the share link's "Copy" and the setup's copy buttons). The owner rarely reads code, so it stays a quiet line.
+(so do the share link's "Copy" and the setup's copy buttons). Beside it, "Open folder" opens that
+directory in the file manager of the machine Obeya runs on; it shows only in a browser on that
+machine and outside the phone view, and not for a workspace on another machine, since from
+anywhere else it would open a window no one sees. The owner rarely reads code, so it stays a quiet line.
 
 #### The files beside the demo
 
@@ -506,7 +509,7 @@ image.
   Rejected: laying out only the messages in view as the archive's list does (a message's height is
   known only once laid out, and the conversation keeps its end in view as it grows, which a list of
   guessed heights would make jump); loading the whole log at once (a phone on a slow line waits for
-  a few megabytes it rarely scrolls back to). The browser's own search finds only what shows.
+  a few megabytes it rarely scrolls back to). A find on the page (the browser's, or the app's own) finds only what shows.
 - **A text too long for a message goes as a file** (owner, 2026-11-14): pasting a long log emptied
   the field and said "Please enter some text first.", since the length check answered as the empty
   one and the field cleared on any refusal. A pasted text becomes a file at once, as the owner asked;

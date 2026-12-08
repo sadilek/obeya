@@ -1987,6 +1987,13 @@ export class CanvasRuntime {
     if (!(await openWithSystem(file.path, true, show))) throw new BadRequest('invalid', 'the system has no app to open it with');
   }
 
+  /** "Open folder" beside the card's path: its workspace in the system's file manager, where it is a directory on this machine. */
+  async openWorkspace(cardId: string) {
+    const dir = localDir(this.board.row(cardId).workspace);
+    if (!dir) throw new BadRequest('noFile', 'the card has no workspace on this machine');
+    if (!(await openWithSystem(dir))) throw new BadRequest('invalid', 'the system has no app to open it with');
+  }
+
   /**
    * "Discuss as an idea" on a Question card: it becomes an idea, whose exploration agent starts from
    * the thread (questions, answers, the files in its output directory) instead of the look-up's session.

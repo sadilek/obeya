@@ -13,7 +13,9 @@
 // checkout). Started from there, it runs this checkout's server as `bun run app` does. Once app/ on
 // HEAD is another than it was built from, the installed shell runs `install --no-open` itself in the
 // background and starts again with the new build (app/src/update.rs); everything else follows HEAD
-// through the server's own self-update. --build-only builds it without installing.
+// through the server's own self-update. --build-only builds it without installing. On a Mac, install
+// signs it with a code-signing certificate from the keychain where there is one (app-sign.ts), so
+// the permissions given to it survive its rebuilds; without one it is signed ad hoc.
 //
 // Needs Rust (rustup) and, on Linux, WebKitGTK's development files, as scripts/build-app.ts says.
 // The first build takes some minutes; it goes into app/target/checkout/ and is reused after that.
@@ -23,6 +25,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { replace } from './app-replace';
+import { signingIdentity } from './app-sign';
 import { cargoPath, git, ROOT, script } from './common';
 
 const { fail, args } = script('app');
@@ -51,6 +54,13 @@ if (install) {
     // for the settings, which show it
     OBEYA_BUILT_COMMIT: git(ROOT, 'rev-parse', 'HEAD') ?? '',
   });
+  // signed with the keychain's certificate where there is one, so the system keeps the permissions
+  // given to the app (microphone, local network) across its rebuilds; ad hoc ("-") otherwise
+  const identity = process.platform === 'darwin' ? signingIdentity() : undefined;
+  if (identity) {
+    Object.assign(config, { bundle: { ...(config.bundle as object), macOS: { signingIdentity: identity } } });
+    console.log(`app: signing with ${identity}`);
+  }
 }
 // on a Mac an app bundle (Info.plist, icon, the system's permissions for it); elsewhere the program is all there is
 const bundle = install && process.platform === 'darwin' ? ['--bundles', 'app'] : ['--no-bundle'];

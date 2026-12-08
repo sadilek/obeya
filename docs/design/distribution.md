@@ -62,6 +62,28 @@ the window is closed.
 
 The page gets the microphone without a webview prompt (the system asks once for the app).
 
+The webview has no find on the page of its own (WebKit on macOS and Linux has none to show; WebView2
+would show Edge's), so in the app the page brings one, the same on every platform: Cmd+F on a Mac,
+Ctrl+F elsewhere, and Find…, Find Next and Find Previous in the Mac's Edit menu, open a field at the
+bottom right, where it covers neither the bar nor an open card's head. It looks through the text the
+owner sees, as a browser's find does: hidden text, text clipped away and text covered (the canvas
+under an open card) do not count, text a pane can scroll to does. Clipped away includes what the
+element holding the text cuts off itself: the rest of a card's title or description after its last
+line, which lies below the card, out of sight.
+Text the pointer passes through (a group's name) counts where nothing else lies over it. Typing marks every match and shows
+the count ("3 of 12"); Enter and Shift+Enter (Cmd/Ctrl+G, F3) step through them, scrolling the panes
+around the current one so it shows, never the canvas; the matches follow the page as it changes. Esc
+closes it and gives the focus back. On a Mac, Cmd+E (Use Selection for Find in the Edit menu, as in
+Safari) makes the text marked on the page or in a text field the search text and searches at once,
+opening the field if it is closed; the match of the marked text becomes the current one and the focus
+stays where it was, so Cmd+G goes on from there. With nothing marked it does nothing; Windows and
+Linux have no such key. A word split by markup (a bold part) is found; a match never runs
+from one block into the next. The marks are painted on a layer of their own over the page, not with
+the CSS Custom Highlight API: WebKit paints no highlight on text that cannot be selected (the canvas's
+cards) nor anew on an element with a layer of its own, and puts a range's boxes in an SVG text (a
+group's name) far off its letters, so most matches on the canvas stayed unmarked in the app though
+not in Chrome (2026-12-04). A browser keeps its own find.
+
 macOS grants the local network and the microphone to the app a process counts as part of (its
 "responsible" process): the app that started it, or started what started it, so the server and every
 worker, shell and tool under it count as the app's. A server that outlives the app that started it
@@ -141,7 +163,11 @@ process, it would count as that process's for the system's permissions, the micr
 The bundle of the shell that still runs is moved aside on a Mac (`Obeya (checkout).app.old-…`
 beside it), not removed: macOS decides on the microphone by the file the running program was
 started from and denies it once that file is gone. A later install removes the asides nothing has
-open any more. A build that fails is logged to `app-build.log` in the home and tried again with the next change
+open any more. On a Mac the install signs the bundle with a code-signing certificate from the
+keychain where there is one, an "Apple Development" one before a "Developer ID Application" one,
+and ad hoc without either: the system keeps a permission given to the app (microphone, local
+network) only for builds that satisfy the code requirement it was given to, which with a
+certificate names the certificate and with an ad hoc signature names that one build. A build that fails is logged to `app-build.log` in the home and tried again with the next change
 of `app/`.
 
 linuxdeploy rewrites the library path of every program in an AppDir, which breaks Bun's binary (its
@@ -367,6 +393,17 @@ no list.
   passes, removed it denies. Rejected: installing the new build only once the shell ends, which
   leaves a hand-run `bun run app install` with the same fault and the Dock's copy old after a
   crash.
+- **On a Mac the checkout app is signed with the keychain's certificate where there is one**
+  (2026-12-08): signed ad hoc, every rebuild lost the permissions given before, so after each
+  self-update the window had no microphone and the workers under it neither microphone nor local
+  network until the owner granted them again; a headless browser's request for the microphone got
+  no answer at all, held by the system. With a certificate the permission's code requirement names
+  the certificate, which every rebuild satisfies. An Apple Development certificate goes first: it is
+  what a developer's Mac has, and a Developer ID one is kept for releases. Without either it stays ad
+  hoc, so building the app needs no Apple account. Windows and Linux have no such permissions tied
+  to the signature and stay unsigned. Rejected: a self-signed certificate made by the install, which
+  needs the owner to trust it in the keychain; signing only with an identity named in the
+  environment, which a self-rebuild started from the desktop would not have.
 - **The Mac app takes over a server that runs without the app that started it** (owner,
   2026-10-30): such a server left every worker without the local network until the owner quit
   Obeya, and nothing said why. It waits for the workers' turns, so none is cut off. A self-restart of

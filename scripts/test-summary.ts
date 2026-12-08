@@ -1,14 +1,23 @@
 // What `scripts/test.ts` reads from Bun's test output to end a failing run with a summary: the
 // failing test files, each with its failing tests, and, for each file rerun on its own, whether it
 // fails there too. Bun's console reporter prints a file's path on a line of its own (`path:`)
-// before that file's output, also under `--parallel`, where each file's output comes in one block;
-// a failing test is a `(fail) describe > name [time]` line in it, an error outside any test a
-// `# Unhandled error between tests` line.
+// before that file's output, also under `--parallel`, where each file's output comes in one block
+// (or in several, each under its path again); a failing test is a `(fail) describe > name [time]`
+// line in it, an error outside any test a `# Unhandled error between tests` line. On GitHub Actions
+// the path comes after `::group::` (a workflow command that folds the file's output in the log),
+// with backslashes on Windows. Where more than 20 tests passed and Bun does not take the run for an
+// AI agent's (by `AGENT`, `CLAUDECODE` and the like), the output ends with a recap (`N tests
+// failed:` and the `(fail)` lines again, likewise for skipped and todo tests) that names no file:
+// its lines belong to none, not to the file whose output came last.
 
 /** A line naming a test file, as Bun's console reporter heads each file's output. */
-const FILE = /^(\S.*\.(?:test|spec|_test|_spec)\.[cm]?[jt]sx?):$/;
+const FILE = /^(?:::group::)?(\S.*\.(?:test|spec|_test|_spec)\.[cm]?[jt]sx?):$/;
 const FAIL = /^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/;
 const BETWEEN = /^# Unhandled error between tests/;
+/** The head of the recap that ends the output. */
+const RECAP = /^\d+ tests? (?:failed|skipped|todo):$/;
+/** The line that ends a run of `bun test` that ran a single file. */
+const RAN_ONE = /^Ran \d+ tests? across 1 file\b/m;
 const COLOUR = /\x1b\[[0-9;]*m/g;
 
 /** The name a summary gives an error outside any test. */
@@ -17,7 +26,8 @@ export const BETWEEN_TESTS = 'an error between tests';
 /** The failing tests in Bun's output, by test file, in the order the output names them. */
 export function failures(output: string): Map<string, string[]> {
   const failed = new Map<string, string[]>();
-  let file = '';
+  // undefined in the recap, whose lines repeat what the files' output said
+  let file: string | undefined = '';
   for (const raw of output.split(/\r?\n/)) {
     const line = raw.replace(COLOUR, '');
     const head = FILE.exec(line);
@@ -25,6 +35,8 @@ export function failures(output: string): Map<string, string[]> {
       file = head[1]!;
       continue;
     }
+    if (RECAP.test(line)) file = undefined;
+    if (file === undefined) continue;
     const fail = FAIL.exec(line);
     const name = fail ? fail[1]! : BETWEEN.test(line) ? BETWEEN_TESTS : null;
     if (name === null) continue;
@@ -51,8 +63,17 @@ export function namesFiles(args: string[]): boolean {
   return false;
 }
 
-/** How a failing file did when run on its own: `undefined` where it was not rerun. */
-export type Alone = 'fails' | 'passes' | undefined;
+/**
+ * How a failing file did when run on its own: `'not run'` where `bun test` ran no file for it,
+ * `undefined` where it was not rerun.
+ */
+export type Alone = 'fails' | 'passes' | 'not run' | undefined;
+
+/** How a file did on its own, from the exit code and output of `bun test` given just that file. */
+export function alone(code: number | null, output: string): Alone {
+  if (code === 0) return 'passes';
+  return RAN_ONE.test(output.replace(COLOUR, '')) ? 'fails' : 'not run';
+}
 
 /** The summary that ends a failing run; `skipped` says why the files were not rerun, if they weren't. */
 export function summary(failed: Map<string, string[]>, alone: Map<string, Alone>, skipped?: string): string {
@@ -61,7 +82,13 @@ export function summary(failed: Map<string, string[]>, alone: Map<string, Alone>
   for (const [file, names] of failed) {
     const verdict = alone.get(file);
     const said =
-      verdict === 'fails' ? ': fails on its own too' : verdict === 'passes' ? ': passes on its own, fails only under parallel load' : '';
+      verdict === 'fails'
+        ? ': fails on its own too'
+        : verdict === 'passes'
+          ? ': passes on its own, fails only under parallel load'
+          : verdict === 'not run'
+            ? ': did not run on its own (bun test ran no file for it), so whether it fails there is unknown'
+            : '';
     lines.push('', `${file || '(no file named)'}${said}`, ...names.map((n) => `  (fail) ${n}`));
   }
   if (skipped) lines.push('', `Not rerun on their own: ${skipped}.`);

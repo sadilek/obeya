@@ -7,7 +7,7 @@ import { type CardDiff, diffSize, shownChanges } from '../core/diff';
 import { changeRows } from '../core/files';
 import type { CardAction, Item } from '../core/types';
 import type { ActDone } from './cardSheet';
-import { CopyPath, DiffView, Lines } from './diff';
+import { DiffView, Lines, WorkspaceLinks } from './diff';
 import { atWork, ChangeList } from './files';
 import { t } from './strings';
 
@@ -59,12 +59,7 @@ export function FolderLine({ item, diff, sizeBelow }: { item: Item; diff: CardDi
           )}
         </>
       )}
-      {item.workspace && (
-        <>
-          {' · '}
-          <CopyPath path={item.workspace} />
-        </>
-      )}
+      <WorkspaceLinks item={item} />
       {open && <DiffView item={item} onClose={() => setOpen(false)} />}
     </>
   );

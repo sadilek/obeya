@@ -319,6 +319,7 @@ export const api = {
   /** Opens an answer's file with the system's app, or without `file` the thread's directory. */
   openAnswer: (thread: number, file?: string) => call<void>('POST', at(`/threads/${thread}/open`), file === undefined ? {} : { file }),
   openCardFile: (id: string, file: string, show = false) => call<void>('POST', cardAt(id, '/open'), { file, ...(show ? { show } : {}) }),
+  openWorkspace: (id: string) => call<void>('POST', cardAt(id, '/open'), {}),
   /** A new group with the cards in it; a name a group has already puts them into that one. */
   createGroup: (name: string, cards: string[], hue?: number) => call<Group>('POST', at('/groups'), { name, cards, hue }),
   /** Ends the group: its cards belong to none. Returns what brings it back. */

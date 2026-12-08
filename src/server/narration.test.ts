@@ -187,10 +187,20 @@ describe('a voice that stops answering', () => {
   });
 
   test('is not taken for stuck while it reports each sentence of a long clip', async () => {
-    hold(60_000, { sentenceMs: 300 });
-    // four sentences at 150 ms each: longer than the limit, but never silent for it
+    // The deadlines expire only by hand, so a busy machine that delays a sentence fails nothing: what
+    // counts is that each sentence starts the time anew, none waiting for the end of the clip.
+    const deadlines: { ms: number; cancelled: boolean }[] = [];
+    const deadline: Deadline = (ms) => {
+      const d = { ms, cancelled: false };
+      deadlines.push(d);
+      return () => (d.cancelled = true);
+    };
+    hold(60_000, { loadMs: 1000, sentenceMs: 300, deadline });
+    // four sentences, 150 ms apart: longer than the limit together, but each reported within it
     expect(await host.clip(clip('Eins. Zwei. Drei. Vier.'))).toEqual({ ok: true, seconds: 0.01 });
     expect(log()).toEqual(['start ryan', 'de:Eins. Zwei. Drei. Vier.']);
+    // a deadline for each sentence and one for the clip's reply, each ended by the line it waited for
+    expect(deadlines.filter((d) => d.ms === 300)).toEqual(Array(5).fill({ ms: 300, cancelled: true }));
   });
 });
 

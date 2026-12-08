@@ -1,14 +1,17 @@
 // A card's branch, with the size of its change beside it: a click shows the whole diff over the
-// page. Where the branch is checked out is copied with another click, and the app running there
-// opens with a third. All stay quiet: the owner rarely reads the code or tries the app by hand.
+// page. Where the branch is checked out is copied with another click (or, on the computer Obeya
+// runs on, opened in its file manager), and the app running there opens with a third. All stay quiet: the owner rarely reads the code or tries the app by hand.
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type CardDiff, type DiffPart, diffSize, type FolderChange, shownChanges, splitDiff } from '../core/diff';
 import type { Item } from '../core/types';
-import { api } from './api';
+import { api, failText } from './api';
+import { useAsked } from './asked';
 import { useCopy } from './copy';
 import { plain } from './markdown';
+import { phoneView } from './phone';
+import { onThisMachine } from './reauthenticate';
 import { t } from './strings';
 
 /** A file with more lines than this starts folded, so a generated file does not bury the rest. */
@@ -82,12 +85,7 @@ export function Branch({ item, diff, onRead, sizeBelow }: { item: Item; diff: Ca
           )}
         </>
       )}
-      {item.workspace && (
-        <>
-          {' · '}
-          <CopyPath path={item.workspace} />
-        </>
-      )}
+      <WorkspaceLinks item={item} />
       <AppLink item={item} />
       {open && <DiffView item={item} onClose={() => setOpen(false)} onRead={onRead} />}
     </>
@@ -141,6 +139,39 @@ export function CopyPath({ path }: { path: string }) {
     <button className={copied ? 'link copied' : 'link'} title={path} onClick={() => copy(path)}>
       {copied ? t.diff.copied : t.diff.copyPath}
     </button>
+  );
+}
+
+/**
+ * " · Copy path · Open folder" after a card's branch, while it has a workspace: one group that wraps as
+ * a whole. "Open folder" opens it in the file manager of the computer Obeya runs on, so it shows only
+ * there, in the desktop view, for a workspace on that computer (not `host:/dir`).
+ */
+export function WorkspaceLinks({ item }: { item: Item }) {
+  const here = useAsked(!phoneView() && onThisMachine);
+  const [note, setNote] = useState('');
+  if (!item.workspace) return null;
+  const local = here && !/^([^/:\\]{2,}):\//.test(item.workspace);
+  const open = () => {
+    setNote('');
+    api.openWorkspace(item.id).catch((e) => setNote(failText(e)));
+  };
+  return (
+    <>
+      {' · '}
+      <span className="workspace-links">
+        <CopyPath path={item.workspace} />
+        {local && (
+          <>
+            {' · '}
+            <button className="link" title={t.diff.openFolderHint} onClick={open}>
+              {t.diff.openFolder}
+            </button>
+          </>
+        )}
+      </span>
+      {note && <span className="hint"> {note}</span>}
+    </>
   );
 }
 

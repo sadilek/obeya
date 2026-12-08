@@ -680,6 +680,14 @@ describe('Coordinator names a card the owner left without a title', () => {
     expect(namings()).toHaveLength(0);
   });
 
+  test('a workstream whose plan doc gives it no title is not named: its title is the doc’s', async () => {
+    docs = [{ file: 'docs/plan/p.md', title: 'P', goal: 'Ziel P', workstreams: [{ key: 'W1', label: 'W1', title: '', body: 'Text W1', done: false, inReview: false }], markdown: '' }];
+    board.docsChanged();
+    const w = board.snapshot().items.find((i) => i.kind === 'task')!;
+    await k.name(w.id);
+    expect(namings()).toHaveLength(0);
+  });
+
   test('a card started without a title is named before it is judged', async () => {
     const a = task('Mach was.');
     k.request(a.id);

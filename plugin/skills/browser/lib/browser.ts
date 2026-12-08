@@ -363,6 +363,8 @@ interface ServeSpec {
   owner: number | null;
   windowSize: string;
   fakeMic?: string;
+  /** The app the system's permissions count the browser as part of (macOS), for the reason a fake microphone gets none. */
+  app?: string;
 }
 
 /**
@@ -389,6 +391,14 @@ async function serve(spec: ServeSpec) {
     // a headless browser plays sound through the machine's speakers: a page's videos stay silent
     args: [`--remote-debugging-port=${port}`, `--window-size=${spec.windowSize}`, '--mute-audio', ...micFlags],
   });
+  if (spec.fakeMic) {
+    const problem = await microphoneProblem(browser, spec.app);
+    if (problem) {
+      console.error(problem);
+      await browser.close().catch(() => {});
+      process.exit(1);
+    }
+  }
   let ending = false;
   const end = async () => {
     if (ending) return;
@@ -410,6 +420,69 @@ async function serve(spec: ServeSpec) {
   const state: State = { port, pid: process.pid, owner: spec.owner };
   fs.writeFileSync(`${spec.state}.tmp`, JSON.stringify(state));
   fs.renameSync(`${spec.state}.tmp`, spec.state);
+}
+
+/** How long a page may wait for the fake microphone; it answers within a second where it works. */
+const MIC_WAIT_MS = 10_000;
+
+/**
+ * Why a page gets no audio from the fake microphone, or null when it does. On a Mac the system
+ * decides on recording audio, Chrome's fake device included, for the app a process counts as part of
+ * (docs/design/distribution.md); where that app has no permission (an app rebuilt with a new ad-hoc
+ * signature loses the one it was given), the system holds Chrome's request unanswered, and the
+ * page's getUserMedia never settled while its video went through (macOS 27, Chrome 158,
+ * 2026-12-05). Asked at `start`, so that it says why instead of a page that waits forever.
+ */
+async function microphoneProblem(browser: import('playwright-core').Browser, app: string | undefined): Promise<string | null> {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    // a secure context, which the microphone needs, without a server
+    await page.route('http://localhost/', (route) => route.fulfill({ body: '', contentType: 'text/html' }));
+    await page.goto('http://localhost/');
+    const result = await page.evaluate(
+      (ms) =>
+        Promise.race([
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(
+            (stream) => {
+              for (const track of stream.getTracks()) track.stop();
+              return 'ok';
+            },
+            (e: Error) => `${e.name}: ${e.message}`,
+          ),
+          new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), ms)),
+        ]),
+      MIC_WAIT_MS,
+    );
+    if (result === 'ok') return null;
+    if (result !== 'timeout') return `The page gets no fake microphone: ${result}`;
+    const wait = `The page got no answer from the fake microphone within ${MIC_WAIT_MS / 1000} s.`;
+    if (process.platform !== 'darwin') return wait;
+    const who = app ? `"${app}"` : 'the app this session runs in';
+    return [
+      wait,
+      `macOS holds the browser's request: it counts the browser as part of ${who}, and that app has no permission to record audio`,
+      `(an app rebuilt with a new ad-hoc signature loses the one it was given). Allow ${who} in System Settings > Privacy & Security > Microphone`,
+      '(if it is listed already, switch it off and on again), then start again.',
+    ].join('\n');
+  } finally {
+    // a request the system holds may keep the page from closing: the browser goes with the process anyway
+    await Promise.race([context.close().catch(() => {}), sleep(2000)]);
+  }
+}
+
+/** The outermost app bundle among this process's ancestors (macOS): the app the system's permissions count it as part of. */
+function responsibleApp(): string | undefined {
+  let app: string | undefined;
+  let pid = process.pid;
+  for (let depth = 0; depth < 64 && pid > 1; depth++) {
+    const ps = spawnSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' });
+    const line = /^\s*(\d+)\s+(.*)$/.exec(ps.stdout?.trim() ?? '');
+    if (!line) break;
+    app = /([^/]+)\.app\/Contents\/MacOS\//.exec(line[2]!)?.[1] ?? app;
+    pid = Number(line[1]);
+  }
+  return app;
 }
 
 /**
@@ -456,7 +529,9 @@ async function start(args: string[]) {
   if (fakeMic && !fs.existsSync(fakeMic)) fail(`No file ${fakeMic}.`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const log = logFile(file);
-  const spec: ServeSpec = { state: file, owner: sessionPid(), windowSize, ...(fakeMic ? { fakeMic: path.resolve(fakeMic) } : {}) };
+  // the app is looked up here: the process holding the browser is detached, its parent gone soon
+  const app = fakeMic && process.platform === 'darwin' ? responsibleApp() : undefined;
+  const spec: ServeSpec = { state: file, owner: sessionPid(), windowSize, ...(fakeMic ? { fakeMic: path.resolve(fakeMic) } : {}), ...(app ? { app } : {}) };
   const out = fs.openSync(log, 'w');
   const child = spawn(process.execPath, [...process.execArgv, import.meta.filename, 'serve', JSON.stringify(spec)], {
     detached: true,

@@ -617,7 +617,11 @@ the controls: back to the start of the chapter (to the one before within its fir
 to the next, play and pause, a progress bar of one segment per chapter, each as long as its chapter,
 where a click or a drag goes to that place, the time, sound on and off, the captions' language where
 there are several, "CC", and on the card the magnifier (on the phone full screen instead), on a
-shared page full screen. A click on the picture plays and pauses it. "CC" switches captions on and
+shared page full screen. A click on the picture plays and pauses it. Moved while paused, by the bar,
+the keys or a chapter's arrows, the picture shows the frame at the new place. WebKit (Safari, the Mac
+app's window) seeks a paused video but keeps showing the frame it paused on until it plays again, so
+the player draws the frame at the new place over the picture until the video shows frames of its own
+again (2026-12-04). "CC" switches captions on and
 off, and so does C where a demo video or walkthrough is what the owner is at; the choice is one for
 walkthroughs and demos in that browser, on until switched off. Z or the magnifier zooms the playing
 video out of the card, with its caption and controls, to as large as the window allows above the
