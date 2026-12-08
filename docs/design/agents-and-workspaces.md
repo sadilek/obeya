@@ -180,7 +180,9 @@ host over SSH, see Hosts), with one session,
 started with `session/new` or resumed after a restart with `session/resume` by its id (kept as
 `opencode:<id>`; OpenCode resumes a session of the same project in the directory it lives in,
 whatever directory it is resumed in, so a session resumed in another workspace, a finished card's
-fresh clone say, is first moved there through OpenCode's own server, which takes effect at the
+fresh clone say, is first moved there through OpenCode's own server (its plugin posts to a hook
+server of its own that decides as the session's does, but whose word that the plugin loaded does
+not count for the session), which takes effect at the
 session's next run), the instructions in a file of the session's own that the configuration's
 `instructions` names (OpenCode's ACP takes no system prompt; the file goes when the session ends),
 Obeya's tools as an MCP server over HTTP on the loopback, given with
@@ -955,7 +957,7 @@ are those here: the places it may write to are the workspace, the agent's extra 
 temporary directory, the git directory a worktree commits into and `~/demos` there, and where a
 file tool's path really leads is asked on the host, one command per write. A session resumed in
 another workspace is moved there through OpenCode's server on the host, reached through a port
-forwarded from here, with the session's hook through a port of its own.
+forwarded from here (whatever address it prints), its plugin's hook through a port of its own.
 
 Codex there runs on the host's own Codex login: none travels, since Codex keeps its login as a file
 whose refresh token it renews, and one login used on two machines would end the other's. When it
