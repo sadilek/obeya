@@ -52,7 +52,7 @@ export const THEME_CHANGED = 'theme';
 export type OutdatedBy = PageChangeId | typeof THEME_CHANGED;
 
 /** The sample pages' hash (`pagesHash` in site-pages.ts) the changes above account for. */
-export const PAGES_HASH = { video: '4fffa67faa75', html: '2f89ad628265', stacked: '67074c602880' };
+export const PAGES_HASH = { video: '7490679531f1', html: '2f89ad628265', stacked: '0dd129871adc' };
 
 /** The version a page published now gets: the newest change; '' while there is none. */
 export const pagesVersion = (changes: readonly PageChange[] = PAGE_CHANGES): string => changes.at(-1)?.id ?? '';
