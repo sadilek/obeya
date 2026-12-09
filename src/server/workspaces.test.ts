@@ -564,8 +564,10 @@ describe('a workspace git frees', () => {
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
   }, 30_000);
 
-  test('a worktree git refuses to remove (locked) stays, and the removal fails', async () => {
+  test.each([false, true])('a worktree git refuses to remove (locked) stays, and the removal fails (relative paths: %p)', async (relative) => {
     const repo = gitRepo(join(dir, 'repo'));
+    // git writes a relative pointer from the folder as it really is (the temporary directory lies behind a link on macOS)
+    if (relative) git(repo, 'config', 'worktree.useRelativePaths', 'true');
     const store = new Store(':memory:');
     const board = testBoard({ store, path: repo });
     const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });

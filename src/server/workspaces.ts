@@ -7,7 +7,7 @@
 // across stop and restart until the card's work has landed.
 
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, realpath, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,7 +97,9 @@ function mayExist(path: string): boolean {
 async function worktreeAdmin(ws: string): Promise<string | null> {
   const text = await readFile(join(ws, '.git'), 'utf8').catch(() => null);
   const dir = text?.match(/^gitdir: (.+)$/m)?.[1]?.trim();
-  return dir ? resolve(ws, dir) : null;
+  if (!dir) return null;
+  // a relative one (`worktree.useRelativePaths`) is relative to the folder as git sees it, its links resolved
+  return isAbsolute(dir) ? dir : resolve(await realpath(ws).catch(() => ws), dir);
 }
 
 async function existsAsync(path: string): Promise<boolean> {
@@ -578,6 +580,11 @@ const kept = new Map<string, LostWork[]>();
 const retiring = new Map<string, Promise<void>>();
 /** Clones registered again while their folders were looked at: those stay. */
 const claimed = new Set<string>();
+/**
+ * What a card ran in the workspace it gave back, being stopped (`free`), by path: a card taking it
+ * waits for it (`through`), also one of a pool made anew meanwhile (the configuration changed).
+ */
+const stopping = new Map<string, Promise<void>>();
 /** What runs on a clone's folder now, by path: `ensureHostClones` making it, `clearAway` removing it; each waits for the other. */
 const busyPaths = new Map<string, Promise<unknown>>();
 
@@ -809,8 +816,6 @@ export class Workspaces implements CardWorkspaces {
    * (`clearing`): in the background, one after the other on the same workspace.
    */
   private clears = new Map<string, Promise<unknown>>();
-  /** What a card ran in the workspace it gave back, being stopped (`free`), by path: a card taking it waits for it (`through`). */
-  private stopping = new Map<string, Promise<void>>();
 
   constructor(
     private store: Store,
@@ -1376,6 +1381,8 @@ export class Workspaces implements CardWorkspaces {
     // a reset into submodules would discard what is uncommitted in them, which the commit does not hold
     const git = (...args: string[]) => gitAsync(ws, '-c', 'submodule.recurse=false', ...args);
     return this.clearing(ws, async () => {
+      // what the card that gave it back ran there may still write into it as it ends
+      await stopping.get(ws);
       if (!free()) return null;
       let index: string | null = null;
       try {
@@ -1445,7 +1452,7 @@ export class Workspaces implements CardWorkspaces {
 
   /** Whether Obeya would keep the leftovers in a clone it made by itself (`tidy`): not while git is at it, nor again for the changes it tried them with. */
   private tidyable(path: string): boolean {
-    return this.tidied.get(path) !== seenKey(this.looks.get(path)) && !this.clears.has(path) && !this.stopping.has(path);
+    return this.tidied.get(path) !== seenKey(this.looks.get(path)) && !this.clears.has(path) && !stopping.has(path);
   }
 
   /**
@@ -1488,8 +1495,8 @@ export class Workspaces implements CardWorkspaces {
       this.store.setLease(path, null);
       if (stop) {
         const quieted = this.quiet(path).catch(() => {});
-        this.stopping.set(path, quieted);
-        void quieted.then(() => this.stopping.get(path) === quieted && this.stopping.delete(path));
+        stopping.set(path, quieted);
+        void quieted.then(() => stopping.get(path) === quieted && stopping.delete(path));
       }
       // what the card left in it decides whether the next one takes it
       if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
@@ -1540,7 +1547,7 @@ export class Workspaces implements CardWorkspaces {
   /** Settles once what git does at the workspace for the card that held it before (`clearing`), and the stop of what that card ran there (`stopping`), are through. */
   private async through(path: string) {
     await this.clears.get(path)?.catch(() => {});
-    await this.stopping.get(path);
+    await stopping.get(path);
   }
 
   /**
@@ -2267,7 +2274,7 @@ export class Workspaces implements CardWorkspaces {
     const found = this.place(overSlots, from);
     if ('short' in found) throw new WorkspaceError(SHORT_TEXT[found.short], SHORT_CODE[found.short]);
     // a look `place` began at the clone just now is the look below, unless git is still busy there
-    const begun = looking.has(found.path) || this.clears.has(found.path) || this.stopping.has(found.path) ? undefined : this.looking.get(found.path);
+    const begun = looking.has(found.path) || this.clears.has(found.path) || stopping.has(found.path) ? undefined : this.looking.get(found.path);
     this.take(found.path, cardId);
     return this.prepare(
       cardId,
@@ -2420,7 +2427,7 @@ export class Workspaces implements CardWorkspaces {
     this.store.addWorkspace(this.canvasId, path, this.o.repo ?? null);
     this.store.setLease(path, cardId);
     // git removing it, or what the card ran there being stopped as it gave it back
-    const removing = this.clears.has(path) || this.stopping.has(path) ? this.through(path) : undefined;
+    const removing = this.clears.has(path) || stopping.has(path) ? this.through(path) : undefined;
     if (!removing && existsSync(path)) return { path, ready: null };
     return this.prepare(
       cardId,
