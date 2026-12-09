@@ -362,6 +362,8 @@ const de = {
     },
     /** A tool call the settings want the owner to confirm, as the question the card waits on. */
     permission: (what: string, reason?: string) => `Der Agent möchte das tun, und die Einstellungen verlangen dafür deine Bestätigung:\n\n${what}${reason ? `\n\nGrund der Rückfrage: ${reason}` : ''}`,
+    /** Why it is asked: the repository's settings ask before commands that start so. */
+    askedBefore: (prefix: string) => `Die Einstellungen des Repositorys verlangen eine Rückfrage vor \`${prefix}\`.`,
     allow: 'Erlauben',
     deny: 'Ablehnen',
     limitStatus: 'Nutzungslimit',
@@ -975,6 +977,7 @@ const en: Messages = {
       other: 'no reason given',
     },
     permission: (what: string, reason?: string) => `The agent wants to do this, and the settings ask for your confirmation:\n\n${what}${reason ? `\n\nWhy it asks: ${reason}` : ''}`,
+    askedBefore: (prefix: string) => `the repository’s settings ask before \`${prefix}\`.`,
     allow: 'Allow',
     deny: 'Deny',
     limitStatus: 'Usage limit',

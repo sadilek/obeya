@@ -300,6 +300,22 @@ waiting for a question no longer on the card. After a restart the question stays
 allowed call runs once without asking when the resumed worker makes it again. It is no decision for
 the project's log. Claude Code's `AskUserQuestion` is refused with a pointer to `ask`.
 
+The repository's settings may list commands to ask before (`askBefore`, each by how it starts: `git
+push`), on every harness alike: such a command becomes the same question, with the settings'
+words as its reason, before it runs. A command line is asked about when any of its commands starts
+with a listed one, word by word: those after `&&`, `;`, `|` or in a loop, in `$(…)` and backticks, given to
+`bash -c` or `eval`, after `sudo`, `env`, `timeout` and the like or variables set for it, and with
+options before the subcommand (`git -C app push`). A text in quotes, a heredoc's or a comment
+counts for nothing. What a script runs is not seen: it guards against slips. Where in doubt it
+asks. Allowed, the harness's own checks still apply; refused, the agent reads the owner's words.
+Agents nobody answers for (exploration and project agents, look-ups) are refused the command. The list is read
+at each command, so a change applies at once, and it can only add questions, so a repository's
+counts without being trusted first. On Claude Code it works beside the repository's own `ask` rules:
+Obeya's `PreToolUse` hook answers `ask`, so both make one question; on Codex, Gemini and OpenCode the hook itself
+waits for the owner. A hook that runs into its time limit lets the command run on Codex and Gemini,
+so theirs is set to days, and nothing on the way (Bun's 10 seconds for an idle connection, its 6
+minutes for a `fetch`) may end it sooner.
+
 ### Notes and replies
 
 A worker answers a note or feedback with `reply`, saying what it changes or why nothing, and asks if
@@ -423,5 +439,9 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   since the card's header already says "Question for you".
 - **Refused and confirmed tool calls reach the card** (2026-10-09). Rejected: dropping the SDK's
   denials, and refusing `ask`-rule calls silently for lack of someone to ask.
+- **Asking before listed commands, by how they start** (owner, 2026-12-09): one list for every
+  harness, where Claude Code's `ask` rules reach only its own sessions. Rejected: a model that judges
+  each command (costly, slow on a local model, and it judges text); patterns (a prefix says what
+  it covers, and over-asking costs a click).
 - **Closing words fold under the message they repeat** (2026-10-09). Rejected: dropping them, or
   showing them as a second message after the reply.

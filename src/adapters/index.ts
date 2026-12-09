@@ -68,6 +68,7 @@ export function repoValues(repo: RepoInfo, detected: string, clones = false, sha
     direct: value(!!a.direct, 'direct'),
     autoMerge: value(a.autoMerge, 'autoMerge'),
     checks: value(a.checks, 'checks'),
+    askBefore: value(a.askBefore, 'askBefore'),
     setup: value(a.setup, 'setup'),
     planDocs: value(a.planDocs, 'planDocs'),
     softPaths: value(a.softPaths, 'softPaths'),

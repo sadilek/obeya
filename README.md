@@ -217,7 +217,9 @@ prints a new link that signs another browser in. An Obeya that is older than the
 on the home (an app not yet updated after a newer checkout, for example) leaves the database alone
 and tells you to update.
 
-Agents run on the Claude Code, Codex or Gemini login of the machine, or on any model the machine's OpenCode reaches (a local one on Ollama or LM Studio, say). You can see and change the canvases
+Agents run on the Claude Code, Codex or Gemini login of the machine, or on any model the machine's OpenCode reaches (a local one on Ollama or LM Studio, say). OpenCode's
+agents run in a sandbox that keeps what they write inside their workspace: on macOS as it is, on Linux
+with `bubblewrap` installed, on Windows not yet. You can see and change the canvases
 and their repositories in the app ("Configuration") or by telling Obeya. Saving writes
 `canvases.json`, and the running canvases pick up the change at once. An Obeya that was started
 with repositories on the command line restarts with the file.

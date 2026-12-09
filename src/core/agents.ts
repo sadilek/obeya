@@ -307,6 +307,8 @@ export interface HarnessView {
   update?: HarnessUpdate;
   /** It on each other machine of the configuration (hosts) that answered with its version. */
   hosts?: HarnessHost[];
+  /** Its agents run in this machine's sandbox (OpenCode, which has none of its own). */
+  sandboxed?: boolean;
 }
 
 /**
@@ -325,6 +327,12 @@ export interface HarnessHost {
   version: string;
   update?: HarnessUpdate;
   loggedIn?: false;
+}
+
+/** The machines whose OpenCode agents run without a sandbox: this one (null) where it has none, and every host with OpenCode. */
+export function unsandboxed(harnesses: HarnessView[]): (string | null)[] {
+  const opencode = harnesses.find((h) => h.id === 'opencode');
+  return opencode ? [...(opencode.ready && !opencode.sandboxed ? [null] : []), ...(opencode.hosts ?? []).map((on) => on.name)] : [];
 }
 
 /** The harness, model and effort of each group of agents, as they apply (`settings.json` over `AGENT_DEFAULTS`). */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { foregroundSleep, writesNothing } from './shell';
+import { askedBefore, foregroundSleep, writesNothing } from './shell';
 
 describe('writesNothing', () => {
   test('commands that only read, print or wait', () => {
@@ -133,4 +133,92 @@ test('foreground sleep: sleep durations, loops, bounds and background', () => {
     ['git log --oneline | head', 0],
   ];
   for (const [command, s] of cases) expect([command, foregroundSleep(command)]).toEqual([command, s]);
+});
+
+describe('askedBefore', () => {
+  const asked = (command: string, ...prefixes: string[]) => askedBefore([command], prefixes.length ? prefixes : ['git push']);
+
+  test('a command is asked about when it starts with a listed one, word by word', () => {
+    expect(asked('git push')).toBe('git push');
+    expect(asked('git push --force origin main')).toBe('git push');
+    expect(asked('git pushy')).toBeUndefined();
+    expect(asked('git status')).toBeUndefined();
+    expect(asked('echo git push')).toBeUndefined();
+    expect(asked('git commit -m "then git push"')).toBeUndefined();
+    expect(asked('npm publish', 'git push', 'npm publish')).toBe('npm publish');
+    expect(asked('psql -c "drop table x"', 'psql')).toBe('psql');
+    expect(asked('git push', ' ')).toBeUndefined();
+    expect(asked('sudo git status', 'sudo')).toBe('sudo');
+    expect(asked("ssh box 'git status'", 'ssh box')).toBe('ssh box');
+    expect(askedBefore(['git push'], [])).toBeUndefined();
+  });
+
+  test('every command of a line counts, wherever it stands', () => {
+    for (const line of [
+      'bun test && git push',
+      'bun test; git push',
+      'bun test\ngit push',
+      'yes | git push',
+      'sleep 1 & git push',
+      '(cd app && git push)',
+      'if bun test; then git push; fi',
+      'for b in a b; do git push origin $b; done',
+      'while read -r b; do git push origin "$b"; done < branches',
+      '! git push',
+      '{ git push; }',
+      'push() { git push; }; push',
+      'git push>log 2>&1',
+      '>log git push',
+      'echo "$(git push 2>&1)"',
+      'echo "a $(echo "$(git push)")"',
+      'echo `git push`',
+      'diff <(git push) x',
+      'git \\\n  push',
+    ])
+      expect({ line, asked: asked(line) }).toEqual({ line, asked: 'git push' });
+  });
+
+  test('what only starts it, or is said before its subcommand, does not hide it', () => {
+    for (const line of [
+      'GIT_TRACE=1 git push',
+      'env -i PATH=/bin git push',
+      'sudo -u deploy git push',
+      'timeout -k 5 30 git push',
+      'nice -n 10 nohup git push',
+      'command git push',
+      '/usr/bin/git push',
+      '"git" \'push\'',
+      'g""it pu\\sh',
+      'git -C app push',
+      'git --no-pager -c a.b=c push',
+      'git --git-dir=.git push',
+      "bash -lc 'bun test && git push'",
+      'sh -c "git push"',
+      "eval 'git push'",
+      'echo main | xargs -n 1 git push origin',
+      'ssh -p 22 me@box git push',
+      "ssh box 'cd app && git push'",
+      'cmd.exe /c git push',
+      'pwsh -NoProfile -Command git push',
+    ])
+      expect({ line, asked: asked(line) }).toEqual({ line, asked: 'git push' });
+  });
+
+  test('a word after the subcommand, a text or a comment is none', () => {
+    for (const line of [
+      'git log --grep push',
+      'git stash push',
+      'grep -rn "git push" docs',
+      "cat > notes.md <<'EOF'\ngit push\nEOF",
+      'bun test # git push',
+      "echo 'a; git push'",
+      'echo "a && git push"',
+    ])
+      expect({ line, asked: asked(line) }).toEqual({ line, asked: undefined });
+    expect(asked("bash <<'EOF'\ngit push\nEOF")).toBe('git push');
+  });
+
+  test('a line that does not end its quotes or its substitution is read as far as it goes', () => {
+    for (const line of ['git push "', "git push '", 'git push $(', 'git push `', 'git push <(', 'git push \\']) expect(asked(line)).toBe('git push');
+  });
 });

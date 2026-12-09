@@ -24,8 +24,8 @@ import { localBin, which } from './path';
 import { mediaType } from './images';
 import { COMPILED } from './resources';
 import { OWN_GROUP } from './spawn';
-import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
-import { type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, startHere, stderrTail, type TurnLimit, withStderr } from './runtime';
+import { askedBefore, BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
+import { type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, ownersWord, startHere, stderrTail, type TurnLimit, withStderr } from './runtime';
 import type { ToolCall } from './folder';
 import { messageOf } from '../core/text';
 import { within } from '../core/late';
@@ -143,7 +143,7 @@ export const sdkRuntime: AgentRuntime = {
         ...(spec.model ? { model: spec.model } : {}),
         // on another machine only what the session itself needs: that machine has its own PATH and home
         env: there ? { ...spec.env } : { ...cleanEnv(), ...spec.env },
-        ...(spec.askOwner ? { canUseTool: (name: string, input: Record<string, unknown>, o: { signal: AbortSignal; decisionReason?: string }) => askOwner(spec.askOwner!, name, input, o) } : {}),
+        ...(spec.askOwner ? { canUseTool: (name: string, input: Record<string, unknown>, o: { signal: AbortSignal; decisionReason?: string }) => askOwner(spec.askOwner!, name, input, { ...o, before: askedCommand(spec, name, input) }) } : {}),
         hooks: {
           PreToolUse: [
             { matcher: 'mcp__obeya__.*', hooks: [async () => ownToolAllowed] },
@@ -159,6 +159,8 @@ export const sdkRuntime: AgentRuntime = {
                 },
               ],
             },
+            // a watcher's command (Monitor) runs like any other
+            { matcher: 'Bash|Monitor', hooks: [async (input) => askFirst(spec, toolCall(input))] },
           ],
           // a subagent's step would pass it to the subagent, which the agent may never hear of
           PostToolUse: [
@@ -409,11 +411,29 @@ export async function askOwner(
   ask: NonNullable<AgentSpec['askOwner']>,
   name: string,
   input: Record<string, unknown>,
-  o: { signal: AbortSignal; decisionReason?: string },
+  o: { signal: AbortSignal; decisionReason?: string; before?: string },
 ): Promise<{ behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }> {
   if (name === 'AskUserQuestion') return { behavior: 'deny', message: 'Nobody answers this tool here. Ask the owner with the ask tool of Obeya (mcp__obeya__ask) instead.' };
-  const answer = await ask({ name, input, ...(o.decisionReason?.trim() ? { reason: o.decisionReason.trim() } : {}) }, o.signal);
+  const answer = await ask({ name, input, ...(o.before ? { before: o.before } : o.decisionReason?.trim() ? { reason: o.decisionReason.trim() } : {}) }, o.signal);
   return answer.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: answer.message };
+}
+
+/** What the settings ask before (`AgentSpec.askBefore`) that a call's command starts with. */
+function askedCommand(spec: AgentSpec, name: string, input: Record<string, unknown>): string | undefined {
+  return /^(Bash|Monitor)$/.test(name) && typeof input.command === 'string' ? askedBefore([input.command], spec.askBefore?.() ?? []) : undefined;
+}
+
+/**
+ * Has Claude Code ask about a command the settings want the owner asked about: it puts the one
+ * question a rule of the repository's own would put, to `canUseTool` (`askOwner`). Where nobody can be
+ * asked the command is refused.
+ */
+export async function askFirst(spec: AgentSpec, call: ToolCall): Promise<HookJSONOutput> {
+  const before = askedCommand(spec, call.name, call.input);
+  if (!before) return {};
+  if (spec.askOwner) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: `the repository's settings ask before \`${before}\`` } };
+  const word = await ownersWord(spec, String(call.input.command), new Promise(() => {}));
+  return word && !word.allow ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: word.message } } : {};
 }
 
 /** Why a command that waits too long in the foreground is not run, in Claude Code's terms: its background tasks wake the session. */

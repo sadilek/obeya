@@ -169,6 +169,8 @@ async function turn(id: number, sessionId: string, text: string) {
     case 'bypass': {
       const toolCall = { toolCallId: call, name: 'run_command', args: { CommandLine: arg, BypassSandbox: true }, status: 'pending', kind: 'execute', title: arg };
       update(sessionId, { sessionUpdate: 'tool_call', ...toolCall });
+      const hooked = hook('PreToolUse', 'run_command', { CommandLine: arg, BypassSandbox: true });
+      if (hooked.decision === 'deny') return say(sessionId, `denied: ${hooked.reason}`), end();
       const answer = await ask('session/request_permission', { sessionId, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
       if (answer.outcome?.optionId === 'allow') say(sessionId, 'ran');
       return end();

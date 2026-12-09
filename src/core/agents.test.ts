@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { agentDefault, agentName, cardAgentOf, modelFamily, familyName, type HarnessView, modelChoices, modelFits, modelName, modelVersion, newestOfFamilies, storedModel } from './agents';
+import { agentDefault, agentName, cardAgentOf, modelFamily, familyName, type HarnessView, modelChoices, modelFits, modelName, modelVersion, newestOfFamilies, storedModel, unsandboxed } from './agents';
 
 test('modelName names Claude models by family and version, any other as its harness does', () => {
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5');
@@ -77,4 +77,14 @@ test("a Gemini setting names one of Gemini's own families, as Codex's do, and ru
     { value: 'gemini-#-neon', name: 'Neon', version: '4', efforts: ['low', 'high', 'xhigh'] },
     { value: 'gemini-#-flash', name: 'Flash', version: '3.8', efforts: ['medium'] },
   ]);
+});
+
+test('OpenCode runs without a sandbox here where this machine has none, and on every host that has it', () => {
+  const view = (o: Partial<HarnessView>): HarnessView[] => [{ id: 'codex', ready: true, models: [] }, { id: 'opencode', ready: true, models: [], ...o }];
+  const hosts = [{ name: 'gpu-box', version: '2.4.4' }];
+  expect(unsandboxed(view({ sandboxed: true }))).toEqual([]);
+  expect(unsandboxed(view({ sandboxed: false }))).toEqual([null]);
+  expect(unsandboxed(view({ sandboxed: true, hosts }))).toEqual(['gpu-box']);
+  expect(unsandboxed(view({ ready: false, sandboxed: false, hosts }))).toEqual(['gpu-box']);
+  expect(unsandboxed([])).toEqual([]);
 });

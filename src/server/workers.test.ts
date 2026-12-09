@@ -1611,6 +1611,21 @@ describe('tool calls the settings refuse or want confirmed', () => {
     expect(board.decisionsOn(c.id)).toEqual([]);
   });
 
+  test('a command the settings ask before is asked about with their words, as they are at that moment', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const { askBefore, askOwner } = runtime.last.spec;
+    expect(askBefore!()).toEqual([]);
+    const answer = askOwner!({ name: 'Bash', input: { command: 'git push --force origin main' }, before: 'git push' }, new AbortController().signal);
+    await heard();
+    const q = board.item(c.id)!.question!;
+    expect(q.options).toEqual(['Erlauben', 'Ablehnen']);
+    expect(q.text).toContain('`git push --force origin main`');
+    expect(q.text).toContain('Die Einstellungen des Repositorys verlangen eine Rückfrage vor `git push`.');
+    workers.answer(c.id, 'Erlauben');
+    expect(await answer).toEqual({ allow: true });
+  });
+
   test("refused, the call's result carries the owner's words; allowed with words, the next message does", async () => {
     const c = manual();
     await workers.start(c.id);

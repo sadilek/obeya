@@ -23,6 +23,8 @@ export class ProjectAgents {
     private preferences: () => string = () => '',
     /** The workers' permission mode, which the project agent runs in too. */
     private permissionMode?: PermissionMode,
+    /** The commands the repository's settings ask before (`AgentSpec.askBefore`). */
+    private askBefore?: () => string[],
   ) {}
 
   /**
@@ -64,6 +66,7 @@ export class ProjectAgents {
         spendOn: project.id,
         onSession: (id, model) => this.board.work(project.id, { session_id: id, model: model ?? null }),
         permissionMode: this.permissionMode,
+        askBefore: this.askBefore,
         system: `You are the project agent of the project "${project.title}", directed through Obeya. Its plan doc is ${project.plan?.file ?? '(none)'}${project.plan && outsidePlanDir(pathOfRef(project.plan.file)) ? '' : ' in this repository'}; you know it and the history of its workstreams.\n\n${INFORM_RULES}${rules}${toObeya ? `\n\n${TO_OBEYA}` : ''}`,
         message: [message, `Decisions taken in this project so far:\n${decisionLog(this.board.decisions(project.id))}`, this.preferences()].filter(Boolean).join('\n\n'),
         language: this.board.conversation(),

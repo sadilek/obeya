@@ -5,7 +5,7 @@
 
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type DemoSettings, type DemoSettingsView, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
-import { AGENT_ROLES, type AgentRole, HARNESSES } from '../core/agents';
+import { AGENT_ROLES, type AgentRole, HARNESSES, unsandboxed } from '../core/agents';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { knownLanguage, LANGUAGES } from '../core/locale';
@@ -1049,8 +1049,8 @@ function AgentsBlock({ on }: { on: boolean }) {
         <HarnessUpdate key={h} harness={h} view={view} onView={setView} />
       ))}
       {unready.length > 0 && <p className="hint">{`${unready.map((h) => a.notReady(t.harnesses[h.id])).join(', ')}. ${a.setUp}`}</p>}
-      {/* what agents on OpenCode run without, once a group or its fallback runs there */}
-      {AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode') && <p className="hint cfg-warn">{a.opencodeHint}</p>}
+      {/* where agents on OpenCode run without a sandbox and what its models are like, once a group or its fallback runs there */}
+      {AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode') && <p className="hint cfg-warn">{a.opencodeHint(unsandboxed(view.harnesses))}</p>}
       {status && <p className="hint c-status">{status}</p>}
     </>
   );
@@ -2136,8 +2136,8 @@ function RepoSettingsBlock({
   // the kinds of control a setting has: a line of text, a list one entry a line, a box to tick, a choice of a few
   const text = (k: SettingKey, label: string, hint: string, placeholder?: string) =>
     row(k, label, <input className="c-path" aria-label={label} placeholder={placeholder} spellCheck={false} value={value<string>(k)} onChange={(e) => set(k, e.target.value)} />, hint);
-  const list = (k: SettingKey, label: string, hint: string) =>
-    row(k, label, <textarea rows={Math.max(2, value<string[]>(k).length + 1)} spellCheck={false} aria-label={label} value={lines(k)} onChange={(e) => set(k, e.target.value.split('\n'))} />, hint);
+  const list = (k: SettingKey, label: string, hint: string, placeholder?: string) =>
+    row(k, label, <textarea placeholder={placeholder} rows={Math.max(2, value<string[]>(k).length + 1)} spellCheck={false} aria-label={label} value={lines(k)} onChange={(e) => set(k, e.target.value.split('\n'))} />, hint);
   const check = (k: SettingKey, label: string, box: string, hint?: string) =>
     row(
       k,
@@ -2186,6 +2186,7 @@ function RepoSettingsBlock({
         <h5 className="cfg-group-head">{t.config.groups.app}</h5>
         {text('setup', c.setup, c.setupHint)}
         {list('checks', c.checks, c.checksHint)}
+        {list('askBefore', c.askBefore, c.askBeforeHint, 'git push\nnpm publish')}
         {row('run', c.run, <textarea rows={Math.max(6, Math.ceil(value<string>('run').length / 70) + 1)} aria-label={c.run} placeholder={c.runPlaceholder} value={value<string>('run')} onChange={(e) => set('run', e.target.value)} />, c.runHint)}
         {text('stop', c.stop, c.stopHint, 'docker compose down')}
         {!!value<string>('stop').trim() && text('keep', c.keep, c.keepHint, 'grep -q PERSIST=1 .env')}

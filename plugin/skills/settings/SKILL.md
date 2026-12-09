@@ -54,7 +54,7 @@ Find out, from the files rather than by guessing:
 
 Some things only the owner knows: the login for a demo when no seed makes one, which test data
 shows the app well, whether approved work may go straight
-onto the default branch, where demos are shared with colleagues (a static site: `demo.site`), and
+onto the default branch, which commands the agents ask about before they run one (`askBefore`), where demos are shared with colleagues (a static site: `demo.site`), and
 where plan docs go: the directory of plans you found (its docs then converted with "Prepare as a
 project" on the canvas), or a new `docs/plan/`. Collect them and ask in one question
 (the `ask` tool under Obeya), with the options you found, while you go on with the rest. A secret
@@ -64,7 +64,7 @@ an environment variable), never itself.
 ## 3. Write `.obeya/settings.json`
 
 Start from the example in the reference and keep only the fields that differ from Obeya's
-defaults: `setup`, `checks`, `land`, `push`, `upstream`, `direct`, `autoMerge`, `planDocs`, `softPaths`, `workspaces`,
+defaults: `setup`, `checks`, `askBefore`, `land`, `push`, `upstream`, `direct`, `autoMerge`, `planDocs`, `softPaths`, `workspaces`,
 `prNoise`, `language`, `app` with `run`, `stop` and `keep`, and `demo` with `language` and `site`.
 
 `app.run` is the part that decides whether workers can run and show their work. Write it for a

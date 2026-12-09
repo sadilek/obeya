@@ -40,7 +40,7 @@ import type { ToolCall } from './folder';
 import { HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { geminiCost, type GeminiTokens } from './prices';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, GEMINI_SESSION, lostEvent, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, lostEvent, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, spawnOutput } from './spawn';
 import type { PlanLimits, UsageSource } from './usage';
@@ -686,9 +686,9 @@ async function carry(from: string, to: string) {
  */
 export function hooksFile(windows: boolean) {
   const command = windows
-    ? 'if defined OBEYA_GEMINI_HOOK (curl.exe -sf --noproxy 127.0.0.1 --data-binary @- "%OBEYA_GEMINI_HOOK%" || exit /b 0)'
-    : '[ -n "$OBEYA_GEMINI_HOOK" ] && curl -sf --noproxy 127.0.0.1 --data-binary @- "$OBEYA_GEMINI_HOOK" || true';
-  const hooks = [{ matcher: '*', hooks: [{ type: 'command', command, timeout: 600 }] }];
+    ? 'if defined OBEYA_GEMINI_HOOK (curl.exe -q -sf --noproxy 127.0.0.1 --data-binary @- "%OBEYA_GEMINI_HOOK%" || exit /b 0)'
+    : '[ -n "$OBEYA_GEMINI_HOOK" ] && curl -q -sf --noproxy 127.0.0.1 --data-binary @- "$OBEYA_GEMINI_HOOK" || true';
+  const hooks = [{ matcher: '*', hooks: [{ type: 'command', command, timeout: HOOK_WAIT_S }] }];
   return { obeya: { PreToolUse: hooks, PostToolUse: hooks } };
 }
 
@@ -812,6 +812,8 @@ class GeminiSession implements AgentSession {
   private failure: { message: string; limit?: { resetsAt?: number } } | undefined;
   /** What a refused permission tells the agent at its next turn: agy ends a turn without a word to it. */
   private refusals: string[] = [];
+  /** The commands the owner allowed as the settings asked (`ownersWord`), until agy asks about them too. */
+  private allowed = new Set<string>();
   /** A folder's watch hears of calls one after the other. */
   private watching: Promise<void> = Promise.resolve();
   /** The prompts sent, one after the other. */
@@ -1093,6 +1095,7 @@ class GeminiSession implements AgentSession {
   /** One prompt of the turn has its answer; the last one ends the turn, with its cost and its error, if any. */
   private settled() {
     if (--this.prompts > 0 || this.closed) return;
+    this.allowed.clear();
     this.flush();
     const usd = geminiCost(this.model, this.tokens);
     if (usd > 0) this.emit({ type: 'spend', session: `${GEMINI_SESSION}${this.id}`, usd });
@@ -1129,8 +1132,8 @@ class GeminiSession implements AgentSession {
   }
 
   /**
-   * A hook's call: a command that would wait too long in the foreground is refused, a read-only agent
-   * is refused every tool that does more than read, Obeya's own tools run without asking, and a
+   * A hook's call: a command that would wait too long in the foreground is refused, one the settings
+   * ask before waits for the owner's word, a read-only agent is refused every tool that does more than read, Obeya's own tools run without asking, and a
    * folder's watch hears of each call before it runs and after. Anything else is agy's to decide.
    */
   private async hook(h: HookCall): Promise<unknown> {
@@ -1153,6 +1156,9 @@ class GeminiSession implements AgentSession {
       this.emit({ type: 'denied', name: 'Bash', input: { command }, by: 'obeya' });
       return { decision: 'deny', reason: WAIT_REFUSED };
     }
+    const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
+    if (word && !word.allow) return { decision: 'deny', reason: word.message };
+    if (word) this.allowed.add(command);
     if (this.spec.watch) await this.watch((w) => w.before(call));
     return undefined;
   }
@@ -1173,11 +1179,11 @@ class GeminiSession implements AgentSession {
     if (OBEYA_TOOL.test(name)) return pickPermission(options, 'allow_once');
     const call = geminiCall(tool.toolCallId ?? '', name || tool.title || '', tool.args ?? tool.rawInput ?? {});
     const input = call.name === 'Bash' ? { command: call.input.command } : call.input;
+    // the owner allowed it just before it ran
+    if (call.name === 'Bash' && this.allowed.delete(String(input.command))) return pickPermission(options, 'allow_once');
     let answer: { allow: boolean; message?: string };
     if (this.spec.askOwner && !this.closed) {
-      const abort = new AbortController();
-      void this.done.finally(() => abort.abort());
-      answer = await this.spec.askOwner({ name: call.name, input }, abort.signal);
+      answer = await this.spec.askOwner({ name: call.name, input }, endSignal(this.done));
     } else {
       this.emit({ type: 'denied', name: call.name, input, by: 'mode' });
       answer = { allow: false };

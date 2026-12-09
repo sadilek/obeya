@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { bareCommand, CodexLogins, codexRuntime, codexUsageOf, itemCalls, limitResets, modelsOf, nearestEffort, notLoggedIn, patchCalls, resolveCodexModel, WAIT_REFUSED } from './codex';
 import type { ToolCall } from './folder';
-import type { AgentEvent, AgentSession, AgentSpec } from './runtime';
+import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { alive, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-codex.ts');
@@ -218,6 +218,26 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     await until(() => s.idles() === 2);
     expect(s.texts().at(-1)).toBe('ran: hi');
     expect(s.events).toContainEqual({ type: 'tool', name: 'Bash', input: { command: 'echo hi' } });
+  });
+
+  test('a command the settings ask before waits for the owner, and runs or is refused with their word', async () => {
+    const asked: PermissionRequest[] = [];
+    let word: (a: PermissionAnswer) => void = () => {};
+    const s = start({ askBefore: () => ['git push'], askOwner: (r) => (asked.push(r), new Promise((done) => (word = done))) }, 'run echo a; echo b | cat; true && git push --help >/dev/null; echo c');
+    await until(() => asked.length === 1);
+    expect(asked[0]).toEqual({ name: 'Bash', input: { command: 'echo a; echo b | cat; true && git push --help >/dev/null; echo c' }, before: 'git push' });
+    expect(s.idles()).toBe(0);
+    word({ allow: true });
+    await until(() => s.idles() === 1);
+    expect(s.texts().at(-1)).toStartWith('ran: a');
+    s.session.send('run git push --force');
+    await until(() => asked.length === 2);
+    word({ allow: false, message: 'Not run: the owner did not allow it.' });
+    await until(() => s.idles() === 2);
+    expect(s.texts().at(-1)).toBe('blocked: Not run: the owner did not allow it.');
+    const alone = start({ askBefore: () => ['git push'] }, 'run git push');
+    await until(() => alone.idles() === 1);
+    expect(alone.texts()[0]).toStartWith('blocked: Not run: the repository');
   });
 
   test("a folder's watch hears of a command and a patch before they change anything, and after", async () => {

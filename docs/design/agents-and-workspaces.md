@@ -224,7 +224,43 @@ plugin reports itself loaded when OpenCode starts; where it does not within 30 s
 the machine blocks it, say), the agent does not start and the card says why, since nothing would
 guard what it does.
 
-OpenCode has no sandbox; what runs and what is refused, Obeya's plugin decides. It posts every tool
+OpenCode has no sandbox of its own. On this machine Obeya starts it, for every agent that may do
+more than read, in the operating system's, through Anthropic's sandbox runtime
+(`@anthropic-ai/sandbox-runtime`: Seatbelt on macOS, bubblewrap on Linux), which all it starts
+inherits. Written to are the places below, OpenCode's own data, state and cache directories (its
+conversations and logins) and a cache directory in Obeya's OpenCode directory; the system refuses
+everything else, and the agent reads its error ("Operation not permitted"). There is no way to ask
+for more: an agent that needs it asks the owner. Reading is open, secrets included, and so is the
+network: Obeya's own servers on the loopback, Ollama, the SSH agent's socket. So it stops slips, as
+Codex's does, not an agent that sets out to get around it (the git directory it commits into has hooks and a
+configuration that git runs outside; Docker's socket writes anywhere). Not available on
+Windows (the runtime's support is alpha and wants an installation with admin rights), nor on Linux
+without bubblewrap or where the system lets no one make user namespaces; there
+OpenCode runs without, as it does on hosts, and the Configuration says so for that machine (see
+Harnesses, models and effort). Where it is available but does not start, neither does the agent,
+and the card says why.
+
+What tools need inside it, each measured (2026-12-09):
+
+- Package managers fail at the first download, as their caches lie in the owner's home. The
+  environment points them (bun, npm, pnpm, yarn, uv, pip, Go, Cargo, Gradle, Deno) into Obeya's cache
+  directory: a package an agent put into the owner's caches would reach all of the owner's projects.
+- Commits are signed through the agent's socket, SSH keys without more. GnuPG's agent cannot be
+  started inside, so where the repository signs with GnuPG, Obeya has it run before.
+- On macOS the runtime's profile stops headless Chrome (its processes find each other by Mach
+  names, and it ends without reading system values), file watching (FSEvents), `ps`, and Go
+  programs' certificate checks (`trustd`). The runtime has settings for some of it; for the rest (registering
+  Chrome's names, `sysctl`, `ps`) Obeya adds rules to the profile it writes, and fails the start
+  where that profile is not the one it knows. Chrome itself has to run with `--no-sandbox`, as
+  Playwright starts it. Playwright's WebKit does not run.
+- The runtime refuses writing to some files (`.git/config`, `.git/hooks`, `.vscode`, `.mcp.json`)
+  below the directory its own process runs in, and on Linux searches it for them at every start. That
+  is Obeya's, `/` for the Mac app, and every workspace would lie in it, so the runtime is told
+  another.
+- Obeya's OpenCode directory itself is not written to: a plugin an agent put there would run
+  unsandboxed when Obeya asks OpenCode for its models.
+
+Beside it, what runs and what is refused, Obeya's plugin decides. It posts every tool
 call before and after it runs, and every permission OpenCode evaluates, to the session's server on
 the loopback, whose URL with its token only that OpenCode process and the commands it runs have
 (`OBEYA_OPENCODE_HOOK`). A permission Obeya cannot be asked about (its server gone) is refused, and
@@ -233,8 +269,9 @@ decide.
 Anything runs inside the workspace and the places workers write to on the other harnesses too (the
 git directory a worktree commits into, the agent's extra directories, the temporary directory, the
 demo directory); a file tool writing elsewhere is refused, with the reason the agent reads. Commands
-run, except a foreground wait too long (see Waiting without blocking); a command that writes outside
-the workspace is not caught, which the Configuration says (see Harnesses, models and effort). A file
+run, except a foreground wait too long (see Waiting without blocking) and one the settings ask
+before, which waits for the owner (see Refused and confirmed tool calls); on a machine without a
+sandbox, a command that writes outside the workspace is not caught. A file
 tool's path counts where it really leads: a link in the workspace to a directory elsewhere lets no
 write through. Read-only agents are refused every tool that does more than read. A
 folder's watch hears of each call before and after it (see Folders without git). A turn that fails
@@ -320,8 +357,9 @@ providers with free models, then the rest, free models first within each; each p
 field above filters all of them by name and id. OpenCode's own default (whatever its configuration or
 the last model used names) is the preset, "OpenCode's default model", above the providers with the
 model it is.
-The Configuration says under "Agents and models", while any group runs on OpenCode, that its agents'
-commands run without a sandbox, that writing outside the workspace is refused for the file tool
+The Configuration says under "Agents and models", while any group runs on OpenCode, on which machines
+its agents' commands run without a sandbox (this one where it has none, and each host with
+OpenCode), so that writing outside the workspace is refused there for the file tool
 only, and that small and free models often do not carry a task through cleanly.
 
 #### At the limit
@@ -1170,11 +1208,13 @@ server's context), and what the repository's work needs.
   OpenCode does. Rejected: the owner's configuration as it is (their plugins and permission rules
   would decide over Obeya's); a repository's `opencode.json` (a plugin in a cloned repository would
   run unasked).
-- **Without a sandbox, Obeya's plugin decides; no rules for commands** (owner, 2026-12-04): OpenCode
-  has no sandbox, and its permission prompts would make every command a question to the owner. The
-  workspace is allowed, a file tool writing outside it refused, commands run, and the Configuration
-  says so plainly. Rejected: guessing from a command's text what it writes (a heuristic that misses
-  as much as it catches, and gives a false sense of safety); approving every call to a person.
+- **OpenCode in the operating system's sandbox** (owner, 2026-12-09): OpenCode has none, and its
+  permission prompts would make every command a question to the owner. The system enforces where
+  commands write, whatever they are; Obeya's plugin decides the rest. Rejected: a second model that
+  judges each command, as Claude Code's auto mode has it (costly with each command, slow on a local
+  model, and it judges the command's text, not what it does); a container per agent (the owner's
+  toolchain, logins and local servers are not in it, and it needs Docker); guessing from a command's
+  text what it writes (misses as much as it catches); approving every call to a person.
 - **A message during an OpenCode turn steers it, else cancels it** (2026-12-04): a local model's
   turn ran for five minutes, during which the owner's note and Obeya's restart waited. OpenCode's
   steering extension puts the message in after the step under way; without it, cancelling the turn

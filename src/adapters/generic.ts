@@ -9,7 +9,7 @@ export function repoName(repo: RepoInfo): string {
 
 /**
  * Obeya's defaults, for what a repository's settings leave out: plan docs under `docs/plan/`, English
- * in git, no checks and no setup, pull requests merged by Obeya.
+ * in git, no checks and no setup, no command asked about, pull requests merged by Obeya.
  */
 export const generic: RepoAdapter = {
   planDocs: { dir: 'docs/plan', exclude: ['TEMPLATE.md'] },
@@ -17,6 +17,7 @@ export const generic: RepoAdapter = {
   land: 'pr',
   autoMerge: true,
   checks: [],
+  askBefore: [],
   setup: '',
   workspaces: 'worktrees',
   softPaths: ['docs/plan/'],

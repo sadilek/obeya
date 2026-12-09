@@ -43,6 +43,7 @@ console.log(
     `settings from ${settingsFile}: ${Object.keys(shared.settings ?? {}).join(', ') || '(none)'}`,
     `setup: ${show(adapter.setup)}`,
     `checks: ${show(adapter.checks)}`,
+    ...(adapter.askBefore.length ? [`askBefore: ${show(adapter.askBefore)}`] : []),
     `land: ${adapter.land}${adapter.land === 'main' && adapter.push ? ' (pushed to origin after each landing)' : ''}${adapter.land === 'main' && adapter.upstream ? ` (cards may go to ${adapter.upstream} as a pull request too)` : ''}${adapter.direct ? ' (direct allowed)' : ''}${adapter.land === 'pr' && adapter.autoMerge === false ? ' (merged by its team, not by Obeya)' : ''}, workspaces: ${adapter.workspaces}`,
     `planDocs: ${show(adapter.planDocs)}, softPaths: ${show(adapter.softPaths)}`,
     ...planLines,

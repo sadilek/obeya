@@ -33,6 +33,8 @@ export interface AnswerOptions {
   runtime: AgentRuntime;
   /** The checkout the answer is read from: the card's repository, or the canvas's home. */
   pathFor: (card: Item | undefined) => string;
+  /** The commands its settings ask before (`AgentSpec.askBefore`). */
+  askBefore?: (card: Item | undefined) => string[];
   /** The task the card's worker gets at its start. */
   startBrief: (card: Item) => string | undefined;
   /** The project agent of a project answers what is asked about it and its workstreams. */
@@ -776,6 +778,7 @@ export class Answers {
         ...(images?.length ? { images } : {}),
         tools: [...(told ? [told.tool()] : []), ...(toObeya ? [toObeyaTool((request) => toObeya(c.card!, request))] : [])],
         ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
+        askBefore: () => this.o.askBefore?.(c.about) ?? [],
         ...(c.signal ? { signal: c.signal } : {}),
         ...(c.onWaiting ? { onWaiting: c.onWaiting } : {}),
         ...(c.onHearing ? { onHearing: c.onHearing } : {}),

@@ -4,8 +4,8 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
-import { endAgentsHere, failureReason, withStderr } from './runtime';
+import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
+import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT } from './shell';
 import { AGENT_PRIORITY } from './spawn';
@@ -136,6 +136,20 @@ test("a denial's reason type is sorted into who refused the call", () => {
   expect(deniedBy(undefined)).toBe('other');
 });
 
+test('a command the settings ask before has Claude Code ask, with or without a rule of its own; where nobody can be asked it is refused', async () => {
+  const events: unknown[] = [];
+  const spec = (askOwner?: AgentSpec['askOwner']) => ({ askBefore: () => ['git push'], onEvent: (e: unknown) => events.push(e), ...(askOwner ? { askOwner } : {}) }) as unknown as AgentSpec;
+  const call = (name: string, command: string) => ({ id: 'c', name, input: { command } });
+  const worker = spec(async () => ({ allow: true }));
+  const asks = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: "the repository's settings ask before `git push`" } };
+  expect(await askFirst(worker, call('Bash', 'bun test && git push origin main'))).toEqual(asks as never);
+  expect(await askFirst(worker, call('Monitor', 'until git push; do sleep 1; done'))).toEqual(asks as never);
+  expect(await askFirst(worker, call('Bash', 'git status'))).toEqual({});
+  expect(events).toEqual([]);
+  expect(await askFirst(spec(), call('Bash', 'git push'))).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+  expect(events).toEqual([{ type: 'denied', name: 'Bash', input: { command: 'git push' }, by: 'rule' }]);
+});
+
 test("a call that needs permission goes to the owner with Claude Code's reason; its own question tool is refused", async () => {
   const signal = new AbortController().signal;
   const asked: unknown[] = [];
@@ -146,6 +160,9 @@ test("a call that needs permission goes to the owner with Claude Code's reason; 
   const q = await askOwner(ask, 'AskUserQuestion', {}, { signal });
   expect(q.behavior === 'deny' && q.message).toContain('mcp__obeya__ask');
   expect(asked).toHaveLength(1);
+  // the settings' own question says what they ask before, instead of Claude Code's words for it
+  await askOwner(ask, 'Bash', { command: 'git push' }, { signal, decisionReason: 'a hook asked', before: 'git push' });
+  expect(asked.at(-1)).toEqual({ name: 'Bash', input: { command: 'git push' }, before: 'git push' });
 });
 
 test("a resumed session's first message waits for its MCP servers to connect, at most a while", async () => {

@@ -23,6 +23,7 @@ import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex'
 import { geminiExecutable, geminiLogin, geminiModels, geminiVersion, geminiOn } from './gemini';
 import type { SshHost } from './hosts';
 import { idleClaude } from './claude';
+import { osSandbox } from './sandbox';
 import { opencodeModels, opencodeModelsOn, opencodeOn, opencodeSupported, opencodeVersion, withHostModels } from './opencode';
 import { messageOf } from '../core/text';
 
@@ -243,6 +244,8 @@ export class Harnesses extends Listeners {
       /** Looks at OpenCode; none: `findOpencode`. */
       opencode?: () => Promise<HarnessFound | null>;
       opencodeModels?: () => Promise<HarnessModel[]>;
+      /** Whether this machine has a sandbox; none: it looks. */
+      sandbox?: () => Promise<boolean>;
       /** Asks Claude Code which models it has; none: the aliases go without a version. */
       claudeModels?: (cwd: string) => Promise<ClaudeListed[]>;
       /** The newest Claude Code there is, of the channel given (none: the one this machine's Claude Code updates from); none: no update is offered. */
@@ -424,7 +427,7 @@ export class Harnesses extends Listeners {
     // every model OpenCode lists, not the newest of each family: its models are chosen one by one; and
     // those it lists on each host, where a card may run (a local server there, its own providers)
     const onHosts = [...this.there.values()].filter((on) => on.host.harness === 'opencode').map((on) => on.install.catalog());
-    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.updates('opencode') };
+    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.updates('opencode'), sandboxed: await (this.o.sandbox ?? osSandbox.available)() };
     return [claude, codex, gemini, opencode];
   }
 

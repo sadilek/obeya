@@ -257,6 +257,205 @@ export function writesNothing(command: string): boolean {
   return done();
 }
 
+/** Where a substitution that opened before `i` (`$(`, `<(`) closes in `line`: the index of its `)`, or the line's end. */
+function closing(line: string, i: number): number {
+  for (let depth = 1; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '\\') i++;
+    else if (c === "'") i = end(line.indexOf("'", i + 1), line);
+    else if (c === '"') for (i++; i < line.length && line[i] !== '"'; i++) line.startsWith('$(', i) ? (i = closing(line, i + 2)) : line[i] === '\\' && i++;
+    else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
+  }
+  return line.length;
+}
+
+const end = (found: number, line: string) => (found < 0 ? line.length : found);
+
+/**
+ * The commands of a command line, each as its words with the quotes taken off: what stands between
+ * `;`, `&&`, `||`, `|`, `&`, parentheses and line breaks, and what a substitution runs, in double
+ * quotes too. A redirection and its target are no words, nor does a heredoc's text count. Best
+ * effort: what a script or a program starts by itself is not seen.
+ */
+function simpleCommands(line: string): string[][] {
+  const out: string[][] = [];
+  let words: string[] = [];
+  let word: string | null = null;
+  // the word under way is a redirection's target
+  let target = false;
+  const endWord = () => {
+    if (word !== null && !target) words.push(word);
+    if (word !== null) target = false;
+    word = null;
+  };
+  const endCommand = () => {
+    endWord();
+    target = false;
+    if (words.length) out.push(words);
+    words = [];
+  };
+  const add = (text: string) => (word = (word ?? '') + text);
+  // a substitution at `i`: its commands count, and its output is part of the word; where it ends
+  const substitution = (i: number): number | undefined => {
+    if (line[i] === '`') {
+      const close = end(line.indexOf('`', i + 1), line);
+      out.push(...simpleCommands(line.slice(i + 1, close)));
+      add('');
+      return close + 1;
+    }
+    if (line.startsWith('$((', i)) {
+      const close = line.indexOf('))', i);
+      add('');
+      return close < 0 ? line.length : close + 2;
+    }
+    if (!/^[$<>]\(/.test(line.slice(i, i + 2))) return undefined;
+    const close = closing(line, i + 2);
+    out.push(...simpleCommands(line.slice(i + 2, close)));
+    add('');
+    return close + 1;
+  };
+  for (let i = 0; i < line.length; ) {
+    const c = line[i]!;
+    const past = substitution(i);
+    if (past !== undefined) i = past;
+    else if (c === '\\') {
+      if (line[i + 1] !== '\n') add(line[i + 1] ?? '');
+      i += 2;
+    } else if (c === "'") {
+      const close = end(line.indexOf("'", i + 1), line);
+      add(line.slice(i + 1, close));
+      i = close + 1;
+    } else if (c === '"') {
+      add('');
+      for (i++; i < line.length && line[i] !== '"'; ) {
+        const inner = /[$`]/.test(line[i]!) ? substitution(i) : undefined;
+        if (inner !== undefined) i = inner;
+        else {
+          if (line[i] === '\\') i++;
+          add(line[i] ?? '');
+          i++;
+        }
+      }
+      i++;
+    } else if (c === '#' && word === null) i = end(line.indexOf('\n', i), line);
+    else {
+      const redirect = /^(?:&>>?|\d*(?:>>|>\||>&|<<<|<<-?|<&|<>|>|<))/.exec(line.slice(i))?.[0];
+      if (redirect && (/^[&<>]/.test(redirect) || word === null)) {
+        endWord();
+        target = true;
+        i += redirect.length;
+        continue;
+      }
+      if (/[;&|()\n]/.test(c)) endCommand();
+      else if (/\s/.test(c)) endWord();
+      else add(c);
+      i++;
+    }
+  }
+  endCommand();
+  return out;
+}
+
+/** Programs that run the command that follows them, with their options that take a value of their own. */
+const WRAPPERS = new Map(
+  Object.entries({
+    env: '-u -C --unset --chdir',
+    sudo: '-u -g -h -p -C -D -R -T -r -t -U --user --group',
+    doas: '-u -C',
+    command: '',
+    builtin: '',
+    exec: '-a',
+    nohup: '',
+    setsid: '',
+    time: '-f -o',
+    nice: '-n',
+    ionice: '-c -n',
+    stdbuf: '-i -o -e',
+    caffeinate: '-t -w',
+    timeout: '-k -s --kill-after --signal',
+    gtimeout: '-k -s --kill-after --signal',
+    xargs: '-I -n -P -L -d -a -E -s',
+  }).map(([name, options]) => [name, new Set(options.split(' '))]),
+);
+
+/** Programs a command line is given to run, by the option before it: `bash -lc '…'`, `pwsh -Command …`. */
+const GIVEN: [program: RegExp, option: RegExp][] = [
+  [SHELL, /^-[a-z]*c[a-z]*$/],
+  [/^(?:pwsh|powershell)$/i, /^-c(?:ommand)?$/i],
+  [/^cmd$/i, /^\/[ck]$/i],
+];
+/** ssh's options that take a value of their own. */
+const SSH_VALUE = /^-[bcDEeFIiJLlmOopQRSWw]$/;
+
+/** A program's name without the directory it is in. */
+const programName = (word: string) => word.replace(/^.*[/\\]/, '').replace(/\.(?:exe|cmd|bat)$/i, '');
+
+/**
+ * What a command line runs: each of its commands as its words, from the program on, and beside one
+ * that only starts another (`sudo`, `timeout 30`, `bash -c '…'`, `ssh host …`, `eval`) that other.
+ */
+export function commandsIn(line: string, depth = 0): string[][] {
+  return simpleCommands(withoutHeredocs(line)).flatMap((words) => {
+    const out: string[][] = [];
+    let i = 0;
+    for (; words[i] !== undefined; ) {
+      const w = words[i]!;
+      const options = WRAPPERS.get(programName(w));
+      if (KEYWORDS.has(w) || /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) i++;
+      else if (options) {
+        out.push(words.slice(i));
+        for (i++; words[i]?.startsWith('-'); i++) if (options.has(words[i]!)) i++;
+        if (/timeout$/.test(w)) i++;
+      } else break;
+    }
+    const rest = words.slice(i);
+    if (!rest.length) return out;
+    out.push(rest);
+    const given = depth < 5 ? givenTo(rest) : undefined;
+    return given === undefined ? out : [...out, ...commandsIn(given, depth + 1)];
+  });
+}
+
+/** The command line a command's program runs in turn, where it is one that does. */
+function givenTo(words: string[]): string | undefined {
+  const program = programName(words[0]!);
+  if (program === 'eval') return words.slice(1).join(' ');
+  if (program === 'ssh') {
+    let i = 1;
+    for (; words[i]?.startsWith('-'); i++) if (SSH_VALUE.test(words[i]!)) i++;
+    return words.slice(i + 1).join(' ');
+  }
+  const option = GIVEN.find(([p]) => p.test(program))?.[1];
+  const at = option ? words.findIndex((w, k) => k > 0 && option.test(w)) : -1;
+  // a POSIX shell takes one word, the others all that follow
+  return at < 0 ? undefined : SHELL.test(program) ? words[at + 1] : words.slice(at + 1).join(' ');
+}
+
+/** Whether a command (its words) starts with `prefix` (`git push`), the program's options before its subcommand passed over (`git -C app push`). */
+function startsWith(words: string[], prefix: string): boolean {
+  const [program, ...wanted] = prefix.trim().split(/\s+/);
+  if (!program || (words[0] !== program && programName(words[0]!) !== program)) return false;
+  let i = 1;
+  for (const w of wanted) {
+    while (words[i] !== w) {
+      if (!words[i]?.startsWith('-')) return false;
+      i++;
+      // the option's value, unless the word looked for or another option follows it
+      if (words[i] !== undefined && words[i] !== w && !words[i]!.startsWith('-')) i++;
+    }
+    i++;
+  }
+  return true;
+}
+
+/** Which of the prefixes (`git push`) one of the commands that `lines` run starts with; none where none does. */
+export function askedBefore(lines: string[], prefixes: string[]): string | undefined {
+  if (!prefixes.length) return undefined;
+  const commands = lines.flatMap((l) => commandsIn(l));
+  return prefixes.find((p) => commands.some((c) => startsWith(c, p)));
+}
+
 /** A foreground command may sleep this long; anything longer keeps the owner's notes from the agent. */
 export const FOREGROUND_SLEEP_LIMIT = 30;
 

@@ -1563,9 +1563,9 @@ const de = {
       notReady: (name: string) => `${name} (nicht eingerichtet)`,
       /** Where a harness is not set up: what makes it one to choose. */
       setUp: 'Einrichten unter Einrichtung → Agenten.',
-      /** Under the groups while one of them (or its fallback) runs on OpenCode: what its agents run without, and what to expect of small models. */
-      opencodeHint:
-        'OpenCode läuft ohne Sandbox: Befehle der Agenten laufen ohne Abschirmung auf diesem Rechner. Obeya lehnt Schreiben außerhalb des Workspace nur beim Datei-Werkzeug ab; ein Shell-Befehl kann das umgehen. Kleine und kostenlose Modelle ziehen Aufgaben oft nicht sauber durch: Sie schweifen ab, ändern ungefragt Dateien oder bleiben in Schleifen hängen.',
+      /** Under the groups while one of them (or its fallback) runs on OpenCode: the machines its agents run on without a sandbox (null: this one), and what to expect of small models. */
+      opencodeHint: (unsandboxed: (string | null)[]) =>
+        `${unsandboxed.length ? `${unsandboxed.map((host) => (host === null ? 'auf diesem Rechner' : `auf ${host}`)).join(' und ').replace(/^a/, 'A')} läuft OpenCode ohne Sandbox: Befehle der Agenten laufen dort ohne Abschirmung. Obeya lehnt Schreiben außerhalb des Workspace nur beim Datei-Werkzeug ab; ein Shell-Befehl kann das umgehen. ` : ''}Kleine und kostenlose Modelle ziehen Aufgaben oft nicht sauber durch: Sie schweifen ab, ändern ungefragt Dateien oder bleiben in Schleifen hängen.`,
       /** OpenCode's own default model, where a group runs on it (`default`). */
       opencodeDefault: 'OpenCode-Standardmodell',
       roles: {
@@ -1683,6 +1683,8 @@ const de = {
       autoMergeHint: 'Aus: Ist der Pull Request bereit, wartet die Karte auf dich, und gemergt wird auf GitHub oder Codeberg (etwa nach dem Review eines Kollegen). Obeya sieht den Merge und setzt die Karte auf live.',
       checks: MESSAGES.de.labels.settings.checks,
       checksHint: 'Befehle, die ein Agent vor der Übergabe ausführt, einer pro Zeile.',
+      askBefore: 'Vorher fragen',
+      askBeforeHint: 'Befehle, vor denen ein Agent dich auf der Karte fragt, einer pro Zeile, je mit seinem Anfang: „git push“ gilt auch für „git push --force origin main“. Schützt vor Versehen; was ein Skript ausführt, sieht Obeya nicht.',
       setup: MESSAGES.de.labels.settings.setup,
       setupHint: 'Befehl, den ein Agent zuerst in seinem Arbeitsverzeichnis ausführt (Abhängigkeiten).',
       planDocs: 'Plan-Dokumente',
@@ -3973,8 +3975,8 @@ const en: Strings = {
       wait: 'Wait',
       notReady: (name: string) => `${name} (not set up)`,
       setUp: 'Set it up under Setup → Agents.',
-      opencodeHint:
-        'OpenCode runs without a sandbox: the agents’ commands run unshielded on this machine. Obeya refuses writing outside the workspace only for the file tool; a shell command can get around it. Small and free models often do not carry a task through cleanly: they wander off, change files nobody asked for or get stuck in loops.',
+      opencodeHint: (unsandboxed: (string | null)[]) =>
+        `${unsandboxed.length ? `${unsandboxed.map((host) => `on ${host ?? 'this machine'}`).join(' and ').replace(/^o/, 'O')}, OpenCode runs without a sandbox: the agents’ commands run unshielded there. Obeya refuses writing outside the workspace only for the file tool; a shell command can get around it. ` : ''}Small and free models often do not carry a task through cleanly: they wander off, change files nobody asked for or get stuck in loops.`,
       opencodeDefault: 'OpenCode’s default model',
       roles: {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
@@ -4092,6 +4094,8 @@ const en: Strings = {
       autoMergeHint: 'Off: once the pull request is ready, the card waits for you, and the merge happens on GitHub or Codeberg (after a colleague’s review, say). Obeya sees the merge and marks the card live.',
       checks: MESSAGES.en.labels.settings.checks,
       checksHint: 'Commands an agent runs before handing over, one per line.',
+      askBefore: 'Ask first',
+      askBeforeHint: 'Commands an agent asks you about on its card before it runs them, one per line, each by how it starts: “git push” also covers “git push --force origin main”. Guards against slips; what a script runs, Obeya does not see.',
       setup: MESSAGES.en.labels.settings.setup,
       setupHint: 'Command an agent runs first in its workspace (dependencies).',
       planDocs: 'Plan docs',

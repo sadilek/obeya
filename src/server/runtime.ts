@@ -10,6 +10,7 @@ import { hostName, remote, type SshHost } from './hosts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { filesIn } from './files';
+import { askedBefore } from './shell';
 import { belowNormal, belowNormalArgv, OWN_GROUP } from './spawn';
 import type { Messages } from '../core/messages';
 import type { ToolWatch } from './folder';
@@ -103,6 +104,8 @@ export interface PermissionRequest {
   input: Record<string, unknown>;
   /** Why it is asked, when Claude Code says. */
   reason?: string;
+  /** It is asked because the repository's settings ask before this command (`AgentSpec.askBefore`). */
+  before?: string;
 }
 
 export type PermissionAnswer = { allow: true } | { allow: false; message: string };
@@ -164,6 +167,11 @@ export interface AgentSpec {
    */
   askOwner?: (request: PermissionRequest, signal: AbortSignal) => Promise<PermissionAnswer>;
   /**
+   * The commands the owner is asked about before one runs, by how they start (`git push`), read at
+   * each command (`ownersWord`).
+   */
+  askBefore?: () => string[];
+  /**
    * The agent waits for the account's usage limit instead of failing on it (`withLimitWait`): a turn
    * the limit stops is neither an error nor over, and this hears when the agent goes on by itself,
    * and nothing once it does or its session ends. A service that could not be reached (`outage`) is
@@ -185,6 +193,33 @@ export interface AgentSession {
 export interface AgentRuntime {
   /** Without a first message the agent starts up and waits, so a later `send` skips the start-up. */
   start(spec: AgentSpec, firstMessage?: string, images?: string[]): AgentSession;
+}
+
+/** How long a harness's hook before a command waits, in seconds, where it has to name a limit: the owner may answer days later. */
+export const HOOK_WAIT_S = 1_000_000;
+
+/**
+ * Asks the owner about `command` where the settings want that (`AgentSpec.askBefore`), before it
+ * runs: their word on it, or nothing where the settings ask nothing. `parts`: its commands as the
+ * harness split it; `done`: the session's end, after which nobody waits for the answer. Without
+ * anyone to ask it is refused.
+ */
+export async function ownersWord(spec: AgentSpec, command: string, done: Promise<unknown>, parts: string[] = []): Promise<PermissionAnswer | undefined> {
+  const before = askedBefore([command, ...parts], spec.askBefore?.() ?? []);
+  if (!before) return undefined;
+  const input = { command };
+  if (!spec.askOwner) {
+    spec.onEvent({ type: 'denied', name: 'Bash', input, by: 'rule' });
+    return { allow: false, message: `Not run: the repository's settings ask the owner before \`${before}\`, and nobody can be asked here.` };
+  }
+  return spec.askOwner({ name: 'Bash', input, before }, endSignal(done));
+}
+
+/** A signal aborted once a session ends (`AgentSession.done`): nobody waits for the owner's answer any more. */
+export function endSignal(done: Promise<unknown>): AbortSignal {
+  const abort = new AbortController();
+  void done.catch(() => {}).finally(() => abort.abort());
+  return abort.signal;
 }
 
 /** A Codex thread's id as Obeya keeps it for a session (`AgentEvent` `session`), told apart from a Claude Code session's. */

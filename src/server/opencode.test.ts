@@ -8,10 +8,13 @@ import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
-import type { AgentEvent, AgentSession, AgentSpec } from './runtime';
+import type { AgentEvent, AgentSession, AgentSpec, PermissionRequest } from './runtime';
+import { osSandbox, type Sandbox } from './sandbox';
 import { gitRepo, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
+/** Whether this machine's sandbox starts here: not within another (an agent's, running these tests). */
+const sandboxWorks = osSandbox.available().then(async (has) => has && (await osSandbox.start({ argv: ['true'], write: [], cwd: tmpdir(), env: process.env }).then(({ ended }) => (ended(), true), () => false)));
 const dirs: string[] = [];
 const sessions: AgentSession[] = [];
 afterEach(() => {
@@ -37,8 +40,11 @@ beforeAll(() => {
   process.env.OBEYA_OPENCODE = FAKE;
 });
 
+/** A machine without a sandbox: what most of these tests run on. */
+const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
+
 /** A session on the stand-in `opencode acp`, with what it reports and what OpenCode was asked. */
-function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number } = {}, first?: string) {
+function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox } = {}, first?: string) {
   const home = o.home ?? scratch();
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
@@ -52,7 +58,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
     ...o,
     env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
   };
-  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000 });
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000, sandbox: o.sandbox ?? NO_SANDBOX });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -239,6 +245,59 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     await until(() => s.idles() === 2);
     expect(s.texts()[1]).toBe(`denied: ${WAIT_REFUSED}`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
+  });
+
+  test("in the machine's sandbox, a command writes nothing outside the workspace and the places there for it", async () => {
+    if (!(await sandboxWorks)) return;
+    const home = scratch();
+    // outside the temp directory, which agents write to as they do to the workspace
+    const away = join(homedir(), `.obeya-opencode-sandbox-${process.pid}`);
+    dirs.push(away);
+    const s = start({ home, sandbox: osSandbox }, `run echo in > in.txt; echo demo > ${join(home, 'demos', 'd.txt')}; echo out > ${away}; cat in.txt`);
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['ran: in']);
+    expect(readFileSync(join(home, 'demos', 'd.txt'), 'utf8')).toBe('demo\n');
+    expect(existsSync(away)).toBe(false);
+  });
+
+  test('where the sandbox does not start, neither does the agent, and the card says why', async () => {
+    const s = start({ sandbox: { available: async () => true, start: () => Promise.reject(new Error('The sandbox did not start')) } }, 'hello');
+    await until(() => s.events.some((e) => e.type === 'error'));
+    expect(s.events).toEqual([{ type: 'error', message: 'The sandbox did not start' }]);
+    expect(s.requests()).toEqual([]);
+  });
+
+  test('an agent that only reads runs without the sandbox', async () => {
+    const s = start({ readOnly: true, sandbox: { available: async () => true, start: () => Promise.reject(new Error('not wanted')) } }, 'hello');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['echo: hello']);
+  });
+
+  test('a command the settings ask before waits for the owner’s word, asked for once', async () => {
+    const asked: PermissionRequest[] = [];
+    let word: (a: { allow: true } | { allow: false; message: string }) => void = () => {};
+    const s = start({ askBefore: () => ['git push'], askOwner: (r) => (asked.push(r), new Promise((done) => (word = done))) }, 'run echo a && echo git push; true git push || git push --dry-run');
+    await until(() => asked.length === 1);
+    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo a && echo git push; true git push || git push --dry-run' }, before: 'git push' }]);
+    expect(s.idles()).toBe(0);
+    word({ allow: true });
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toStartWith('ran: a');
+    s.session.send('run git push');
+    await until(() => asked.length === 2);
+    word({ allow: false, message: 'Not run: the owner did not allow it.' });
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toBe('denied: Not run: the owner did not allow it.');
+    s.session.send('run git status');
+    await until(() => s.idles() === 3);
+    expect(asked.length).toBe(2);
+  });
+
+  test('a command the settings ask before is refused where nobody can be asked', async () => {
+    const s = start({ askBefore: () => ['git push'] }, 'run git push');
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toContain("denied: Not run: the repository's settings ask the owner before `git push`");
+    expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'git push' }, by: 'rule' });
   });
 
   test("OpenCode's own question tool is refused: the agent asks through Obeya", async () => {

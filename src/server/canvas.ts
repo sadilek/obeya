@@ -431,6 +431,7 @@ export class CanvasRuntime {
       runtime: deps.runtime,
       preferences: this.preferences,
       pathFor: (card) => this.repoOf(card).read.path,
+      askBefore: (card) => this.repoOf(card).adapter.askBefore,
       repoLanguage: (card) => this.repoOf(card).adapter.language,
       onOwnerInput: (card, text) => this.learner.learn(card, 'idea', text),
       imageFiles: this.imageFiles,
@@ -466,6 +467,7 @@ export class CanvasRuntime {
       preferences: this.preferences,
       // a question about a card whose repository does not run is looked up in the home repository
       pathFor: (card) => (card && this.runs(card) ? this.repoOf(card) : this.repos[0]!).read.path,
+      askBefore: (card) => (card && this.runs(card) ? this.repoOf(card) : this.repos[0]!).adapter.askBefore,
       startBrief: (card) => (this.runs(card) ? this.repoOf(card).workers.startBrief(card) : undefined),
       projectAgent: (project) => this.repoOf(project).projectAgents,
       ...(deps.permissionMode ? { permissionMode: deps.permissionMode } : {}),
@@ -885,7 +887,7 @@ export class CanvasRuntime {
         void ensure();
       }
     }
-    const projectAgents = new ProjectAgents(board, deps.runtime, () => read.path, this.preferences, deps.permissionMode);
+    const projectAgents = new ProjectAgents(board, deps.runtime, () => read.path, this.preferences, deps.permissionMode, () => adapter.askBefore);
     workers = new Workers({
       board,
       runtime: deps.workerRuntime ?? deps.runtime,

@@ -26,7 +26,7 @@ import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, family
 import type { ToolCall } from './folder';
 import { HostError, LOST, remote, sessionFiles, type SshHost } from './hosts';
 import { which } from './path';
-import { carryTo, CODEX_SESSION, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
+import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
 import { codexCost, type CodexTokens } from './prices';
 import { OWN_GROUP, spawnOutput } from './spawn';
@@ -384,6 +384,8 @@ class Hooks {
     this.server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
+      // an answer may be the owner's, hours later
+      idleTimeout: 0,
       fetch: async (req) => {
         if (new URL(req.url).pathname !== `/${this.token}` || req.method !== 'POST') return new Response('', { status: 404 });
         let h: HookCall;
@@ -403,8 +405,8 @@ class Hooks {
 
   /** The `-c` overrides that make Codex call the hooks at `port` (where the session's Codex reaches this server): before every command and patch, and after them where `after`. */
   args(port: number, after: boolean, windows: boolean): string[] {
-    const command = `${windows ? 'curl.exe' : 'curl'} -sf --noproxy 127.0.0.1 --data-binary @- http://127.0.0.1:${port}/${this.token}`;
-    const hook = (matcher: string) => `[{matcher=${JSON.stringify(matcher)},hooks=[{type="command",command=${JSON.stringify(command)},timeout=600}]}]`;
+    const command = `${windows ? 'curl.exe' : 'curl'} -q -sf --noproxy 127.0.0.1 --data-binary @- http://127.0.0.1:${port}/${this.token}`;
+    const hook = (matcher: string) => `[{matcher=${JSON.stringify(matcher)},hooks=[{type="command",command=${JSON.stringify(command)},timeout=${HOOK_WAIT_S}}]}]`;
     const tools = after ? '^(Bash|apply_patch)$' : '^Bash$';
     return ['-c', `hooks.PreToolUse=${hook(tools)}`, ...(after ? ['-c', `hooks.PostToolUse=${hook(tools)}`] : [])];
   }
@@ -496,6 +498,8 @@ class CodexSession implements AgentSession {
   private lost = false;
   /** The calls a hook told of before they ran, by Codex's item id: their items need no watch of their own. */
   private hooked = new Set<string>();
+  /** The commands the owner allowed as the settings asked (`ownersWord`), until Codex asks about them too. */
+  private allowed = new Set<string>();
   /** The effort the turns run with: the one chosen, or the nearest the model takes (`model`). */
   private effort: AgentEffort | undefined;
   /** The model the thread runs on, as Codex named it at its start, which its tokens are priced at. */
@@ -673,7 +677,7 @@ class CodexSession implements AgentSession {
 
   /**
    * A hook's call (`Hooks`): a command that would wait too long in the foreground is refused
-   * before it runs, and a folder's watch hears of a command or patch before it runs and after.
+   * before it runs, one the settings ask before waits for the owner's word, and a folder's watch hears of a command or patch before it runs and after.
    */
   private async hook(h: HookCall): Promise<unknown> {
     const calls = hookCalls(h);
@@ -685,6 +689,9 @@ class CodexSession implements AgentSession {
         this.emit({ type: 'denied', name: 'Bash', input: { command }, by: 'obeya' });
         return refused;
       }
+      const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
+      if (word && !word.allow) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: word.message } };
+      if (word) this.allowed.add(command);
       if (!this.spec.watch) return {};
       this.hooked.add(h.tool_use_id ?? '');
       for (const call of calls) await this.watch((w) => w.before(call));
@@ -785,6 +792,7 @@ class CodexSession implements AgentSession {
         return;
       }
       case 'turn/completed': {
+        this.allowed.clear();
         const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } | null };
         this.ended.add(turn.id);
         if (this.turn === turn.id || !this.turn) this.turn = undefined;
@@ -859,16 +867,15 @@ class CodexSession implements AgentSession {
     }
   }
 
-  /** Asks the owner about a call that needs a person's permission; without anyone to ask it is refused. */
+  /** Asks the owner about a call that needs a person's permission, unless they allowed it just before it ran; without anyone to ask it is refused. */
   private async ask(name: string, input: Record<string, unknown>, reason: unknown): Promise<boolean> {
+    if (name === 'Bash' && this.allowed.delete(String(input.command))) return true;
     const why = typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
     if (!this.spec.askOwner) {
       this.emit({ type: 'denied', name, input, by: 'mode', ...(why ? { reason: why } : {}) });
       return false;
     }
-    const abort = new AbortController();
-    void this.done.finally(() => abort.abort());
-    const answer = await this.spec.askOwner({ name, input, ...(why ? { reason: why } : {}) }, abort.signal);
+    const answer = await this.spec.askOwner({ name, input, ...(why ? { reason: why } : {}) }, endSignal(this.done));
     return answer.allow;
   }
 }

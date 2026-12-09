@@ -177,6 +177,8 @@ export interface RepoSettings {
   autoMerge?: boolean;
   /** Checks a worker runs before it reports the card ready for review. */
   checks?: string[];
+  /** Commands the owner is asked about before an agent runs one, by how they start (`git push`). */
+  askBefore?: string[];
   /** Command a worker runs first in a fresh clone (dependencies). */
   setup?: string;
   /** Where plan docs live, relative to the repository root. */
@@ -217,7 +219,7 @@ export type SharedSettings = Omit<RepoSettings, 'branch'>;
 export type CardLanding = Partial<Pick<RepoSettings, 'land' | 'direct'>>;
 
 /** The fields of `SharedSettings`, in the dialog's order. */
-export const SHARED_FIELDS = ['land', 'push', 'upstream', 'direct', 'autoMerge', 'checks', 'setup', 'planDocs', 'softPaths', 'workspaces', 'prNoise', 'language', 'app', 'demo'] as const satisfies readonly (keyof SharedSettings)[];
+export const SHARED_FIELDS = ['land', 'push', 'upstream', 'direct', 'autoMerge', 'checks', 'askBefore', 'setup', 'planDocs', 'softPaths', 'workspaces', 'prNoise', 'language', 'app', 'demo'] as const satisfies readonly (keyof SharedSettings)[];
 // every field of `SharedSettings` is in the list: one left out would be neither taken over nor read live
 const everyShared: [Exclude<keyof SharedSettings, (typeof SHARED_FIELDS)[number]>] extends [never] ? true : false = true;
 void everyShared;

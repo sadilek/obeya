@@ -2777,6 +2777,7 @@ export class Workers {
       contextUpdate: () =>
         [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.unheardNow(cardId, live), this.approvalNote(cardId, live), this.preferencesUpdate(live), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
       askOwner: (request, signal) => this.askOwner(cardId, live, request, signal),
+      askBefore: () => this.o.adapter.askBefore,
       ...(this.folder ? { watch: this.folder.watch(cardId) } : {}),
       ...(resume ? { resume } : {}),
       ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
@@ -3676,7 +3677,7 @@ export class Workers {
     if (this.granted.get(cardId)?.delete(permissionKey(asked))) return Promise.resolve({ allow: true });
     if (this.live.get(cardId) !== live || signal.aborted) return Promise.resolve({ allow: false, message: SESSION_ENDED });
     const t = this.o.board.t;
-    const q: Question = { text: t.worker.permission(permissionWhat(request.name, request.input, t), request.reason && clip(request.reason, 600)), options: [t.worker.allow, t.worker.deny] };
+    const q: Question = { text: t.worker.permission(permissionWhat(request.name, request.input, t), request.before ? t.worker.askedBefore(request.before) : request.reason && clip(request.reason, 600)), options: [t.worker.allow, t.worker.deny] };
     this.o.board.log(cardId, 'question', 'worker', formatQuestion(q, this.o.board.language()));
     this.wokenForOwner(cardId);
     this.o.board.work(cardId, { state: 'waiting', need: 'question', detail: toJson({ question: q, permission: asked }) });

@@ -12,10 +12,12 @@
 // stays out too (its plugins would run outside any check); its instructions (AGENTS.md, CLAUDE.md)
 // OpenCode reads. In Obeya's directory: Obeya's plugin (`plugins/obeya.js`), which posts every tool
 // call before and after it runs, and every permission OpenCode evaluates, to the session's server on
-// the loopback (`OBEYA_OPENCODE_HOOK`). Without a sandbox, the plugin's answers decide: anything goes
-// inside the workspace and the places workers write to on the other harnesses too (the git directory
-// a worktree commits into, the temporary directory, the demo directory); a file tool that writes
-// elsewhere is refused; commands run, but for a long wait in the foreground.
+// the loopback (`OBEYA_OPENCODE_HOOK`), whose answer decides: anything goes inside the workspace and
+// the places workers write to on the other harnesses too (the git directory a worktree commits into,
+// the temporary directory, the demo directory); a file tool that writes elsewhere is refused, as is
+// a command that waits long in the foreground; one the settings ask before waits for the owner.
+// OpenCode has no sandbox: this machine's keeps what commands write within the same places
+// (sandbox.ts), where it has one.
 //
 // On another machine (a host) the session runs there over SSH, on that host's own OpenCode, its
 // logins and providers, with Obeya's configuration directory there (`opencode` in Obeya's directory
@@ -37,7 +39,8 @@ import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
 import { accepts, freePort, HOST_DIR, HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, type PermissionAnswer, stderrTail, withStderr } from './runtime';
+import { cachesIn, osSandbox, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, OWN_GROUP, spawnOutput } from './spawn';
 
@@ -210,7 +213,7 @@ export async function opencodeModels(dir: string, env: Env = process.env): Promi
   await opencodeDir(dir).prepare([]);
   const r = await runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000);
   if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
-  return modelsListed(r.stdout, serveHere(bin, opencodeEnv(dir, env)));
+  return modelsListed(r.stdout, serveHere(serveArgv(bin), opencodeEnv(dir, env)));
 }
 
 /**
@@ -304,10 +307,12 @@ interface ServerProcess {
   once(event: 'error' | 'exit', listener: (...a: any[]) => void): unknown;
 }
 
-/** OpenCode's server here. */
-function serveHere(bin: string, env: Env): Serve {
+/** OpenCode's server here, as it starts. */
+const serveArgv = (bin: string) => startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
+
+/** OpenCode's server here, started with `argv`. */
+function serveHere(argv: string[], env: Env): Serve {
   return (password) => {
-    const argv = startArgv(bin, ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0']);
     // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
     const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     return { process: p as ServerProcess, end: () => endTree(p), reach: async (url) => url };
@@ -438,7 +443,7 @@ const url = process.env.OBEYA_OPENCODE_HOOK;
 const UNASKED = { effect: 'deny', message: 'Obeya could not be asked about this call, so it does not run.' };
 async function post(body) {
   try {
-    const res = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+    const res = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, timeout: false });
     if (!res.ok) return body.event === 'permission' ? UNASKED : {};
     return await res.json();
   } catch {
@@ -762,6 +767,8 @@ class Hooks {
 
 /** OpenCode's tools that write files. */
 const WRITES = /^(?:write|edit|multiedit|patch|apply_patch)$/;
+/** What OpenCode calls running a command when it evaluates whether that is permitted. */
+const SHELL_ACTION = /^(?:shell|bash)$/;
 
 /** OpenCode's tools that only read, the ones a read-only agent may call. */
 const READS = /^(?:read|grep|glob|list|webfetch|websearch|codesearch|skill|todoread)$/;
@@ -950,12 +957,19 @@ async function moveSession(serve: Serve, real: (paths: string[]) => Promise<stri
   sessionDirs.set(`${key}\0${id}`, cwd);
 }
 
-/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, is for tests. */
+/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, and `sandbox`, this machine's unless given, are for tests. */
 interface RuntimeOptions {
   dir: string;
   writable?: () => string[];
   localContext?: LocalContext;
   pluginWaitMs?: number;
+  sandbox?: Sandbox;
+}
+
+/** Where OpenCode keeps what is its own on this machine: its sessions and logins, its state, its cache. */
+function ownDirs(env: Env): string[] {
+  const home = env.HOME || homedir();
+  return [env.XDG_DATA_HOME || join(home, '.local/share'), env.XDG_STATE_HOME || join(home, '.local/state'), env.XDG_CACHE_HOME || join(home, '.cache')].map((d) => join(d, 'opencode'));
 }
 
 /** The git directory a worktree commits into, outside the worktree itself; nothing for a clone. */
@@ -1071,6 +1085,8 @@ class OpencodeSession implements AgentSession {
   private calls = new Map<string, string>();
   /** Each tool call's input, by its id, as the plugin reported it before it ran. */
   private inputs = new Map<string, Record<string, unknown>>();
+  /** The owner's word on a command, by its call's id, while it is asked for and after. */
+  private words = new Map<string, Promise<PermissionAnswer | undefined>>();
   /** Where the agent may write besides its workspace. */
   private writable: string[] = [];
   private watching: Promise<void> = Promise.resolve();
@@ -1190,10 +1206,37 @@ class OpencodeSession implements AgentSession {
     await mkdir(dirname(instructions), { recursive: true });
     await writeFile(instructions, spec.system);
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
-    const env = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
-    const acp = new AcpConnection({ bin, args: ['acp'], cwd: spec.cwd, env: { ...env, OBEYA_OPENCODE_HOOK: hooks.url(), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, this.tools?.url) } });
-    const move = (id: string) => this.moving((own) => moveSession(serveHere(bin, { ...env, OBEYA_OPENCODE_HOOK: own.url() }), this.realPaths, '', id, spec.cwd));
+    const own = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
+    const { env, start: started } = await this.box(own);
+    const start = await started(startArgv(bin, ['acp']), spec.cwd);
+    if (this.closed) return void start.ended();
+    const acp = new AcpConnection({ bin: start.argv[0]!, args: start.argv.slice(1), cwd: spec.cwd, env: { ...env, OBEYA_OPENCODE_HOOK: hooks.url(), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, this.tools?.url) } });
+    void acp.exited.then(start.ended);
+    const move = async (id: string) => {
+      // what the server runs for the session meanwhile stays inside as well
+      const serve = await started(serveArgv(bin), tmpdir());
+      await this.moving((own) => moveSession(serveHere(serve.argv, { ...env, OBEYA_OPENCODE_HOOK: own.url() }), this.realPaths, '', id, spec.cwd)).finally(serve.ended);
+    };
     return { acp, cwd: spec.cwd, move };
+  }
+
+  /**
+   * How OpenCode starts here, in `env`: in this machine's sandbox, which lets it and all it starts
+   * write where the agent may and where OpenCode keeps what is its own, with package managers' caches
+   * in Obeya's directory; as it is on a machine without one, and for an agent that only reads, whom
+   * the plugin refuses the rest.
+   */
+  private async box(env: Env): Promise<{ env: Env; start: (argv: string[], cwd: string) => Promise<{ argv: string[]; ended: () => void }> }> {
+    const sandbox = this.o.sandbox ?? osSandbox;
+    if (this.spec.readOnly || !(await sandbox.available())) return { env, start: async (argv) => ({ argv, ended: () => {} }) };
+    const caches = join(this.o.dir, 'cache');
+    const own = [...ownDirs(env), caches];
+    // a place that is not there cannot be let through
+    await Promise.all([...own, ...(this.o.writable?.() ?? [])].map((d) => mkdir(d, { recursive: true }).catch(() => {})));
+    const write = [...new Set([...this.writable, ...own, ...(await Promise.all(own.map(realPath)))])];
+    const inside = { ...env, ...cachesIn(caches) };
+    await readyToSign(this.spec.cwd, inside);
+    return { env: inside, start: (argv, cwd) => sandbox.start({ argv, write, cwd, env: inside }) };
   }
 
   /**
@@ -1520,8 +1563,9 @@ class OpencodeSession implements AgentSession {
    * The plugin's report: a tool call before or after it runs (the card's log and a folder's watch hear
    * of it, what changed meanwhile steers the turn after it), or a permission OpenCode evaluates, which
    * this decides: Obeya's own tools run; a read-only agent changes nothing; OpenCode's question tool
-   * is refused, as is a command that waits too long in the foreground and a file tool that writes outside the places the agent may write to; anything else
-   * runs.
+   * is refused, as is a command that waits too long in the foreground and a file tool that writes
+   * outside the places the agent may write to; a command the settings ask before waits for the
+   * owner's word; anything else runs.
    */
   private async hook(h: HookCall): Promise<unknown> {
     if (this.closed) return h.event === 'permission' ? { effect: 'deny', message: 'The session has ended.' } : {};
@@ -1530,7 +1574,7 @@ class OpencodeSession implements AgentSession {
       if (h.id && h.input) this.inputs.set(h.id, h.input);
       const call = opencodeCall(h.id ?? '', h.tool ?? '', h.input ?? {});
       if (h.id && h.event === 'before') this.running.add(h.id);
-      if (h.id && h.event === 'after') this.running.delete(h.id);
+      if (h.id && h.event === 'after') this.running.delete(h.id), this.words.delete(h.id);
       this.outside();
       if (h.event === 'before' && h.id && !this.seen.has(h.id)) {
         this.seen.add(h.id);
@@ -1561,13 +1605,17 @@ class OpencodeSession implements AgentSession {
     if (OBEYA_TOOL.test(tool)) return { effect: 'allow' };
     if (h.action === 'question') return { effect: 'deny', message: ASK_THROUGH_OBEYA };
     const call = opencodeCall(h.id ?? '', tool, input);
-    if (this.spec.readOnly && (WRITES.test(tool) || h.action === 'edit' || h.action === 'shell' || h.action === 'bash' || (!!tool && !READS.test(tool)))) {
+    if (this.spec.readOnly && (WRITES.test(tool) || h.action === 'edit' || SHELL_ACTION.test(h.action ?? '') || (!!tool && !READS.test(tool)))) {
       this.emit({ type: 'denied', name: call.name, input: call.input, by: 'mode' });
       return { effect: 'deny', message: 'This agent only reads: it changes no file and runs no command.' };
     }
     if (call.name === 'Bash' && foregroundSleep(String(call.input.command ?? '')) > FOREGROUND_SLEEP_LIMIT) {
       this.emit({ type: 'denied', name: 'Bash', input: call.input, by: 'obeya' });
       return { effect: 'deny', message: WAIT_REFUSED };
+    }
+    if (call.name === 'Bash' || SHELL_ACTION.test(h.action ?? '')) {
+      const word = await this.ownersWord(h.id ?? '', String(call.input.command ?? ''), SHELL_ACTION.test(h.action ?? '') ? resources : []);
+      if (word && !word.allow) return { effect: 'deny', message: word.message };
     }
     const writes = WRITES.test(tool) || h.action === 'edit';
     const outside = writes && (h.action === 'external_directory' || h.action === 'edit') ? await this.refused(resources) : [];
@@ -1576,6 +1624,17 @@ class OpencodeSession implements AgentSession {
       return { effect: 'deny', message: `Obeya refuses writing outside your workspace (${outside.join(', ')}). Write inside ${this.there?.path ?? this.spec.cwd} instead.` };
     }
     return { effect: 'allow' };
+  }
+
+  /** The owner's word on a command (`ownersWord`), asked for once per call however many permissions OpenCode evaluates for it. */
+  private async ownersWord(id: string, command: string, parts: string[]): Promise<PermissionAnswer | undefined> {
+    const given = id && this.words.get(id);
+    if (given) return given;
+    const word = ownersWord(this.spec, command, this.done, parts);
+    this.words.set(id, word);
+    // where the settings ask nothing, another permission of the call may name more of it
+    if (!(await word)) this.words.delete(id);
+    return word;
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {

@@ -45,6 +45,7 @@ export const settingsShape = z
     direct: z.boolean().optional(),
     autoMerge: z.boolean().optional(),
     checks: strings.optional(),
+    askBefore: strings.optional(),
     setup: z.string().optional(),
     planDocs: planDocs.optional(),
     softPaths: strings.optional(),

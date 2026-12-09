@@ -32,6 +32,8 @@ export interface Briefing {
   language: Language;
   /** The workers' permission mode: the answering agent has their tools and runs as they do. */
   permissionMode?: PermissionMode;
+  /** The commands the repository's settings ask before (`AgentSpec.askBefore`): nobody can be asked here, so they are refused. */
+  askBefore?: () => string[];
   /** The output directory of the thread: the answer may come with files in it. */
   dir?: string;
   /** Tools besides answer_owner (to_obeya, on a Question card). */
@@ -141,6 +143,7 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
         cwd: b.cwd,
         role: 'coordinator',
         ...(b.permissionMode ? { permissionMode: b.permissionMode } : {}),
+        ...(b.askBefore ? { askBefore: b.askBefore } : {}),
         ...(b.resume ? { resume: b.resume } : {}),
         ...(b.spendOn ? { spendOn: b.spendOn } : {}),
         ...(b.dir ? { dirs: [b.dir] } : {}),

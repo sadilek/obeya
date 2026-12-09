@@ -8,7 +8,7 @@ import type { ToolCall } from './folder';
 import { GeminiDir, geminiCall, geminiLogin, geminiModels, geminiModelsOf, geminiRuntime, geminiUsageOf, hooksFile, quotaResets, resolveGeminiModel, WAIT_REFUSED } from './gemini';
 import { findGemini, Harnesses } from './harnesses';
 import { geminiCost } from './prices';
-import type { AgentEvent, AgentSession, AgentSpec } from './runtime';
+import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { git } from './git';
 import { gitRepo, until } from './testing';
 
@@ -157,6 +157,31 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.events.filter((e) => e.type === 'idle')[1]).toEqual({ type: 'idle', background: 0, more: true });
     const prompts = s.requests().filter((r) => r.method === 'session/prompt');
     expect(prompts[2]!.params.prompt[0].text).toBe('The owner refused `rm -r build`: not now. Go on without it.');
+  });
+
+  test('a command the settings ask before waits for the owner, and runs or is refused with their word', async () => {
+    const asked: PermissionRequest[] = [];
+    let word: (a: PermissionAnswer) => void = () => {};
+    const s = start({ askBefore: () => ['echo publish'], askOwner: (r) => (asked.push(r), new Promise((done) => (word = done))) }, 'run echo a && echo publish');
+    await until(() => asked.length === 1);
+    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo a && echo publish' }, before: 'echo publish' }]);
+    expect(s.idles()).toBe(0);
+    word({ allow: true });
+    await until(() => s.idles() === 1);
+    expect(s.texts()[0]).toStartWith('ran: a');
+    s.session.send('run echo publish');
+    await until(() => asked.length === 2);
+    word({ allow: false, message: 'Not run: the owner did not allow it.' });
+    await until(() => s.idles() === 2);
+    expect(s.texts().at(-1)).toBe('denied: Not run: the owner did not allow it.');
+  });
+
+  test('a command the owner allowed as the settings asked is not asked about again by agy', async () => {
+    const asked: PermissionRequest[] = [];
+    const s = start({ askBefore: () => ['echo'], askOwner: async (r) => (asked.push(r), { allow: true }) }, 'bypass echo hi');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['ran']);
+    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo hi' }, before: 'echo' }]);
   });
 
   test('without anyone to ask, such a request is refused', async () => {

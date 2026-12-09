@@ -131,6 +131,10 @@ describe('.obeya/settings.json', () => {
       language: { value: 'en', source: 'default' },
       demo: { site: { value: null, source: 'default' }, language: { value: null, source: 'default' } },
     });
+    // the commands it has the owner asked about, none unless it says so
+    expect(a.askBefore).toEqual([]);
+    expect(withSettings(defaultsFor(info), () => layerSettings<RepoSettings>({ askBefore: ['git push'] }, {})).askBefore).toEqual(['git push']);
+    expect(withSettings(defaultsFor(info), () => layerSettings<RepoSettings>({ askBefore: ['git push'] }, { askBefore: ['npm publish'] })).askBefore).toEqual(['npm publish']);
     // a repository that names German for what lands in it
     expect(withSettings(defaultsFor(info), () => ({ language: 'de' })).language).toBe('de');
     expect(repoValues(info, 'main', false, { language: 'de' }).language).toEqual({ value: 'de', source: 'repository' });

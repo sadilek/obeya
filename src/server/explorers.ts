@@ -29,6 +29,8 @@ export interface ExplorerOptions {
   runtime: AgentRuntime;
   /** The checkout the agent works in: the one of the idea's repository. */
   pathFor: (card: Item) => string;
+  /** The commands its settings ask before (`AgentSpec.askBefore`). */
+  askBefore?: (card: Item) => string[];
   /** The language of what lands in the idea's repository (`language` of its settings); English when left out. */
   repoLanguage?: (card: Item) => Language;
   /** The workers' permission mode: the agent has their tools and runs as they do. */
@@ -330,6 +332,7 @@ export class Explorers {
         spendOn: card.id,
         ...(agent ? { agent } : {}),
         ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
+        askBefore: () => this.o.askBefore?.(card) ?? [],
         system: system(this.o.board.conversation(), this.o.board.language(), this.o.repoLanguage?.(card) ?? 'en', !!this.o.toObeya) + (preferences ? `\n\n${preferences}` : ''),
         tools: this.tools(card.id, live),
         contextUpdate: () => [this.buildNote(card.id, live), this.preferencesUpdate(live)].filter(Boolean).join('\n\n') || undefined,

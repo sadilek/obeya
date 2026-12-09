@@ -24,6 +24,7 @@ in `package.json`, work landing through pull requests on GitHub, demos shared on
   "direct": false,
   "autoMerge": true,
   "checks": ["pnpm lint", "pnpm typecheck", "pnpm test"],
+  "askBefore": ["git push", "pnpm publish"],
   "setup": "pnpm install",
   "planDocs": { "dir": "docs/plan", "exclude": ["TEMPLATE.md"] },
   "softPaths": ["docs/"],
@@ -76,6 +77,14 @@ What a worker runs first in a fresh workspace, typically installing dependencies
 What a worker runs before it hands its work over (lint, types, tests). Each must pass; the worker
 fixes what fails. Keep them to what runs in minutes on one machine, without services the clone
 does not have. Default: none.
+
+### `askBefore` — commands
+
+Commands an agent asks the owner about before it runs them, each by how it starts: `"git push"`
+also covers `git push --force origin main`, and `git -C api push`. The card then waits with the
+whole command and "Allow" or "Deny". Every command of a line counts (`pnpm test && git push`), as
+do those in `$(…)`, `bash -c '…'` and after `sudo` or `env`; what a script runs does not, so this
+guards against slips and is no lock. It works the same on every harness. Default: none.
 
 ### `land` — `"pr"` or `"main"`
 

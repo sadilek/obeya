@@ -61,6 +61,7 @@ function tidySettings(s: z.infer<typeof settingsShape> | undefined): RepoSetting
     ...s,
     branch: s.branch?.trim() || undefined,
     checks: list(s.checks),
+    askBefore: list(s.askBefore),
     setup: s.setup?.trim(),
     planDocs: dir ? { dir, exclude: list(s.planDocs!.exclude)! } : undefined,
     softPaths: list(s.softPaths),
