@@ -23,12 +23,14 @@ export const UPDATE = 77;
 export const TAKEOVER = 78;
 
 /**
- * What an exit code the server crashed with tells, after the code itself: on Windows Bun reports a
- * status the system ended the process with by its lowest byte, so a fail-fast abort (0xC0000409,
- * what runtimes do when the system refuses them memory) reads 9, as if it were the signal.
+ * What an exit code the server crashed with may tell, after the code itself: on Windows Bun reports
+ * a status the system ended the process with by its lowest byte, so a fail-fast abort (0xC0000409)
+ * reads 9, as if it were the signal. The byte alone cannot tell that status for certain, nor a
+ * fail-fast abort why it happened: the line names it as likely, with one cause seen.
  */
 export function endedHow(code: number, platform = process.platform): string {
-  if (platform === 'win32' && code === 9) return ': Windows aborted it (0xC0000409), most often because the machine ran out of memory; a full system disk keeps the page file from growing';
+  if (platform === 'win32' && code === 9)
+    return ': on Windows most likely a fail-fast abort (0xC0000409), which a process takes on a fault it cannot go on from, such as the system refusing it memory (a full system disk keeps the page file from growing)';
   return '';
 }
 

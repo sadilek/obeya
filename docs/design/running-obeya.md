@@ -570,11 +570,11 @@ server: when the checkout moves to commits that change code (not only `docs/`, `
 when `package.json` or `bun.lock` changed (a failure is logged and the restart goes ahead). Workers
 resume, and an open page reloads when it reconnects to a new server process. A server that ends
 otherwise ends the supervisor with its exit code, and the supervisor's last line says what that code
-means where it is not plain: on Windows Bun reports the status the system ended a process with by
-its lowest byte, so a fail-fast abort (0xC0000409, what the runtime does when the system refuses it
-memory, as on a machine whose full system disk keeps the page file from growing) reads 9, like a
-kill signal (2026-12-07, after such a crash had the owner look for a cause in Obeya's stalls). What counts as new is
-measured from the commit the server started from, and a restart waits until HEAD has held still for
+likely means where it is not plain: on Windows Bun reports the status the system ended a process
+with by its lowest byte, so a fail-fast abort (0xC0000409, which a process takes on a fault it
+cannot go on from, such as the system refusing it memory where a full system disk keeps the page
+file from growing) reads 9, like a kill signal. The byte alone cannot prove the status, so the line
+names it as likely (2026-12-07). What counts as new is measured from the commit the server started from, and a restart waits until HEAD has held still for
 a round (a landing under way finishes first), HEAD checked once more after git has told what
 changed. While nothing moves, the watch starts no process: every two seconds it compares the files
 HEAD stands on (HEAD, each ref it names on the way to a commit, a branch possibly naming another,
