@@ -1057,8 +1057,8 @@ describe('clones the configuration no longer names', () => {
     expect(watched.pool([])[0]!.kept!.map((k) => k.path).toSorted()).toEqual(paths);
     expect(changes).toBe(4);
     for (const p of paths) expect(existsSync(join(p, '.git'))).toBe(true);
-    // the folder stays as it is, but its app was stopped: nothing else would stop it
-    expect(stopped().toSorted()).toEqual(paths);
+    // each stays as it is, with what runs there: what a card ran there ended as it gave the clone back
+    expect(stopped()).toEqual([]);
     // the work landed or was thrown away: the next start finds nothing left, and the folders go
     git(changed, 'checkout', '--quiet', '.');
     rmSync(join(untracked, 'notes.txt'));
@@ -1275,7 +1275,7 @@ describe('clones the configuration no longer names', () => {
     const b = board.create({ title: 'B', x: 0, y: 0 }).id;
     const held = spaces.lease(a, 'obeya/a');
     await held.ready;
-    const app = await leftBehind(held.path);
+    const app = await leftBehind(held.path, { card: a });
     try {
       spaces.release(a);
       const next = spaces.lease(b, 'obeya/b');
@@ -1296,7 +1296,7 @@ describe('clones the configuration no longer names', () => {
     const b = board.create({ title: 'B', x: 0, y: 0 }).id;
     const held = spaces.lease(a, 'obeya/a');
     await held.ready;
-    const app = await leftBehind(held.path);
+    const app = await leftBehind(held.path, { card: a });
     try {
       // freed from within git's queue for the clone, as a deleted card's is
       const freeing = spaces.abandon(held.path);
@@ -1311,6 +1311,42 @@ describe('clones the configuration no longer names', () => {
       if (alive(app)) process.kill(app, 'SIGKILL');
     }
   }, 30_000);
+
+  test("a clone the owner listed, given back, has what the card ran there ended, and what the owner runs there runs on, also once it has left the pool", async () => {
+    const own = join(dir, 'own');
+    gitClone(origin, own);
+    identify(own);
+    // the stop command hears which card it runs for
+    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: WINDOWS ? `echo %OBEYA_CARD%> "${join(dir, 'card')}"` : `echo "$OBEYA_CARD" > "${join(dir, 'card')}"` });
+    spaces.register(own, [origin], { origin });
+    const owners = await leftBehind(own);
+    const started = [owners];
+    const runs = async (title: string, giveBack: (card: string) => unknown) => {
+      const card = board.create({ title, x: 0, y: 0 }).id;
+      const held = spaces.lease(card, `obeya/${title}`);
+      expect(held.path).toBe(own);
+      await held.ready;
+      const app = await leftBehind(own, { card });
+      started.push(app);
+      await giveBack(card);
+      await until(() => !alive(app), 10_000);
+      expect(readFileSync(join(dir, 'card'), 'utf8').trim()).toBe(card);
+      expect(alive(owners)).toBe(true);
+    };
+    try {
+      await runs('A', (card) => spaces.release(card));
+      await runs('B', () => spaces.abandon(own));
+      await runs('C', (card) => spaces.evict(card));
+      await runs('D', (card) => {
+        spaces.keepOnly(null, []);
+        spaces.release(card);
+        expect(spaces.list()).toEqual([]);
+      });
+    } finally {
+      for (const pid of started) if (alive(pid)) process.kill(pid, 'SIGKILL');
+      await until(() => !started.some(alive), 5000);
+    }
+  }, 60_000);
 
   test('clones made after their pool no longer wants them stay out of it', async () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws });

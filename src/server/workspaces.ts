@@ -956,7 +956,7 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * A clone that left the pool: one Obeya made goes from disk, its app stopped first, unless
-   * something in it would be lost (`unlanded`); then it stays with its app stopped, the log says once what lies in it,
+   * something in it would be lost (`unlanded`); then it stays, the log says once what lies in it,
    * and the pool shows it (`kept`) until a later start finds it can go. A host that does not
    * answer is asked again at the next start. One the owner listed is never touched.
    */
@@ -977,6 +977,7 @@ export class Workspaces implements CardWorkspaces {
   private async clearAway(path: string) {
     // registered again, on any canvas, while it was looked at: it is a workspace again
     const taken = () => claimed.has(path) || this.store.hasWorkspace(path);
+    await stopping.get(path);
     const o = { origins: this.o.origins ?? [], main: branchSetting(this.o.repoPath) || undefined };
     // what stopping the app leaves behind (a snapshot its stop command or the app on ending writes, say)
     // counts too: looked at again after it
@@ -990,8 +991,6 @@ export class Workspaces implements CardWorkspaces {
       }
       if (lost.length) {
         const what = lostText(lost);
-        // it stays, but what runs from it ends, as from any clone that left the pool
-        if (!after && !kept.has(path) && !taken()) await this.quiet(path);
         if (!kept.has(path) || lostText(kept.get(path)!) !== what) {
           console.log(`clone ${path} left the pool and stays on disk: ${what}`);
           kept.set(path, lost);
@@ -1328,7 +1327,7 @@ export class Workspaces implements CardWorkspaces {
       this.releasing.add(cardId);
       return;
     }
-    this.free(path, true);
+    this.free(path, cardId);
   }
 
   /**
@@ -1357,7 +1356,7 @@ export class Workspaces implements CardWorkspaces {
         await gitAsync(path, ...AS_OBEYA, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '--no-verify', '-m', `Uncommitted work, kept by Obeya as the card's workspace went to another card\n\n${SAVED}`);
       }
       // given back meanwhile (a stop that had asked git before) and perhaps taken by another card, which waits for this
-      if (this.leasedBy(cardId) === path) this.free(path, true);
+      if (this.leasedBy(cardId) === path) this.free(path, cardId);
       return path;
     });
   }
@@ -1484,26 +1483,24 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * Frees a clone or worktree for other cards; a clone the configuration no longer names leaves the
-   * pool, and its folder goes where nothing would be lost. `stop`: a card worked there, and what it
-   * ran there (its app, a dev server) ends (`quiet`), before another card may take it: nothing else
+   * pool, and its folder goes where nothing would be lost. `card`: it worked there, and what it ran
+   * there (its app, a dev server) ends (`quiet`), before another card may take it: nothing else
    * would end it while the workspace waits in the pool, for weeks perhaps, holding its memory. The
    * stop is under `stopping`, not `clearing`: called from within a `clearing` of the same path before
    * that one is recorded, a second one would not be waited for.
    */
-  private free(path: string, stop = false) {
-    if (!this.leaving.delete(path)) {
-      this.store.setLease(path, null);
-      if (stop) {
-        const quieted = this.quiet(path).catch(() => {});
-        stopping.set(path, quieted);
-        void quieted.then(() => stopping.get(path) === quieted && stopping.delete(path));
-      }
-      // what the card left in it decides whether the next one takes it
-      if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
-      return;
+  private free(path: string, card?: string) {
+    const leaves = this.leaving.delete(path);
+    if (leaves) this.store.removeWorkspace(path);
+    else this.store.setLease(path, null);
+    if (card) {
+      const quieted = this.quiet(path, card).catch(() => {});
+      stopping.set(path, quieted);
+      void quieted.then(() => stopping.get(path) === quieted && stopping.delete(path));
     }
-    this.store.removeWorkspace(path);
-    this.retire(path);
+    if (leaves) return this.retire(path);
+    // what the card left in it decides whether the next one takes it
+    if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
   }
 
   /**
@@ -1522,7 +1519,7 @@ export class Workspaces implements CardWorkspaces {
       // one git is still making ready is freed once git is done
       if (this.preparing.has(by)) return false;
       if (this.cloned(path)) {
-        this.free(path, true);
+        this.free(path, by);
         return true;
       }
       if (existsSync(path)) {
@@ -2399,19 +2396,20 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * Stops what runs from the workspace at `path` before its folder goes: the repository's stop
-   * command (`app.stop`), then every process still running
-   * from the folder (`endProcessesIn`), which that command's own bookkeeping may not know of (an
+   * command (`app.stop`), then every process still running from the folder (`endProcessesIn`), or,
+   * where `card` gives it back and the folder stays, those that card started (in a clone the owner
+   * listed, their own programs run too), which that command's own bookkeeping may not know of (an
    * app started some other way, or one whose list of process IDs went first). On Windows a process
    * holds the files it has open: one left running would keep the removal from finishing, and run on
-   * with nothing to find it by. Best effort: the folder goes either way.
+   * with nothing to find it by. Best effort: the folder goes, or is free, either way.
    */
-  private async quiet(path: string) {
+  private async quiet(path: string, card?: string) {
     if (this.o.stop) {
-      const stopped = await runAppCommand(path, this.o.stop);
+      const stopped = await runAppCommand(path, this.o.stop, { card });
       if (!stopped.ok) console.error(`workspace ${path}: ${this.o.stop} failed: ${stopped.output}`);
     }
     try {
-      const ended = await endProcessesIn(path);
+      const ended = await endProcessesIn(path, card);
       if (ended.length) console.log(`workspace ${path}: ended ${ended.length} process(es) still running from it (${ended.join(', ')})`);
     } catch (e) {
       console.error(`workspace ${path}: ending what runs from it: ${messageOf(e)}`);

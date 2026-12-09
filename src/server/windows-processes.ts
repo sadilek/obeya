@@ -1,4 +1,4 @@
-// The processes on this Windows machine with their programs, command lines and working directories
+// The processes on this Windows machine with their programs, command lines, working directories and cards
 // (`folder-processes.ts`), read in a thread of their own: Windows tells no other process's working
 // directory by any command (not WMI, not tasklist), and a dev server's often names its folder
 // nowhere else (`node index.mjs` started there). Each is read from the process's own memory, which
@@ -6,6 +6,7 @@
 // process, seconds for all, which would hold up the server's thread.
 
 import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { CARD_VAR } from './card-mark';
 import type { Running } from './folder-processes';
 
 declare const self: Worker;
@@ -39,12 +40,14 @@ const QUERY_LIMITED = 0x1000;
 const QUERY_AND_READ = QUERY_LIMITED | 0x0010;
 /** PROCESSENTRY32W on 64-bit Windows: its size, and where the process ID, its parent's and the program's name lie. */
 const ENTRY = { size: 568, pid: 8, ppid: 32, name: 44 };
-/** Where the 64-bit PEB points to its RTL_USER_PROCESS_PARAMETERS, and where those hold the working directory, the program and the command line. */
+/** Where the 64-bit PEB points to its RTL_USER_PROCESS_PARAMETERS, and where those hold the working directory, the program, the command line, and the environment with its size. */
 const PEB_PARAMS = 0x20;
-const PARAMS = { cwd: 0x38, exe: 0x60, cmd: 0x70 };
+const PARAMS = { cwd: 0x38, exe: 0x60, cmd: 0x70, env: 0x80, envSize: 0x3f0 };
+/** An environment larger than this is none: what was read there is no size. */
+const MAX_ENV = 4 << 20;
 
 /**
- * The processes on this machine, each with its program, command line and working directory read
+ * The processes on this machine, each with its program, command line, working directory and card read
  * from its process parameters: those started since `since` (ms since the epoch) first, then the
  * older ones (which can have moved into the folder only later) while `until` has not passed; those
  * left over without: only what the process tells without reading its memory.
@@ -62,7 +65,7 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
       const pid = entry.readUInt32LE(ENTRY.pid);
       const ppid = entry.readUInt32LE(ENTRY.ppid);
       if (pid === 0) continue;
-      all.push({ pid, ppid, exe: '', cmd: '', cwd: '' });
+      all.push({ pid, ppid, exe: '', cmd: '', cwd: '', card: '' });
     }
   } finally {
     k.CloseHandle(snap);
@@ -91,8 +94,8 @@ function startedMs(k: Kernel, pid: number): number {
   }
 }
 
-function readParams(k: Kernel, pid: number): { exe: string; cmd: string; cwd: string } {
-  const none = { exe: '', cmd: '', cwd: '' };
+function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid'> {
+  const none = { exe: '', cmd: '', cwd: '', card: '' };
   const h = k.OpenProcess(QUERY_AND_READ, 0, pid) as bigint;
   if (!h) return none;
   try {
@@ -110,7 +113,12 @@ function readParams(k: Kernel, pid: number): { exe: string; cmd: string; cwd: st
       if (!u) return '';
       return read(u.readBigUInt64LE(8), u.readUInt16LE(0))?.toString('utf16le') ?? '';
     };
-    return { exe: text(PARAMS.exe), cmd: text(PARAMS.cmd), cwd: text(PARAMS.cwd) };
+    const number = (off: number) => read(params + BigInt(off), 8)?.readBigUInt64LE(0) ?? 0n;
+    const size = number(PARAMS.envSize);
+    const env = size <= MAX_ENV ? (read(number(PARAMS.env), Number(size))?.toString('utf16le') ?? '') : '';
+    // Windows' variables are the same in any case
+    const card = env.split('\0').find((v) => v.toUpperCase().startsWith(`${CARD_VAR}=`));
+    return { exe: text(PARAMS.exe), cmd: text(PARAMS.cmd), cwd: text(PARAMS.cwd), card: card?.slice(CARD_VAR.length + 1) ?? '' };
   } catch {
     return none;
   } finally {

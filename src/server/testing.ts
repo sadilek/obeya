@@ -1,5 +1,6 @@
 // Test doubles, and git repositories for tests.
 
+import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { afterAll, afterEach, beforeEach } from 'bun:test';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -542,9 +543,10 @@ export async function cpuTime(run: () => unknown): Promise<number> {
 }
 
 /** Starts a process that runs on in `cwd` the way an app's start script leaves one behind: detached, its starter gone. Its pid. */
-export async function leftBehind(cwd: string): Promise<number> {
-  const script = `const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
-  const starter = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe' });
+export async function leftBehind(cwd: string, o: { card?: string; code?: string } = {}): Promise<number> {
+  const code = o.code ?? 'setInterval(() => {}, 1000)';
+  const script = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(code)}], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
+  const starter = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', env: { ...process.env, ...(o.card ? cardEnv(o.card) : {}) } });
   const pid = Number((await new Response(starter.stdout).text()).trim());
   await starter.exited;
   return pid;

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { remote, sh } from './hosts';
 import { messageOf } from '../core/text';
 import { spawnOutput } from './spawn';
+import { cardEnv } from './card-mark';
 import { commandWords, programName, RUNTIMES, SHELLS } from './folder-processes';
 
 /** An app's stop takes seconds; one that hangs this long counts as failed. */
@@ -48,16 +49,18 @@ export function scriptOf(command: string): string | null {
  * whether it exited 0, and what it printed. A script it runs that the workspace lacks (`missing`,
  * `scriptOf`) means its branch is older than the command (the script came into the repository
  * later): nothing of it can run there, so there is nothing to stop, and the command does not run.
+ * `card`: the card it runs for, whose mark it and what it starts carry (`card-mark.ts`).
  */
-export async function runAppCommand(cwd: string, command: string, timeout = APP_TIMEOUT): Promise<{ ok: boolean; output: string; missing?: string }> {
+export async function runAppCommand(cwd: string, command: string, { card, timeout = APP_TIMEOUT }: { card?: string; timeout?: number } = {}): Promise<{ ok: boolean; output: string; missing?: string }> {
   const script = scriptOf(command);
+  const env = card ? cardEnv(card) : {};
   const there = remote(cwd);
   if (there) {
     if (script) {
       const r = await there.host.run(`[ -e ${sh(script)} ] || echo missing`, { cwd: there.path, timeout });
       if (r.code === 0 && r.stdout.trim() === 'missing') return { ok: true, output: '', missing: script };
     }
-    const r = await there.host.run(command, { cwd: there.path, timeout });
+    const r = await there.host.run(command, { cwd: there.path, timeout, env });
     return { ok: r.code === 0, output: `${r.stdout}${r.stderr}`.trim() || (r.code === 0 ? '' : `exit code ${r.code}`) };
   }
   if (script && !existsSync(join(cwd, script))) return { ok: true, output: '', missing: script };
@@ -66,7 +69,7 @@ export async function runAppCommand(cwd: string, command: string, timeout = APP_
   const windows = process.platform === 'win32';
   const shell = windows ? ['cmd.exe', '/d', '/s', '/c', `"${command}"`] : ['sh', '-c', command];
   try {
-    const r = await spawnOutput(shell, { cwd, stdin: 'ignore', timeout, ...(windows ? { windowsVerbatimArguments: true } : {}) });
+    const r = await spawnOutput(shell, { cwd, stdin: 'ignore', timeout, env: { ...process.env, ...env }, ...(windows ? { windowsVerbatimArguments: true } : {}) });
     return { ok: r.code === 0, output: `${r.stdout}${r.stderr}`.trim() || (r.code === 0 ? '' : r.signal ? `stopped (${r.signal})` : `exit code ${r.code}`) };
   } catch (e) {
     return { ok: false, output: messageOf(e) };

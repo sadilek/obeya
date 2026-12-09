@@ -155,12 +155,12 @@ export class CardApps {
     if (!stop) return;
     const workspace = this.o.board.row(cardId).workspace!;
     const still = this.w.sameRun(cardId);
-    const kept = keep ? await runAppCommand(workspace, keep) : null;
+    const kept = keep ? await runAppCommand(workspace, keep, { card: cardId }) : null;
     if (kept?.ok && !kept.missing) {
       if (still()) this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.parkKept);
       return;
     }
-    const result = await runAppCommand(workspace, stop);
+    const result = await runAppCommand(workspace, stop, { card: cardId });
     // the card's work ended or started afresh meanwhile: its row is no longer this workspace's
     if (!still()) return;
     // a branch older than the stop command: nothing of the app runs there to stop

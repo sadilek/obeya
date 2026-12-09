@@ -1,10 +1,12 @@
-// The processes that run from a workspace's folder, ended before the folder goes (design: Parking).
+// The processes that run from a workspace's folder, ended before the folder goes (design: Parking),
+// or those of them a card started (`card-mark.ts`), as it gives the workspace back.
 // A repository's stop command finds only what its own bookkeeping names (a file of process IDs it
 // wrote at the start, say): an app started some other way, or one whose bookkeeping went first,
 // would run on with the folder half removed (on Windows the files it holds open keep the removal
 // from finishing), and nothing would find it again.
 
 import { realpathSync, statSync } from 'node:fs';
+import { CARD_VAR } from './card-mark';
 import { remote, sh } from './hosts';
 import { spawnOutput } from './spawn';
 
@@ -15,6 +17,11 @@ export interface Running {
   exe: string;
   cmd: string;
   cwd: string;
+  /**
+   * The card it runs for, as its environment says (`CARD_VAR`): '' for none, or where it is another
+   * user's; null where macOS keeps it to itself, as it does for its own programs (`/bin/sh`).
+   */
+  card: string | null;
 }
 
 /**
@@ -150,9 +157,27 @@ export function ownLine(all: Running[], self: number): Set<number> {
   return own;
 }
 
-/** What is to end of `all` for the folder at `dirs`: what runs from it, with what each started, `spared` aside. */
-export function toEnd(all: Running[], dirs: string[], windows: boolean, spared: Set<number>): number[] {
-  const matched = all.filter((p) => !spared.has(p.pid) && runsFrom(p, dirs, windows)).map((p) => p.pid);
+/**
+ * Those of `here` that `card`'s agents or app commands started: they carry its mark, or, where the
+ * machine keeps their environment to itself, started one that does (`sh run.sh`, whose server does).
+ */
+function startedFor(card: string, all: Running[], here: Running[]): Running[] {
+  const mine = new Set(here.filter((p) => p.card === card));
+  const untold = new Map(here.filter((p) => p.card === null).map((p) => [p.pid, p]));
+  for (const p of all) {
+    if (p.card !== card) continue;
+    for (let by = untold.get(p.ppid); by && !mine.has(by); by = untold.get(by.ppid)) mine.add(by);
+  }
+  return [...mine];
+}
+
+/**
+ * What is to end of `all` for the folder at `dirs`: what runs from it (with `card`, only what that
+ * card started), with what each started, `spared` aside.
+ */
+export function toEnd(all: Running[], dirs: string[], windows: boolean, spared: Set<number>, card?: string): number[] {
+  const here = all.filter((p) => !spared.has(p.pid) && runsFrom(p, dirs, windows));
+  const matched = (card === undefined ? here : startedFor(card, all, here)).map((p) => p.pid);
   const ending = new Set([...matched, ...descendants(all, matched)]);
   return [...ending].filter((p) => !spared.has(p));
 }
@@ -160,10 +185,12 @@ export function toEnd(all: Running[], dirs: string[], windows: boolean, spared: 
 /**
  * Ends every process that runs from the folder at `path` (`runsFrom`; there, for a workspace on
  * another machine), with what each started: Obeya itself, what started it, and what Obeya runs
- * there itself (git) excepted. Returns the process IDs it ended. Best effort: a machine that does
- * not tell (a process of another user) keeps those.
+ * there itself (git) excepted. With `card`, only those that card's agents or app commands started
+ * (`card-mark.ts`): the folder stays, and what else runs there is the owner's or another card's.
+ * Returns the process IDs it ended. Best effort: a machine that does not tell (a process of another
+ * user) keeps those.
  */
-export async function endProcessesIn(path: string): Promise<number[]> {
+export async function endProcessesIn(path: string, card?: string): Promise<number[]> {
   const there = remote(path);
   if (there) {
     // the folder as the host's links resolve it, and the listing shell's own process to spare
@@ -172,7 +199,7 @@ export async function endProcessesIn(path: string): Promise<number[]> {
     const parsed = listing(listed.stdout);
     if (!parsed) return [];
     const { real, self, all } = parsed;
-    const pids = toEnd(all, [there.path, real], false, ownLine(all, self));
+    const pids = toEnd(all, [there.path, real], false, ownLine(all, self), card);
     if (pids.length) await there.host.run(`kill -TERM ${pids.join(' ')} 2>/dev/null; sleep ${GRACE_MS / 1000}; kill -KILL ${pids.join(' ')} 2>/dev/null; true`, { timeout: 30_000 });
     return pids;
   }
@@ -186,7 +213,7 @@ export async function endProcessesIn(path: string): Promise<number[]> {
     return [];
   }
   const all = await localProcesses(windows ? born - BORN_SLACK_MS : 0);
-  const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid));
+  const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid), card);
   if (!pids.length) return [];
   if (windows) await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/T', '/F'], { stdin: 'ignore', timeout: 30_000 });
   else await endPosix(pids);
@@ -194,8 +221,8 @@ export async function endProcessesIn(path: string): Promise<number[]> {
 }
 
 /**
- * The processes on this machine; on Windows with their program, command line and working
- * directory, those started since `since` (ms since the epoch) first, the older ones as long as
+ * The processes on this machine; on Windows with their program, command line, working
+ * directory and card, those started since `since` (ms since the epoch) first, the older ones as long as
  * time remains (`windows-processes.ts`).
  */
 export async function localProcesses(since = 0): Promise<Running[]> {
@@ -235,9 +262,17 @@ async function endPosix(pids: number[]) {
 }
 
 /**
+ * The cards of macOS's processes (`Running.card`), for the process IDs given: the kernel's copy of
+ * each one's arguments and environment (`KERN_PROCARGS2`), "<pid> <card>" a line, "<pid> ?" where it
+ * leaves out the environment. `ps -E` reads the same, but loses the environment of a program that
+ * changed its title (Next's dev server), whose arguments then no longer count as many as it started with.
+ */
+const MAC_CARDS = String.raw`for my $p (@ARGV) { my $b = "\0" x 1048576; my $n = pack("Q", 1048576); next if syscall(202, pack("i3", 1, 49, $p), 3, $b, $n, 0, 0); $b = substr($b, 0, unpack("Q", $n)); if ($b =~ /.*\0${CARD_VAR}=([^\0\r\n]+)/s) { print "$p $1\n" } elsif ($b !~ /\0[A-Za-z_]\w*=/) { print "$p ?\n" } }`;
+
+/**
  * Lists the processes on a POSIX machine: their command lines from `ps`; working directories and
  * programs from `/proc` (Linux), or from `lsof` and `ps` (macOS: its `comm` is the program's path),
- * in one call each rather than one per process. `lsof` asks only for the user's own processes where
+ * and the cards they run for from `/proc` or the kernel (`MAC_CARDS`; `ps` on a Mac without Perl), in one call each rather than one per process. `lsof` asks only for the user's own processes where
  * Obeya does not run as root: it could end no others, and it answers in half the time.
  */
 const POSIX_LIST = [
@@ -247,6 +282,10 @@ const POSIX_LIST = [
   'elif [ "$(id -u)" = 0 ]; then lsof -nP -a -d cwd -Fpn 2>/dev/null',
   'else lsof -nP -a -d cwd -u "$(id -u)" -Fpn 2>/dev/null; fi',
   "[ -d /proc/self ] || { echo '--- programs'; ps ax -o pid=,comm=; }",
+  "echo '--- cards'",
+  `if [ -d /proc/self ]; then grep -az '^${CARD_VAR}=' /proc/[0-9]*/environ /dev/null 2>/dev/null | tr '\\0' '\\n'`,
+  `elif [ -x /usr/bin/perl ]; then ps ax -o pid= | xargs /usr/bin/perl -e ${sh(MAC_CARDS)}`,
+  String.raw`else ps axEww -o pid=,args= | sed -n 's/^ *\([0-9]*\) .* ${CARD_VAR}=\([^ ]*\).*/\1 \2/p'; fi`,
   'true',
 ].join('; ');
 
@@ -258,14 +297,17 @@ export function listing(out: string): { real: string; self: number; all: Running
   return { real: out.slice(0, at.index).trim(), self: Number(at[1]), all: parsePosix(out.slice(at.index + at[0].length + 1)) };
 }
 
+const LINUX_CARD = new RegExp(`^/proc/(\\d+)/environ:${CARD_VAR}=(.+)$`);
+
 export function parsePosix(out: string): Running[] {
   // each section begins on a line of its own (the listing's own command line, in `ps`, names them too)
   const [listed = '', rest = ''] = out.split(/^--- dirs$/m);
-  const [dirs = '', programs = ''] = rest.split(/^--- programs$/m);
+  const [found = '', cards = ''] = rest.split(/^--- cards$/m);
+  const [dirs = '', programs = ''] = found.split(/^--- programs$/m);
   const all = new Map<number, Running>();
   for (const line of listed.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
-    if (m) all.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), exe: '', cmd: m[3]!.trim(), cwd: '' });
+    if (m) all.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), exe: '', cmd: m[3]!.trim(), cwd: '', card: '' });
   }
   let pid = 0;
   for (const line of dirs.split('\n')) {
@@ -288,6 +330,12 @@ export function parsePosix(out: string): Running[] {
     const m = /^\s*(\d+)\s(.*)$/.exec(line);
     const p = m && all.get(Number(m[1]));
     if (p && m[2]!.trim().startsWith('/')) p.exe = m[2]!.trim();
+  }
+  for (const line of cards.split('\n')) {
+    // Linux: "/proc/123/environ:OBEYA_CARD=<card>"; macOS: "123 <card>", "123 ?" where it does not tell
+    const m = LINUX_CARD.exec(line) ?? /^(\d+) (.+)$/.exec(line);
+    const p = m && all.get(Number(m[1]));
+    if (p) p.card = m[2] === '?' ? null : m[2]!;
   }
   return [...all.values()];
 }

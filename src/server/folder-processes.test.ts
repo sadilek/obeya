@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { endProcessesIn, interactive, listing, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
-import { alive, leftBehind, removeDir, until } from './testing';
+import { onHost, registerHost } from './hosts';
+import { alive, fakeSsh, leftBehind, removeDir, until } from './testing';
 
-const proc = (o: Partial<Running>): Running => ({ pid: 1, ppid: 0, exe: '', cmd: '', cwd: '', ...o });
+const proc = (o: Partial<Running>): Running => ({ pid: 1, ppid: 0, exe: '', cmd: '', cwd: '', card: '', ...o });
 
 describe('runsFrom', () => {
   const dir = 'D:\\obeya\\workspaces\\campus\\3c79a644';
@@ -67,8 +68,8 @@ test("a host's listing: the folder's real path, the listing's own shell, though 
     real: '/private/srv/ws/1',
     self: 50,
     all: [
-      { pid: 50, ppid: 9, exe: '', cmd: `sh -c cd /srv/ws/1; echo "--- self $$"; ps; echo '--- dirs'`, cwd: '/' },
-      { pid: 51, ppid: 50, exe: '', cmd: 'ps axww', cwd: '' },
+      { pid: 50, ppid: 9, exe: '', cmd: `sh -c cd /srv/ws/1; echo "--- self $$"; ps; echo '--- dirs'`, cwd: '/', card: '' },
+      { pid: 51, ppid: 50, exe: '', cmd: 'ps axww', cwd: '', card: '' },
     ],
   });
 });
@@ -86,6 +87,31 @@ test('what a process from the folder started ends with it, wherever it works; Ob
   expect(toEnd(all, [ws], false, new Set([10, 11])).toSorted()).toEqual([20, 21, 22]);
 });
 
+test("with a card: what it started there ends, the owner's and another card's stay", () => {
+  const ws = '/home/me/ws/1';
+  const all = [
+    proc({ pid: 20, cmd: 'node server.js', cwd: ws, card: 'a' }),
+    // what it started, its environment cleared
+    proc({ pid: 21, ppid: 20, cmd: 'postgres', cwd: '/tmp' }),
+    proc({ pid: 30, cmd: 'node server.js', cwd: ws }),
+    proc({ pid: 31, ppid: 30, cmd: 'esbuild', cwd: ws }),
+    proc({ pid: 40, cmd: 'node server.js', cwd: ws, card: 'b' }),
+    // the card's, at work elsewhere
+    proc({ pid: 50, cmd: 'node server.js', cwd: '/home/me/ws/2', card: 'a' }),
+    // a shell macOS tells no environment of, known by what it started; the owner's is not
+    proc({ pid: 60, cmd: 'sh dev.sh', cwd: ws, card: null }),
+    proc({ pid: 61, ppid: 60, cmd: 'sh serve.sh', cwd: ws, card: null }),
+    proc({ pid: 62, ppid: 61, cmd: 'node server.js', cwd: ws, card: 'a' }),
+    proc({ pid: 70, cmd: 'sh dev.sh', cwd: ws, card: null }),
+    proc({ pid: 71, ppid: 70, cmd: 'node server.js', cwd: ws }),
+  ];
+  const ends = (card?: string) => toEnd(all, [ws], false, new Set(), card).toSorted();
+  expect(ends('a')).toEqual([20, 21, 60, 61, 62]);
+  expect(ends('b')).toEqual([40]);
+  expect(ends('c')).toEqual([]);
+  expect(ends()).toEqual([20, 21, 30, 31, 40, 60, 61, 62, 70, 71]);
+});
+
 test('parsePosix reads ps, /proc and lsof', () => {
   const out = [
     '  101     1 /usr/bin/node /srv/ws/1/node_modules/.bin/vite',
@@ -99,12 +125,16 @@ test('parsePosix reads ps, /proc and lsof', () => {
     'n/home/me',
     '--- programs',
     '  103 /bin/bash',
+    '--- cards',
+    '/proc/101/environ:OBEYA_CARD=card-a',
+    '102 card-b',
+    '103 ?',
     '',
   ].join('\n');
   expect(parsePosix(out)).toEqual([
-    { pid: 101, ppid: 1, exe: '/usr/bin/node', cmd: '/usr/bin/node /srv/ws/1/node_modules/.bin/vite', cwd: '' },
-    { pid: 102, ppid: 1, exe: '', cmd: 'node index.mjs', cwd: '/srv/ws/1/server' },
-    { pid: 103, ppid: 102, exe: '/bin/bash', cmd: '-bash', cwd: '/home/me' },
+    { pid: 101, ppid: 1, exe: '/usr/bin/node', cmd: '/usr/bin/node /srv/ws/1/node_modules/.bin/vite', cwd: '', card: 'card-a' },
+    { pid: 102, ppid: 1, exe: '', cmd: 'node index.mjs', cwd: '/srv/ws/1/server', card: 'card-b' },
+    { pid: 103, ppid: 102, exe: '/bin/bash', cmd: '-bash', cwd: '/home/me', card: null },
   ]);
 });
 
@@ -129,3 +159,50 @@ test('ends what runs from the folder, and nothing outside it', async () => {
     await removeDir(root);
   }
 }, 30_000);
+
+describe("ends what a card started in the folder, not the owner's or another card's", () => {
+  /** What runs on in a folder, by who started it, its processes ended after `check`. */
+  const inFolder = async (check: (ws: string, pids: Record<'mine' | 'retitled' | 'owners' | 'others', number>) => Promise<void>) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'cards-')));
+    const ws = join(root, 'ws');
+    mkdirSync(ws);
+    const pids = {
+      mine: await leftBehind(ws, { card: 'card-a' }),
+      // as Next's dev server does: on macOS `ps` then no longer shows its environment
+      retitled: await leftBehind(ws, { card: 'card-a', code: "process.title = 'next-server (v14)'; setInterval(() => {}, 1000)" }),
+      owners: await leftBehind(ws),
+      others: await leftBehind(ws, { card: 'card-b' }),
+    };
+    try {
+      await Bun.sleep(300);
+      await check(ws, pids);
+    } finally {
+      const all = Object.values(pids);
+      for (const pid of all) if (alive(pid)) process.kill(pid, 'SIGKILL');
+      for (let i = 0; i < 50 && all.some(alive); i++) await Bun.sleep(100);
+      await removeDir(root);
+    }
+  };
+
+  test('here', async () => {
+    await inFolder(async (ws, { mine, retitled, owners, others }) => {
+      expect((await endProcessesIn(ws, 'card-a')).toSorted()).toEqual([mine, retitled].toSorted());
+      await until(() => !alive(mine) && !alive(retitled), 5000);
+      expect([owners, others].map(alive)).toEqual([true, true]);
+      // a folder that goes: whoever started it
+      expect((await endProcessesIn(ws)).toSorted()).toEqual([owners, others].toSorted());
+    });
+  }, 30_000);
+
+  // Windows is no host
+  test.skipIf(process.platform === 'win32')('on a host', async () => {
+    const net = mkdtempSync(join(tmpdir(), 'cards-net-'));
+    registerHost({ name: 'cardbox', ssh: 'me@box', home: join(net, 'home'), program: fakeSsh(join(net, 'net')) });
+    await inFolder(async (ws, { mine, retitled, owners, others }) => {
+      expect((await endProcessesIn(onHost('cardbox', ws), 'card-a')).toSorted()).toEqual([mine, retitled].toSorted());
+      await until(() => !alive(mine) && !alive(retitled), 5000);
+      expect([owners, others].map(alive)).toEqual([true, true]);
+    });
+    await removeDir(net);
+  }, 30_000);
+});

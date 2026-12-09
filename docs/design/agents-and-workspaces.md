@@ -567,8 +567,9 @@ card's own worktree, where the repository makes them, stays the card's.
 A card gives its workspace back once it will not work there again, checked at every board change and
 at start: deleted; a workstream no worker is on once the plan doc on the default branch ticks it off
 or no longer has it; or a lease that outlived its card's work (finished and its worker done, or the
-card names another workspace). What the card ran there (its app, a dev server) is stopped as before
-a folder goes (below), and another card takes the workspace only once that is done, also one that
+card names another workspace). What the card ran there (its app, a dev server) is stopped, also in a
+clone that leaves the pool as the card gives it back, and only that: the owner's own programs there
+and another card's run on (see Parking). Another card takes the workspace only once that is done, also one that
 moves on to it from a clone it found dirty. A clone keeps the card's branch and the rest and is free
 for others once clean; a worktree goes once nothing in it is uncommitted, its branch kept. A deleted card
 brought back with the undo takes its clone back if still free, and git puts it back on the card's
@@ -797,6 +798,18 @@ the script) does not run: nothing of it can run there, so there is nothing to st
 runtime or shell runs (`node`, `python`, `sh`); the command's other words are not looked at, since a
 missing one says nothing (a file of process IDs it reads, an address like `localhost:3000/stop`, a
 log it writes). The same holds for `keep`.
+
+Every agent session of a card, and every app command Obeya runs for it, starts with the environment
+variable `OBEYA_CARD=<card id>`, which all they start inherits, a detached server included. When a
+card gives its workspace back and the folder stays, `app.stop` runs in it, and then Obeya ends the
+processes running from the folder (as told below) that carry that card's id, with what each started.
+Obeya reads the variable from the processes' environments: on Linux, macOS, Windows and, over SSH, on
+hosts. Where an agent changed or cleared it, the process runs on. macOS shows no other process the
+environment of its own programs (`/bin/sh`, `/usr/bin/ruby`): one of those counts as the card's where
+it started a process that carries the id, and runs on otherwise. macOS's `ps -E` misses processes that
+changed their title, as Next's dev server does, so Obeya asks the kernel (`KERN_PROCARGS2`; over SSH
+too, through the Perl macOS comes with). `app.stop` is the repository's and stops what it stops, the
+owner's app too where they started it the same way; it reads `OBEYA_CARD` if it wants to tell them apart.
 
 Before a workspace's folder goes from disk (a worktree once its card has landed, was discarded or is
 done with it, a follow-up's temporary worktree, a clone left the pool), `app.stop` runs in it, and
@@ -1300,10 +1313,15 @@ server's context), and what the repository's work needs.
 - **A workspace given back has what its card ran there stopped** (2026-12-07), before another card
   takes it: parking stops the app only of a card that waits for the owner, so without it the dev
   servers of finished cards run on in free clones, some 40 GB between them on one machine, where a
-  full disk then kept Windows from growing the page file and Obeya's server died of the shortage. A
-  clone that left the pool but stays on disk (something in it would be lost) has its app stopped the
-  same way, the folder untouched. Rejected: stopping them only when the folder goes, which a clone
-  in the pool may not do for weeks.
+  full disk then kept Windows from growing the page file and Obeya's server died of the shortage.
+  Rejected: stopping them only when the folder goes, which a clone in the pool may not do for weeks.
+- **What a card ran is told by a variable its agents hand down** (2026-12-09), not by the folder it
+  runs from: in a clone the owner listed, or their own checkout in the pool, they work too, and every
+  card given back there ended their dev server, test watcher or language server. Only a folder Obeya
+  made itself and now removes is cleared of all that runs from it, since what stays would keep it from
+  going or run on in nothing. Rejected: following who started whom, which breaks once the session that
+  detached a server ends; keeping a list of the processes a card started, which misses those started
+  between two looks.
 - **An unreachable host fails fast** (2026-10-12): asking it on every look for a free clone (almost a
   minute with five clones there) left Obeya unresponsive while a card waited.
 - **Git frees workspaces in the background, the workspace taken until it is done** (2026-10-21):

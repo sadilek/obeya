@@ -228,7 +228,7 @@ describe('handing over with a demo', () => {
     await workers.start(c.id);
     expect(runtime.last.spec.plugins).toEqual([OBEYA_PLUGIN]);
     // a demo's narration finds Obeya, which holds the voice across renders
-    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417' });
+    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id });
     expect(existsSync(DEMO_SKILL_FILE)).toBe(true);
     // a session that does not know the skill reads its file
     expect(runtime.last.inbox[0]).toContain(`recorded with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
@@ -241,19 +241,21 @@ describe('handing over with a demo', () => {
     const read = new Promise<void>((r) => (release = r));
     rebuild({ githubLogin: { env: () => (token ? { GH_TOKEN: token } : undefined), ready: () => read } });
     const before = runtime.sessions.length;
-    await workers.start(manual().id);
+    const c = manual();
+    await workers.start(c.id);
     // not started on whatever gh has active meanwhile
     expect(runtime.sessions.length).toBe(before);
     token = 'gho_work';
     release();
     await until(() => runtime.sessions.length > before);
-    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', GH_TOKEN: 'gho_work' });
+    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id, GH_TOKEN: 'gho_work' });
   });
 
   test("a repository that names the language of its demos gives it to the worker's demo skill", async () => {
     await setup({ ...generic, land: 'main', workspaces: 'clones', demo: { language: 'en' } });
-    await workers.start(manual().id);
-    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', DEMO_LANGUAGE: 'en' });
+    const c = manual();
+    await workers.start(c.id);
+    expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id, DEMO_LANGUAGE: 'en' });
     // named in its instructions too: an HTML artifact is written without the skill, which reads it
     expect(runtime.last.spec.system).toContain("A demo (its narration, report, or an HTML artifact's words) is in English, whatever language the owner talks in. This repository's settings name English for its demos, which holds over the narration language of the demo settings.");
     expect(runtime.last.spec.system).toContain('until they have said anything, German.');

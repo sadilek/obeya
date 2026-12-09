@@ -281,12 +281,12 @@ export class SshHost {
     return this.pathRead ? undefined : this.readPath();
   }
 
-  /** Runs a program (or a shell line) there without blocking the server; `input` is its stdin, after the environment line. */
-  async run(command: string[] | string, o: { cwd?: string; timeout?: number; input?: string } = {}): Promise<Output> {
+  /** Runs a program (or a shell line) there without blocking the server; `input` is its stdin, after the environment line (`env` added to it). */
+  async run(command: string[] | string, o: { cwd?: string; timeout?: number; input?: string; env?: Record<string, string> } = {}): Promise<Output> {
     const [, lost] = await Promise.all([this.loginRead(o.cwd), this.pathKnown()]);
     if (lost) return lost;
     const r = await spawnOutput(this.argv(command, { cwd: o.cwd, env: true }), {
-      stdin: new Blob([this.envLine(o.cwd), o.input ?? '']),
+      stdin: new Blob([this.envLine(o.cwd, o.env), o.input ?? '']),
       ...(o.timeout ? { timeout: o.timeout } : {}),
     });
     const code = r.signal ? LOST : r.code;

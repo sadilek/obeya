@@ -9,6 +9,7 @@ import { changeSize, docImages, fileKind, isImage, normalPath, shownFiles } from
 import { type Awaited, type MoveTo, type WorkerTurn, type ChangeSize, type Item, type Question, type RestartReason, type Share, type Snooze, type Spot, type SpotInput, type ChangeRoute, type UpstreamRef, type AdoptedPr, type ApproveResult } from '../core/types';
 import { answering, askable, pausable, pausableNow, formatQuestion, handedOver, needsYou } from '../core/card';
 import { AGENT_EFFORTS, agentName, type AgentSetting, type CardAgent, cardAgentOf, type Harness, HARNESS_NAMES, HARNESSES, modelFits, storedModel } from '../core/agents';
+import { cardEnv } from './card-mark';
 import { findTranscript } from './transcript';
 import type { CardLanding } from '../core/config';
 import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './board';
@@ -2059,7 +2060,7 @@ export class Workers {
       await this.apps.stopping.get(cardId)?.catch(() => {});
       const stop = this.o.adapter.app?.stop;
       if (stop) {
-        const result = await runAppCommand(path, stop);
+        const result = await runAppCommand(path, stop, { card: cardId });
         if (!result.ok) this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.worker.parkFailed(clip(result.output, 600)));
       }
       let kept: string | null;
@@ -2724,12 +2725,12 @@ export class Workers {
 
   /**
    * What a worker's environment gets: where Obeya is, the language the repository names for its
-   * demos (`DEMO_LANGUAGE`, read by the demo skill), and the token of the GitHub account set for it.
+   * demos (`DEMO_LANGUAGE`, read by the demo skill), the token of the GitHub account set for it, and
+   * the card's mark, by which what the worker starts is found as the card gives its workspace back (`card-mark.ts`).
    */
-  private env(): Record<string, string> | undefined {
+  private env(cardId: string): Record<string, string> {
     const language = this.o.adapter.demo?.language;
-    const env = { ...this.o.env, ...(language ? { DEMO_LANGUAGE: language } : {}), ...this.o.githubLogin?.env() };
-    return Object.keys(env).length ? env : undefined;
+    return { ...this.o.env, ...cardEnv(cardId), ...(language ? { DEMO_LANGUAGE: language } : {}), ...this.o.githubLogin?.env() };
   }
 
   private launch(cardId: string, message: string, resume?: string, images: string[] = []) {
@@ -2750,7 +2751,7 @@ export class Workers {
     ({ text: message, images } = this.opening(cardId, live, message, images));
     // the GitHub account's token, where one is set, the session starts with once it is read
     const login = this.o.githubLogin?.ready();
-    const env = this.env();
+    const env = this.env(cardId);
     // a plan folder outside the repository is the worker's to tick its workstream in, on this machine
     const plans = live.host ? null : outsidePlanDir(this.o.adapter.planDocs.dir);
     // a review card's workspace holds a stranger's code: its Claude Code settings (hooks, MCP servers) and
@@ -2772,7 +2773,7 @@ export class Workers {
       systemFor: (on) => this.brief.system(preferences, on, !!row.prototype_of, this.o.board.item(cardId)),
       tools: this.tools.for(cardId, live, !!row.prototype_of),
       plugins: [OBEYA_PLUGIN],
-      ...(env ? { env } : {}),
+      env,
       contextUpdate: () =>
         [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.unheardNow(cardId, live), this.approvalNote(cardId, live), this.preferencesUpdate(live), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
       askOwner: (request, signal) => this.askOwner(cardId, live, request, signal),
@@ -2786,8 +2787,8 @@ export class Workers {
     if (typeof notes === 'string' && !login) live.session = start(notes);
     else {
       const read = Promise.all([notes, login?.catch(() => undefined)]).then(([n]) => {
-        const now = this.env();
-        return () => start(n, { ...spec, ...(now ? { env: now } : {}) });
+        const now = this.env(cardId);
+        return () => start(n, { ...spec, env: now });
       });
       live.session = startingLater(read, spec);
     }
