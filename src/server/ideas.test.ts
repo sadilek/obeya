@@ -1632,9 +1632,10 @@ describe('an idea its agent snoozes', () => {
     canvas.act(i.id, { action: 'discuss', text: 'Kannst du selbst schlummern und einmal am Tag nachschauen?' });
     const s = explorer();
     const until = later(20 * HOUR);
-    turn(s, 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.', () => {
-      expect(s.call('snooze', { until, why: 'PR auf Antwort prüfen' })).toContain('Obeya resumes this conversation then');
-    });
+    s.emit({ type: 'session', id: 'sess-1' });
+    s.call('reply', { text: 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.', next: { step: 'park', why: 'nichts zu tun' } });
+    expect(s.call('snooze', { until, why: 'PR auf Antwort prüfen' })).toContain('Obeya resumes this conversation then');
+    s.emit({ type: 'idle' });
     return { id: i.id, s, until };
   };
 
@@ -1643,6 +1644,8 @@ describe('an idea its agent snoozes', () => {
     expect(s.closed).toBe(true);
     expect(item(id).snoozed).toEqual({ until: new Date(until).toISOString(), by: 'agent', idea: true, why: 'PR auf Antwort prüfen' });
     expect(item(id).idea).toMatchObject({ status: 'open', thinking: false, yourTurn: false });
+    // not the owner's turn: no step suggested to them
+    expect(item(id).idea!.next).toBeUndefined();
     expect(needsYou(item(id))).toBe(false);
     expect(talk(id).at(-1)).toEqual(['explorer', 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.']);
     expect(board().events(id).find((e) => e.kind === 'state' && e.author === 'explorer')!.text).toMatch(/^Zurückgestellt bis .* · PR auf Antwort prüfen$/);
@@ -1661,6 +1664,8 @@ describe('an idea its agent snoozes', () => {
     expect(woken.call('snooze', { until: later(44 * HOUR), why: 'PR auf Antwort prüfen' })).toContain('Reply if the owner is to hear something now');
     woken.emit({ type: 'text', text: 'Immer noch keine Antwort.' });
     woken.emit({ type: 'idle' });
+    // its closing words after the snooze are not in the conversation
+    expect(board().events(id).some((e) => e.text === 'Immer noch keine Antwort.')).toBe(false);
     expect(talk(id).at(-1)).toEqual(['explorer', 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.']);
     expect(item(id).snoozed).toMatchObject({ idea: true });
     expect(item(id).idea).toMatchObject({ thinking: false, yourTurn: false });

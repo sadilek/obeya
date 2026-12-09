@@ -369,8 +369,8 @@ export class Explorers {
         break;
       case 'text':
         live.lastText = e.text;
-        // what it thinks on the way to its reply; words after the reply only close the turn
-        if (!live.replied && e.text.trim()) this.o.board.log(cardId, 'say', 'explorer', clip(e.text.trim(), 12000));
+        // what it thinks on the way to its reply; words after the reply, or after it snoozed, only close the turn
+        if (!live.replied && !live.snoozed && e.text.trim()) this.o.board.log(cardId, 'say', 'explorer', clip(e.text.trim(), 12000));
         break;
       case 'tool':
         // its own tools show in the conversation and the brief, not as reading
@@ -459,8 +459,8 @@ export class Explorers {
     const covered = variants.length ? variants.every((v) => building.some((i) => i.variant === v.approach)) : building.length > 0;
     if (next?.step === 'prototype' && covered) next = undefined;
     // snoozed by its agent, it does not wait for the owner meanwhile
-    const snoozed = !!this.o.board.snoozedOf(cardId)?.idea;
-    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building.length && !snoozed), questions, next });
+    const snoozed = !!this.o.board.snoozedOf(cardId)?.idea && !questions.length;
+    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building.length && !snoozed), questions, next: snoozed ? undefined : next });
   }
 
   /**
@@ -603,7 +603,8 @@ export class Explorers {
           live.snoozed = true;
           const s: Snooze = { ...target, by: 'agent', idea: true, ...(String(why).trim() ? { why: clip(String(why).trim(), 200) } : {}) };
           this.o.board.snooze(cardId, s);
-          this.o.board.setIdea(cardId, { yourTurn: false });
+          // not the owner's turn meanwhile: no step to suggest to them either
+          this.o.board.setIdea(cardId, { yourTurn: false, next: undefined });
           return `Snoozed until ${snoozedUntil(s)}. ${live.replied ? 'End your turn now' : 'Reply if the owner is to hear something now, then end your turn'}; Obeya resumes this conversation then.`;
         },
       },
