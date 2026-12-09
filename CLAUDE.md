@@ -25,6 +25,7 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   `~/.obeya` of a running Obeya): `bun scripts/scratch-obeya.ts <stage.json>` stages one with its
   cards in about a second (its header describes the stage file; `--stop <port>` ends it). Its
   workers are idle; with `--real-workers` they are real agents on the machine's Claude login.
+- After a change under `app/` (the Mac app's shell): `bun run app --check`.
 - UI checks run in a headless browser through the `browser` skill of Obeya's plugin
   (`obeya:browser`; a session without the plugin reads `plugin/skills/browser/SKILL.md`): `input`
   for trusted clicks, drags, keys held for push-to-talk; `start --fake-mic <wav>` for voice. A

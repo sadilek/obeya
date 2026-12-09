@@ -5,6 +5,11 @@
 //
 //   bun run app [--debug]            builds the shell and runs it from this terminal
 //   bun run app install [--no-open]  installs it as an app of its own, "Obeya (checkout)", and opens it
+//   bun run app --check              checks the shell after a change under app/, without building it
+//
+// --check runs `cargo check` and `cargo fmt --check` in app/, both also when the first fails, and
+// exits 1 when either does. It needs neither cargo on the PATH nor the files a release bundles
+// (app/binaries/, app/staged/), and a later `bun run app` builds on what it compiled.
 //
 // install builds the shell with this checkout, the bun that runs it and the version of app/ on HEAD
 // (and the commit, which the settings show) compiled in, and puts it where the system starts apps from: ~/Applications on a Mac (Spotlight,
@@ -24,15 +29,17 @@ import { spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import tauri from '../app/tauri.conf.json';
 import { replace } from './app-replace';
 import { signingIdentity } from './app-sign';
 import { cargoPath, git, ROOT, script } from './common';
 
 const { fail, args } = script('app');
 const APP = join(ROOT, 'app');
-const { values, positionals } = args({ debug: { type: 'boolean' }, 'build-only': { type: 'boolean' }, 'no-open': { type: 'boolean' } });
+const { values, positionals } = args({ debug: { type: 'boolean' }, 'build-only': { type: 'boolean' }, 'no-open': { type: 'boolean' }, check: { type: 'boolean' } });
 if (positionals.some((p) => p !== 'install')) fail(`no command ${positionals.join(' ')} (only install)`);
 const install = positionals[0] === 'install';
+if (install && values.check) fail('--check installs nothing: run it without install');
 const debug = !!values.debug;
 const target = join(APP, 'target', 'checkout');
 /** What the installed app is called; its identifier keeps it apart from an installed release of Obeya (permissions, single instance). */
@@ -42,6 +49,7 @@ const IDENTIFIER = 'si.obeya.checkout';
 // the shell alone: the server is this checkout's, not a sidecar, and there are no resources to bundle
 const config: Record<string, unknown> = { bundle: { externalBin: null, resources: null } };
 const env: Record<string, string | undefined> = { ...process.env, PATH: cargoPath(), CARGO_TARGET_DIR: target, CI: 'true' };
+if (values.check) check();
 if (install) {
   Object.assign(config, { identifier: IDENTIFIER });
   Object.assign(env, {
@@ -84,6 +92,24 @@ if (!install) {
 }
 
 if (values['build-only']) process.exit(0);
+
+/** `cargo check` and `cargo fmt --check` on the shell, what they found and a line on each at the end; exits. */
+function check(): never {
+  const cargo = Bun.which('cargo', { PATH: cargoPath() });
+  if (!cargo) return fail('no cargo (Rust from https://rustup.rs is needed)');
+  const passes = (cargoArgs: string[], extra: Record<string, string> = {}) =>
+    Bun.spawnSync([cargo, ...cargoArgs], { cwd: APP, stdout: 'inherit', stderr: 'inherit', env: { ...env, ...extra } }).exitCode === 0;
+  // as `tauri build` compiles it (profile, features, the macOS it targets), so it takes over what is compiled
+  // here; Tauri's build script reads the overriding configuration from TAURI_CONFIG, as Tauri's CLI passes it on
+  const compiles = passes(['check', '--all-targets', '--features', 'tauri/custom-protocol', ...(debug ? [] : ['--release'])], {
+    TAURI_CONFIG: JSON.stringify(config),
+    MACOSX_DEPLOYMENT_TARGET: tauri.bundle.macOS.minimumSystemVersion,
+  });
+  const formatted = passes(['fmt', '--check']);
+  console.log(`app: cargo check ${compiles ? 'passed' : 'failed'}`);
+  console.log(`app: cargo fmt --check ${formatted ? 'passed' : `failed; this formats it: ${cargo} fmt --manifest-path app/Cargo.toml`}`);
+  process.exit(compiles && formatted ? 0 : 1);
+}
 
 /** Puts `from` at `to`, also while the app at `to` runs (app-replace.ts). */
 function put(from: string, to: string) {
