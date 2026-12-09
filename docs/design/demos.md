@@ -342,6 +342,14 @@ artifact handed over again) the script does as a staged card's agent through the
 that agent's own tools for it, so the page sees it as from a real agent. A staged HTML artifact is a
 copy, so a take never changes the stage's files.
 
+For a live check with real agents the script stands for the owner the same way: it does what a
+card's buttons do, restarts the server as the owner's "Restart now" does (agents cut off in their
+turn, then resumed), and waits for a card until its agent asks, hands over, fails or ends its turn.
+The worker runs that wait in the background, where its end wakes the worker; polling in the
+foreground, the harness blocks. A card whose agent waits for the owner is told at once; one that
+merely has nobody at work counts as ended only once that has lasted (a second where an agent was
+seen at work, ten where none was), since a start or a nudge leaves such a gap.
+
 Before the first render the worker runs a dry run (`node demo.ts --dry`): the scenes against the app
 without narration or recording, so a scene that waits for a state that never comes fails before
 synthesis. A failing step names the page's URL, the screenshot and Playwright's message on lines of

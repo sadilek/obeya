@@ -678,8 +678,7 @@ stop goes but without waiting for its workers:
   agent. A demo's take keeps it, since it has a page open, and a worker's checks do, since each
   calls its API or opens a page.
 
-Its log says why it ended, and the script's `--login`, `--say` and `--artifact` repeat that,
-telling to stage afresh. It loads the speech recognition only for a recording (the owner pressed
+Its log says why it ended, and the script's other commands repeat that, telling to stage afresh. It loads the speech recognition only for a recording (the owner pressed
 to speak) or a walkthrough that needs it, not ahead when the cursor goes into Obeya's field, as
 the owner's Obeya does.
 

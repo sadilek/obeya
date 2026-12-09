@@ -12,12 +12,13 @@ import { demoSettingsHere, obeyaHome } from '../../plugin/skills/demo/lib/settin
 import { type Language, LANGUAGES } from '../../src/core/locale';
 import type { CanvasSnapshot } from '../../src/core/types';
 import { branchName } from '../../src/server/branches';
+import { CONFIG_FILE } from '../../src/server/config';
 import { videoFacts } from '../../src/server/demo-files';
 import { loginLink, ownerApi, ownerHeaders } from '../../src/server/owner';
 import { mayRecordInto } from '../../src/server/replay';
 import { ROOT, scratchDir, script, writeFiles } from '../common';
 import { waitUp } from '../wait-up';
-import { pickPort, type Staged, stop } from './process';
+import { freed, pickPort, serverIn, type Staged, stop } from './process';
 
 const { fail, run } = script('scratch-obeya');
 
@@ -295,7 +296,7 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   makeHome(stage, home);
   const repos = makeRepositories(stage, dir);
   const code = chooseCode(o, dir);
-  const server = await startServer(stage, { dir, home, port, base, repos, code, supervised: !!o.restarts });
+  const server = await startServer(stage, { dir, home, port, repos, code, supervised: !!o.restarts });
   const done = ({ url, cards, ...rest }: Pick<Staged, 'url' | 'cards'> & Partial<Staged>): Staged => {
     const { canvas: on, repo, ...more } = rest;
     const all = { url, port, dir, ...(on ? { canvas: on } : {}), ...(repo ? { repo } : {}), pid: server.pid, log: server.log, from, endsItself: server.endsItself, cards, ...more };
@@ -586,19 +587,17 @@ function writeConfiguration(stage: Stage, dir: string, { repo, folder, others, f
  */
 async function startServer(
   stage: Stage,
-  s: { dir: string; home: string; port: number; base: string; repos: Repositories; code: ReturnType<typeof chooseCode>; supervised: boolean },
+  s: { dir: string; home: string; port: number; repos: Repositories; code: ReturnType<typeof chooseCode>; supervised: boolean },
 ) {
   const { code, binary, record, replay, idle } = s.code;
   // the owner's key, made before the server starts, which takes it from the home (owner.ts); code from before it has none and ignores it
-  const owner = ownerHeaders(s.home);
-  const log = join(s.dir, 'server.log');
-  const out = openSync(log, 'a');
+  ownerHeaders(s.home);
   // whether the server ends by itself once of no more use (src/server/scratch.ts); code from before that ignores OBEYA_SCRATCH
   const endsItself = (binary ? readFileSync(binary) : readFileSync(join(code, 'src/server/main.ts'))).includes('OBEYA_SCRATCH');
   const { repo, forge } = s.repos;
   const env = {
-    // not supervised: a scratch Obeya restarts itself only when asked to
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'OBEYA_SUPERVISED')),
+    // what the one staging sets for it (OBEYA_SCRATCH_IDLE, say), which a restart keeps
+    ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[0].startsWith('OBEYA_') && e[0] !== 'OBEYA_SUPERVISED' && e[1] !== undefined)),
     OBEYA_HOME: s.home,
     OBEYA_SCRATCH: ROOT,
     ...((stage.upstream || stage.branches?.length) && !stage.pulls?.length ? { OBEYA_FORGE_FILE: join(s.dir, 'forge.json'), OBEYA_PR_POLL: String(stage.prPoll ?? 10) } : {}),
@@ -615,8 +614,7 @@ async function startServer(
   };
   const configFile = writeConfiguration(stage, s.dir, s.repos);
   const canvasArgs = stage.setup ? [] : configFile ? ['--config', configFile] : [repo, ...(stage.clones ? ['--clones', String(stage.clones)] : [])];
-  const serverArgs = [
-    ...canvasArgs,
+  const args = [
     '--port',
     String(s.port),
     ...(s.supervised ? [] : ['--dev']),
@@ -624,24 +622,79 @@ async function startServer(
     ...(record ? ['--record', record] : []),
     ...(replay ? ['--replay', replay] : []),
   ];
-  const server = spawn(binary ?? process.execPath, binary ? serverArgs : ['src/server/main.ts', ...serverArgs], { cwd: binary ? s.dir : code, env, detached: true, stdio: ['ignore', out, out] });
+  const launch: Launch = { command: binary ? [binary] : [process.execPath, 'src/server/main.ts'], cwd: binary ? s.dir : code, canvases: canvasArgs, args, env };
+  writeFileSync(join(s.dir, LAUNCH_FILE), JSON.stringify(launch, null, 2), { mode: 0o600 });
+  const pid = await bringUp(s.dir, s.port, launch, s.code.fromCommit ? ' (code from git archive starts cold)' : '');
+  return { pid, log: join(s.dir, 'server.log'), endsItself };
+}
+
+/** How a scratch Obeya's server was started, kept in its dir for --restart. */
+type Launch = {
+  command: string[];
+  cwd: string;
+  /** The arguments that give it its canvases: the repository, or the configuration file. */
+  canvases: string[];
+  args: string[];
+  /** What its environment has beside the script's own. */
+  env: Record<string, string>;
+};
+const LAUNCH_FILE = 'launch.json';
+
+/** Starts the server of the scratch dir `dir` as `launch` says, and returns its process number once it answers. */
+async function bringUp(dir: string, port: number, launch: Launch, whySlow = ''): Promise<number> {
+  const log = join(dir, 'server.log');
+  const out = openSync(log, 'a');
+  // not supervised: a scratch Obeya restarts itself only when asked to
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'OBEYA_SUPERVISED')), ...launch.env };
+  const [command, ...first] = launch.command;
+  const server = spawn(command!, [...first, ...launch.canvases, ...launch.args], { cwd: launch.cwd, env, detached: true, stdio: ['ignore', out, out] });
   server.unref();
-  writeFileSync(join(s.dir, 'server.pid'), String(server.pid));
+  writeFileSync(join(dir, 'server.pid'), String(server.pid));
   let exited: number | null = null;
   server.on('exit', (c) => (exited = c ?? -1));
-  const started = await waitUp(`${s.base}/api/canvases`, {
-    headers: owner,
+  const started = await waitUp(`http://127.0.0.1:${port}/api/canvases`, {
+    headers: ownerHeaders(join(dir, 'home')),
     exited: () => exited,
     limit: 5 * 60_000,
     slowAfter: 15_000,
-    onSlow: () => console.error(`scratch-obeya: the server takes long to start${s.code.fromCommit ? ' (code from git archive starts cold)' : ''}; waiting up to 5 min`),
+    onSlow: () => console.error(`scratch-obeya: the server takes long to start${whySlow}; waiting up to 5 min`),
   });
   if (!started.up) {
-    if (started.exit === null) stop(s.dir);
+    if (started.exit === null) stop(dir);
     const after = `after ${Math.round(started.waited / 1000)} s`;
     fail(`the server did not come up ${started.exit !== null ? `(exit ${started.exit}) ${after}` : `${after}, so it was stopped`}; ${log}:\n${readFileSync(log, 'utf8').slice(-2000)}`);
   }
-  return { pid: server.pid!, log, endsItself };
+  return server.pid!;
+}
+
+/**
+ * Restarts the scratch Obeya of `dir`, staged there as `staged`, as the owner's "Restart now" does:
+ * its workers are cut off in the middle of a turn and resumed by the server that starts then, with
+ * the arguments it had, on its port. Returns what staged.json says from then on.
+ */
+export async function restartObeya(dir: string, staged: Staged): Promise<Staged> {
+  const { port } = staged;
+  const base = `http://127.0.0.1:${port}`;
+  const home = join(dir, 'home');
+  if (!existsSync(join(dir, LAUNCH_FILE))) fail(`the scratch Obeya of ${dir} was staged by a script without --restart; stage it afresh`);
+  const launch = JSON.parse(readFileSync(join(dir, LAUNCH_FILE), 'utf8')) as Launch;
+  // the server ends the way it does for a restart: the cards whose worker is in a turn are noted, to be resumed. Asked to
+  // stop, it waits for them, and told to restart now, no longer; where none is, it has ended by then
+  const post = (path: string) => fetch(`${base}${path}`, { method: 'POST', headers: ownerHeaders(home), signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);
+  if (await post('/api/stop')) {
+    await post('/api/restart');
+    for (const end = Date.now() + 15_000; serverIn(dir) && Date.now() < end; ) await Bun.sleep(100);
+  }
+  if (!stop(dir)) fail(`the server of ${dir} still runs after the stop`);
+  if (!(await freed(port))) fail(`port ${port} is taken by another process (lsof -i :${port})`);
+  // a configuration the owner saved since takes the place of the canvases from the command line, as on the server's own restart
+  const saved = join(home, CONFIG_FILE);
+  if (!launch.canvases.includes('--config') && existsSync(saved)) launch.canvases = ['--config', saved];
+  const pid = await bringUp(dir, port, launch);
+  const path = staged.canvas ? `/c/${staged.canvas}` : '/';
+  const now: Staged = { ...staged, url: (await loginLink(base, home, path)) ?? `${base}${path}`, pid };
+  writeFileSync(join(dir, 'staged.json'), JSON.stringify(now, null, 2));
+  return now;
 }
 
 /** Obeya's proposal to fill in a repository's settings, on every canvas. */

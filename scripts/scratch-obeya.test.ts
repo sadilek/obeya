@@ -181,6 +181,58 @@ test('without a port, stagings at the same time each pick a free one, and stagin
   }
 }, 30_000 * PATIENCE);
 
+test('--act presses a card\'s buttons, --wait waits for its agent, --restart brings the server back on its port', async () => {
+  const stage = join(tmp, 'act.json');
+  const actDir = join(tmp, 'act');
+  // the Coordinator on Claude, whose usage limit is reached: nothing of it runs (it estimates a started card's files)
+  writeFileSync(stage, JSON.stringify({ dir: actDir, agents: { coordinator: { harness: 'claude' } }, cards: [{ key: 'A', title: 'Export' }] }));
+  const run = async (...a: string[]) => {
+    const p = Bun.spawn([process.execPath, script, ...a, '--dir', actDir], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, OBEYA_FAKE_LIMIT: 'claude' } });
+    const [out, err, exit] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { out: out.trim(), err: err.trim(), exit };
+  };
+  const staging = await run(stage);
+  expect(staging.err).toBe('');
+  const staged = JSON.parse(staging.out) as { port: number; pid: number; canvas: string; cards: { A: string } };
+  const port = String(staged.port);
+  try {
+    // nobody has started it
+    const early = await run('--wait', port, 'A', '--timeout', '0.5');
+    expect(early).toMatchObject({ exit: 2, out: expect.stringContaining('timeout: 0.5 s passed, and the card is planned') });
+    expect(await run('--act', port, 'A', 'fly')).toMatchObject({ exit: 1, err: expect.stringContaining('unknown action') });
+    const started = await run('--act', port, 'A', 'start');
+    expect(started).toMatchObject({ exit: 0, err: '', out: expect.stringMatching(/^card A: (working|planned, in the queue)/) });
+    // the wait began before the agent asks; the card by its id
+    const asks = run('--wait', port, staged.cards.A, '--timeout', '60');
+    const said = async (...a: string[]) => expect(await run('--say', port, 'A', ...a)).toMatchObject({ exit: 0, err: '' });
+    await said('say', 'Reading the exporter.');
+    await said('question', 'CSV or JSON?');
+    expect(await asks).toEqual({ exit: 0, err: '', out: 'question: CSV or JSON?' });
+    // the answer sets it to work again, so the question is no longer what it waits with
+    expect(await run('--act', port, 'A', 'answer', 'Both,', '--please.')).toMatchObject({ exit: 0, out: expect.stringContaining('card A: working') });
+    const events = (await (await fetch(`http://127.0.0.1:${port}/api/c/${staged.canvas}/cards/${staged.cards.A}/events`, { headers: ownerHeaders(join(actDir, 'home')) })).json()) as { kind: string; text: string }[];
+    expect(events.find((e) => e.kind === 'answer')!.text).toBe('Both, --please.');
+    expect((await run('--wait', port, 'A', '--timeout', '0.5')).exit).toBe(2);
+    // a wait goes on through a restart
+    const handsOver = run('--wait', port, 'A', '--timeout', '60');
+    const restarted = await run('--restart', port);
+    expect(restarted).toMatchObject({ exit: 0, err: '' });
+    const again = JSON.parse(restarted.out) as { url: string; port: number; pid: number; cards: object };
+    expect(again).toMatchObject({ port: staged.port, cards: staged.cards });
+    expect(again.pid).not.toBe(staged.pid);
+    expect(alive(staged.pid)).toBe(false);
+    expect((await fetch(again.url, { redirect: 'manual' })).status).toBe(200);
+    expect(JSON.parse(readFileSync(join(actDir, 'staged.json'), 'utf8'))).toEqual(again);
+    const page = join(tmp, 'index.html');
+    writeFileSync(page, '<h1>Export</h1>');
+    expect(await run('--artifact', port, 'A', page, 'It exports both.')).toMatchObject({ exit: 0, err: '' });
+    expect(await handsOver).toEqual({ exit: 0, err: '', out: 'handover: It exports both.' });
+  } finally {
+    await run('--stop', port);
+  }
+  expect(await run('--restart', port)).toMatchObject({ exit: 1, err: expect.stringContaining('no scratch Obeya') });
+}, 60_000 * PATIENCE);
+
 test('--stop ends the server it staged, but not another process that has its number by now', async () => {
   const staged = JSON.parse(readFileSync(join(dir, 'staged.json'), 'utf8')) as { pid: number };
   const stopped = Bun.spawnSync([process.execPath, script, '--stop', String(port), '--dir', dir]);

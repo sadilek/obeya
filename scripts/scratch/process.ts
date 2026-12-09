@@ -83,7 +83,7 @@ function pidOf(file: string) {
  * may name another program. The server started right before server.pid was written; a process
  * with its number that started later is another one.
  */
-function serverIn(d: string) {
+export function serverIn(d: string) {
   const file = join(d, 'server.pid');
   const pid = pidOf(file);
   if (!pid || !alive(pid)) return undefined;
@@ -138,7 +138,7 @@ function claim(p: number): boolean {
 }
 
 /** Whether port `p` of a server just stopped is free within a few seconds: Windows lets go of it a moment after the process is gone, later on a busy machine. */
-async function freed(p: number) {
+export async function freed(p: number) {
   for (const end = Date.now() + 5000; ; await Bun.sleep(100)) {
     if (await free(p)) return true;
     if (Date.now() > end) return false;

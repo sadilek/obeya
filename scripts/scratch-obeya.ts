@@ -6,6 +6,9 @@
 //   bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts]
 //   bun scripts/scratch-obeya.ts --stop <port>
 //   bun scripts/scratch-obeya.ts --login <port>
+//   bun scripts/scratch-obeya.ts --restart <port>
+//   bun scripts/scratch-obeya.ts --act <port> <card key> <action> [<text>]
+//   bun scripts/scratch-obeya.ts --wait <port> <card key> [--timeout <s>]
 //   bun scripts/scratch-obeya.ts --say <port> <card key> <say|report|talk|question|review|to_obeya|tool|end|limit|background> <text>
 //   bun scripts/scratch-obeya.ts --artifact <port> <card key> <file> [<summary>]
 //   (a card made while the demo runs takes its id in place of a key)
@@ -17,7 +20,7 @@
 // The port is --port, else the stage file's `port`; without either the script picks one: the
 // first from 4480 up that nothing listens on and no other scratch Obeya holds (a running one, or
 // one being staged at the same time), so that workers staging at once never collide. --stop,
-// --login, --say and --artifact take the `port` it printed. Staging afresh from the same stage
+// --login and the other commands take the `port` it printed. Staging afresh from the same stage
 // file with the same --code or --binary (`from`) replaces the scratch Obeya staged from them
 // before and takes its port again while that is free; with another --code, the two run side by
 // side. The dir is --dir, else the stage file's `dir`, else obeya-scratch-<port> in
@@ -25,13 +28,31 @@
 // beside it.
 // A scratch Obeya ends by itself (`endsItself`, where its code does; design: Scratch Obeyas) once this
 // checkout is gone or on another branch, or once nothing used it for 30 minutes (OBEYA_SCRATCH_IDLE,
-// in seconds, sets another time): no page open, no request, no agent of its own in a turn. --login,
-// --say and --artifact then say why. Every staging runs --sweep in the background, which stops the
+// in seconds, sets another time): no page open, no request, no agent of its own in a turn. --login
+// and the other commands then say why. Every staging runs --sweep in the background, which stops the
 // scratch Obeyas whose code does not end them so: those whose working directory is gone, and those
 // running for more than 12 hours (noted in obeya-scratch-sweep.log beside the scratch dirs).
 // `url` signs browsers in (design: Who may talk to it), until the scratch Obeya stops; --login
 // prints it again. --stop ends only the server it staged, never another program that has its
 // process number by now, and fails if the server still runs after it. The script itself talks to the API with the owner's key of the scratch home.
+//
+// With real workers (--real-workers, --record, --replay), three commands stand for the owner:
+// --act does what a button of the card does (by its key in staged.json or its id): `start`,
+// `approve`, `stop`, any action the API takes (`CardAction` in src/core/types.ts). Words after it
+// go with it as its text (`--act 4480 A answer Yes, both.`, `message`, `discuss`); an action with
+// other fields is given whole, as a JSON object (`--act 4480 A '{"action":"pause","safePoint":true}'`).
+// It prints the card's state after it and fails with what the API refuses.
+// --wait returns once the card's agent is done for now, at once where it is already, and prints
+// what happened with the card's last line: `question: …` (the card asks), `handover: …` (the work is
+// handed over), `turn ended: …` (it replied, snoozed, was stopped, its work landed) or `error: …`
+// (the card shows an error, or left the canvas; exit 1). After --timeout seconds (1200 without it)
+// it prints `timeout: …` and exits 2. An agent takes minutes: run it in the background. It waits on
+// through a --restart.
+// --restart restarts the server as the owner's "Restart now" does: workers are cut off in the middle
+// of their turn and resumed by the server that starts then, with this checkout's code as it is now
+// (--code: that commit's) on the same port. It returns once that answers, with the JSON line of a
+// staging (a new `pid` and `url`; a page signed in stays so). The one difference from the owner's:
+// an agent in a turn is told that Obeya is about to stop. It starts no server that has ended.
 //
 // With idle workers, --say and --artifact act as a card's agent (by its key in staged.json, on whichever canvas the card is), for a
 // check of what the owner sees while an agent works: through the server, which runs the agent's own
@@ -118,17 +139,18 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { CanvasSnapshot, Item } from '../src/core/types';
+import type { CanvasSnapshot, CardEvent, Item } from '../src/core/types';
 import { loginLink, ownerHeaders } from '../src/server/owner';
 import { scratchDir, script } from './common';
-import { pidIn, stagedIn, stop, sweep } from './scratch/process';
-import { artifactDir, stageObeya } from './scratch/stage';
+import { pidIn, serverIn, stagedIn, stop, sweep } from './scratch/process';
+import { artifactDir, restartObeya, stageObeya } from './scratch/stage';
+import { outcomeOf, type Outcome } from './scratch/wait';
 
 const { fail, args } = script('scratch-obeya');
 const argv = process.argv.slice(2);
-// --say and --artifact take a text's words as given, those that start with `--` too: only the
+// --say, --artifact and --act take a text's words as given, those that start with `--` too: only the
 // command, its port and --dir are options there
-const command = argv.findIndex((a) => a === '--say' || a === '--artifact');
+const command = argv.findIndex((a) => a === '--say' || a === '--artifact' || a === '--act');
 const words = command < 0 ? [] : argv.slice(command + 2).filter((a, i, all) => a !== '--dir' && all[i - 1] !== '--dir');
 const { values: options, positionals } = args(
   {
@@ -136,6 +158,10 @@ const { values: options, positionals } = args(
     login: { type: 'string' },
     say: { type: 'string' },
     artifact: { type: 'string' },
+    act: { type: 'string' },
+    wait: { type: 'string' },
+    timeout: { type: 'string' },
+    restart: { type: 'string' },
     sweep: { type: 'boolean' },
     dir: { type: 'string' },
     port: { type: 'string' },
@@ -189,16 +215,31 @@ if (options.stop) {
   // the page it may be shared on stays as the card's demo had it
   const { page } = (await stagedCard(port, key!)).demo ?? {};
   console.log(await standIn(port, key!, { tool: 'ready_for_review', args: { summary: summary.join(' ').trim() || 'Updated the artifact.', demo: { kind: 'html', dir: to, ...(page ? { page } : {}) } } }));
+} else if (options.act) {
+  const [key, action, ...said] = words;
+  if (!key || !action) fail('usage: bun scripts/scratch-obeya.ts --act <port> <card key> <action> [<text>]');
+  console.log(await act(Number(options.act), key!, action!, said.join(' ').trim()));
+} else if (options.wait) {
+  const limit = Number(options.timeout ?? 1200);
+  if (positionals.length !== 1 || !(limit > 0)) fail('usage: bun scripts/scratch-obeya.ts --wait <port> <card key> [--timeout <s>]');
+  const { what, line } = await wait(Number(options.wait), positionals[0]!, limit * 1000);
+  console.log(`${what}: ${line}`);
+  process.exit(what === 'timeout' ? 2 : what === 'error' ? 1 : 0);
+} else if (options.restart) {
+  const port = Number(options.restart);
+  const staged = stagedIn(dirOf(port));
+  if (!staged || !serverIn(dirOf(port))) fail(silent(port));
+  console.log(JSON.stringify(await restartObeya(dirOf(port), staged!)));
 } else if (options.sweep) await sweep();
 else {
   if (positionals.length !== 1)
-    fail('usage: bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts] | --stop <port> | --login <port> | --say <port> … | --artifact <port> …');
+    fail('usage: bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts] | --stop <port> | --login <port> | --restart <port> | --act <port> … | --wait <port> … | --say <port> … | --artifact <port> …');
   const staged = await stageObeya({ ...options, file: positionals[0]!, realWorkers: options['real-workers'] });
   console.log(JSON.stringify(staged));
 }
 process.exit(0);
 
-/** What --login, --say and --artifact say when no scratch Obeya answers: why it ended, where it ended by itself. */
+/** What --login and the other commands say when no scratch Obeya answers: why it ended, where it ended by itself. */
 function silent(port: number) {
   const d = dirOf(port);
   const log = existsSync(join(d, 'server.log')) ? readFileSync(join(d, 'server.log'), 'utf8') : '';
@@ -207,29 +248,101 @@ function silent(port: number) {
 }
 
 /** The card of `key` in the scratch Obeya on `port`, as its staged.json has it: its id, the API of the canvas it is on, and the owner's key of the home. */
-function cardOf(port: number, key: string) {
+async function cardOf(port: number, key: string) {
   const d = dirOf(port);
   const staged = stagedIn(d) ?? fail(`no scratch Obeya staged in ${d}`);
-  // a card made while the demo runs (one the owner creates on the canvas) by its id
-  const id = staged.cards[key] ?? (/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(key) ? key : fail(`no card ${key} staged (${Object.keys(staged.cards).join(', ')})`));
-  // a staged.json from before canvasOf has its cards on the first canvas
-  const on = staged.canvasOf?.[key] ?? staged.canvas;
-  return { base: `http://127.0.0.1:${port}/api/c/${on}`, id, headers: ownerHeaders(join(d, 'home')) };
+  const headers = ownerHeaders(join(d, 'home'));
+  const api = `http://127.0.0.1:${port}/api`;
+  const at = (canvas: string | undefined, id: string) => ({ base: `${api}/c/${canvas}`, id, headers });
+  const of = (k: string) => at(staged.canvasOf?.[k] ?? staged.canvas, staged.cards[k]!);
+  if (staged.cards[key]) return of(key);
+  if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(key)) fail(`no card ${key} staged (${Object.keys(staged.cards).join(', ')})`);
+  const named = Object.keys(staged.cards).find((k) => staged.cards[k] === key);
+  if (named) return of(named);
+  // a card made while the demo runs (one the owner creates on the canvas) by its id, on whichever canvas it is
+  const canvases = await fetch(`${api}/canvases`, { headers }).then((r) => r.json() as Promise<{ id: string }[]>, () => fail(silent(port)));
+  for (const c of canvases.length > 1 ? canvases : []) if (await itemOf(at(c.id, key))) return at(c.id, key);
+  return at(staged.canvas, key);
+}
+type Card = { base: string; id: string; headers: Record<string, string> };
+
+/** The card as its canvas shows it, unless it is no longer there; throws where no scratch Obeya answers. */
+async function itemOf({ base, headers, id }: Card): Promise<Item | undefined> {
+  const r = await fetch(`${base}/canvas`, { headers });
+  return ((await r.json()) as CanvasSnapshot).items.find((i) => i.id === id);
 }
 
 async function stagedCard(port: number, key: string): Promise<Item> {
-  const { base, headers, id } = cardOf(port, key);
-  const r = await fetch(`${base}/canvas`, { headers }).catch(() => fail(silent(port)));
-  return ((await r.json()) as CanvasSnapshot).items.find((i) => i.id === id) ?? fail(`card ${key} is not on the canvas`);
+  const item = await itemOf(await cardOf(port, key)).catch(() => fail(silent(port)));
+  return item ?? fail(`card ${key} is not on the canvas`);
+}
+
+/** `text` as JSON, if it is some. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Posts `body` to the card's `path`; fails with what the API refuses. Returns what it answers, if anything. */
+async function post<T>(port: number, key: string, path: 'act' | 'stand-in', body: unknown): Promise<T | undefined> {
+  const { base, headers, id } = await cardOf(port, key);
+  const r = await fetch(`${base}/cards/${id}/${path}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => fail(silent(port)));
+  const text = await r.text();
+  // nothing (204) for most actions, no JSON from a server without the path
+  const json = parsed(text) as (T & { error?: string }) | undefined;
+  if (!r.ok) fail(`card ${key}: ${json?.error ?? r.status}`);
+  return json;
 }
 
 /** The card's agent says or does `act`, through the server (`Workers.standIn`); returns what the agent would have read back. */
 async function standIn(port: number, key: string, act: { say: string } | { tool: string; args: Record<string, unknown> } | { end: true } | { limit: number } | { background: string }): Promise<string> {
-  const { base, headers, id } = cardOf(port, key);
-  const r = await fetch(`${base}/cards/${id}/stand-in`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(act) }).catch(() => fail(silent(port)));
-  const body = (await r.json()) as { result?: string; error?: string };
-  if (!r.ok) fail(`card ${key}: ${body.error ?? r.status}`);
+  const { result } = (await post<{ result: string }>(port, key, 'stand-in', act))!;
   // a tool's refusal ("Not shown: …", "Not handed over: …")
-  if (/^Not [a-z ]+:/.test(body.result!)) fail(`card ${key}: ${body.result}`);
-  return body.result!;
+  if (/^Not [a-z ]+:/.test(result)) fail(`card ${key}: ${result}`);
+  return result;
+}
+
+/** The owner does `action` on the card, named or as a JSON object with its fields; returns the state of the card after it. */
+async function act(port: number, key: string, action: string, text: string): Promise<string> {
+  let body: unknown = { action, ...(text ? { text } : {}) };
+  if (action.startsWith('{')) {
+    if (text) fail(`an action given as JSON takes its text in it: ${text}`);
+    try {
+      body = JSON.parse(action);
+    } catch (e) {
+      fail(`${action}: ${(e as Error).message}`);
+    }
+  }
+  const card = await cardOf(port, key);
+  await post(port, key, 'act', body);
+  const item = await itemOf(card).catch(() => fail(silent(port)));
+  return `card ${key}: ${item ? `${item.state}${item.queue ? ', in the queue' : ''}${item.statusLine ? ` (${item.statusLine})` : ''}` : 'off the canvas'}`;
+}
+
+/** Waits until the card's agent is done for now (scripts/scratch/wait.ts), at most `limit` ms. */
+async function wait(port: number, key: string, limit: number): Promise<Outcome | { what: 'timeout'; line: string }> {
+  // how often it looks, and for how long the server may be silent before it counts as gone (it restarts meanwhile)
+  const EVERY_MS = 500;
+  const SILENT_MS = 60_000;
+  const card = await cardOf(port, key);
+  const outcome = outcomeOf();
+  const start = Date.now();
+  let answered: number | undefined;
+  let state = '';
+  for (;;) {
+    const seen = await Promise.all([itemOf(card), fetch(`${card.base}/cards/${card.id}/events`, { headers: card.headers }).then((r) => (r.ok ? (r.json() as Promise<CardEvent[]>) : []))]).catch(() => undefined);
+    const now = Date.now();
+    if (seen) {
+      answered = now;
+      const [item, events] = seen;
+      const found = outcome(item, events, now);
+      if (found) return found;
+      if (item) state = `the card is ${item.state}${item.queue ? ', in the queue' : ''}${item.state === 'planned' && !item.queue ? `; start it with --act ${port} ${key} start` : ''}${item.statusLine ? ` (${item.statusLine})` : ''}`;
+    } else if (answered === undefined || now - answered > SILENT_MS) fail(silent(port));
+    if (now - start >= limit) return { what: 'timeout', line: `${limit / 1000} s passed, and ${state || 'the server does not answer'}` };
+    await Bun.sleep(Math.min(EVERY_MS, start + limit - now));
+  }
 }
