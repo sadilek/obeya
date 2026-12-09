@@ -523,7 +523,7 @@ export class IdeaActions {
     const { brief } = this.board.idea(idea.id);
     this.explorers.close(idea.id);
     this.discardPrototypes(idea.id);
-    this.board.work(idea.id, { state: 'planned', ...(brief.trim() ? { body: brief.trim() } : {}) });
+    this.board.work(idea.id, { state: 'planned', snoozed: null, ...(brief.trim() ? { body: brief.trim() } : {}) });
     // the screenshots the owner showed in the discussion belong to what is built
     const shown = this.board.events(idea.id).flatMap((e) => (e.kind === 'talk' && e.author === 'owner' ? (e.images ?? []) : []));
     if (shown.length) this.addTaskImages(idea.id, shown);
@@ -548,6 +548,7 @@ export class IdeaActions {
     this.explorers.close(cardId);
     this.board.work(cardId, {
       state: 'planned',
+      snoozed: null,
       becomes_project: 1,
       ...outside?.row,
       body: [

@@ -290,7 +290,7 @@ const pauseLine = (e: CardEvent) => e.kind === 'state' && e.author === 'owner' &
 
 const snoozed = lineOf((m) => m.worker.snoozed(ANY));
 /** The line that the card was snoozed until a time (or its time changed), by its agent or the owner. */
-export const snoozeLine = (e: CardEvent) => e.kind === 'state' && (e.author === 'worker' || e.author === 'owner') && snoozed(e.text);
+export const snoozeLine = (e: CardEvent) => e.kind === 'state' && (e.author === 'worker' || e.author === 'explorer' || e.author === 'owner') && snoozed(e.text);
 
 /** The line that a snoozed card woke, and why (or, until 2026-10-17, who had snoozed it: „Wieder da (vom Agenten zurückgestellt)“). */
 const woke = lineOf(

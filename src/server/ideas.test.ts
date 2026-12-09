@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { needsYou } from '../core/card';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { board, canvas, dir, eachTest, item, main, restart, runtime, settle } from './canvas-fixture';
@@ -1619,5 +1620,99 @@ describe('a new repository for an idea', () => {
     board().patch(i.id, { newRepo: { path: '~/dev/termine', canvas: true } });
     expect(s.call('plan_repo', { path: '~/dev/other' })).toContain('The owner picked the repository on the card themselves (a new one at ~/dev/termine)');
     expect(item(i.id).newRepo).toEqual({ path: '~/dev/termine', canvas: true, by: 'owner' });
+  });
+});
+
+describe('an idea its agent snoozes', () => {
+  const HOUR = 60 * 60_000;
+  const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+  /** The owner asks the agent to look again daily; it replies and snoozes until tomorrow. */
+  const snoozed = () => {
+    const i = idea('PR-Antwort abwarten', 'Warten auf eine Antwort im Upstream-PR.');
+    canvas.act(i.id, { action: 'discuss', text: 'Kannst du selbst schlummern und einmal am Tag nachschauen?' });
+    const s = explorer();
+    const until = later(20 * HOUR);
+    turn(s, 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.', () => {
+      expect(s.call('snooze', { until, why: 'PR auf Antwort prüfen' })).toContain('Obeya resumes this conversation then');
+    });
+    return { id: i.id, s, until };
+  };
+
+  test('waits for nobody until its time, its reply standing; then its agent goes on in the same session and may snooze again without a word to the owner', () => {
+    const { id, s, until } = snoozed();
+    expect(s.closed).toBe(true);
+    expect(item(id).snoozed).toEqual({ until: new Date(until).toISOString(), by: 'agent', idea: true, why: 'PR auf Antwort prüfen' });
+    expect(item(id).idea).toMatchObject({ status: 'open', thinking: false, yourTurn: false });
+    expect(needsYou(item(id))).toBe(false);
+    expect(talk(id).at(-1)).toEqual(['explorer', 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.']);
+    expect(board().events(id).find((e) => e.kind === 'state' && e.author === 'explorer')!.text).toMatch(/^Zurückgestellt bis .* · PR auf Antwort prüfen$/);
+    canvas.wakeDue(Date.parse(until) - 1000);
+    expect(runtime.sessions).toHaveLength(1);
+    canvas.wakeDue(Date.parse(until) + 1000);
+    const woken = explorer();
+    expect(woken).not.toBe(s);
+    expect(woken.spec.resume).toBe('sess-1');
+    expect(woken.inbox[0]).toContain('the time you snoozed until, to: PR auf Antwort prüfen');
+    expect(woken.inbox[0]).toContain('otherwise snooze again to the next checkpoint without a reply');
+    expect(item(id).snoozed).toBeUndefined();
+    expect(item(id).idea!.thinking).toBe(true);
+    // nothing new: it snoozes again, and its words on the way are no reply
+    woken.emit({ type: 'session', id: 'sess-1' });
+    expect(woken.call('snooze', { until: later(44 * HOUR), why: 'PR auf Antwort prüfen' })).toContain('Reply if the owner is to hear something now');
+    woken.emit({ type: 'text', text: 'Immer noch keine Antwort.' });
+    woken.emit({ type: 'idle' });
+    expect(talk(id).at(-1)).toEqual(['explorer', 'Noch keine Antwort; ich schaue morgen um 9 wieder nach.']);
+    expect(item(id).snoozed).toMatchObject({ idea: true });
+    expect(item(id).idea).toMatchObject({ thinking: false, yourTurn: false });
+  });
+
+  test('a reply that asks the owner something takes the snooze back, as it does before it', () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nochmal.' });
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' });
+    s.call('reply', { text: 'Oder doch jetzt?', questions: [{ question: 'Jetzt oder morgen?', options: ['Jetzt', 'Morgen'] }] });
+    expect(s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' })).toContain('Not snoozed: your reply asked the owner questions');
+    s.emit({ type: 'idle' });
+    expect(item(i.id).snoozed).toBeUndefined();
+    expect(item(i.id).idea).toMatchObject({ yourTurn: true });
+  });
+
+  test('the owner’s words, "Wake now" or another time reach it; parked or decided, it is snoozed no longer', async () => {
+    const { id } = snoozed();
+    // the owner moves the time: its agent hears so when it wakes
+    const moved = later(2 * HOUR);
+    canvas.act(id, { action: 'snooze', until: moved });
+    expect(item(id).snoozed).toMatchObject({ until: new Date(moved).toISOString(), idea: true, moved: true });
+    canvas.act(id, { action: 'wake' });
+    const woken = explorer();
+    expect(woken.inbox[0]).toContain('the owner wakes you early, without words, so tell them with reply where things stand');
+    expect(item(id).snoozed).toBeUndefined();
+    turn(woken, 'Stand: keine Antwort.', () => woken.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' }));
+    // the owner's words wake it, and it hears them after why
+    canvas.act(id, { action: 'discuss', text: 'Und?' });
+    const talked = explorer();
+    expect(talked.inbox[0]).toContain('the owner wakes you early.');
+    expect(talked.inbox[0]).toContain('Und?');
+    turn(talked, 'Ich schaue morgen.', () => talked.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' }));
+    canvas.act(id, { action: 'park' });
+    expect(item(id).snoozed).toBeUndefined();
+    canvas.act(id, { action: 'discuss', text: 'Weiter.' });
+    const again = explorer();
+    turn(again, 'Morgen.', () => again.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' }));
+    canvas.act(id, { action: 'build' });
+    await settle();
+    expect(item(id).state).not.toBe('idea');
+    expect(item(id).snoozed).toBeUndefined();
+  });
+
+  test('a restart leaves it asleep until its time', async () => {
+    const { id, until } = snoozed();
+    await restart();
+    expect(item(id).snoozed).toMatchObject({ idea: true });
+    expect(runtime.sessions.filter((x) => !x.closed && x.spec.role === 'explorer')).toHaveLength(0);
+    canvas.wakeDue(Date.parse(until) + 1000);
+    expect(explorer().inbox[0]).toContain('the time you snoozed until');
   });
 });

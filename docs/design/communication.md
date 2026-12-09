@@ -222,8 +222,9 @@ handover in the same turn takes it back. Snoozed on its handover (the owner aske
 in three days), the card leaves the count of what waits for the owner as one the owner snoozed does,
 its handover stands and can be approved meanwhile, which ends the snooze; woken, the worker is at
 work on it again. Its instructions send waits longer than a background command's two hours, and
-waits for another card, to `snooze`; checkpoints are one snooze after another. Idea and Question
-cards' agents have no such tool.
+waits for another card, to `snooze`; checkpoints are one snooze after another. An idea's
+exploration agent snoozes the same way (see Waiting for something outside the idea in Ideas); a
+Question card's agent has no such tool.
 
 The owner snoozes with "Later …" (a visible button with a clock in the action row; by voice „stell
 das bis morgen früh zurück“): this evening 18:00 (while more than half an hour off), tomorrow 08:00,
@@ -409,6 +410,11 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   for a later look („Prüfe in drei Tagen nochmal“). Rejected: refusing it (the worker made a
   follow-up card instead, a second card for the same check); taking the handover back until the
   worker wakes (the owner could no longer approve meanwhile, as feedback keeps the approval).
+- **An idea's agent snoozes the idea itself** (2026-12-09), when the owner asks it to look again
+  later (an answer on a pull request, once a day). Rejected: leaving ideas without the tool (asked
+  to check daily, the agent passed it to Obeya, which made a follow-up task for the same check
+  beside the idea); the owner's "Later …" (it brings the idea back to them at the time, nothing
+  goes to its agent, and the check stays theirs).
 - **A worker can snooze until another card gets somewhere** (2026-10-17): Obeya knows when that card
   lands, a guessed time means polling. The states are those another card's result shows in: done, or
   waiting for the owner. Rejected: any state change (each start, handover and approval would wake the

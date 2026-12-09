@@ -15,7 +15,7 @@ import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
 import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardPatch, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
 import { TurnClock } from './turn-clock';
-import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, pausableNow, plannedToStart } from '../core/card';
+import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, openIdea, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
 import type { CardRow, DecisionRow, Friction, FrictionNote, GroupRow, NewEvent, NewRow, RowUpdate, Store } from './db';
 import { History } from './history';
@@ -1526,15 +1526,16 @@ export class Board {
    * it after all, its proposal is reworked, its idea parked) is snoozed no longer; nor is a planned
    * card snoozed to start later that is no longer planned to start (started, made an idea, archived),
    * or no longer on the canvas (a workstream whose plan doc went or was ticked off): coming back after
-   * its time, it would start unasked.
+   * its time, it would start unasked. Nor is an idea its agent snoozed that is no longer open (parked,
+   * dropped, decided): its discussion has ended.
    */
   private withoutStaleSnoozes(items: Item[], rows: CardRow[]): Item[] {
     const shown = new Set(items.map((i) => i.id));
     for (const r of rows) if (r.snoozed && !shown.has(r.id) && fromJson(r.snoozed).start) this.store.update(r.id, { snoozed: null });
     return items.map((i) => {
-      if (!i.snoozed?.waiting && !i.snoozed?.start) return i;
+      if (!i.snoozed?.waiting && !i.snoozed?.start && !i.snoozed?.idea) return i;
       const { snoozed: _, ...awake } = i;
-      if (i.snoozed.waiting ? needsYou(awake) : plannedToStart(awake)) return i;
+      if (i.snoozed.waiting ? needsYou(awake) : i.snoozed.start ? plannedToStart(awake) : openIdea(awake)) return i;
       this.store.update(i.id, { snoozed: null });
       return awake;
     });
@@ -1548,7 +1549,7 @@ export class Board {
   /** Snoozes the card until `until` (ISO) or the card it waits on, as `s` says, with the line in its conversation by whoever snoozed it (or changed the time). */
   snooze(cardId: string, s: Snooze, by: 'agent' | 'owner' = s.by) {
     this.work(cardId, { snoozed: toJson(s) });
-    this.log(cardId, 'state', by === 'agent' ? 'worker' : 'owner', this.t.worker.snoozed(snoozeTerm(this.t, s), s.why));
+    this.log(cardId, 'state', by === 'owner' ? 'owner' : s.idea ? 'explorer' : 'worker', this.t.worker.snoozed(snoozeTerm(this.t, s), s.why));
   }
 
   /**

@@ -411,6 +411,11 @@ export interface Snooze {
   /** It is planned: it starts at the time, through the Coordinator, as if started then. */
   start?: true;
   /**
+   * The idea's exploration agent snoozed it: it wakes in the discussion, and parking, dropping or
+   * deciding the idea ends it.
+   */
+  idea?: true;
+  /**
    * A review card the owner set aside until its contributor (`author`) writes on the pull request or
    * pushes, whichever they do first, counting from `since` (when the card came to wait for the owner);
    * with a time too, at the latest then. Its worker then reviews again.

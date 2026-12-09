@@ -8,8 +8,8 @@ import { existsSync } from 'node:fs';
 import { realPath } from './path';
 import { isAbsolute, join } from 'node:path';
 import { type CardFile, normalPath, proseOnly } from '../core/files';
-import { type AdoptedPr, AWAITED_STATES, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Item, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
-import { answering, awaited, finished, formatQuestion, laterTime, started } from '../core/card';
+import { type AdoptedPr, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
+import { answering, formatQuestion, laterTime, started } from '../core/card';
 import type { CardLanding } from '../core/config';
 import { type Board, type Retracted, titleKey } from './board';
 import { pathOfRef } from './plan-ref';
@@ -33,6 +33,7 @@ import type { OwnCommits, ReviewCards } from './review-cards';
 import type { WorkerBriefing } from './worker-briefing';
 import { PROPOSAL_QUESTIONS, proposalQuestions, proposalTask, retractedText } from './proposals';
 import { AFTER_LANDING, SESSION_ENDED, snoozedUntil } from './worker-texts';
+import { snoozeTarget } from './snooze-args';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
 import { APP_URL, type Live } from './worker-live';
 
@@ -722,25 +723,11 @@ export class WorkerTools {
           // taking in the owner's words on its handover, it may snooze as they ask (check again in three days): the handover stands meanwhile
           if (!(card.state === 'working' || card.state === 'inPr' || card.finishing || answering(card))) return 'Not snoozed: the card waits for the owner; their answer or approval comes as your next message.';
           if (card.pausing) return 'Not snoozed: the owner pauses you; end your turn, and once they let you go on, snooze then if it is still due.';
-          const named = typeof until === 'string' && until.trim() !== '';
-          const at = named ? Date.parse(String(until)) : NaN;
-          const when = named ? laterTime(at) : 'ok';
-          if (when === 'none') return 'Not snoozed: give the time as ISO 8601 with your timezone offset (2026-10-31T08:00:00+01:00).';
-          if (when === 'past') return `Not snoozed: that time has passed (it is ${new Date().toISOString()} now).`;
-          if (when === 'far') return 'Not snoozed: snooze for a year at most.';
-          let on: Snooze['on'];
-          if (typeof title === 'string' && title.trim()) {
-            const found = this.cardTitled(cardId, title.trim());
-            if (typeof found === 'string') return `Not snoozed: ${found}`;
-            const awaits = state === 'waits_for_owner' ? 'waitsForOwner' : AWAITED_STATES[0];
-            const now = awaited(found, awaits);
-            if (now === 'reached') return `Not snoozed: the card “${found.title}” ${awaits === 'done' ? 'is done already' : 'waits for the owner already'}.`;
-            if (now) return `Not snoozed: the card “${found.title}” cannot get there now (${now}).`;
-            on = { card: found.id, title: found.title, state: awaits };
-          } else if (!named) return 'Not snoozed: give until, card, or both.';
+          const target = snoozeTarget(this.o.board, cardId, { until, card: title, state });
+          if (typeof target === 'string') return target;
           live.turn.snoozed = true;
           live.nudged = false;
-          const s: Snooze = { ...(named ? { until: new Date(at).toISOString() } : {}), ...(on ? { on } : {}), by: 'agent', ...(String(why).trim() ? { why: clip(String(why).trim(), 200) } : {}) };
+          const s: Snooze = { ...target, by: 'agent', ...(String(why).trim() ? { why: clip(String(why).trim(), 200) } : {}) };
           this.o.board.snooze(cardId, s);
           return ending(
             `Snoozed until ${snoozedUntil(s)}. End your turn now; Obeya resumes this session then.`,
@@ -1088,22 +1075,6 @@ export class WorkerTools {
     }
     if (r.kind === 'gone' || r.kind === 'marked') this.o.board.log(cardId, 'activity', 'worker', this.o.board.t.worker.withdrewProposal(r.title, s.why, s.title));
     return retractedText(r, !!s.by);
-  }
-
-  /**
-   * The card of the canvas a worker means by `title`, to wait on: the one by that title (the open
-   * one, of several), else the one whose title holds it, if only one does; else why there is none.
-   */
-  private cardTitled(cardId: string, title: string): Item | string {
-    const items = this.o.board.items().filter((i) => i.id !== cardId && i.kind !== 'project');
-    const key = titleKey(title);
-    const exact = items.filter((i) => titleKey(i.title) === key);
-    const pick = (of: Item[]) => of.findLast((i) => !i.archivedAt && !finished(i.state)) ?? of.at(-1)!;
-    if (exact.length) return pick(exact);
-    const near = items.filter((i) => !i.archivedAt && !finished(i.state) && titleKey(i.title).includes(key));
-    if (near.length === 1) return near[0]!;
-    if (near.length > 1) return `several cards have “${title}” in their title (${near.map((i) => `“${i.title}”`).join(', ')}); give one's full title.`;
-    return `no card on the canvas is called “${title}”.`;
   }
 
   /**

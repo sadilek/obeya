@@ -637,6 +637,8 @@ export class CanvasRuntime {
     if (!card || !snoozable(card)) throw new BadRequest('notSnoozable', 'the card is neither planned, at work nor waiting for the owner');
     if (card.snoozed?.waiting || (!card.snoozed && needsYou(card))) return this.board.snooze(cardId, { ...(card.snoozed ?? { by: 'owner', waiting: true }), until: iso }, 'owner');
     if (card.snoozed?.start || (!card.snoozed && plannedToStart(card))) return this.board.snooze(cardId, { ...(card.snoozed ?? { by: 'owner', start: true }), until: iso }, 'owner');
+    // the idea its agent snoozed gets the new time, which the agent hears when it wakes
+    if (card.snoozed?.idea) return this.board.snooze(cardId, { ...card.snoozed, until: iso, moved: true }, 'owner');
     this.repoOf(cardId).workers.snooze(cardId, iso);
   }
 
@@ -662,7 +664,7 @@ export class CanvasRuntime {
   /**
    * A snoozed card wakes: at its time (`timeUp`), as the card it waits on got there or no longer can
    * (`met`), or as the owner wakes it now. One that waited for the owner waits for them again; a
-   * worker goes on; a planned one goes to the Coordinator as if started now.
+   * worker or an idea's agent goes on; a planned one goes to the Coordinator as if started now.
    */
   private wake(cardId: string, timeUp: boolean, met?: Awaited) {
     const card = this.board.item(cardId);
@@ -674,6 +676,7 @@ export class CanvasRuntime {
       if (card.newRepo) return this.ideas.intoNewRepo(cardId);
       return this.coordinator.request(cardId);
     }
+    if (card.snoozed.idea) return this.explorers.wake(cardId, timeUp, met);
     this.repoOf(cardId).workers.wake(cardId, timeUp, met);
   }
 

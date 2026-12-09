@@ -222,6 +222,9 @@ export function awaited(card: Item | undefined, state: AwaitedState): Awaited | 
 /** A worker on the card is at work (whether or not in a turn right now): it has started on the card, opens or follows its pull request, finishes after the landing, or takes in the owner's words on its handover. */
 const workerAtWork = (i: Item) => i.kind === 'task' && (i.state === 'working' || i.state === 'inPr' || !!i.finishing || answering(i));
 
+/** An idea still under discussion: not parked, dropped or decided. */
+export const openIdea = (i: Pick<Item, 'state' | 'idea'>) => i.state === 'idea' && i.idea?.status === 'open';
+
 /** A task planned and not with the Coordinator: snoozed, it starts at the time instead of now. */
 export const plannedToStart = (i: Pick<Item, 'kind' | 'state' | 'queue' | 'archivedAt'>) => i.kind === 'task' && i.state === 'planned' && !i.queue && !i.archivedAt;
 

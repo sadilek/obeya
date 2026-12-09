@@ -8,7 +8,7 @@ import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { type Language, ownersLanguage, repositoryLanguage } from '../core/locale';
 import { MESSAGES } from '../core/messages';
-import { type CardEvent, type Item, type Mock, NEXT_STEPS, type NextStep, type PlannedPrototype, type Question, type SettledPart } from '../core/types';
+import { type Awaited, type CardEvent, type Item, type Mock, NEXT_STEPS, type NextStep, type PlannedPrototype, type Question, type SettledPart, type Snooze } from '../core/types';
 import { formatQuestion } from '../core/card';
 import { type Asked, decisionLog, withPick } from './advisor';
 import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './board';
@@ -20,6 +20,8 @@ import { describeTool, SPOKEN } from './agent-lines';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
 import { clip, tooLong, oneLine } from '../core/text';
 import { folderPath } from './new-repo';
+import { snoozeTarget } from './snooze-args';
+import { snoozedUntil, wokeNote } from './worker-texts';
 
 export interface ExplorerOptions {
   board: Board;
@@ -68,6 +70,10 @@ interface Live {
   work: BackgroundWait;
   /** The last words of a turn that ended waiting for its background work: the reply, should it never wake the agent. */
   said?: string;
+  /** The agent snoozed the idea in this turn: words it leaves without a reply are no reply. */
+  snoozed?: boolean;
+  /** Its reply in this turn asked the owner questions: the idea waits for them, and it cannot snooze. */
+  asked?: boolean;
 }
 
 export class Explorers {
@@ -166,6 +172,16 @@ export class Explorers {
   }
 
   /**
+   * The idea its agent snoozed wakes: at its time (`timeUp`), as the card it waits on got there or no
+   * longer can (`met`), or because the owner wakes it now, without words.
+   */
+  wake(cardId: string, timeUp = false, met?: Awaited) {
+    const card = this.idea(cardId);
+    if (!this.o.board.snoozedOf(cardId)?.idea) throw new BadRequest('notSnoozed', 'the agent is not snoozed');
+    this.send(card, '', { owner: !timeUp && !met, woke: { timeUp, ...(met ? { met } : {}) } });
+  }
+
+  /**
    * Ends the idea's session; its id stays, so the conversation can go on later. A pause ends with it
    * (the idea parked, dropped, decided), unless it ends for one (`paused`): then the idea is paused
    * in the same step, so the canvas never counts it as neither paused nor about to pause, with the
@@ -204,6 +220,11 @@ export class Explorers {
   resumeAll() {
     for (const i of this.o.board.items()) {
       if (i.state !== 'idea' || !i.idea?.thinking) continue;
+      // it snoozed in the turn the restart cut off: the snooze wakes it
+      if (i.snoozed?.idea) {
+        this.o.board.setIdea(i.id, { thinking: false });
+        continue;
+      }
       // about to pause after its reply, which the restart cut off: it stays paused, its words unanswered
       if (i.pausing) {
         this.o.board.setIdea(i.id, { thinking: false });
@@ -237,11 +258,12 @@ export class Explorers {
    * `quiet`: the turn's words are no reply. `said`: the owner's messages it carries. `owner`: the owner's
    * words, which let a paused agent go on; what Obeya tells it waits with what it has not answered yet.
    */
-  private send(card: Item, message: string, o: { images?: string[]; quiet?: boolean; said?: number[]; owner?: boolean } = {}) {
+  private send(card: Item, text: string, o: { images?: string[]; quiet?: boolean; said?: number[]; owner?: boolean; woke?: { timeUp: boolean; met?: Awaited } } = {}) {
     const { images = [], quiet = false, said = [], owner = false } = o;
     // the owner's words let an agent about to pause after its reply go on, as they do a paused one
     if (owner && this.o.board.row(card.id).pausing) this.o.board.pauseTakenBack(card.id);
     const live = this.live.get(card.id);
+    const message = this.woken(card.id, live, text, owner, o.woke);
     if (live) {
       // queued, it goes in with whatever else came, which may well need a reply
       live.queue.push({ text: message, images, said });
@@ -265,14 +287,14 @@ export class Explorers {
     const current = [...(unread?.messages ?? []), { text: message, images, said }];
     this.o.board.setIdea(card.id, { thinking: true, unread: undefined });
     this.o.board.readNow(card.id, current.flatMap((m) => m.said));
-    const text = unread ? `${UNREAD_NOTE[unread.why]}\n\n${unread.messages.map((m) => m.text).join('\n\n')}\n\n---\n\n${message}` : message;
+    const full = unread ? `${UNREAD_NOTE[unread.why]}\n\n${unread.messages.map((m) => m.text).join('\n\n')}\n\n---\n\n${message}` : message;
     const all = current.flatMap((m) => m.images);
     // the card's choice of harness, model and effort, over the explorers' setting, from this message on
     const agent = row.agent ? cardAgentOf(row.agent) : undefined;
-    if (row.session_id && !this.movesOn(row.session_id, agent)) return this.launch(card, current, text, { resume: row.session_id, images: all, quiet, agent });
+    if (row.session_id && !this.movesOn(row.session_id, agent)) return this.launch(card, current, full, { resume: row.session_id, images: all, quiet, agent });
     // a planned card that became an idea brings the screenshots of its task
     const shots = this.o.imageFiles?.(card.images) ?? [];
-    this.launch(card, current, `${this.briefing(card, shots, current.flatMap((m) => m.said))}\n\n${text}`, { images: [...shots, ...all], quiet, agent });
+    this.launch(card, current, `${this.briefing(card, shots, current.flatMap((m) => m.said))}\n\n${full}`, { images: [...shots, ...all], quiet, agent });
   }
 
   /**
@@ -384,8 +406,10 @@ export class Explorers {
   private turnOver(cardId: string, live: Live) {
     // a turn without reply still said something: that is the reply, unless the turn was for the brief only
     const said = live.lastText.trim() || live.said;
-    if (!live.replied && !live.quiet && said) this.answer(cardId, said);
+    if (!live.replied && !live.quiet && !live.snoozed && said) this.answer(cardId, said);
     live.replied = false;
+    live.snoozed = false;
+    live.asked = false;
     live.lastText = '';
     live.said = undefined;
     live.quiet = false;
@@ -426,7 +450,27 @@ export class Explorers {
     const { variants = [] } = this.o.board.idea(cardId);
     const covered = variants.length ? variants.every((v) => building.some((i) => i.variant === v.approach)) : building.length > 0;
     if (next?.step === 'prototype' && covered) next = undefined;
-    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || !building.length, questions, next });
+    // snoozed by its agent, it does not wait for the owner meanwhile
+    const snoozed = !!this.o.board.snoozedOf(cardId)?.idea;
+    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building.length && !snoozed), questions, next });
+  }
+
+  /**
+   * A snooze of the agent's ends with what comes for it: its time, the card it waited on, the owner's
+   * words or what Obeya tells it. The message it hears then says so first. One snoozed in the turn
+   * still running only hears that the snooze ends.
+   */
+  private woken(cardId: string, live: Live | undefined, text: string, owner: boolean, woke?: { timeUp: boolean; met?: Awaited }): string {
+    const s = this.o.board.snoozedOf(cardId);
+    if (!s?.idea) return text;
+    const { timeUp = false, met } = woke ?? {};
+    this.o.board.unsnooze(cardId, met ? { met } : timeUp ? 'time' : owner ? 'owner' : 'news');
+    if (live) {
+      live.snoozed = false;
+      return [`The snooze you set (until ${snoozedUntil(s)}) ends with this message.`, text].filter(Boolean).join('\n\n');
+    }
+    const note = `${wokeNote(s, timeUp, owner, !!text, met)}${timeUp || met ? ` ${WOKE_QUIETLY}` : ''}`;
+    return [note, text].filter(Boolean).join('\n\n---\n\n');
   }
 
   private tools(cardId: string, live: Live): AgentTool[] {
@@ -464,6 +508,12 @@ export class Explorers {
           if (long) return long;
           live.replied = true;
           const asked = ((questions as Asked[] | undefined) ?? []).map(withPick).filter((q) => q.text);
+          live.asked = asked.length > 0;
+          // a reply that asks the owner something takes back a snooze of this turn: the idea waits for them
+          if (live.asked && live.snoozed) {
+            live.snoozed = false;
+            this.o.board.work(cardId, { snoozed: null });
+          }
           this.answer(cardId, String(text), asked, nextStep(next, asked, !!this.o.board.idea(cardId).split), mocksOf(mocks));
           return 'Shown to the owner. End your turn now; their next message arrives as a new one.';
         },
@@ -523,6 +573,28 @@ export class Explorers {
           this.o.board.decide({ project_id: null, card_id: cardId, question: clip(String(question), 500), answer: clip(String(answer), 500), by: 'owner' });
           this.o.board.log(cardId, 'state', 'explorer', t.decision(clip(String(question), 200), clip(String(answer), 200)));
           return 'Recorded.';
+        },
+      },
+      {
+        name: 'snooze',
+        description: [
+          `Snooze the idea when the discussion waits for something outside it and the owner wants you to look for it yourself (a reply on a pull request checked once a day, a release due next week): until a point in time, or until another card on this canvas gets somewhere (its fix is on main, its demo is ready).`,
+          `until: that time, ISO 8601 with your timezone's offset (2026-10-31T08:00:00+01:00). card: the title of the card to wait on; state: what it is to reach, 'done' (its work is on main, or it closed without a change; the default) or 'waits_for_owner' (it asks the owner or hands its work over). Give until, card or both: Obeya wakes you at whichever comes first, and also when that card can no longer get there (stopped, archived, removed).`,
+          `why: what you do then, in a few words in ${OWNER_LANGUAGE}, shown on the card. Meanwhile the idea does not wait for the owner; a reply in the same turn stands, unless it asks them questions, which take the snooze back. Your session ends with your turn, whatever you still run in the background with it; Obeya resumes this conversation then, or earlier with the owner's words or what Obeya has for you (a prototype's result). For checkpoints one after the other, snooze to the next one each time you wake.`,
+        ].join(' '),
+        schema: { until: z.string().optional(), why: z.string(), card: z.string().optional(), state: z.enum(['done', 'waits_for_owner']).optional() },
+        run: ({ until, why, card: title, state }) => {
+          const card = this.o.board.item(cardId);
+          if (!card || card.state !== 'idea') return 'Not snoozed: the card is no idea any more.';
+          if (live.asked) return 'Not snoozed: your reply asked the owner questions, so the idea waits for their answer.';
+          if (card.pausing) return 'Not snoozed: the owner pauses you; end your turn, and once they let you go on, snooze then if it is still due.';
+          const target = snoozeTarget(this.o.board, cardId, { until, card: title, state });
+          if (typeof target === 'string') return target;
+          live.snoozed = true;
+          const s: Snooze = { ...target, by: 'agent', idea: true, ...(String(why).trim() ? { why: clip(String(why).trim(), 200) } : {}) };
+          this.o.board.snooze(cardId, s);
+          this.o.board.setIdea(cardId, { yourTurn: false });
+          return `Snoozed until ${snoozedUntil(s)}. ${live.replied ? 'End your turn now' : 'Reply if the owner is to hear something now, then end your turn'}; Obeya resumes this conversation then.`;
         },
       },
       ...(this.o.toObeya ? [toObeyaTool((request) => this.o.toObeya!(cardId, request))] : []),
@@ -620,6 +692,7 @@ Tools, within a turn in this order:
 - plan_prototypes: whenever the brief plans prototypes you have not passed to it yet, or the plan changes (which variants are to be seen side by side, and what each is to show). The owner then starts them all with one click, one worker per variant.
 - plan_split: whenever part of the idea is settled while the rest is still open, or that split changes or goes: the part to build now, as one worker's task.
 - plan_repo: whenever the owner says the idea is to be built in a repository that does not exist yet, or where that changes.
+- snooze: when the discussion waits for something outside it that the owner wants you to look for yourself later (an answer on a pull request, checked once a day), or for another card to get somewhere.
 - reply, last: your turn in the conversation. Exactly once per message, then end your turn.
 
 The owner decides on the card whether to build the idea, build its settled part, turn it into a plan doc, have a throwaway prototype built, park it or drop it. With every reply, say through next what you would do in their place if you had to decide, and why; the card marks that click, so the owner sees at a glance where to go on:
@@ -667,6 +740,10 @@ const OPENING_PROPOSED =
 
 const OPENING_PROPOSED_TASK =
   "A worker proposed this as a task to build while on another card, and the owner chose to discuss it as an idea first. They have not said more yet: what the card says above is where the conversation starts, with what the owner decided on the proposal and the questions still open. Look into it and open the discussion.";
+
+/** An idea's agent woken by its time or the card it waited on may leave the owner alone. */
+const WOKE_QUIETLY =
+  'Reply only when there is something the owner needs to hear (what you waited for came, or it will not); otherwise snooze again to the next checkpoint without a reply, and the owner is not bothered.';
 
 /** The owner let the paused agent go on after it had replied already. */
 const RESUMED =

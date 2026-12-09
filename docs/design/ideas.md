@@ -207,6 +207,24 @@ Obeya, one step after the other:
 A step that fails takes back those before it (the configuration, the folder or the git it made),
 and the card says why.
 
+### Waiting for something outside the idea
+
+When the discussion waits for something outside it (an answer on a pull request, a release, another
+card's fix) and the owner wants the agent to look for it itself („schau einmal am Tag nach, ob er
+geantwortet hat“), the agent snoozes the idea with `snooze`, with the time or the card to wait on
+that a worker's snooze takes (see Snoozing a card in Communication). A reply in the same turn
+stands, unless it asks the owner questions: those take the snooze back, as they need an answer
+first. Meanwhile the idea is greyed with its clock like any snoozed card, and it is not the owner's
+turn.
+
+At the time, or once the awaited card got there, the agent's session goes on with why it woke. It
+replies only when there is something the owner needs to hear (what it waited for came, or it will
+not); otherwise it snoozes again to the next checkpoint without a reply, and only the lines that it
+woke and snoozed again stand in the conversation. The owner's words, "Wake now" (then it says where
+things stand) and what Obeya tells it (a prototype's result) wake it earlier; "Change" moves the
+time, which it hears when it wakes. Parking, dropping or deciding the idea ends the snooze, and a
+restart leaves it asleep.
+
 ### While the agent replies
 
 While the agent works on a reply, "Plan as a project", "Split off a task" and "Build this
