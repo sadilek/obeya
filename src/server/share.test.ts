@@ -1365,6 +1365,21 @@ describe('exporting a demo, where the repository has no demo site', () => {
     writeFileSync(join(d, 'captions.vtt'), 'WEBVTT\n\n00:00.000 --> 00:02.500\nDer Export </script> beginnt.\n');
   }
 
+  /**
+   * Unpacks an exported ZIP into `unzipped`, with a program of the system's rather than code of
+   * ours: every system is to open it. Windows has no unzip (Git for Windows does not always bring
+   * one), but its own tar reads ZIP files; Git's, which may come first on the PATH, does not.
+   */
+  function unzip(out: { name: string; data: Uint8Array }) {
+    const file = join(dir, out.name);
+    const to = join(dir, 'unzipped');
+    writeFileSync(file, out.data);
+    mkdirSync(to, { recursive: true });
+    const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    const p = Bun.spawnSync(process.platform === 'win32' ? [tar, '-xf', file, '-C', to] : ['unzip', '-o', '-d', to, file]);
+    expect(p.exitCode, p.stderr.toString()).toBe(0);
+  }
+
   test("as a ZIP, a demo with language tracks keeps the narration's captions.vtt beside them", async () => {
     const c = card('Ohne Ziel');
     files(c);
@@ -1372,8 +1387,7 @@ describe('exporting a demo, where the repository has no demo site', () => {
     writeFileSync(join(d, 'captions.vtt'), 'WEBVTT - subtitles: fr\n\n00:00.000 --> 00:02.500\nThe export starts.\n');
     writeFileSync(join(d, 'captions.fr.vtt'), 'WEBVTT\n\n00:00.000 --> 00:02.500\nL’export commence.\n');
     const out = await sharing.export(c.id, 'zip');
-    writeFileSync(join(dir, out.name), out.data);
-    expect(Bun.spawnSync(['unzip', '-o', '-d', join(dir, 'unzipped'), join(dir, out.name)]).exitCode).toBe(0);
+    unzip(out);
     const at = join(dir, 'unzipped', out.name.replace(/\.zip$/, ''));
     expect(readFileSync(join(at, 'captions.fr.vtt'), 'utf8')).toContain('L’export commence.');
     expect(readFileSync(join(at, 'captions.vtt'), 'utf8')).toContain('The export starts.');
@@ -1400,10 +1414,7 @@ describe('exporting a demo, where the repository has no demo site', () => {
     const out = await sharing.export(c.id, 'zip');
     const slug = 'ohne-ziel-' + c.id.slice(0, 6);
     expect(out.name).toBe(`${slug}.zip`);
-    writeFileSync(join(dir, out.name), out.data);
-    // a ZIP every system opens: checked by unzip
-    const p = Bun.spawnSync(['unzip', '-o', '-d', join(dir, 'unzipped'), join(dir, out.name)]);
-    expect(p.exitCode).toBe(0);
+    unzip(out);
     const at = join(dir, 'unzipped', slug);
     expect(readFileSync(join(at, 'demo.mp4'), 'utf8')).toBe('MP4DATA');
     expect(readFileSync(join(at, 'poster.jpg'), 'utf8')).toBe('JPEG');
@@ -1496,8 +1507,7 @@ describe('exporting a demo, where the repository has no demo site', () => {
     writeFileSync(join(d, '.DS_Store'), 'x');
     await expect(sharing.export(c.id, 'html')).rejects.toMatchObject({ code: 'exportNotAlone' });
     const out = await sharing.export(c.id, 'zip');
-    writeFileSync(join(dir, out.name), out.data);
-    expect(Bun.spawnSync(['unzip', '-o', '-d', join(dir, 'unzipped'), join(dir, out.name)]).exitCode).toBe(0);
+    unzip(out);
     const at = join(dir, 'unzipped', out.name.replace(/\.zip$/, ''));
     // opened from disk, the frame keeps the page's origin: Chrome loads nothing beside a sandboxed page there
     expect(readFileSync(join(at, 'index.html'), 'utf8')).toContain('<iframe sandbox="allow-scripts');
@@ -1515,8 +1525,7 @@ describe('exporting a demo, where the repository has no demo site', () => {
     writeFileSync(join(dir, `demo-${c.id}`, 'index.html'), '<!doctype html><html lang="en"><body><h2>Graph</h2></body></html>');
     openPr(c.id);
     const out = await sharing.export(c.id, 'zip');
-    writeFileSync(join(dir, out.name), out.data);
-    expect(Bun.spawnSync(['unzip', '-o', '-d', join(dir, 'unzipped'), join(dir, out.name)]).exitCode).toBe(0);
+    unzip(out);
     const html = readFileSync(join(dir, 'unzipped', out.name.replace(/\.zip$/, ''), 'index.html'), 'utf8');
     expect(html).toContain('<html lang="en">');
     expect(html).toContain('>Open in its own window</a><a href="https://github.com/acme/app/pull/42">View pull request</a>');
