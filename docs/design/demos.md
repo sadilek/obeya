@@ -958,3 +958,10 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
 - **Each session has its own muted browser.** Rejected: one browser per machine in a shared state
   file, as `chrome-headless` had: sessions reused whatever instance ran, and an unmuted one that
   outlived its check played demo narration through the speakers.
+- **The player follows the video ten times a second, not at every frame of the screen**
+  (2026-12-05): with the bar and the caption changed at every frame, the browser had to restyle and
+  re-layer the whole page (the canvas behind the card included) sixty times a second, and on a busy
+  machine the video stalled whenever the owner was not scrolling or moving the mouse (input lends the
+  browser priority). Ten times a second moves the bar a pixel or two at a time and still marks every
+  word; the bar's fill scales rather than resizes, so it moves no layout. For the same reason the
+  canvas holds still behind an open card (see The canvas).
