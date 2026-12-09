@@ -531,6 +531,55 @@ describe('a workspace git frees', () => {
     }
   }, 30_000);
 
+  test("a landed card's worktree goes whole, also with paths longer than Windows allows by default", async () => {
+    const repo = gitRepo(join(dir, 'repo'));
+    const store = new Store(':memory:');
+    const board = testBoard({ store, path: repo });
+    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
+    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
+    const { path, ready } = spaces.lease(a, 'obeya/a');
+    await ready;
+    let deep = join(path, 'node_modules');
+    for (let i = 0; deep.length < 300; i++) deep = join(deep, `a-rather-long-package-name-${i}`);
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, 'index.js'), '');
+    await spaces.removeLanded(a, 'obeya/a');
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
+  }, 30_000);
+
+  test("a worktree git has taken off its list but failed to remove goes without git", async () => {
+    const repo = gitRepo(join(dir, 'repo'));
+    const store = new Store(':memory:');
+    const board = testBoard({ store, path: repo });
+    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
+    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
+    const { path, ready } = spaces.lease(a, 'obeya/a');
+    await ready;
+    // as git leaves it where it fails on a file of the folder: off its list, the folder still there
+    const listed = readFileSync(join(path, '.git'), 'utf8').match(/^gitdir: (.+)$/m)![1]!.trim();
+    rmSync(listed, { recursive: true, force: true });
+    await spaces.removeLanded(a, 'obeya/a');
+    expect(existsSync(path)).toBe(false);
+    expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
+  }, 30_000);
+
+  test.each([false, true])('a worktree git refuses to remove (locked) stays, and the removal fails (relative paths: %p)', async (relative) => {
+    const repo = gitRepo(join(dir, 'repo'));
+    // git writes a relative pointer from the folder as it really is (the temporary directory lies behind a link on macOS)
+    if (relative) git(repo, 'config', 'worktree.useRelativePaths', 'true');
+    const store = new Store(':memory:');
+    const board = testBoard({ store, path: repo });
+    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
+    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
+    const { path, ready } = spaces.lease(a, 'obeya/a');
+    await ready;
+    git(repo, 'worktree', 'lock', path);
+    await expect(spaces.removeLanded(a, 'obeya/a')).rejects.toThrow();
+    expect(existsSync(join(path, '.git'))).toBe(true);
+    expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(2);
+  }, 30_000);
+
   test('a stop command whose script the branch lacks does not run, and counts as nothing to stop', async () => {
     const repo = gitRepo(join(dir, 'repo'));
     expect(await runAppCommand(repo, 'node .obeya/app.mjs stop')).toEqual({ ok: true, output: '', missing: '.obeya/app.mjs' });
@@ -1008,8 +1057,8 @@ describe('clones the configuration no longer names', () => {
     expect(watched.pool([])[0]!.kept!.map((k) => k.path).toSorted()).toEqual(paths);
     expect(changes).toBe(4);
     for (const p of paths) expect(existsSync(join(p, '.git'))).toBe(true);
-    // nothing was stopped: the folder stays as it is
-    expect(stopped()).toEqual([]);
+    // the folder stays as it is, but its app was stopped: nothing else would stop it
+    expect(stopped().toSorted()).toEqual(paths);
     // the work landed or was thrown away: the next start finds nothing left, and the folders go
     git(changed, 'checkout', '--quiet', '.');
     rmSync(join(untracked, 'notes.txt'));
@@ -1019,7 +1068,7 @@ describe('clones the configuration no longer names', () => {
     next.sweep();
     await until(() => paths.every((p) => !existsSync(p)) && !next.pool([])[0]!.kept);
     expect(stopped().toSorted()).toEqual(paths);
-  });
+  }, 30_000);
 
   test('commits a tag holds, a branch deleted on origin, or files with odd names stay; a branch squashed onto main, or a tag origin has, count as landed', async () => {
     const { spaces, paths } = await make(6);
@@ -1219,6 +1268,49 @@ describe('clones the configuration no longer names', () => {
     // a deleted card brought back does not take it back
     expect(spaces.retake(a, paths[0]!, 'obeya/a')).toBeNull();
   });
+
+  test('a clone a card gives back to the pool has what the card ran there stopped before another card takes it', async () => {
+    const { spaces, paths } = await make(1);
+    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
+    const b = board.create({ title: 'B', x: 0, y: 0 }).id;
+    const held = spaces.lease(a, 'obeya/a');
+    await held.ready;
+    const app = await leftBehind(held.path);
+    try {
+      spaces.release(a);
+      const next = spaces.lease(b, 'obeya/b');
+      expect(next.path).toBe(paths[0]!);
+      await next.ready;
+      // stopped before the next card's lease was ready: its app would not be ended with the last one's
+      expect(stopped()).toEqual([paths[0]!]);
+      expect(alive(app)).toBe(false);
+      expect(existsSync(paths[0]!)).toBe(true);
+    } finally {
+      if (alive(app)) process.kill(app, 'SIGKILL');
+    }
+  }, 30_000);
+
+  test('a clone its card is done with, freed at once, has what the card ran there stopped before another card takes it', async () => {
+    const { spaces, paths } = await make(1);
+    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
+    const b = board.create({ title: 'B', x: 0, y: 0 }).id;
+    const held = spaces.lease(a, 'obeya/a');
+    await held.ready;
+    const app = await leftBehind(held.path);
+    try {
+      // freed from within git's queue for the clone, as a deleted card's is
+      const freeing = spaces.abandon(held.path);
+      expect(await freeing).toBe(true);
+      const next = spaces.lease(b, 'obeya/b');
+      expect(next.path).toBe(paths[0]!);
+      let ranOn: boolean | undefined;
+      await next.ready!.then(() => (ranOn = alive(app)));
+      expect(ranOn).toBe(false);
+      expect(stopped()).toEqual([paths[0]!]);
+    } finally {
+      if (alive(app)) process.kill(app, 'SIGKILL');
+    }
+  }, 30_000);
 
   test('clones made after their pool no longer wants them stay out of it', async () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws });

@@ -72,7 +72,7 @@ import { codexRuntime, codexUsage } from './codex';
 import { HarnessLimits } from './limits';
 import { claudeModels, claudeNewest, codexNewest, Harnesses, hostGemini, hostClaude, hostCodex, hostOpencode } from './harnesses';
 import { addToPath, extendPath, terminalPath } from './path';
-import { headOf, installDependencies, ownCheckout, RESTART, RESTART_FROM_FILE, RESTART_PATIENCE_MS, Restarter, TAKEOVER, UPDATE, watchOwnCode } from './self-update';
+import { endedHow, headOf, installDependencies, ownCheckout, RESTART, RESTART_FROM_FILE, RESTART_PATIENCE_MS, Restarter, TAKEOVER, UPDATE, watchOwnCode } from './self-update';
 import { AppUpdates } from './app-update';
 import { SourceUpdates } from './source-update';
 import { claudeUsage, UsageMeter, UsageMeters } from './usage';
@@ -174,7 +174,10 @@ if (!values.dev && !process.env.OBEYA_SUPERVISED) {
       ];
       console.log(`Obeya: starting again with ${configFile}`);
     } else if (code === RESTART) console.log('Obeya: starting again with the new code');
-    else process.exit(code);
+    else {
+      if (code !== 0 && code !== TAKEOVER && code !== UPDATE) console.error(`Obeya: the server ended with exit code ${code}${endedHow(code)}`);
+      process.exit(code);
+    }
   }
 }
 

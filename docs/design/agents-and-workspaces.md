@@ -567,8 +567,10 @@ card's own worktree, where the repository makes them, stays the card's.
 A card gives its workspace back once it will not work there again, checked at every board change and
 at start: deleted; a workstream no worker is on once the plan doc on the default branch ticks it off
 or no longer has it; or a lease that outlived its card's work (finished and its worker done, or the
-card names another workspace). A clone keeps the card's branch and the rest and is free for others
-once clean; a worktree goes once nothing in it is uncommitted, its branch kept. A deleted card
+card names another workspace). What the card ran there (its app, a dev server) is stopped as before
+a folder goes (below), and another card takes the workspace only once that is done, also one that
+moves on to it from a clone it found dirty. A clone keeps the card's branch and the rest and is free
+for others once clean; a worktree goes once nothing in it is uncommitted, its branch kept. A deleted card
 brought back with the undo takes its clone back if still free, and git puts it back on the card's
 own branch, since another card may have worked there meanwhile. Where git cannot (that card left
 uncommitted changes there, say), or the clone is taken, the card holds none and its next start
@@ -821,6 +823,13 @@ was made, then for older ones (which can only have moved into it later) while 25
 passed; a listing that does not answer within 30 leaves the folder to go without it. Rejected:
 matching command lines alone (misses such a server), and asking each repository's stop command to
 be thorough (a fault in one leaves its apps running).
+
+On Windows git runs with `core.longpaths` on, whatever the machine's configuration says: Git for
+Windows otherwise fails on paths over 260 characters, which a workspace's `node_modules` easily has,
+and a removal failing so takes the worktree off git's list and leaves its folder on disk ("Filename
+too long"). Where git takes a worktree off its list and still fails on its folder, Obeya deletes the
+folder itself; a worktree git still lists after failing (one locked, say), a folder that was none of
+its worktrees, and a folder that does not go are failures (2026-12-07).
 
 ### Resting agents
 
@@ -1281,6 +1290,13 @@ server's context), and what the repository's work needs.
   clone), since an agent working in the clone can change them unseen.
 - **A lease is given back from the card's state** (2026-10-21), whatever brought it there. Rejected:
   freeing only on a card's normal path, which left stopped, ticked-off workstreams holding clones.
+- **A workspace given back has what its card ran there stopped** (2026-12-07), before another card
+  takes it: parking stops the app only of a card that waits for the owner, so without it the dev
+  servers of finished cards run on in free clones, some 40 GB between them on one machine, where a
+  full disk then kept Windows from growing the page file and Obeya's server died of the shortage. A
+  clone that left the pool but stays on disk (something in it would be lost) has its app stopped the
+  same way, the folder untouched. Rejected: stopping them only when the folder goes, which a clone
+  in the pool may not do for weeks.
 - **An unreachable host fails fast** (2026-10-12): asking it on every look for a free clone (almost a
   minute with five clones there) left Obeya unresponsive while a card waited.
 - **Git frees workspaces in the background, the workspace taken until it is done** (2026-10-21):

@@ -7,7 +7,7 @@
 // across stop and restart until the card's work has landed.
 
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readFile, realpath, rm } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,6 +93,15 @@ function mayExist(path: string): boolean {
  * Whether a workspace's directory exists, here or on its host (where an unreachable host counts as
  * no); without blocking the server, since for a workspace on another machine it asks over SSH.
  */
+/** Where git keeps the worktree at `ws` on its list (`.git/worktrees/<name>` of its repository), as the worktree's `.git` file names it; null for a folder that is no worktree. */
+async function worktreeAdmin(ws: string): Promise<string | null> {
+  const text = await readFile(join(ws, '.git'), 'utf8').catch(() => null);
+  const dir = text?.match(/^gitdir: (.+)$/m)?.[1]?.trim();
+  if (!dir) return null;
+  // a relative one (`worktree.useRelativePaths`) is relative to the folder as git sees it, its links resolved
+  return isAbsolute(dir) ? dir : resolve(await realpath(ws).catch(() => ws), dir);
+}
+
 async function existsAsync(path: string): Promise<boolean> {
   const there = remoteWorkspace(path);
   return there ? (await there.host.run(['test', '-e', there.path])).code === 0 : existsSync(path);
@@ -571,6 +580,11 @@ const kept = new Map<string, LostWork[]>();
 const retiring = new Map<string, Promise<void>>();
 /** Clones registered again while their folders were looked at: those stay. */
 const claimed = new Set<string>();
+/**
+ * What a card ran in the workspace it gave back, being stopped (`free`), by path: a card taking it
+ * waits for it (`through`), also one of a pool made anew meanwhile (the configuration changed).
+ */
+const stopping = new Map<string, Promise<void>>();
 /** What runs on a clone's folder now, by path: `ensureHostClones` making it, `clearAway` removing it; each waits for the other. */
 const busyPaths = new Map<string, Promise<unknown>>();
 
@@ -942,7 +956,7 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * A clone that left the pool: one Obeya made goes from disk, its app stopped first, unless
-   * something in it would be lost (`unlanded`); then it stays, the log says once what lies in it,
+   * something in it would be lost (`unlanded`); then it stays with its app stopped, the log says once what lies in it,
    * and the pool shows it (`kept`) until a later start finds it can go. A host that does not
    * answer is asked again at the next start. One the owner listed is never touched.
    */
@@ -976,6 +990,8 @@ export class Workspaces implements CardWorkspaces {
       }
       if (lost.length) {
         const what = lostText(lost);
+        // it stays, but what runs from it ends, as from any clone that left the pool
+        if (!after && !kept.has(path) && !taken()) await this.quiet(path);
         if (!kept.has(path) || lostText(kept.get(path)!) !== what) {
           console.log(`clone ${path} left the pool and stays on disk: ${what}`);
           kept.set(path, lost);
@@ -1304,7 +1320,7 @@ export class Workspaces implements CardWorkspaces {
     }
   }
 
-  /** Frees the workspace for other cards; a worktree stays until the card's work has landed. A clone the configuration no longer names leaves the pool. */
+  /** Frees the workspace for other cards, the card's app there stopped; a worktree stays until the card's work has landed. A clone the configuration no longer names leaves the pool. */
   release(cardId: string) {
     const path = this.leasedBy(cardId);
     if (!path) return;
@@ -1312,7 +1328,7 @@ export class Workspaces implements CardWorkspaces {
       this.releasing.add(cardId);
       return;
     }
-    this.free(path);
+    this.free(path, true);
   }
 
   /**
@@ -1341,7 +1357,7 @@ export class Workspaces implements CardWorkspaces {
         await gitAsync(path, ...AS_OBEYA, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '--no-verify', '-m', `Uncommitted work, kept by Obeya as the card's workspace went to another card\n\n${SAVED}`);
       }
       // given back meanwhile (a stop that had asked git before) and perhaps taken by another card, which waits for this
-      if (this.leasedBy(cardId) === path) this.free(path);
+      if (this.leasedBy(cardId) === path) this.free(path, true);
       return path;
     });
   }
@@ -1365,6 +1381,8 @@ export class Workspaces implements CardWorkspaces {
     // a reset into submodules would discard what is uncommitted in them, which the commit does not hold
     const git = (...args: string[]) => gitAsync(ws, '-c', 'submodule.recurse=false', ...args);
     return this.clearing(ws, async () => {
+      // what the card that gave it back ran there may still write into it as it ends
+      await stopping.get(ws);
       if (!free()) return null;
       let index: string | null = null;
       try {
@@ -1434,7 +1452,7 @@ export class Workspaces implements CardWorkspaces {
 
   /** Whether Obeya would keep the leftovers in a clone it made by itself (`tidy`): not while git is at it, nor again for the changes it tried them with. */
   private tidyable(path: string): boolean {
-    return this.tidied.get(path) !== seenKey(this.looks.get(path)) && !this.clears.has(path);
+    return this.tidied.get(path) !== seenKey(this.looks.get(path)) && !this.clears.has(path) && !stopping.has(path);
   }
 
   /**
@@ -1464,10 +1482,22 @@ export class Workspaces implements CardWorkspaces {
     }).catch(() => {});
   }
 
-  /** Frees a clone or worktree for other cards; a clone the configuration no longer names leaves the pool, and its folder goes where nothing would be lost. */
-  private free(path: string) {
+  /**
+   * Frees a clone or worktree for other cards; a clone the configuration no longer names leaves the
+   * pool, and its folder goes where nothing would be lost. `stop`: a card worked there, and what it
+   * ran there (its app, a dev server) ends (`quiet`), before another card may take it: nothing else
+   * would end it while the workspace waits in the pool, for weeks perhaps, holding its memory. The
+   * stop is under `stopping`, not `clearing`: called from within a `clearing` of the same path before
+   * that one is recorded, a second one would not be waited for.
+   */
+  private free(path: string, stop = false) {
     if (!this.leaving.delete(path)) {
       this.store.setLease(path, null);
+      if (stop) {
+        const quieted = this.quiet(path).catch(() => {});
+        stopping.set(path, quieted);
+        void quieted.then(() => stopping.get(path) === quieted && stopping.delete(path));
+      }
       // what the card left in it decides whether the next one takes it
       if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
       return;
@@ -1492,7 +1522,7 @@ export class Workspaces implements CardWorkspaces {
       // one git is still making ready is freed once git is done
       if (this.preparing.has(by)) return false;
       if (this.cloned(path)) {
-        this.free(path);
+        this.free(path, true);
         return true;
       }
       if (existsSync(path)) {
@@ -1514,6 +1544,12 @@ export class Workspaces implements CardWorkspaces {
     return oneAtATime(this.clears, path, fn);
   }
 
+  /** Settles once what git does at the workspace for the card that held it before (`clearing`), and the stop of what that card ran there (`stopping`), are through. */
+  private async through(path: string) {
+    await this.clears.get(path)?.catch(() => {});
+    await stopping.get(path);
+  }
+
   /**
    * A deleted card restored takes back the clone it had, while that one is still free, and git puts
    * it back on the card's `branch` in the background: another card may have worked there meanwhile.
@@ -1531,8 +1567,8 @@ export class Workspaces implements CardWorkspaces {
       cardId,
       path,
       async () => {
-        // what git still does there for the card that held it last is through first
-        await this.clears.get(path)?.catch(() => {});
+        // what git still does there for the card that held it last, and the stop of what it ran there, are through first
+        await this.through(path);
         if ((await gitAsync(path, 'branch', '--show-current')) === branch) return path;
         if (!(await gitAsync(path, 'branch', '--list', branch))) throw new BranchGone(`${path}: the branch ${branch} is no longer there`);
         if (await gitAsync(path, ...LOOK, 'status', '--porcelain')) throw new WorkspaceError(`${path}: another card left uncommitted changes there`, SHORT_CODE.dirty);
@@ -1972,11 +2008,25 @@ export class Workspaces implements CardWorkspaces {
     await gitAsync(ws, 'push', '--quiet', '--force', 'origin', `HEAD:refs/heads/${name}`);
   }
 
-  /** Removes a card's worktree at `ws`, its processes ended first (`quiet`). */
+  /**
+   * Removes a card's worktree at `ws`, its processes ended first (`quiet`). Where git fails after
+   * taking the worktree off its list (on a file of its folder it cannot delete, a path too long on
+   * Windows), the folder goes without git; the failure stands where the folder stays, and where git
+   * still lists the worktree (one locked, say) or the folder was none of its worktrees.
+   */
   private async removeWorktree(ws: string) {
     if (!existsSync(ws)) return;
     await this.quiet(ws);
-    await gitAsync(this.o.repoPath, 'worktree', 'remove', '--force', ws);
+    // where git keeps the worktree on its list, read before git deletes anything of the folder
+    const listed = await worktreeAdmin(ws);
+    try {
+      await gitAsync(this.o.repoPath, 'worktree', 'remove', '--force', ws);
+    } catch (e) {
+      if (!listed || (await existsAsync(listed))) throw e;
+      console.error(`workspace ${ws}: git took it off its list but could not remove its folder, removing that itself: ${messageOf(e)}`);
+      await rm(ws, { recursive: true, force: true }).catch(() => {});
+      if (await existsAsync(ws)) throw e;
+    }
   }
 
   /**
@@ -2224,15 +2274,15 @@ export class Workspaces implements CardWorkspaces {
     const found = this.place(overSlots, from);
     if ('short' in found) throw new WorkspaceError(SHORT_TEXT[found.short], SHORT_CODE[found.short]);
     // a look `place` began at the clone just now is the look below, unless git is still busy there
-    const begun = looking.has(found.path) || this.clears.has(found.path) ? undefined : this.looking.get(found.path);
+    const begun = looking.has(found.path) || this.clears.has(found.path) || stopping.has(found.path) ? undefined : this.looking.get(found.path);
     this.take(found.path, cardId);
     return this.prepare(
       cardId,
       found.path,
       async () => {
         let path = found.path;
-        // what git still does there for the card that held it before (its work kept, `evict`) is through first
-        await this.clears.get(path)?.catch(() => {});
+        // what git still does there for the card that held it before (its work kept, `evict`), and the stop of what it ran there, are through first
+        await this.through(path);
         for (let seen = await (begun ?? cloneState(path)); seen.found !== 'clean'; seen = await cloneState(path)) {
           // given back first: the shortage, where no other is left, counts it as the dirty clone it is
           this.free(path);
@@ -2243,6 +2293,8 @@ export class Workspaces implements CardWorkspaces {
           if ('short' in next) throw new WorkspaceError(`${SHORT_TEXT[next.short]}${why ? ` (${why})` : ''}`, SHORT_CODE[next.short]);
           this.take(next.path, cardId);
           path = next.path;
+          // so it is at the next one
+          await this.through(path);
         }
         const refs = await readBranches(path, true);
         const [base, how] = await Promise.all([this.mainAsync(path, refs), originFetch(path)]);
@@ -2374,7 +2426,8 @@ export class Workspaces implements CardWorkspaces {
     const path = join(this.o.dir, cardId.slice(0, 8));
     this.store.addWorkspace(this.canvasId, path, this.o.repo ?? null);
     this.store.setLease(path, cardId);
-    const removing = this.clears.get(path);
+    // git removing it, or what the card ran there being stopped as it gave it back
+    const removing = this.clears.has(path) || stopping.has(path) ? this.through(path) : undefined;
     if (!removing && existsSync(path)) return { path, ready: null };
     return this.prepare(
       cardId,

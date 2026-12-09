@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Busy, changesCode, headSeal, installDependencies, ownCheckout, Restarter, symbolicTarget, watchOwnCode, whenIdle } from './self-update';
+import { type Busy, changesCode, endedHow, headSeal, installDependencies, ownCheckout, Restarter, symbolicTarget, watchOwnCode, whenIdle } from './self-update';
 import { onStart } from './spawn';
 import { commit, gitRepo, until } from './testing';
 import { git } from './git';
@@ -474,4 +474,10 @@ test('a stop wins over an update that waits', () => {
   r.request('update');
   expect(r.now()).toBe(true);
   expect(gone).toEqual(['stop']);
+});
+
+test("a crash's exit code says what it means where it is Windows' truncated fail-fast status", () => {
+  expect(endedHow(9, 'win32')).toContain('0xC0000409');
+  expect(endedHow(9, 'linux')).toBe('');
+  expect(endedHow(1, 'win32')).toBe('');
 });
