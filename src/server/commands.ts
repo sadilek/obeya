@@ -1141,7 +1141,7 @@ export class Commander {
     // a planned task of the owner's can be planned as a project too
     if (a.do === 'plan_doc' && card.state !== 'idea') {
       if (!plannableAsProject(card)) return `only an idea, or a planned task of the owner's that nobody has worked on yet, can be planned as a project (${is})`;
-    } else if (['discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop'].includes(a.do) !== (card.state === 'idea'))
+    } else if (!['snooze', 'wake'].includes(a.do) && ['discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop'].includes(a.do) !== (card.state === 'idea'))
       return card.state === 'idea' ? `the card is an idea: discuss it, or build, split_off, plan_doc, prototype, park or drop it` : `only an idea can be discussed, built, prototyped, parked or dropped (${is})`;
     // built or started in a repository that does not exist yet
     if ((a.do === 'build' || a.do === 'start') && a.path?.trim()) {

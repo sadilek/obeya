@@ -30,6 +30,24 @@ test("an idea's conversation folds the agent's steps under the reply they led to
   expect(pending).toEqual([restart, reading]);
 });
 
+test("an idea's agent that snoozes shows the line; a check that found nothing to tell shows its steps without words", () => {
+  const reply = ev('talk', 'explorer', 'Noch nicht erschienen.');
+  const snoozed = ev('state', 'explorer', 'Zurückgestellt bis Do 10.12., 09:00 · Release prüfen');
+  const woke = ev('state', 'obeya', 'Wieder da: die Zeit ist gekommen');
+  const looked = ev('activity', 'explorer', 'gh release list');
+  const thought = ev('say', 'explorer', 'Immer noch nicht da.');
+  const again = ev('state', 'explorer', 'Zurückgestellt bis Fr 11.12., 09:00 · Release prüfen');
+  const { shown, pending } = talkTurns([reply, snoozed, woke, looked, thought, again]);
+  expect(shown).toEqual([
+    { e: reply, steps: [] },
+    { e: snoozed, steps: [], line: true },
+    { e: woke, steps: [], line: true },
+    { e: looked, steps: [looked, thought], quiet: true },
+    { e: again, steps: [], line: true },
+  ]);
+  expect(pending).toEqual([]);
+});
+
 test('a turn without reply does not show its last words twice', () => {
   const thought = ev('say', 'explorer', 'Ich lese nach.');
   const last = ev('say', 'explorer', 'Dann ein Plan-Doc.');

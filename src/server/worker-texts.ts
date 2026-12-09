@@ -125,7 +125,7 @@ export function snoozedUntil(s: Snooze): string {
 }
 
 /** What became of the card a snoozed worker waits on, that wakes it. */
-function metNote(on: NonNullable<Snooze['on']>, met: Awaited): string {
+export function metNote(on: NonNullable<Snooze['on']>, met: Awaited): string {
   const card = `the card “${on.title}”`;
   switch (met) {
     case 'reached':

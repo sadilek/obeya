@@ -19,9 +19,10 @@ import { imageNote } from './images';
 import { describeTool, SPOKEN } from './agent-lines';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
 import { clip, tooLong, oneLine } from '../core/text';
+import { openIdea } from '../core/card';
 import { folderPath } from './new-repo';
 import { snoozeTarget } from './snooze-args';
-import { snoozedUntil, wokeNote } from './worker-texts';
+import { metNote, snoozedUntil, wokeNote } from './worker-texts';
 
 export interface ExplorerOptions {
   board: Board;
@@ -220,9 +221,10 @@ export class Explorers {
   resumeAll() {
     for (const i of this.o.board.items()) {
       if (i.state !== 'idea' || !i.idea?.thinking) continue;
-      // it snoozed in the turn the restart cut off: the snooze wakes it
+      // it snoozed in the turn the restart cut off: the snooze wakes it, and that turn ended without a reply
       if (i.snoozed?.idea) {
         this.o.board.setIdea(i.id, { thinking: false });
+        this.o.onReplied?.(i.id, false);
         continue;
       }
       // about to pause after its reply, which the restart cut off: it stays paused, its words unanswered
@@ -381,6 +383,12 @@ export class Explorers {
         break;
       case 'idle': {
         live.work.running = e.background ?? 0;
+        // snoozed, its session ends with the turn, whatever still runs in the background with it
+        if (live.snoozed) {
+          live.work.running = 0;
+          this.turnOver(cardId, live);
+          break;
+        }
         // its background work still runs (a download, a watcher), and it wakes the agent when it ends:
         // the idea shows it at work until then, and it goes on from there; its words so far are no reply
         if (live.work.running > 0) {
@@ -465,9 +473,10 @@ export class Explorers {
     if (!s?.idea) return text;
     const { timeUp = false, met } = woke ?? {};
     this.o.board.unsnooze(cardId, met ? { met } : timeUp ? 'time' : owner ? 'owner' : 'news');
+    // it snoozed in the turn still running: what woke it goes in once that turn is over, its words still no reply
     if (live) {
-      live.snoozed = false;
-      return [`The snooze you set (until ${snoozedUntil(s)}) ends with this message.`, text].filter(Boolean).join('\n\n');
+      const why = met && s.on ? metNote(s.on, met) : timeUp ? 'Its time has come.' : owner ? (text ? 'The owner wakes you.' : 'The owner wakes you, without words, so tell them with reply where things stand.') : 'What follows wakes you.';
+      return [`The snooze you set (until ${snoozedUntil(s)}) is over already. ${why}${timeUp || met ? ` ${WOKE_QUIETLY}` : ''}`, text].filter(Boolean).join('\n\n');
     }
     const note = `${wokeNote(s, timeUp, owner, !!text, met)}${timeUp || met ? ` ${WOKE_QUIETLY}` : ''}`;
     return [note, text].filter(Boolean).join('\n\n---\n\n');
@@ -585,7 +594,8 @@ export class Explorers {
         schema: { until: z.string().optional(), why: z.string(), card: z.string().optional(), state: z.enum(['done', 'waits_for_owner']).optional() },
         run: ({ until, why, card: title, state }) => {
           const card = this.o.board.item(cardId);
-          if (!card || card.state !== 'idea') return 'Not snoozed: the card is no idea any more.';
+          if (!card || !openIdea(card)) return 'Not snoozed: the idea is no longer under discussion (parked, dropped or decided).';
+          if (live.queue.length) return 'Not snoozed: something came for you meanwhile (the owner’s words, news from Obeya), which you hear as soon as you end your turn.';
           if (live.asked) return 'Not snoozed: your reply asked the owner questions, so the idea waits for their answer.';
           if (card.pausing) return 'Not snoozed: the owner pauses you; end your turn, and once they let you go on, snooze then if it is still due.';
           const target = snoozeTarget(this.o.board, cardId, { until, card: title, state });
@@ -692,8 +702,8 @@ Tools, within a turn in this order:
 - plan_prototypes: whenever the brief plans prototypes you have not passed to it yet, or the plan changes (which variants are to be seen side by side, and what each is to show). The owner then starts them all with one click, one worker per variant.
 - plan_split: whenever part of the idea is settled while the rest is still open, or that split changes or goes: the part to build now, as one worker's task.
 - plan_repo: whenever the owner says the idea is to be built in a repository that does not exist yet, or where that changes.
-- snooze: when the discussion waits for something outside it that the owner wants you to look for yourself later (an answer on a pull request, checked once a day), or for another card to get somewhere.
-- reply, last: your turn in the conversation. Exactly once per message, then end your turn.
+- reply, last: your turn in the conversation. Exactly once per message, then end your turn; only snooze may follow it.
+- snooze: when the discussion waits for something outside it that the owner wants you to look for yourself later (an answer on a pull request, checked once a day), or for another card to get somewhere; after reply when you give one.
 
 The owner decides on the card whether to build the idea, build its settled part, turn it into a plan doc, have a throwaway prototype built, park it or drop it. With every reply, say through next what you would do in their place if you had to decide, and why; the card marks that click, so the owner sees at a glance where to go on:
 - answer: an open question has to be settled before anything else makes sense. Then give your own pick for each question too, so the owner can follow it or overrule it.

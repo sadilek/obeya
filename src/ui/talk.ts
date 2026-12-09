@@ -122,7 +122,7 @@ const place = (e: CardEvent, prev: CardEvent | undefined): 'owner' | 'agent' | '
     case 'denied':
       return 'line';
     case 'state':
-      return e.author === 'explorer' || (e.author === 'obeya' && !started(e) && !milestone(e.text) && !limitLine(e) && !wokeLine(e) && !unansweredLine(e) && !waitLine(e)) ? 'step' : 'line';
+      return (e.author === 'explorer' && !snoozeLine(e)) || (e.author === 'obeya' && !started(e) && !milestone(e.text) && !limitLine(e) && !wokeLine(e) && !unansweredLine(e) && !waitLine(e)) ? 'step' : 'line';
     default:
       return 'step';
   }
@@ -175,8 +175,8 @@ export function talkTurns(all: CardEvent[], opts: { open?: Question[]; over?: bo
     return run;
   };
   // the agent's steps so far, closed above what comes next
-  const close = () => {
-    const run = closed(steps);
+  const close = (quiet = false) => {
+    const run = closed(steps, quiet);
     if (run) {
       shown.push(run);
       steps = [];
@@ -210,7 +210,9 @@ export function talkTurns(all: CardEvent[], opts: { open?: Question[]; over?: bo
       if (e.forwarded) close();
       // what the agent did until the owner or the usage limit paused it stays above that line once it
       // went on; while it is paused there, its bubble shows it
-      if ((pauseLine(e) && !(opts.paused && e === lastPause)) || snoozeLine(e) || (limitLine(e) && !(limitHolds && e === lastLimit))) close();
+      // an idea's agent that snoozed without a reply looked and found nothing to tell: its steps, without words
+      if (snoozeLine(e) && e.author === 'explorer') close(true);
+      else if ((pauseLine(e) && !(opts.paused && e === lastPause)) || snoozeLine(e) || (limitLine(e) && !(limitHolds && e === lastLimit))) close();
       shown.push({ e, steps: where === 'aside' ? looked(e) : [], ...(where === 'line' ? { line: true as const } : {}) });
     }
     else if (where === 'agent') {
@@ -334,11 +336,11 @@ function asRead(events: CardEvent[]): CardEvent[] {
 
 /**
  * The agent's steps before it read the owner's words, closed above them: its last words in them as
- * its message, or, without words, as its steps. Steps only Obeya and the Coordinator noted go on to
+ * its message, or, without words (or `quiet`: an idea's agent that snoozed without a reply), as its steps. Steps only Obeya and the Coordinator noted go on to
  * the next message.
  */
-function closed(steps: CardEvent[]): Turn | undefined {
-  const words = steps.findLast((s) => s.kind === 'say' && agentAuthor(s));
+function closed(steps: CardEvent[], quiet = false): Turn | undefined {
+  const words = !quiet && steps.findLast((s) => s.kind === 'say' && agentAuthor(s));
   if (words) return { e: words, steps: steps.filter((s) => s !== words) };
   const own = steps.find(agentAuthor);
   return own ? { e: own, steps, quiet: true } : undefined;

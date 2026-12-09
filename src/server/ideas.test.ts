@@ -1707,6 +1707,42 @@ describe('an idea its agent snoozes', () => {
     expect(item(id).snoozed).toBeUndefined();
   });
 
+  test('its agent cannot snooze with something waiting for it, nor a parked idea; snoozed, its background work ends with the turn', () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nach.' });
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    canvas.act(i.id, { action: 'discuss', text: 'Oder gleich?' });
+    expect(s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' })).toContain('Not snoozed: something came for you meanwhile');
+    s.call('reply', { text: 'Gleich.' });
+    s.emit({ type: 'idle' });
+    expect(s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' })).toContain('Obeya resumes this conversation then');
+    // a background command still runs: the turn is over all the same
+    s.emit({ type: 'idle', background: 1 });
+    expect(s.closed).toBe(true);
+    expect(item(i.id).idea).toMatchObject({ thinking: false, yourTurn: false });
+    expect(item(i.id).snoozed).toMatchObject({ idea: true });
+    canvas.act(i.id, { action: 'park' });
+    expect(item(i.id).snoozed).toBeUndefined();
+  });
+
+  test('woken while the turn it snoozed in still runs, its agent hears why once that turn is over, and its words in it are no reply', () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nach.' });
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' });
+    canvas.act(i.id, { action: 'wake' });
+    s.emit({ type: 'text', text: 'Bis morgen.' });
+    s.emit({ type: 'idle' });
+    expect(s.inbox.at(-1)).toContain('is over already. The owner wakes you, without words, so tell them with reply where things stand.');
+    expect(talk(i.id)).toEqual([['owner', 'Schau morgen nach.']]);
+    expect(item(i.id).snoozed).toBeUndefined();
+    s.call('reply', { text: 'Stand: nichts Neues.' });
+    s.emit({ type: 'idle' });
+    expect(item(i.id).idea).toMatchObject({ thinking: false, yourTurn: true });
+  });
+
   test('a restart leaves it asleep until its time', async () => {
     const { id, until } = snoozed();
     await restart();
