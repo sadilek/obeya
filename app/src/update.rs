@@ -133,7 +133,12 @@ fn rebuild(checkout: &Path, built: &str, home: &Path, updates: &Updates) {
 /// The version of app/ on the checkout's HEAD.
 fn tree(checkout: &Path) -> Option<String> {
   let mut cmd = Command::new("git");
-  cmd.arg("-C").arg(checkout).args(["rev-parse", "HEAD:app"]).stdin(Stdio::null()).stderr(Stdio::null());
+  cmd
+    .arg("-C")
+    .arg(checkout)
+    .args(["rev-parse", "HEAD:app"])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
   no_window(&mut cmd);
   let out = cmd.output().ok()?;
   let tree = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -216,7 +221,11 @@ fn start_again(app: &AppHandle, obeya: &Obeya, port: u16) {
 /// if it went in, else this one, after saying why. A new build of the shell is in place already.
 pub fn install(app: &AppHandle, obeya: &Obeya, updates: &Updates) {
   if let Some(w) = main_window(app) {
-    let page = if cfg!(windows) { "http://tauri.localhost/index.html?updating" } else { "tauri://localhost/index.html?updating" };
+    let page = if cfg!(windows) {
+      "http://tauri.localhost/index.html?updating"
+    } else {
+      "tauri://localhost/index.html?updating"
+    };
     if let Ok(url) = Url::parse(page) {
       let _ = w.navigate(url);
     }
@@ -228,8 +237,14 @@ pub fn install(app: &AppHandle, obeya: &Obeya, updates: &Updates) {
       app
         .dialog()
         .message(say(
-          &format!("Obeya {} ließ sich nicht installieren: {e}\n\nObeya startet wieder in der bisherigen Version.", update.version),
-          &format!("Obeya {} could not be installed: {e}\n\nObeya starts again in the version it had.", update.version),
+          &format!(
+            "Obeya {} ließ sich nicht installieren: {e}\n\nObeya startet wieder in der bisherigen Version.",
+            update.version
+          ),
+          &format!(
+            "Obeya {} could not be installed: {e}\n\nObeya starts again in the version it had.",
+            update.version
+          ),
         ))
         .title("Obeya")
         .kind(MessageDialogKind::Error)

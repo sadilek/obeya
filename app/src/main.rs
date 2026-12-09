@@ -59,8 +59,7 @@ use std::{
 use tauri::{
   menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
   webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse},
-  AppHandle, DragDropEvent, Manager, PhysicalPosition, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-  WindowEvent,
+  AppHandle, DragDropEvent, Manager, PhysicalPosition, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
@@ -148,7 +147,11 @@ fn say(de: &str, en: &str) -> String {
 /// its status and its JSON (null where it has none), or none when it does not answer.
 fn request(port: u16, method: &str, path: &str, body: Option<&serde_json::Value>, patience: Duration) -> Option<(u16, serde_json::Value)> {
   // a redirect is an answer of its own, not followed: what answers on the port is Obeya or not
-  let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(500)).timeout(patience).redirects(0).build();
+  let agent = ureq::AgentBuilder::new()
+    .timeout_connect(Duration::from_millis(500))
+    .timeout(patience)
+    .redirects(0)
+    .build();
   let req = agent.request(method, &format!("http://127.0.0.1:{port}{path}"));
   let req = match key() {
     Some(key) => req.set(KEY_HEADER, &key),
@@ -164,7 +167,14 @@ fn request(port: u16, method: &str, path: &str, body: Option<&serde_json::Value>
     // the status counts as the answer, whether or not its body arrives whole
     Ok(res) => {
       let status = res.status();
-      Some((status, res.into_string().ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(serde_json::Value::Null)))
+      Some((
+        status,
+        res
+          .into_string()
+          .ok()
+          .and_then(|text| serde_json::from_str(&text).ok())
+          .unwrap_or(serde_json::Value::Null),
+      ))
     }
     // ureq takes a status from 400 up for an error
     Err(ureq::Error::Status(status, _)) => Some((status, serde_json::Value::Null)),
@@ -174,12 +184,16 @@ fn request(port: u16, method: &str, path: &str, body: Option<&serde_json::Value>
 
 /// A JSON request to the server; its answer, or none when it fails.
 pub(crate) fn post(port: u16, path: &str, body: &serde_json::Value) -> Option<serde_json::Value> {
-  request(port, "POST", path, Some(body), Duration::from_secs(2)).filter(|(status, _)| *status < 400).map(|(_, answer)| answer)
+  request(port, "POST", path, Some(body), Duration::from_secs(2))
+    .filter(|(status, _)| *status < 400)
+    .map(|(_, answer)| answer)
 }
 
 /// A GET from the server that may take up to `patience`; its answer, or none when it fails.
 pub(crate) fn get(port: u16, path: &str, patience: Duration) -> Option<serde_json::Value> {
-  request(port, "GET", path, None, patience).filter(|(status, _)| *status < 400).map(|(_, answer)| answer)
+  request(port, "GET", path, None, patience)
+    .filter(|(status, _)| *status < 400)
+    .map(|(_, answer)| answer)
 }
 
 /// Tells the server to stop; whether it answered.
@@ -221,8 +235,12 @@ fn orphaned(home: &Path) -> bool {
     fn kill(pid: i32, sig: i32) -> i32;
   }
   const ESRCH: i32 = 3;
-  let Some(entry) = entry(home).filter(|e| e["app"] == true) else { return false };
-  let Some(pid) = entry["pid"].as_i64().and_then(|p| i32::try_from(p).ok()) else { return false };
+  let Some(entry) = entry(home).filter(|e| e["app"] == true) else {
+    return false;
+  };
+  let Some(pid) = entry["pid"].as_i64().and_then(|p| i32::try_from(p).ok()) else {
+    return false;
+  };
   // SAFETY: both take a pid and touch nothing else; signal 0 only asks whether the process is there
   let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
   responsible > 0 && (responsible == pid || (unsafe { kill(responsible, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)))
@@ -261,7 +279,10 @@ fn dragged(w: &WebviewWindow, drag: &DragDropEvent) {
     DragDropEvent::Drop { paths, position } => {
       let (x, y) = at(position);
       let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-      format!("window.obeyaDrag?.('drop', {x}, {y}, {})", serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into()))
+      format!(
+        "window.obeyaDrag?.('drop', {x}, {y}, {})",
+        serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into())
+      )
     }
     DragDropEvent::Leave => "window.obeyaDrag?.('leave', 0, 0)".into(),
     _ => return,
@@ -546,7 +567,9 @@ const PLACED: &str = "app-window.json";
 const PLACED_FRESH: Duration = Duration::from_secs(60);
 
 pub(crate) fn now_ms() -> u64 {
-  std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl Placed {
@@ -554,7 +577,11 @@ impl Placed {
     let scale = w.scale_factor().ok()?;
     let at = w.outer_position().ok()?.to_logical::<f64>(scale);
     let size = w.inner_size().ok()?.to_logical::<f64>(scale);
-    let next = w.url().ok().filter(|u| obeya.ours(u) && u.scheme() == "http").map_or_else(|| "/".into(), |u| next_of(&u));
+    let next = w
+      .url()
+      .ok()
+      .filter(|u| obeya.ours(u) && u.scheme() == "http")
+      .map_or_else(|| "/".into(), |u| next_of(&u));
     Some(Placed {
       x: at.x,
       y: at.y,
@@ -668,7 +695,9 @@ fn window(app: &AppHandle, obeya: Arc<Obeya>, placed: Option<&Placed>) -> tauri:
       app.package_info().version.to_string(),
       std::env::consts::OS,
       // installed from a checkout: the commit it was built from, which the settings show
-      option_env!("OBEYA_BUILT_COMMIT").filter(|c| !c.is_empty()).map_or("null".to_string(), |c| format!("{c:?}")),
+      option_env!("OBEYA_BUILT_COMMIT")
+        .filter(|c| !c.is_empty())
+        .map_or("null".to_string(), |c| format!("{c:?}")),
       // started again: the page before may have handed over what a reload keeps (update.rs)
       placed.is_some()
     ))
@@ -765,9 +794,27 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
   if let Some(MenuItemKind::Submenu(edit)) = items.get(2) {
     edit.append(&PredefinedMenuItem::separator(app)?)?;
     edit.append(&MenuItem::with_id(app, "find", say("Suchen …", "Find…"), true, Some("CmdOrCtrl+F"))?)?;
-    edit.append(&MenuItem::with_id(app, "find-next", say("Weitersuchen", "Find Next"), true, Some("CmdOrCtrl+G"))?)?;
-    edit.append(&MenuItem::with_id(app, "find-previous", say("Rückwärts suchen", "Find Previous"), true, Some("CmdOrCtrl+Shift+G"))?)?;
-    edit.append(&MenuItem::with_id(app, "find-selection", say("Auswahl für Suche verwenden", "Use Selection for Find"), true, Some("CmdOrCtrl+E"))?)?;
+    edit.append(&MenuItem::with_id(
+      app,
+      "find-next",
+      say("Weitersuchen", "Find Next"),
+      true,
+      Some("CmdOrCtrl+G"),
+    )?)?;
+    edit.append(&MenuItem::with_id(
+      app,
+      "find-previous",
+      say("Rückwärts suchen", "Find Previous"),
+      true,
+      Some("CmdOrCtrl+Shift+G"),
+    )?)?;
+    edit.append(&MenuItem::with_id(
+      app,
+      "find-selection",
+      say("Auswahl für Suche verwenden", "Use Selection for Find"),
+      true,
+      Some("CmdOrCtrl+E"),
+    )?)?;
   }
   // the default Quit (the app menu's last item) ends the app at once, which a Mac does not let an app
   // put off: this one stops Obeya first, as closing the window does elsewhere
