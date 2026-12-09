@@ -1312,6 +1312,23 @@ describe('clones the configuration no longer names', () => {
     }
   }, 30_000);
 
+  test('a clone handed to another card has what the card it comes from ran there ended', async () => {
+    const { spaces, paths } = await make(1);
+    const [a, b] = ['A', 'B'].map((title) => board.create({ title, x: 0, y: 0 }).id) as [string, string];
+    await spaces.lease(a, 'obeya/a').ready;
+    const app = await leftBehind(paths[0]!, { card: a });
+    const owners = await leftBehind(paths[0]!);
+    try {
+      await spaces.transfer(a, b, 'obeya/a', 'obeya/b');
+      await until(() => !alive(app), 5000);
+      expect(alive(owners)).toBe(true);
+      expect(spaces.leasedBy(b)).toBe(paths[0]!);
+    } finally {
+      for (const pid of [app, owners]) if (alive(pid)) process.kill(pid, 'SIGKILL');
+      await until(() => !alive(app) && !alive(owners), 5000);
+    }
+  }, 30_000);
+
   test("a clone the owner listed, given back, has what the card ran there ended, and what the owner runs there runs on, also once it has left the pool", async () => {
     const own = join(dir, 'own');
     gitClone(origin, own);

@@ -802,7 +802,8 @@ log it writes). The same holds for `keep`.
 Every agent session of a card, and every app command Obeya runs for it, starts with the environment
 variable `OBEYA_CARD=<card id>`, which all they start inherits, a detached server included. When a
 card gives its workspace back and the folder stays, `app.stop` runs in it, and then Obeya ends the
-processes running from the folder (as told below) that carry that card's id, with what each started.
+processes running from the folder (as told below) that carry that card's id, with what each started
+(so too for a prototype, as the card that builds on it takes its workspace).
 Obeya reads the variable from the processes' environments: on Linux, macOS, Windows and, over SSH, on
 hosts. Where an agent changed or cleared it, the process runs on. macOS shows no other process the
 environment of its own programs (`/bin/sh`, `/usr/bin/ruby`): one of those counts as the card's where

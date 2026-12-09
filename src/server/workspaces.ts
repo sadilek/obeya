@@ -2076,7 +2076,7 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * Hands card `from`'s workspace and branch to card `to`, which goes on with the work there (an
-   * idea built on its prototype). The branch is renamed to `rename` when that name is free; the
+   * idea built on its prototype); what `from` ran there ends. The branch is renamed to `rename` when that name is free; the
    * worktree keeps its directory. Settles with the workspace and the branch as they are now, once
    * git has renamed it; the workspace stays `from`'s until then.
    */
@@ -2102,6 +2102,8 @@ export class Workspaces implements CardWorkspaces {
         throw new WorkspaceError(moved);
       }
       this.store.setLease(path, to);
+      // what the one it comes from left running carries that card's mark: nothing would end it as this one gives the workspace back
+      await this.endIn(path, from);
       return { path, branch: now };
     });
   }
@@ -2408,6 +2410,11 @@ export class Workspaces implements CardWorkspaces {
       const stopped = await runAppCommand(path, this.o.stop, { card });
       if (!stopped.ok) console.error(`workspace ${path}: ${this.o.stop} failed: ${stopped.output}`);
     }
+    await this.endIn(path, card);
+  }
+
+  /** Ends what runs from the workspace at `path` (with `card`, what that card started), where it can. */
+  private async endIn(path: string, card?: string) {
     try {
       const ended = await endProcessesIn(path, card);
       if (ended.length) console.log(`workspace ${path}: ended ${ended.length} process(es) still running from it (${ended.join(', ')})`);
