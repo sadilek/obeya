@@ -61,6 +61,17 @@ describe('a workspace on a host', () => {
     expect(host.argv('true')).not.toContain('ExitOnForwardFailure=yes');
   });
 
+  // Windows' ssh shares no connection
+  overSsh('a command with a forward goes on a connection of its own, also where the ssh config shares one', () => {
+    for (const o of [{ forward: ['127.0.0.1:40000:127.0.0.1:4000'] }, { local: 'localhost:5000:localhost:3000' }]) {
+      const argv = host.argv('true', o);
+      expect(argv).toContain('ControlPath=none');
+      expect(argv).toContain('ControlMaster=no');
+      expect(argv).not.toContain('ControlMaster=auto');
+    }
+    expect(host.argv('true')).toContain('ControlMaster=auto');
+  });
+
   overSsh('runs git there, with the GitHub login on stdin rather than on the command line', async () => {
     const repo = gitRepo(join(dir, 'repo'));
     host.tokenFor(repo, () => 'ghp_secret');

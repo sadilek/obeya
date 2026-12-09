@@ -913,7 +913,11 @@ directory gone from the profile goes; what it says goes after the installers' di
 what ssh gives. A shell that says nothing leaves the `PATH` read before; only the `PATH` is taken,
 for the same reason as here (a token in an rc file would change the logins there). One shared connection where `ControlMaster` exists (not Windows), its sockets in
 `/tmp/obeya-ssh-<uid>` for the owner alone, since whoever reaches a socket uses its connection;
-`BatchMode`; keep-alives that notice a dropped link within 45 s. A port forwarded for a session
+`BatchMode`; keep-alives that notice a dropped link within 45 s. A command with forwards (a
+session, an app's port) goes on a connection of its own, also where the owner's ssh config would
+share one, so its forwards end with it: OpenSSH keeps a forward asked of a shared connection after
+the command that asked ended, as long as the connection lasts, so the port there would stay taken
+and lead to a server here that closed (tried against OpenSSH 10.3). A port forwarded for a session
 that cannot be had there (taken) ends the session as a dropped connection does, rather than let it
 run without what reaches Obeya: hooks that fail let every call run, a read-only agent's writes too. The server never waits on a call
 there: each runs beside its other work. A host whose connection failed counts as unreachable until a
@@ -1245,6 +1249,9 @@ server's context), and what the repository's work needs.
 - **The checkout where work lands is never a workspace** (2026-10-30, a tester's report): work lands
   there and the read tree is read there, and a card's branch checked out in it stopped every
   landing.
+- **A command with forwards takes a connection of its own to its host** (2026-12-09), at the cost
+  of a login per session. Rejected: cancelling its forwards on the shared connection as it ends
+  (`ssh -O cancel`), which a command killed with Obeya never does.
 - **A host's forwarded port reaches a server that answers only narration clips** (2026-10-16).
   Rejected: forwarding to Obeya itself, which let anyone on that machine run commands here.
 - **A finished card's question takes a temporary worktree when no clone is free** (2026-10-15).

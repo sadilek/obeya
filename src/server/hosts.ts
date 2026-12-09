@@ -139,10 +139,18 @@ export class SshHost {
     return this.o.name;
   }
 
-  /** `ssh`'s options: no prompts, a connection that fails fast and notices a drop, one connection shared where the platform can (`own`: a connection of its own). */
+  /**
+   * `ssh`'s options: no prompts, a connection that fails fast and notices a drop, one connection
+   * shared where the platform can (`own`: a connection of its own, also where the owner's ssh
+   * config shares connections to that machine).
+   */
   private options(own = false): string[] {
     const sockets = own || process.platform === 'win32' ? null : socketDir();
-    const shared = sockets ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${sockets}/%C`, '-o', 'ControlPersist=300'] : [];
+    const shared = sockets
+      ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${sockets}/%C`, '-o', 'ControlPersist=300']
+      : own && process.platform !== 'win32'
+        ? ['-o', 'ControlMaster=no', '-o', 'ControlPath=none']
+        : [];
     return ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', ...shared, '-T'];
   }
 
@@ -184,11 +192,14 @@ export class SshHost {
     ]
       .filter(Boolean)
       .join(' ');
-    // a forward from here goes on a connection of its own, which ends with it rather than with the shared one;
+    // a command with forwards (either way) goes on a connection of its own, whose forwards end with it: a forward
+    // asked of a shared connection stays with that connection after its command ended, to a server here that
+    // closed, and keeps its port there taken;
     // a forward that cannot be made (its port taken there) ends the command as a lost connection would,
     // rather than leave it running without what reaches Obeya (a session's hooks would let every call run)
-    const forwards = [...(o.forward?.length || o.local ? ['-o', 'ExitOnForwardFailure=yes'] : []), ...(o.forward ?? []).flatMap((f) => ['-R', f]), ...(o.local ? ['-L', o.local] : [])];
-    return [this.o.program ?? process.env.OBEYA_SSH ?? 'ssh', ...this.options(!!o.local), ...forwards, this.o.ssh, `exec sh -c ${sh(script)}`];
+    const own = !!o.forward?.length || !!o.local;
+    const forwards = [...(own ? ['-o', 'ExitOnForwardFailure=yes'] : []), ...(o.forward ?? []).flatMap((f) => ['-R', f]), ...(o.local ? ['-L', o.local] : [])];
+    return [this.o.program ?? process.env.OBEYA_SSH ?? 'ssh', ...this.options(own), ...forwards, this.o.ssh, `exec sh -c ${sh(script)}`];
   }
 
   /** The shell line that sets the PATH of a command there: the installers' directories first, then the one a terminal there has (as last read), then what ssh gives. */
@@ -555,8 +566,8 @@ export class SshHost {
         });
         // only the narration's port: whoever is on that machine reaches the forward too
         const here = s.env.OBEYA_URL ? Number(new URL(s.env.OBEYA_URL).port) : 0;
-        // a port of its own per session, so that sessions ending do not take another's forward along
-        // and none of the session's own forwards takes (a clash would end the session as a lost connection)
+        // a port of its own per session, as sessions there run side by side, and none the session's own
+        // forwards take (a clash would end the session as a lost connection)
         const taken = new Set((o.forwards ?? []).map((f) => Number(f.split(':')[1])));
         let there = 0;
         while (here && (!there || taken.has(there))) there = 30_000 + Math.floor(Math.random() * 30_000);
