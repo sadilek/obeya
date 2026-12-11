@@ -324,18 +324,23 @@ export interface HarnessUpdate {
   error?: string;
 }
 
-/** A harness on a host: the version it is at there, its update, and `loggedIn: false` where it is not logged in there (Gemini, whose login there Obeya looks at). */
+/**
+ * A harness on a host: the version it is at there, its update, `loggedIn: false` where it is not
+ * logged in there (Gemini, whose login there Obeya looks at), and whether its agents run in that
+ * machine's sandbox (OpenCode, which has none of its own).
+ */
 export interface HarnessHost {
   name: string;
   version: string;
   update?: HarnessUpdate;
   loggedIn?: false;
+  sandboxed?: boolean;
 }
 
-/** The machines whose OpenCode agents run without a sandbox: this one (null) where it has none, and every host with OpenCode. */
+/** The machines whose OpenCode agents run without a sandbox, which have none: this one (null), and hosts by name. */
 export function unsandboxed(harnesses: HarnessView[]): (string | null)[] {
   const opencode = harnesses.find((h) => h.id === 'opencode');
-  return opencode ? [...(opencode.ready && !opencode.sandboxed ? [null] : []), ...(opencode.hosts ?? []).map((on) => on.name)] : [];
+  return opencode ? [...(opencode.ready && !opencode.sandboxed ? [null] : []), ...(opencode.hosts ?? []).filter((on) => !on.sandboxed).map((on) => on.name)] : [];
 }
 
 /** The harness, model and effort of each group of agents, as they apply (`settings.json` over `AGENT_DEFAULTS`). */

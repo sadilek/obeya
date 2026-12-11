@@ -551,11 +551,12 @@ export class SshHost {
    * Claude Code for its models) starts at once, in the home there without `cwd`. A host that cannot be made ready ends the process as a lost connection would. With
    * `OBEYA_URL` in the environment (Obeya's narration server, which answers nothing else), a port
    * there is forwarded to it, as `OBEYA_URL` there; `forwards` are more (`-R`), for the session's own hooks, and
-   * `local` a port here forwarded to one there (`-L`, a server the session starts there). `onExit`
+   * `local` a port here forwarded to one there (`-L`, a server the session starts there). `called` is
+   * the program's name there where the command is what starts it (a sandbox). `onExit`
    * hears the exit code of `ssh` (`LOST`: the connection failed or dropped), `onStderr` what the
    * command there and ssh say on stderr.
    */
-  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; local?: string; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
+  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; local?: string; called?: string; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
     const ready = Promise.all([o.files && this.prepare(o.files), this.loginRead(o.cwd), this.pathKnown()]).then(([dir, , lost]) => {
       if (lost) throw new HostError(`${this.name}: ${failureText(lost)}`);
       return dir;
@@ -579,7 +580,7 @@ export class SshHost {
         // not itself, whose pid a host that restarted since (a container, say) may give out again
         const pid = dir && o.cwd ? sh(`${dir}/sessions/${o.cwd.replace(/[^\w.-]+/g, '-')}.pid`) : undefined;
         const previous = pid
-          ? `mkdir -p ${sh(`${dir}/sessions`)}; old=$(cat ${pid} 2>/dev/null); [ -n "$old" ] && [ "$old" != $$ ] && ps -p "$old" -o command= 2>/dev/null | grep -q ${sh(basename(s.command))} && kill "$old"; echo $$ > ${pid};`
+          ? `mkdir -p ${sh(`${dir}/sessions`)}; old=$(cat ${pid} 2>/dev/null); [ -n "$old" ] && [ "$old" != $$ ] && ps -p "$old" -o command= 2>/dev/null | grep -q ${sh(o.called ?? basename(s.command))} && kill "$old"; echo $$ > ${pid};`
           : '';
         const forward = [...(here ? [`127.0.0.1:${there}:127.0.0.1:${here}`] : []), ...(o.forwards ?? [])];
         const argv = this.argv(`${previous} exec ${[s.command, ...args].map(sh).join(' ')}`, {

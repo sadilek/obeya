@@ -227,9 +227,9 @@ plugin reports itself loaded when OpenCode starts; where it does not within 30 s
 the machine blocks it, say), the agent does not start and the card says why, since nothing would
 guard what it does.
 
-OpenCode has no sandbox of its own. On this machine Obeya starts it, for every agent that may do
-more than read, in the operating system's, through Anthropic's sandbox runtime
-(`@anthropic-ai/sandbox-runtime`: Seatbelt on macOS, bubblewrap on Linux), which all it starts
+OpenCode has no sandbox of its own. Obeya starts it, for every agent that may do
+more than read, in the operating system's (Seatbelt on macOS, bubblewrap on Linux), here through
+Anthropic's sandbox runtime (`@anthropic-ai/sandbox-runtime`; on a host, see Hosts), which all it starts
 inherits. Written to are the places below, OpenCode's own data, state and cache directories (its
 conversations and logins) and a cache directory in Obeya's OpenCode directory; the system refuses
 everything else, and the agent reads its error ("Operation not permitted"). There is no way to ask
@@ -239,7 +239,7 @@ Codex's does, not an agent that sets out to get around it (the git directory it 
 configuration that git runs outside; Docker's socket writes anywhere). Not available on
 Windows (the runtime's support is alpha and wants an installation with admin rights), nor on Linux
 without bubblewrap or where the system lets no one make user namespaces; there
-OpenCode runs without, as it does on hosts, and the Configuration says so for that machine (see
+OpenCode runs without, and the Configuration says so for that machine (see
 Harnesses, models and effort). Where it is available but does not start, neither does the agent,
 and the card says why.
 
@@ -361,8 +361,7 @@ field above filters all of them by name and id. OpenCode's own default (whatever
 the last model used names) is the preset, "OpenCode's default model", above the providers with the
 model it is.
 The Configuration says under "Agents and models", while any group runs on OpenCode, on which machines
-its agents' commands run without a sandbox (this one where it has none, and each host with
-OpenCode), so that writing outside the workspace is refused there for the file tool
+its agents' commands run without a sandbox (this one and hosts with OpenCode, where they have none), so that writing outside the workspace is refused there for the file tool
 only, and that small and free models often do not carry a task through cleanly.
 
 #### At the limit
@@ -471,7 +470,7 @@ Sessions on a host run that host's own `claude`, `codex` and `agy`, which Obeya 
 connection, each host the configuration names: as Obeya starts, again ten minutes after the last
 when a menu of models asks (a host whose agy was not logged in, 20 seconds after), on a host that
 did not answer once it does. The look asks for each
-one's version, for Claude Code also for the channel its settings there update from, whose newest
+one's version, for OpenCode also for whether that machine has a sandbox, for Claude Code for the channel its settings there update from, whose newest
 npm says (asked from this machine); an idle Claude Code session started there, as here, lists its
 models, which an agent there then runs on (an alias as the newest of its family; a Codex agent
 there picks its family's newest from that host's catalog as it starts). A host whose Claude Code or
@@ -1054,6 +1053,21 @@ file tool's path really leads is asked on the host, one command per write. A ses
 another workspace is moved there through OpenCode's server on the host, reached through a port
 forwarded from here (whatever address it prints), its plugin's hook through a port of its own.
 
+It runs in the host's sandbox as it does here in this machine's (see OpenCode), with the same
+places to write to: those above, OpenCode's own directories there, and a cache directory for package
+managers in Obeya's OpenCode directory there, which itself is not written to. The command line for
+it is written here for the host's system: the sandbox runtime writes one only for the machine it
+runs on, whose files it looks at meanwhile, and a host need have neither Bun nor Node. On a Mac that is Seatbelt
+with the profile the runtime writes here; a test on macOS fails once the runtime's differs. On Linux it is
+bubblewrap with the runtime's options, without user namespaces of its own where bubblewrap can forbid
+them (0.8 or later: in one, a command might undo the mounts), and with the devices of graphics cards,
+which bubblewrap's `/dev` lacks. Whether a host has one Obeya asks at each look at its harnesses and as a
+session starts: a Mac has, Linux where bubblewrap runs a program there (in a container, only one
+started with the rights for it); once found, the host counts as having it. Where it then runs
+nothing, the agent does not start, and the card names the host and what its sandbox said. Where the
+environment of an SSH command on a Mac names no temporary directory, the one its programs use anyway
+(`getconf DARWIN_USER_TEMP_DIR`) counts as it.
+
 Codex there runs on the host's own Codex login: none travels, since Codex keeps its login as a file
 whose refresh token it renews, and one login used on two machines would end the other's. When it
 lost it, the card's "Log in to Codex" renews it there (see Conversation on the card). OpenCode
@@ -1245,6 +1259,10 @@ server's context), and what the repository's work needs.
   model, and it judges the command's text, not what it does); a container per agent (the owner's
   toolchain, logins and local servers are not in it, and it needs Docker); guessing from a command's
   text what it writes (misses as much as it catches); approving every call to a person.
+- **A host's sandbox from a command line written here** (2026-12-11): it needs nothing on the host
+  but the system's own sandbox. Rejected: the sandbox runtime copied to the host (it needs Node or
+  Bun there); the runtime asked here for the host's command line (it looks at this machine's files,
+  leaving out or rewriting paths that are not there or links here, and knows only the system it runs on).
 - **A message during an OpenCode turn steers it, else cancels it** (2026-12-04): a local model's
   turn ran for five minutes, during which the owner's note and Obeya's restart waited. OpenCode's
   steering extension puts the message in after the step under way; without it, cancelling the turn

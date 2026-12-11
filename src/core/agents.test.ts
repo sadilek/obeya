@@ -81,9 +81,12 @@ test("a Gemini setting names one of Gemini's own families, as Codex's do, and ru
   ]);
 });
 
-test('OpenCode runs without a sandbox here where this machine has none, and on every host that has it', () => {
+test('OpenCode runs without a sandbox where a machine with it has none, this one or a host', () => {
   const view = (o: Partial<HarnessView>): HarnessView[] => [{ id: 'codex', ready: true, models: [] }, { id: 'opencode', ready: true, models: [], ...o }];
-  const hosts = [{ name: 'gpu-box', version: '2.4.4' }];
+  const hosts = [
+    { name: 'gpu-box', version: '2.4.4', sandboxed: false },
+    { name: 'mini', version: '2.4.4', sandboxed: true },
+  ];
   expect(unsandboxed(view({ sandboxed: true }))).toEqual([]);
   expect(unsandboxed(view({ sandboxed: false }))).toEqual([null]);
   expect(unsandboxed(view({ sandboxed: true, hosts }))).toEqual(['gpu-box']);
