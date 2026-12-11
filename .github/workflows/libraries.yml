@@ -1,0 +1,48 @@
+# Keeps the libraries up to date (scripts/libraries.ts): every night the ones with a known
+# vulnerability, on Mondays all of them. What changed goes to main by itself once the build
+# workflow has passed on it on every platform; what does not pass becomes an issue. Dependabot
+# (.github/dependabot.yml) proposes the rest as pull requests: new major versions, the pinned
+# libraries and the workflows' actions.
+name: Libraries
+
+on:
+  schedule:
+    # at night here, and off the full hour, when GitHub starts scheduled runs late
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Which libraries to update
+        type: choice
+        options: [security, all]
+        default: all
+
+permissions:
+  contents: write
+  # runs the build workflow, its failed jobs again, and this workflow when main moved meanwhile
+  actions: write
+  issues: write
+
+concurrency:
+  group: libraries
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version-file: .bun-version }
+      - name: Update, build, land
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          [ "$(date -u +%u)" = 1 ] && tonight=all || tonight=security
+          bun scripts/libraries.ts "${KIND:-$tonight}" --land

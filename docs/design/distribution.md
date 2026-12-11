@@ -227,6 +227,25 @@ for with the SignPath Foundation, whose conditions bring the code signing policy
 links to it from the site, the README and every release's notes. The maintainer's steps (secrets,
 certificates, keys, agreement) are in `docs/release.md`.
 
+#### Keeping the libraries up to date
+
+Every night a workflow updates the libraries on GitHub's `main` by itself: each night the npm
+packages with a known vulnerability, up to the first version without it; on Mondays everything (the
+packages they bring along, the Rust crates and Bun too) to the newest version the declared ranges
+allow. The update
+goes to `main` only as the very commit the build has passed on, on every platform; where `main`
+moved meanwhile, it starts over. A build that fails twice leaves `main` as it is and opens an issue,
+as does a vulnerability that no update removes; the next run that goes well closes it. Monday's
+update takes an npm release or a Bun only once it has been out for three days, since a hijacked
+release is usually found within hours; a security fix is taken at once. No code of an updated library
+runs where the workflow's token may write.
+
+What that leaves comes from Dependabot as pull requests, which nobody merges by themselves: new
+major versions and pinned libraries, which may need changes to the code, the workflows' actions,
+which the workflow's token may not change, and at once a Rust crate with a known vulnerability,
+which Monday's update would bring as well. Installed apps get updated libraries with the next
+release; a checkout gets them with its "git pull".
+
 #### Making a release
 
 „Mach ein Release“ is the project skill `.claude/skills/release/`, available to every Claude session
@@ -439,6 +458,12 @@ no list.
   has Anthropic's proprietary Agent SDK compiled in, which SignPath's terms exclude. Rejected:
   dropping the SDK to qualify, which would leave Obeya tracking Claude Code's undocumented control
   protocol itself for no gain to users. Fallback: a certificate in the owner's name.
+- **Libraries update themselves once the build passes; Dependabot only proposes the rest**
+  (2026-12-11). Dependabot alone leaves the gap that matters: for Bun's lockfile it offers no
+  security updates, and it never updates the libraries our libraries bring along, where 21 of the 22
+  vulnerabilities known that day were. Rejected: pull requests for everything, which wait for
+  someone to look; updating everything every night, which would move `main` under the owner daily
+  and take releases too fresh to trust.
 - **A release is a project skill with a status script** (2026-10-13). Checking the narration
   against the UI, looking at the stills and judging the draft need an agent; what it decides from
   comes from the script. Rejected: a script alone, or leaving it to each session (v0.1.0 ran into

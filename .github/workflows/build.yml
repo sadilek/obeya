@@ -14,12 +14,14 @@
 # APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID and, for a team key, APPLE_NOTARY_ISSUER (docs/release.md);
 # without them a tag fails rather than releasing an app macOS would not open. Run by hand with
 # "sign", the workflow does that on any branch, to try the secrets before a tag. Windows and Linux
-# stay unsigned; SHA256SUMS lists every file of the release.
+# stay unsigned; SHA256SUMS lists every file of the release. The Libraries workflow runs it on an
+# update of the libraries before that reaches main (scripts/libraries.ts).
 name: Build
 
 on:
   push:
-    branches: [main]
+    # Dependabot's pull requests are built from their branches
+    branches: [main, 'dependabot/**']
     tags: ['v*']
     # what leaves the running code as it is (as INERT in src/core/inert.ts); path filters
     # do not apply to tags

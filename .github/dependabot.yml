@@ -1,0 +1,19 @@
+# What the nightly Libraries workflow (.github/workflows/libraries.yml) leaves, as pull requests:
+# new major versions and pinned libraries, which may need changes to the code, and the workflows'
+# actions, which that workflow's token may not change. It runs on Mondays before Dependabot, so
+# what is left by then is only that. Dependabot waits three days with a new version by itself.
+# Security updates (a setting of the repository, not of this file) come at once; for Bun's lockfile
+# Dependabot has none, so `bun audit` in that workflow finds those.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '08:00' }
+  - package-ecosystem: cargo
+    directory: /app
+    schedule: { interval: weekly, day: monday, time: '08:00' }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: '08:00' }
+    groups:
+      actions: { patterns: ['*'] }
