@@ -1000,7 +1000,9 @@ share one, so its forwards end with it: OpenSSH keeps a forward asked of a share
 the command that asked ended, as long as the connection lasts, so the port there would stay taken
 and lead to a server here that closed (tried against OpenSSH 10.3). A port forwarded for a session
 that cannot be had there (taken) ends the session as a dropped connection does, rather than let it
-run without what reaches Obeya: hooks that fail let every call run, a read-only agent's writes too. The server never waits on a call
+run without what reaches Obeya: hooks that fail let every call run, a read-only agent's writes too. So
+it is picked below the ports a system gives out by itself (from 32768 on Linux, 49152 on a Mac),
+which some program there may hold by now. The server never waits on a call
 there: each runs beside its other work. A host whose connection failed counts as unreachable until a
 call there answers again (the pool's next look at its free clones, a minute on, say); then waiting cards look
 again.

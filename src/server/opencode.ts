@@ -38,7 +38,7 @@ import { messageOf } from '../core/text';
 import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpProcess, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
 import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
-import { accepts, freePort, HOST_DIR, HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
@@ -354,14 +354,6 @@ function serveThere(host: SshHost, env: Env, forwards: string[] = [], argv: (por
 
 /** OpenCode's server on a host, on the port given there, as it starts. */
 const serveArgvThere = (port: number) => ['opencode', 'serve', '--stdio', '--hostname', '127.0.0.1', '--port', String(port)];
-
-/** A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s (forwards given as `<bind>:<port>:…`). */
-const portThere = (taken: string[] = []) => {
-  const used = new Set(taken.map((f) => Number(f.split(':')[1])));
-  let port = 0;
-  while (!port || used.has(port)) port = 30_000 + Math.floor(Math.random() * 30_000);
-  return port;
-};
 
 /** A process over `ssh` that starts once a port here is found for it: its stdout and end as they come. */
 class PassThroughProcess {

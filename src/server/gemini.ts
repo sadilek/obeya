@@ -37,7 +37,7 @@ import { AGENT_EFFORTS, type AgentEffort, GEMINI_MODEL, GEMINI_PRESET, type Harn
 import { AcpConnection, AcpError, type AcpModel, type AcpProcess, type AcpPermissionOption, type AcpSessionOpened, type AcpToolCall, type AcpUsage, McpToolServer, pickPermission, promptOf } from './acp';
 import { nearestEffort, startArgv, spawnOptions } from './codex';
 import type { ToolCall } from './folder';
-import { HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { geminiCost, type GeminiTokens } from './prices';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, lostEvent, stderrTail, withStderr } from './runtime';
@@ -798,9 +798,6 @@ export function geminiRuntime(o: { dir: string; own?: string; writable?: () => s
   return { start: (spec, firstMessage, images) => new GeminiSession(spec, dir, firstMessage, images, o.writable) };
 }
 
-/** A port on a host forwarded to a session's server here: one of its own per session and server, as for Codex's hooks. */
-const portThere = () => 30_000 + Math.floor(Math.random() * 30_000);
-
 /** What a session on a host without agy fails with. */
 const notInstalledOn = (host: string, stderr: string) => withStderr(`Gemini (the Antigravity CLI) is not installed on ${host}: no \`agy\` on its PATH`, stderr);
 
@@ -977,9 +974,8 @@ class GeminiSession implements AgentSession {
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
     const hookPort = portThere();
-    let toolPort = portThere();
     // two forwards of one session on one port would end it as a lost connection
-    while (toolPort === hookPort) toolPort = portThere();
+    const toolPort = portThere([`127.0.0.1:${hookPort}`]);
     const tools = this.tools ? new URL(this.tools.url) : undefined;
     const start = host.session({
       cwd,

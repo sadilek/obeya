@@ -573,9 +573,7 @@ export class SshHost {
         const here = s.env.OBEYA_URL ? Number(new URL(s.env.OBEYA_URL).port) : 0;
         // a port of its own per session, as sessions there run side by side, and none the session's own
         // forwards take (a clash would end the session as a lost connection)
-        const taken = new Set((o.forwards ?? []).map((f) => Number(f.split(':')[1])));
-        let there = 0;
-        while (here && (!there || taken.has(there))) there = 30_000 + Math.floor(Math.random() * 30_000);
+        const there = here ? portThere(o.forwards) : 0;
         // a session cut off by a dropped connection may still run there: the one that resumes it ends it first;
         // not itself, whose pid a host that restarted since (a container, say) may give out again
         const pid = dir && o.cwd ? sh(`${dir}/sessions/${o.cwd.replace(/[^\w.-]+/g, '-')}.pid`) : undefined;
@@ -628,6 +626,19 @@ export function freePort(port: number): Promise<number | null> {
       server.close(() => done(got));
     });
   });
+}
+
+/**
+ * A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s
+ * (forwards given as `<bind>:<port>:…`). Below the ports a system gives out by itself (from 32768 on
+ * Linux, 49152 on a Mac): one of those may be some program's by now, and a forward that cannot be
+ * made ends the session as a lost connection.
+ */
+export function portThere(taken: string[] = []): number {
+  const used = new Set(taken.map((f) => Number(f.split(':')[1])));
+  let port = 0;
+  while (!port || used.has(port)) port = 10_000 + Math.floor(Math.random() * 20_000);
+  return port;
 }
 
 /** Whether something here takes connections on `port`. */

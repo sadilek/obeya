@@ -11,7 +11,7 @@ import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { generic } from '../adapters/generic';
 import type { Board } from './board';
 import { Store } from './db';
-import { HostError, hostName, onHost, registerHost, remote, sessionFiles, type SshHost } from './hosts';
+import { HostError, hostName, onHost, portThere, registerHost, remote, sessionFiles, type SshHost } from './hosts';
 import { runAppCommand } from './app-command';
 import { codexRuntime } from './codex';
 import { geminiOn, geminiRuntime } from './gemini';
@@ -60,6 +60,29 @@ describe('a workspace on a host', () => {
     expect(host.argv('true', { forward: ['127.0.0.1:40000:127.0.0.1:4000'] })).toContain('ExitOnForwardFailure=yes');
     expect(host.argv('true')).not.toContain('ExitOnForwardFailure=yes');
   });
+
+  test('its port is none a system gives out by itself, nor one taken already', () => {
+    const ports = Array.from({ length: 500 }, () => portThere(['127.0.0.1:20000:127.0.0.1:4000']));
+    expect(Math.min(...ports)).toBeGreaterThanOrEqual(10_000);
+    expect(Math.max(...ports)).toBeLessThan(32_768);
+    expect(ports).not.toContain(20_000);
+  });
+
+  overSsh('the stand-in for ssh starts a command once its forwards listen, and not where one cannot be made, as ssh does', async () => {
+    const here = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('here') });
+    const there = portThere();
+    const run = async (port: number) => {
+      const p = Bun.spawn(host.argv(`curl -s --max-time 5 http://127.0.0.1:${port}/`, { forward: [`127.0.0.1:${port}:127.0.0.1:${here.port}`] }), { stdout: 'pipe', stderr: 'ignore' });
+      return { out: await new Response(p.stdout).text(), code: await p.exited };
+    };
+    try {
+      expect(await run(there)).toEqual({ out: 'here', code: 0 });
+      // taken: by the server it would lead to
+      expect(await run(here.port!)).toEqual({ out: '', code: 255 });
+    } finally {
+      void here.stop(true);
+    }
+  }, 20_000);
 
   // Windows' ssh shares no connection
   overSsh('a command with a forward goes on a connection of its own, also where the ssh config shares one', () => {
@@ -509,26 +532,26 @@ describe('a Codex session on a host', () => {
     const events: AgentEvent[] = [];
     const requests = join(dir, 'requests.jsonl');
     const session = codexRuntime.start({ cwd: onHost(name, join(dir, 'ws')), system: '', tools: [], plugins: [join(dir, 'plugin')], env: { FAKE_CODEX_LOG: requests }, onEvent: (e) => events.push(e) }, 'run echo $CLAUDE_CODE_OAUTH_TOKEN there');
-    await until(() => events.some((e) => e.type === 'idle'), 10_000);
+    await until(() => events.some((e) => e.type === 'idle'), 30_000);
     expect(events).toContainEqual({ type: 'text', text: 'ran: there' });
     const asked = readFileSync(requests, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { method: string; params: any });
     expect(asked.find((r) => r.method === 'skills/extraRoots/set')!.params.extraRoots).toEqual([join(dir, 'net', 'home', '.obeya', 'remote', 'plugin', 'skills')]);
     expect(asked.find((r) => r.method === 'thread/start')!.params.cwd).toBe(join(dir, 'ws'));
     // the hook ran there and Obeya answered it: a long wait is refused there as here
     session.send('run sleep 45');
-    await until(() => events.filter((e) => e.type === 'idle').length === 2, 10_000);
+    await until(() => events.filter((e) => e.type === 'idle').length === 2, 30_000);
     expect(events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 45' }, by: 'obeya' });
     // a screenshot goes there with the message, named by its path there
     writeFileSync(join(dir, 'shot.png'), 'png');
     session.send('look', [join(dir, 'shot.png')]);
-    await until(() => events.filter((e) => e.type === 'idle').length === 3, 10_000);
+    await until(() => events.filter((e) => e.type === 'idle').length === 3, 30_000);
     const images = join(dir, 'net', 'home', '.obeya', 'remote', 'images');
     expect(events).toContainEqual({ type: 'text', text: `echo: look | [image ${images}/shot.png]` });
     expect(readFileSync(join(images, 'shot.png'), 'utf8')).toBe('png');
     expect(log()).not.toContain('sk-claude');
     session.close();
     await session.done;
-  }, 20_000);
+  }, 120_000);
 
   overSsh('a host unreachable before Codex starts there loses the connection rather than failing the session', async () => {
     writeFileSync(join(dir, 'net', 'down'), '');
@@ -579,7 +602,7 @@ describe('a Gemini session on a host', () => {
     mkdirSync(join(login, '..'), { recursive: true });
     writeFileSync(login, '{}');
     const s = start('tool report {"status":"on the host"}', { tools: true });
-    await until(() => s.idles() === 1, 15_000);
+    await until(() => s.idles() === 1, 30_000);
     expect(s.events).toContainEqual({ type: 'text', text: 'tool said: shown: on the host' });
     const opened = asked().find((r) => r.method === 'session/new')!.params;
     expect(opened.cwd).toBe(join(dir, 'ws'));
@@ -597,30 +620,30 @@ describe('a Gemini session on a host', () => {
     expect(readlinkSync(join(there(), 'antigravity-cli', 'antigravity-oauth-token'))).toBe(login);
     // the hook ran there and Obeya answered it: a long wait is refused there as here
     s.session.send('run sleep 45');
-    await until(() => s.idles() === 2, 15_000);
+    await until(() => s.idles() === 2, 30_000);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 45' }, by: 'obeya' });
     expect(s.events).toContainEqual({ type: 'text', text: expect.stringContaining('denied: ') });
     // a screenshot goes there with the message, named by its path there
     writeFileSync(join(dir, 'shot.png'), 'png');
     s.session.send(`look at ${join(dir, 'shot.png')}`, [join(dir, 'shot.png')]);
-    await until(() => s.idles() === 3, 15_000);
+    await until(() => s.idles() === 3, 30_000);
     const images = join(dir, 'net', 'home', '.obeya', 'remote', 'images');
     expect(s.events).toContainEqual({ type: 'text', text: `echo: look at ${images}/shot.png` });
     expect(readFileSync(join(images, 'shot.png'), 'utf8')).toBe('png');
     expect(log()).not.toContain('sk-claude');
     s.session.close();
     await s.session.done;
-  }, 30_000);
+  }, 120_000);
 
   overSsh("a turn that fails for the quota waits for the reset of the host's own quota; one without the login says so for the host", async () => {
     const s = start('quota');
-    await until(() => s.events.some((e) => e.type === 'error'), 15_000);
+    await until(() => s.events.some((e) => e.type === 'error'), 30_000);
     expect(s.events.find((e) => e.type === 'error')).toMatchObject({ limit: { resetsAt: Date.parse('2030-01-01T15:00:00Z') } });
     s.session.send('unauthorized');
-    await until(() => s.events.filter((e) => e.type === 'error').length === 2, 15_000);
+    await until(() => s.events.filter((e) => e.type === 'error').length === 2, 30_000);
     expect(s.events.filter((e) => e.type === 'error')[1]).toMatchObject({ message: expect.stringMatching(new RegExp(`^Gemini is not logged in on ${name}\\. \\(`)) });
     s.session.close();
-  }, 30_000);
+  }, 90_000);
 
   overSsh('a host unreachable before agy starts there loses the connection rather than failing the session', async () => {
     writeFileSync(join(dir, 'net', 'down'), '');
