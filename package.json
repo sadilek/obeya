@@ -26,7 +26,7 @@
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "d3-contour": "^4.0.3",
     "pdfjs-dist": "^6.5.438",
-    "playwright-core": "1.61.1",
+    "playwright-core": "1.65.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "uqr": "^0.1.3",
