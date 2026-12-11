@@ -7,7 +7,7 @@ import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Item, Mock, Question
 import { finished, LOG_PAGE, openQuestions, parseQuestion, pausableNow, started, taskAuthor } from '../core/card';
 import { mockPage } from '../core/frame';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
-import { answerText, toggle } from './answer';
+import { answerText, toggle } from '../core/answer';
 import { api, type Field, onCardEvent, onCardEventGone, onReconnect, storedFile } from './api';
 import { linkStoredFiles } from './storedFiles';
 import type { Act, Tell } from './cardSheet';
@@ -782,6 +782,7 @@ function SpotLink({ cardId, spot }: { cardId: string; spot: Spot }) {
  * options the owner picked for each; they start over when the questions change. They stand in the
  * card's draft beside its words, so they outlive closing the card and a page load. While the questions
  * are not open (the agent works on a reply), the picks wait in the draft until they are again.
+ * `along`: what a click that takes the card on ("Accept and start", "Build it like this") takes along.
  */
 export function useOpenQuestions(item: Item, past = false) {
   const json = JSON.stringify(past ? [] : openQuestions(item));
@@ -796,7 +797,8 @@ export function useOpenQuestions(item: Item, past = false) {
       return { picks: { of: key, picks: questions.map((q, j) => (j === i ? toggle(q, was[j] ?? [], o) : (was[j] ?? []))) } };
     });
   const clear = () => updateDraft(draft, { picks: undefined });
-  return { questions, picks, choose, clear, picked: picks.some((x) => x.length > 0) };
+  const picked = picks.some((x) => x.length > 0);
+  return { questions, picks, choose, clear, picked, along: picked ? { picks } : {} };
 }
 
 /** An agent's questions, each with its options as radio buttons, or checkboxes when several may be chosen. */

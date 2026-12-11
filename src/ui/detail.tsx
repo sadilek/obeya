@@ -184,7 +184,7 @@ function ProposalView({ item, all, from, act, listener, onTell, editable, repos,
   // while it is reworked, the click waits for the new text in view; else the panel closes on the accepted card
   const accept = (start: boolean, asIdea = false) =>
     act(
-      { action: 'accept', ...(start ? {} : { start: false }), ...(asIdea ? { idea: true } : {}), ...(answer.picked ? { picks: answer.picks } : {}) },
+      { action: 'accept', ...(start ? {} : { start: false }), ...(asIdea ? { idea: true } : {}), ...answer.along },
       (start || asIdea) && !revising
         ? { close: true, ack: idea || asIdea ? t.acceptedIdea : later && Date.parse(item.proposal!.startAt!) > Date.now() ? t.acceptedLater(snoozeWhen(item.proposal!.startAt!)) : t.accepted }
         : { close: false },

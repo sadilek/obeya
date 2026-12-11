@@ -255,6 +255,16 @@ describe('a canvas with several repositories', () => {
     const p = canvas.board.propose(b.id, { title: 'Ein Wort', task: 'Zustand und Knopf angleichen.', reason: 'R', questions });
     canvas.act(p.id, { action: 'accept', start: false, picks: [['Beendet'], [], ['erfunden']] });
     expect(item(p.id).body).toBe('Zustand und Knopf angleichen.\n\nEntschieden:\n- Welches Wort? → Beendet\n\nOffene Fragen:\n- Auch im Archiv? (Ja / Nein)\n- Was noch?');
+    // the conversation holds the pick as the owner's answer
+    const events = canvas.board.events(p.id);
+    expect(events.filter((e) => e.author === 'owner')).toMatchObject([{ kind: 'say', text: '**Welches Wort?** Beendet', picks: ['Beendet'] }]);
+    // nothing picked, or nonsense sent: no answer
+    for (const picks of [undefined, 'Beendet', [[], 'Ja', 3]]) {
+      const q = canvas.board.propose(b.id, { title: 'Ein Wort', task: 'T', reason: 'R', questions });
+      canvas.act(q.id, { action: 'accept', start: false, picks: picks as string[][] });
+      expect(canvas.board.events(q.id).some((e) => e.author === 'owner')).toBe(false);
+      expect(item(q.id).body).not.toContain('Entschieden');
+    }
   });
 
   test('a proposed idea becomes an idea whose agent opens the discussion; taken as a task it is planned', () => {

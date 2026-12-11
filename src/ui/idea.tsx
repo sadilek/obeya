@@ -10,7 +10,7 @@ import { makingWords, newRepoWords, type RepoChoice, RepoPick } from './repoPick
 import { snoozeWho } from './snooze';
 import { stateLabel, t } from './strings';
 import { type Act, CardAgentPick, ArchiveButton, Armed, DeleteButton, Later, RepoDownBox, type Run, StateLine, SupersededBox, type Tell } from './cardSheet';
-import { Mocks, Split, Talk, wordsField } from './conversation';
+import { Mocks, Split, Talk, useOpenQuestions, wordsField } from './conversation';
 import { DemoView } from './demo';
 
 /**
@@ -48,6 +48,8 @@ export function IdeaView({
   // a new repository building creates first: the button names it, a line under it says what it does
   const fresh = newRepoWords(choice, true);
   const [prototyping, setPrototyping] = useState(false);
+  // the options picked go along with the click that decides the idea
+  const { along } = useOpenQuestions(item);
   // what the agent would do in the owner's place is the marked click; without a suggestion, building is
   const next = idea.status === 'open' && !idea.thinking ? idea.next : undefined;
   const btn = (step: NextStep['step']) => (next ? (next.step === step ? 'btn primary suggested' : 'btn') : step === 'build' ? 'btn primary' : 'btn');
@@ -127,12 +129,12 @@ export function IdeaView({
                 className={btn('build')}
                 disabled={!!fresh && !fresh.ready}
                 title={fresh?.hint}
-                onClick={() => act({ action: 'build' }, idea.thinking || fresh ? { close: false } : { close: true, ack: t.idea.built })}
+                onClick={() => act({ action: 'build', ...along }, idea.thinking || fresh ? { close: false } : { close: true, ack: t.idea.built })}
               >
                 {fresh?.button ?? t.idea.build}
               </button>
             )}
-            <button className={btn('planDoc')} disabled={idea.thinking} onClick={() => act({ action: 'planDoc' }, { close: true, ack: t.idea.planned })}>
+            <button className={btn('planDoc')} disabled={idea.thinking} onClick={() => act({ action: 'planDoc', ...along }, { close: true, ack: t.idea.planned })}>
               {t.idea.planDoc}
             </button>
             {prototypes && (

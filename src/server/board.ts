@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { arrangeWorkstreams, type Bounds, boundsOf, CARD_SIZE, freeSpotNear, GAP, type Place, PROJECT_HEAD, placeProjects, planDirNoteBox, placeWorkstreams, projectSize, sizeOf, unionBounds } from '../core/layout';
+import { answerText, validPicks } from '../core/answer';
 import { cardNumbersIn, cardTag } from '../core/card-number';
 import type { Language } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
@@ -1048,16 +1049,29 @@ export class Board {
 
   /**
    * The owner takes a proposal: as an idea (`asIdea`, whatever it was proposed as), else as a
-   * planned task. Its questions join the text, with the options picked (`picks`) as decided.
+   * planned task. Its questions join the text, with the options picked (`picks`) as decided, and its
+   * conversation shows those as the owner's answer.
    */
-  accept(id: string, picks: string[][] = [], asIdea = false) {
+  accept(id: string, picks: unknown = [], asIdea = false) {
     const { row } = this.proposalOn(id);
     const proposal = fromJson(row.proposal);
     if (proposal?.revising) throw new BadRequest('revising', 'the proposal is being reworked');
     // an agent's proposal keeps that it was one: its task is not the owner's words; Obeya's setup card is as if the owner made it
     const kept = proposal && !proposal.setup && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), questions: [] });
-    this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', proposal?.questions ?? [], picks, this.t), proposal: kept || null });
+    const questions = proposal?.questions ?? [];
+    this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', questions, validPicks(questions, picks), this.t), proposal: kept || null });
+    this.pickedAlong(id, questions, picks);
     this.changed();
+  }
+
+  /**
+   * The options the owner had picked for the card's open questions when they clicked it on: the
+   * conversation shows them as their answer. They go to the agent in the card's task (`withQuestions`).
+   */
+  pickedAlong(id: string, questions: Question[], picks: unknown) {
+    const valid = validPicks(questions, picks);
+    const text = answerText(questions, valid, '');
+    if (text) this.log(id, 'say', 'owner', text, { picks: valid.flat() });
   }
 
   /**
@@ -2475,12 +2489,18 @@ const below = (b: Bounds, n = 0) => ({ x: b.x + 35 + n * (CARD_SIZE.task[0] + GA
  * decided, the others as still open, for the agent that takes the card on.
  */
 export function withQuestions(text: string, questions: Question[], picks: string[][], t: Messages): string {
-  const chosen = (i: number) => (picks[i] ?? []).filter((o) => questions[i]!.options.includes(o));
+  const chosen = (i: number) => picks[i] ?? [];
   const decided = questions.flatMap((q, i) => (chosen(i).length ? [`- ${q.text} → ${chosen(i).join(', ')}`] : []));
   const open = questions.flatMap((q, i) => (chosen(i).length ? [] : [`- ${q.text}${q.options.length ? ` (${q.options.join(' / ')})` : ''}`]));
   return [text.trim(), decided.length ? `${t.decided}:\n${decided.join('\n')}` : '', open.length ? `${t.openQuestions}:\n${open.join('\n')}` : '']
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** An idea's text once the owner decided it: the options they had picked for its open questions as decided. */
+export function withPicked(text: string, questions: Question[], picks: unknown, t: Messages): string {
+  const valid = validPicks(questions, picks);
+  return withQuestions(text, questions.filter((_, i) => valid[i]!.length), valid.filter((p) => p.length), t);
 }
 
 /** The owner's words said one after the other while a proposal was reworked, as one rework's. */

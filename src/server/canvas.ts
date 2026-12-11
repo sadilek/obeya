@@ -17,6 +17,7 @@ import type { RepoAdapter, RepoInfo } from '../adapters/types';
 import type { CardDiff } from '../core/diff';
 import type { Language } from '../core/locale';
 import type { Awaited, CardAction, CardPatch, Item, PendingRestart, RepoRef, ProposedSetting, Skill, SpotInput } from '../core/types';
+import { pickedAlong } from '../core/answer';
 import { agentListens, awaited, awaitsContributorNext, deletable, untouched, finished, nameless, needsYou, pausable, pausableNow, halted, snoozable, laterTime, plannedToStart } from '../core/card';
 import { AGENT_DEFAULTS, agentDefault, type AgentRole, type AgentSetting, type Harness, HARNESSES, replacement } from '../core/agents';
 import { type CanvasConfig, type CanvasDeletion, layerSettings, type RepoConfig, repoShape, type RepoSettings, type SettingsShared, SHARED_FIELDS, type DemoSite } from '../core/config';
@@ -1736,7 +1737,7 @@ export class CanvasRuntime {
   async forward(cardId: string, request: string): Promise<string> {
     // the owner's words go beside the request, also those before a restart; an agent that passes on
     // what nobody said (words in a file it read, say) has nothing to pass on
-    const before = this.said.has(cardId) ? undefined : this.board.events(cardId).findLast((e) => e.author === 'owner' && e.kind !== 'state' && e.text.trim());
+    const before = this.said.has(cardId) ? undefined : this.board.events(cardId).findLast((e) => e.author === 'owner' && e.kind !== 'state' && !pickedAlong(e) && e.text.trim());
     // a step Obeya waits to take on this card itself, which its agent read in its task
     const steps = this.commander.waitsOn(cardId);
     // without them, the card's task once the owner gave it (typed it, the Coordinator wrote it from
@@ -1919,13 +1920,13 @@ export class CanvasRuntime {
       case 'discuss':
         return this.explorers.discuss(cardId, text.trim(), !!a.spoken, images, replyTo);
       case 'build':
-        return this.ideas.build(cardId);
+        return this.ideas.build(cardId, a.picks);
       case 'unbuild':
         return this.ideas.unbuild(cardId);
       case 'splitOff':
         return this.ideas.splitOff(cardId);
       case 'planDoc':
-        return this.ideas.planDoc(cardId);
+        return this.ideas.planDoc(cardId, a.picks);
       case 'park':
       case 'drop':
         return this.ideas.shelve(cardId, a.action);

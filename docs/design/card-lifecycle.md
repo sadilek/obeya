@@ -14,7 +14,9 @@ what the owner has to decide, as questions with options. The owner can edit the 
 options on it. "Accept and start" starts it like a started planned card, through the
 Coordinator; "Accept" only plans it. Accepting writes the questions into the text, picked ones
 under "Decided:", the rest under "Open questions:", so the new worker reads what is settled and
-asks the rest.
+asks the rest. The picks also stand ticked in the conversation as the owner's answer: shown as
+"Left open.", a question they had picked an option for looked as if the click had dropped it
+(2026-12-11).
 
 Obeya proposes cards of its own too ("Proposed by Obeya"): the work retrospective's, and the card
 that fills in the settings of a repository that has none (see Canvases).

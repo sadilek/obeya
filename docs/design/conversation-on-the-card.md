@@ -114,7 +114,8 @@ options stand ticked (an answer in the owner's own words ticks the options it na
 the same words, it reads "Asked again below. ↓", linking there, options greyed; passed
 over by the owner's words and then a reply that does not ask it again, "Settled by your
 message." without options (nothing while that reply is still being written); left without a word
-when the card went on (built, taken on, parked, archived), "Left open.", options greyed. A
+when the card went on (built, taken on, parked, archived), "Left open.", options greyed; what the
+owner picked for another question, taken along by that click, is no word to it. A
 rephrased question counts as settled. An answered question keeps only its orange label, not the
 orange edge.
 

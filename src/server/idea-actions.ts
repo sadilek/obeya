@@ -5,9 +5,10 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { type Item, UNDO_HOLD_MS } from '../core/types';
-import { buildableOn, plannableAsProject } from '../core/card';
+import { validPicks } from '../core/answer';
+import { buildableOn, openQuestions, plannableAsProject } from '../core/card';
 import { clip, messageOf, oneLine, plainText } from '../core/text';
-import { BadRequest, type Board } from './board';
+import { BadRequest, type Board, withPicked } from './board';
 import { pathOfRef } from './plan-ref';
 import type { CanvasRuntime, RepoRuntime } from './canvas';
 import { slug } from './canvas-config';
@@ -150,7 +151,7 @@ export class IdeaActions {
    * one (`asIdea`), to its exploration agent. Clicked while the proposal is reworked, it is accepted
    * once the new text is there, unless that asks questions.
    */
-  accept(cardId: string, picks: string[][] | undefined, start: boolean, asIdea?: boolean) {
+  accept(cardId: string, picks: unknown, start: boolean, asIdea?: boolean) {
     const card = this.board.item(cardId);
     if (card?.state !== 'proposal') throw new BadRequest('notProposal', 'not a proposal');
     // one the work retrospective made before it stored proposal data has none
@@ -195,9 +196,10 @@ export class IdeaActions {
 
   /**
    * The idea is built as it stands: its brief becomes the card's task, and the card goes to the
-   * Coordinator to start. A prototype still running for it is discarded: what is built now is the brief.
+   * Coordinator to start. A prototype still running for it is discarded: what is built now is the
+   * brief, with the options picked for its open questions (`picks`) as decided.
    */
-  build(cardId: string) {
+  build(cardId: string, picks?: unknown) {
     const card = this.ideaCard(cardId);
     if (card.idea?.thinking) {
       // the owner knows what comes; the reply still may ask what must be settled first
@@ -206,8 +208,8 @@ export class IdeaActions {
       this.board.log(cardId, 'state', 'owner', this.board.t.idea.buildAfterReply);
       return;
     }
-    if (card.newRepo) return this.intoNewRepo(cardId);
-    this.decided(card, { answer: this.board.t.idea.buildAnswer, log: this.board.t.idea.buildLog });
+    if (card.newRepo) return this.intoNewRepo(cardId, picks);
+    this.decided(card, picks, { answer: this.board.t.idea.buildAnswer, log: this.board.t.idea.buildLog });
     this.coordinator.request(cardId);
   }
 
@@ -219,9 +221,10 @@ export class IdeaActions {
   /**
    * "Build it like this" or "Start agent" on a card to be built in a repository that does not exist yet:
    * after a few seconds in which `stayHere` takes it back, Obeya makes that repository and builds or
-   * starts the card there (`makeNewRepo`). What it cannot do is refused at once where it can tell.
+   * starts the card there (`makeNewRepo`), with the options `picks` the owner had picked. What it
+   * cannot do is refused at once where it can tell.
    */
-  intoNewRepo(cardId: string) {
+  intoNewRepo(cardId: string, picks?: unknown) {
     const card = this.board.item(cardId);
     const target = card?.newRepo;
     if (!card || !target) throw new BadRequest('invalid', 'the card has no new repository');
@@ -232,7 +235,8 @@ export class IdeaActions {
     if (this.o.config && this.o.config.view().source !== 'file') throw new BadRequest('newRepoPath', t.fromCommandLine);
     this.taken(path);
     const due = Date.now() + (this.o.newRepoHoldMs ?? UNDO_HOLD_MS);
-    this.board.setNewRepo(cardId, { ...target, due: new Date(due).toISOString() });
+    const picked = card.state === 'idea' ? validPicks(openQuestions(card), picks) : [];
+    this.board.setNewRepo(cardId, { ...target, due: new Date(due).toISOString(), picks: picked.some((p) => p.length) ? picked : undefined });
     this.newRepos.set(
       cardId,
       setTimeout(() => {
@@ -355,7 +359,7 @@ export class IdeaActions {
     this.board.setNewRepo(cardId, { ...madeRecord(target, repo), canvas: false });
     this.board.log(cardId, 'state', 'obeya', this.board.t.newRepo.joined(target.path.trim(), repo.made));
     if ('from' in repo) this.board.log(cardId, 'state', 'obeya', this.board.t.newRepo.cloned(target.path.trim(), repo.from, repo.fork?.name));
-    if (card.state === 'idea') this.decided(card, { answer: this.board.t.newRepo.buildAnswer(target.path.trim()), log: this.board.t.idea.buildLog });
+    if (card.state === 'idea') this.decided(card, target.picks, { answer: this.board.t.newRepo.buildAnswer(target.path.trim()), log: this.board.t.idea.buildLog });
     this.coordinator.request(cardId);
   }
 
@@ -373,7 +377,7 @@ export class IdeaActions {
     const row = this.board.row(cardId);
     const shots = [...(fromJson(row.images) ?? []), ...this.board.events(cardId).flatMap((e) => e.images ?? [])];
     this.images.copyTo(there.images, shots);
-    if (card.state === 'idea') this.decided(card, { answer: this.board.t.newRepo.buildAnswer(shown), log: this.board.t.idea.buildLog });
+    if (card.state === 'idea') this.decided(card, target.picks, { answer: this.board.t.newRepo.buildAnswer(shown), log: this.board.t.idea.buildLog });
     this.o.forget(cardId);
     const at = there.board.freeSpot(there.inView);
     this.o.store.moveCard(cardId, there.id, at, { new_repo: toJson({ ...madeRecord(target, repo), canvas: true }) });
@@ -452,7 +456,7 @@ export class IdeaActions {
     const idea = this.settledIdea(prototype.prototypeOf!);
     const { workers } = this.repoOf(prototype);
     return workers.buildOn(prototype.id, idea).then(() => {
-      this.decided(idea, { answer: this.board.t.idea.buildOnAnswer(prototype.title), log: this.board.t.idea.buildOnLog(prototype.title) });
+      this.decided(idea, undefined, { answer: this.board.t.idea.buildOnAnswer(prototype.title), log: this.board.t.idea.buildOnLog(prototype.title) });
       this.coordinator.request(idea.id);
     });
   }
@@ -518,12 +522,13 @@ export class IdeaActions {
     for (const p of this.board.items().filter((i) => i.prototypeOf === ideaId)) this.repoOf(p).workers.endPrototype(p.id, 'discarded', 'obeya');
   }
 
-  /** The idea is decided for building: its agent's conversation ends, the brief becomes the task, the other prototypes are discarded. */
-  private decided(idea: Item, how: { answer: string; log: string }) {
+  /** The idea is decided for building: its agent's conversation ends, the brief becomes the task, with the options picked as decided, the other prototypes are discarded. */
+  private decided(idea: Item, picks: unknown, how: { answer: string; log: string }) {
     const { brief } = this.board.idea(idea.id);
     this.explorers.close(idea.id);
     this.discardPrototypes(idea.id);
-    this.board.work(idea.id, { state: 'planned', snoozed: null, ...(brief.trim() ? { body: brief.trim() } : {}) });
+    this.board.work(idea.id, { state: 'planned', snoozed: null, body: withPicked(brief.trim() || idea.body, openQuestions(idea), picks, this.board.t) });
+    this.board.pickedAlong(idea.id, openQuestions(idea), picks);
     // the screenshots the owner showed in the discussion belong to what is built
     const shown = this.board.events(idea.id).flatMap((e) => (e.kind === 'talk' && e.author === 'owner' ? (e.images ?? []) : []));
     if (shown.length) this.addTaskImages(idea.id, shown);
@@ -536,7 +541,7 @@ export class IdeaActions {
    * the doc lands, the project takes the idea's place. Its prototypes stay until then: the worker
    * hears what they showed, and the doc names the one a workstream builds on (`settlePrototypes`).
    */
-  planDoc(cardId: string) {
+  planDoc(cardId: string, picks?: unknown) {
     const task = this.board.item(cardId);
     if (task && task.state !== 'idea') return this.planTaskDoc(task);
     const card = this.settledIdea(cardId);
@@ -554,7 +559,7 @@ export class IdeaActions {
       body: [
         t.planDocTask(dir, false, outside?.file),
         t.planDocIdea(card.title),
-        idea.brief.trim() || card.body.trim(),
+        withPicked(idea.brief.trim() || card.body.trim(), openQuestions(card), picks, this.board.t),
         prototypes.length
           ? [
               t.planDocPrototypes(prototypes.map(prototypeName)),
@@ -569,6 +574,7 @@ export class IdeaActions {
         .join('\n\n'),
     });
     this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(card.title), answer: t.planDocAnswer, by: 'owner' });
+    this.board.pickedAlong(cardId, openQuestions(card), picks);
     this.board.log(cardId, 'state', 'owner', t.planDocLog);
     this.coordinator.request(cardId);
   }

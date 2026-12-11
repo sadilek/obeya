@@ -4,7 +4,7 @@ import { LANGUAGES } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { CardEvent, Demo, Item, Question } from '../core/types';
 import { ANY, lineOf, openQuestions, ownWords, parseQuestion, resumable, started } from '../core/card';
-import { readAnswer } from './answer';
+import { pickedAlong, readAnswer } from '../core/answer';
 import { agentWorks } from './cardState';
 
 /** One entry of the conversation: a message, with how the agent got to it folded under it, or a small line. */
@@ -405,8 +405,8 @@ function answered(events: CardEvent[], q: CardEvent): Pick<Turn, 'answer' | 'pic
   return answer ? { answer: answer.text, ...(answer.picks ? { picks: answer.picks } : {}) } : {};
 }
 
-/** What the owner says on a card, to its agent or about a proposal (`revise` logs it as their spoken words). */
-const ownerSays = (e: CardEvent) => toAgent(e) || (e.kind === 'say' && e.author === 'owner');
+/** What the owner says on a card, to its agent or about a proposal (`revise` logs it as their spoken words); options picked that a click took along say nothing about the other questions. */
+const ownerSays = (e: CardEvent) => toAgent(e) || (e.kind === 'say' && e.author === 'owner' && !pickedAlong(e));
 
 /**
  * How a question that nobody waits on any more ended, the same on every kind of card, by what came
@@ -456,7 +456,7 @@ function marked(shown: Turn[]) {
 function named(shown: Turn[]) {
   for (let i = 0; i < shown.length; i++) {
     const a = shown[i]!;
-    if (a.line || a.e.author !== 'owner' || a.e.picks || !a.e.text.startsWith('**')) continue;
+    if (a.line || a.e.author !== 'owner' || (a.e.picks && !pickedAlong(a.e)) || !a.e.text.startsWith('**')) continue;
     // the questions asked so far, the last time each was
     const asked = [...new Map(shown.slice(0, i).filter((x) => x.e.kind === 'question').map((x) => [parseQuestion(x.e.text).text, x])).values()];
     const { picks, words } = readAnswer(a.e.text, asked.map((x) => parseQuestion(x.e.text)));
@@ -491,9 +491,9 @@ export function unseenTurns(talk: Talk, events: CardEvent[], seen = -1): Turn[] 
 /**
  * Whether the Coordinator still reads what the owner said on the card: their words stand in the log
  * at once, its confirmation follows them. (Options picked on a proposal go to its reviser, which
- * notes when it is done.)
+ * notes when it is done; those a click took along nobody reads.)
  */
 export const coordinatorReads = (events: CardEvent[]) => {
   const last = events.at(-1);
-  return last?.kind === 'say' && last.author === 'owner';
+  return last?.kind === 'say' && last.author === 'owner' && !pickedAlong(last);
 };

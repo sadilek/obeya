@@ -944,7 +944,10 @@ export interface CardEvent {
   spot?: Spot;
   /** A looked-up answer: its exchange and thread, and its files. */
   answer?: AnswerRef;
-  /** The owner's answer to a worker's question: the options they picked, which lead its text (`pickedAnswer`). */
+  /**
+   * The owner's answer to a worker's question: the options they picked, which lead its text
+   * (`pickedAnswer`). On a `say`: those they had picked when a click took the card on (`pickedAlong`).
+   */
   picks?: string[];
   /** The owner's words the card's agent has not read yet: Obeya holds them for it, and the owner can still take them back. */
   unread?: true;
@@ -1604,9 +1607,10 @@ export type CardAction =
   | { action: 'discuss'; text: string; spoken?: boolean; images?: string[]; replyTo?: number }
   /**
    * Ideas: the brief becomes the card's task and the card is planned. While the agent works on a
-   * reply, the idea is built once the reply is there, unless it asks questions.
+   * reply, the idea is built once the reply is there, unless it asks questions. `picks`: the options
+   * the owner chose for each of its open questions.
    */
-  | { action: 'build' }
+  | { action: 'build'; picks?: string[][] }
   /** Ideas: building after the reply is taken back. */
   | { action: 'unbuild' }
   /**
@@ -1619,8 +1623,8 @@ export type CardAction =
    * once; the idea stays open with its conversation, its agent and its prototypes.
    */
   | { action: 'splitOff' }
-  /** Ideas, and planned tasks of the owner's nobody has worked on: a planned card whose worker writes a plan doc from the brief or the task. */
-  | { action: 'planDoc' }
+  /** Ideas, and planned tasks of the owner's nobody has worked on: a planned card whose worker writes a plan doc from the brief or the task. `picks`: as on `build`. */
+  | { action: 'planDoc'; picks?: string[][] }
   | { action: 'park' }
   | { action: 'drop' }
   /**

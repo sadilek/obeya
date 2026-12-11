@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { CardEvent, Item } from '../core/types';
 import { formatQuestion, needsYou, openQuestions, parseQuestion, pausable } from '../core/card';
-import { answerText } from './answer';
+import { answerText } from '../core/answer';
 import { agentWorks, atWorkNow, beingWritten, obeyaWorks, onHold, opensWithTalk, ownerField, runs, split, talkAlone } from './cardState';
 import { cardTalk, demoHandover, coordinatorReads, shownAuthor, talkTurns, unseen, unseenTurns } from './talk';
 import { eventQuote } from './reply';
@@ -898,6 +898,13 @@ test('a question nobody waits on shows how it ended, the same on every kind of c
     { e: p1, steps: [], end: 'left' },
     { e: p2, steps: [], end: 'left' },
   ]);
+  // taken on with one picked, it is answered; the other was left open
+  const along = { ...ev('say', 'owner', answerText([format, whom], [['CSV'], []], '')), picks: ['CSV'] };
+  expect(cardTalk(accepted, [p1, p2, along]).shown).toEqual([
+    { e: p1, steps: [], picks: ['CSV'] },
+    { e: p2, steps: [], end: 'left' },
+  ]);
+  expect(coordinatorReads([p1, p2, along])).toBe(false);
   // an archived card's question nobody answered was left open too
   expect(cardTalk(idea, [reply, q1], true).shown[1]).toEqual({ e: q1, steps: [], end: 'left' });
 });

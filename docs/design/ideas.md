@@ -32,7 +32,9 @@ asks Obeya for something (build, plan, a prototype, park, drop, anything about a
 
 Its questions come with answer options, radio buttons or checkboxes when several fit together; the
 owner picks, may add words, and both go out as one message naming each question (how answered and
-passed-over questions show: see The conversation). The owner types in the panel or holds Space with
+passed-over questions show: see The conversation). Options picked but not sent go along with "Build
+it like this" and "Plan as a project", as with accepting a proposal: under "Decided:" in the task,
+ticked in the conversation. The owner types in the panel or holds Space with
 the idea open; both go straight to the agent (see Who hears the words). Its reply stands in the
 panel, what it read and thought on the way folded under it ("History"). A turn that ends while its
 background work runs does not hand the idea to the owner: it shows the agent at work until the work

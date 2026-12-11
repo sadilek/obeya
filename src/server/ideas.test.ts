@@ -444,6 +444,18 @@ describe('an idea', () => {
     expect(() => canvas.act(i.id, { action: 'discuss', text: 'Noch was.' })).toThrow('not an idea');
   });
 
+  test('the options picked for its open questions go into the task as decided, built or planned as a project, and stand as the answer', () => {
+    const format = { text: 'Welches Format?', options: ['CSV', 'Excel'] };
+    const whom = { text: 'Für wen?', options: ['Vermieter', 'Verwalter'] };
+    for (const action of ['build', 'planDoc'] as const) {
+      const i = idea();
+      board().setIdea(i.id, { brief: '**Ziel:** Export.', questions: [format, whom] });
+      canvas.act(i.id, { action, picks: [['Excel'], []] });
+      expect(item(i.id).body).toEndWith('**Ziel:** Export.\n\nEntschieden:\n- Welches Format? → Excel');
+      expect(board().events(i.id).filter((e) => e.kind === 'say')).toMatchObject([{ author: 'owner', text: '**Welches Format?** Excel', picks: ['Excel'] }]);
+    }
+  });
+
   test('the harness and model chosen for it go to its exploration agent, from the next message on, and to the worker who builds it', async () => {
     const i = idea();
     canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'sonnet', effort: 'low' } });

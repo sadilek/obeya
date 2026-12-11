@@ -74,7 +74,9 @@ describe('building an idea in a new repository', () => {
     const card = idea(path);
     const follower = docsCanvas().board.create({ title: 'Invite the parents', x: 600, y: 0, from: card.id });
     docsCanvas().board.createGroup('School', [card.id, follower.id]);
-    docsCanvas().act(card.id, { action: 'build' });
+    const c = docsCanvas();
+    c.board.setIdea(card.id, { questions: [{ text: 'For whom?', options: ['Pupils', 'Parents'] }] });
+    c.act(card.id, { action: 'build', picks: [['Parents']] });
     // held for the owner to take it back: nothing made yet
     expect(docsCanvas().board.item(card.id)!.newRepo).toMatchObject({ path, canvas: true, due: expect.any(String) });
     expect(existsSync(path)).toBe(false);
@@ -89,12 +91,12 @@ describe('building an idea in a new repository', () => {
     // the card is there, decided as "Build it like this" decides it, with its conversation, decisions and screenshot, out of its group
     await until(() => there.board.item(card.id)?.queue || there.board.item(card.id)?.state === 'working');
     const moved = there.board.item(card.id)!;
-    expect(moved.body).toBe('**Goal** A schedule for the class.');
+    expect(moved.body).toBe('**Goal** A schedule for the class.\n\nEntschieden:\n- For whom? → Parents');
     expect(moved.repo).toBe('super59');
     expect(moved.group).toBeUndefined();
     expect(moved.newRepo).toBeUndefined();
     expect(there.board.events(card.id).map((e) => e.text)).toEqual(
-      expect.arrayContaining(['A separate repo for it, please.', expect.stringContaining('Docs'), expect.stringContaining('So bauen')]),
+      expect.arrayContaining(['A separate repo for it, please.', '**For whom?** Parents', expect.stringContaining('Docs'), expect.stringContaining('So bauen')]),
     );
     expect(there.board.decisions(null).map((d) => d.answer)).toEqual(expect.arrayContaining(['A repository of its own.', expect.stringContaining(path)]));
     expect(there.images.path(moved.images![0]!)).toBeTruthy();
