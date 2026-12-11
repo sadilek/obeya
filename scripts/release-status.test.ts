@@ -35,12 +35,14 @@ function repo(name: string) {
 
 type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets?: { name: string; updated_at?: string }[] };
 
-function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, files = {} as Record<string, string> } = {}): Gh {
+function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywhere = [] as string[], limited = true, files = {} as Record<string, string> } = {}): Gh {
   return (args) => {
     const call = args.join(' ');
     if (call === 'api repos/{owner}/{repo}/releases') return JSON.stringify(releases.map((r) => ({ draft: false, prerelease: false, assets: [], ...r })));
     if (call === 'api repos/{owner}/{repo}/releases/latest --jq .tag_name') return latest;
-    if (call.startsWith('secret list')) return secrets.join('\n');
+    if (call.startsWith('secret list --env signing')) return secrets.join('\n');
+    if (call.startsWith('secret list')) return everywhere.join('\n');
+    if (call.startsWith('api repos/{owner}/{repo}/environments/signing')) return String(limited);
     if (args[1] === 'download') return files[args[args.indexOf('--pattern') + 1]!] ?? null;
     return null;
   };
@@ -118,9 +120,22 @@ test('names what stands in the way: site-media as the latest, a missing secret, 
     'site-media is not a pre-release: tick "Set as a pre-release" on it, else it can become the latest release.',
     'site-media is the latest release: the download links would find no installers there. Mark the last version as the latest.',
     'Drafts left over: v0.2.0.',
-    'Secrets missing: APPLE_NOTARY_KEY (docs/release.md).',
+    'Secrets missing in the environment signing: APPLE_NOTARY_KEY (docs/release.md, The keys).',
   ]);
   expect(report(s)).toContain("GitHub: its main has commits never fetched here.");
+});
+
+test('a key any job can read, or an environment open to every branch, stands in the way', () => {
+  const { dir, git, commit } = repo('open');
+  commit('2026-10-08T10:00:00Z', 'package.json', JSON.stringify({ version: '0.1.0' }));
+  git('', 'tag', 'v0.1.0');
+  commit('2026-10-09T10:00:00Z', 'src/a.ts', 'A');
+  git('', 'push', '-q', 'origin', 'main');
+  const s = status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()], { everywhere: ['TAURI_SIGNING_PRIVATE_KEY', 'SOMETHING_ELSE'], limited: false }));
+  expect(s.problems).toEqual([
+    'The environment signing is open to every branch: limit it to main and v* (docs/release.md, The keys).',
+    "Every job can read TAURI_SIGNING_PRIVATE_KEY: remove from the repository's secrets what the environment signing holds (docs/release.md, The keys).",
+  ]);
 });
 
 test('without gh it says that GitHub could not be read', () => {
@@ -132,7 +147,7 @@ test('without gh it says that GitHub could not be read', () => {
   expect(s.problems).toEqual([
     'Nothing that runs changed since v0.1.0.',
     "GitHub's releases could not be read (gh login of the repository's owner?).",
-    'The repository secrets could not be read.',
+    'The secrets of the environment signing could not be read (docs/release.md, The keys).',
   ]);
 });
 
@@ -141,7 +156,7 @@ const manifest = (version: string, names = platforms) =>
   JSON.stringify({ version, pub_date: '2026-10-13T10:00:00Z', platforms: Object.fromEntries(names.map((p) => [p, { url: `https://x/${p}`, signature: 's' }])) });
 
 test('a draft holding every file, and a latest.json of its version for every platform, is ready', () => {
-  expect(expectedAssets()).toHaveLength(16);
+  expect(expectedAssets()).toHaveLength(21);
   const assets = expectedAssets().map((name) => ({ name }));
   const d = draft('v0.2.0', gh([{ tag_name: 'v0.2.0', draft: true, body: '- Fit the bar', assets }], { files: { 'latest.json': manifest('0.2.0') } }));
   expect(d.problems).toEqual([]);

@@ -3,9 +3,9 @@
 How a version of the app goes out, and the owner's steps it depends on. The builds are described
 in [`docs/design/distribution.md`](design/distribution.md) (Builds, App updates).
 
-The Mac apps are signed with a Developer ID and notarised; the Windows installer and the Linux
-packages are not signed (Windows: the SignPath Foundation, applied for), and the release lists the
-SHA-256 of every file in `SHA256SUMS`.
+The Mac apps are signed with a Developer ID and notarised. The Windows installer carries no
+signature Windows itself checks (the SignPath Foundation, applied for). Each Windows and Linux package
+has a signature with Obeya's own key beside it, and `SHA256SUMS` lists the SHA-256 of every file.
 
 ## A release
 
@@ -22,8 +22,8 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    since then that change what runs (the release's notes will be their subjects), the version to
    propose (the next minor one while the version is 0.x), how far GitHub's `main` is behind, the
    latest release and whether `site-media` is still a pre-release, when the site's video went up
-   next to the last commit to `src/ui`, and whether the build's secrets are there. It ends with what
-   stands in the way and exits with 1 then.
+   next to the last commit to `src/ui`, and whether the keys are there, where only the signing jobs
+   read them (The keys). It ends with what stands in the way and exits with 1 then.
 2. The narration (`scripts/hero-video/narration.ts`), read against the UI being released: a
    sentence that no longer holds is reworded before the render. Every changed sentence costs
    ElevenLabs credits; the others come from the clip cache in the render's `.work/`, so the render
@@ -63,10 +63,10 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    The tag goes on the tip of the current `main`, not on the version commit, so a release holds
    everything on `main` when it is tagged, also what landed while it was prepared; a tag set
    earlier moves there. The tag must be the version of `package.json`, else the run makes no
-   release (its first check fails at once). The build workflow builds every platform, checks them,
-   signs and notarises the Mac apps (Apple answers within a minute or so) and makes a draft release
-   with the installers, the updates and their signatures, `SHA256SUMS`, `latest.json` and notes
-   from the commits since the tag before. A run takes about ten minutes.
+   release (its first check fails at once). The build workflow builds every platform without caches,
+   checks them, then signs: it notarises the Mac apps (Apple answers within a minute or so), signs
+   the updates and the packages, and makes a draft release with the installers, the updates, the
+   signatures, `SHA256SUMS`, `latest.json` and notes from the commits since the tag before.
 7. The run and the draft: the run of the build workflow for the tag (`bun scripts/gh.ts run list
    --workflow build.yml --branch v<version>`, then `bun scripts/gh.ts run watch <id>`; a job that
    failed on something flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`), then
@@ -88,28 +88,58 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
 The release `site-media` holds the site's video (`scripts/hero-video/`), not a version: it is a
 pre-release, so it never becomes the latest release, and its tag does not count as the tag before.
 
-## The updater's key
+## The keys
+
+What the build workflow signs with are secrets of the GitHub environment `signing` (Settings →
+Environments), not of the repository: every job can read a repository's secrets, while these reach
+only the jobs that name the environment, which build nothing. The environment's "Deployment branches
+and tags" are limited to the branch `main` and the tags `v*`, so a run of any other branch gets none
+of them. `bun scripts/release-status.ts` says when the environment is open or when a key is among the
+repository's secrets as well.
+
+The same goes for a job that comes to the workflow later: one that needs a key names the environment,
+gives the secret to the one step that uses it, takes finished files, and installs or builds nothing
+from outside. Actions are named by their full commit with the version behind it as a comment. For a
+newer one: `git ls-remote https://github.com/<owner>/<action> 'refs/tags/<version>*'`, the commit of
+the `^{}` line where there is one.
+
+### The updater's key
 
 Installed apps install only what is signed with Obeya's own key pair (Tauri's updater, made with
-`tauri signer generate` on 2026-10-08, without a password).
+`tauri signer generate` on 2026-10-08, without a password). The same key signs the packages people
+install by hand (Checking a download).
 
 - The public key is in `app/tauri.conf.json` (`plugins.updater.pubkey`); every app carries it.
 - The private key is `~/.tauri/obeya.key` on the owner's Mac. Keep a copy in a password manager:
   without it no update reaches the apps that are installed, which would then have to install the
   next version by hand.
-- The build workflow signs with the repository secret `TAURI_SIGNING_PRIVATE_KEY`, the file's
-  content (`gh secret set TAURI_SIGNING_PRIVATE_KEY --repo sadilek/obeya < ~/.tauri/obeya.key`),
-  read on tags only. Without it a release has no updates and `latest.json` names no platform.
+- The build workflow signs with the secret `TAURI_SIGNING_PRIVATE_KEY`, the file's content
+  (`gh secret set TAURI_SIGNING_PRIVATE_KEY --env signing --repo sadilek/obeya < ~/.tauri/obeya.key`).
+  Without it, or with a key that does not fit the public one in the app, the run fails before the
+  release.
 
 A key that is lost or got out is replaced by a new pair whose public key goes into
-`app/tauri.conf.json`; apps installed before still trust the old one, so the release with the
+`app/tauri.conf.json`, `site/code-signing/index.html` and Checking a download below; apps installed before still trust the old one, so the release with the
 new key has to be installed by hand once (say so in its notes).
+
+### Checking a download
+
+Each Windows and Linux package has its signature beside it in the release, `<package>.minisig`, for
+[minisign](https://jedisct1.github.io/minisign/). With both in one folder:
+
+```sh
+minisign -Vm Obeya-Windows-x64-setup.exe -P RWRqWWabq/zc0ze1YwFD1F5c9Gvz+OzYROZ67gVs392MG5ptee/G5jLE
+```
+
+It prints "Signature and comment signature verified" and a comment with the file's name and version,
+which the signature covers too: an older package passed off as the new one shows there. obeya.si's
+code signing policy page (`site/code-signing/index.html`) tells users the same.
 
 ## Signing the Mac apps
 
-The build signs and notarises them with four repository secrets, five with a team key (Settings →
-Secrets and variables → Actions, or `gh secret set <NAME> --repo sadilek/obeya`, which reads the
-value from standard input). A tag fails on the Macs while one is missing.
+The job `sign-mac` signs and notarises them (`scripts/sign-mac.ts`) with four secrets of the
+environment `signing`, five with a team key (The keys; `gh secret set <NAME> --env signing --repo
+sadilek/obeya` reads the value from standard input). A tag fails on the Macs while one is missing.
 
 ### Membership and agreement
 
@@ -131,11 +161,11 @@ now and then, and a release fails the same way until it is accepted again.
    "Developer ID Application: …" entry → Export → `.p12`, with a password. The `.p12` format is
    offered only for the certificate with its private key (the entry under My Certificates, the
    key folded under it); under Certificates it is greyed out. Exported from the key's row instead,
-   the file holds the key without the certificate, and the build fails with "failed to resolve
-   signing identity". `openssl pkcs12 -info -noout -in obeya.p12` lists what the file holds: a
+   the file holds the key without the certificate, and signing fails with "holds no valid Developer
+   ID Application certificate". `openssl pkcs12 -info -noout -in obeya.p12` lists what the file holds: a
    "Certificate bag" and a "Shrouded Keybag".
 3. Secrets:
-   - `APPLE_CERTIFICATE`: the `.p12` in base64, `base64 -i obeya.p12 | gh secret set APPLE_CERTIFICATE --repo sadilek/obeya`
+   - `APPLE_CERTIFICATE`: the `.p12` in base64, `base64 -i obeya.p12 | gh secret set APPLE_CERTIFICATE --env signing --repo sadilek/obeya`
    - `APPLE_CERTIFICATE_PASSWORD`: the export's password.
 4. Delete the `.p12` file. The certificate is valid for five years; apps signed and notarised
    before it expires keep opening (the signature carries a timestamp). A new one goes into the
@@ -149,7 +179,7 @@ now and then, and a release fails the same way until it is accepted again.
    Download the `.p8` (Apple offers it once) and note its key ID; for a team key also the Issuer
    ID above the list.
 2. Secrets:
-   - `APPLE_NOTARY_KEY`: the `.p8`'s contents, `gh secret set APPLE_NOTARY_KEY --repo sadilek/obeya < AuthKey_XXXXXXXXXX.p8`
+   - `APPLE_NOTARY_KEY`: the `.p8`'s contents, `gh secret set APPLE_NOTARY_KEY --env signing --repo sadilek/obeya < AuthKey_XXXXXXXXXX.p8`
    - `APPLE_NOTARY_KEY_ID`: the key ID.
    - `APPLE_NOTARY_ISSUER`: the Issuer ID, for a team key only.
 3. Keep the `.p8` somewhere safe (`~/.appstoreconnect/private_keys/` is where Apple's tools look)
@@ -157,24 +187,24 @@ now and then, and a release fails the same way until it is accepted again.
 
 ### Trying it before a release
 
-Actions → Build → Run workflow, with "Sign and notarise the macOS app" ticked (or `bun scripts/gh.ts
-workflow run build.yml --ref main -f sign=true`): the Macs build as on a tag (without a release),
-and the step "The compiled server and the app around it" ends with Gatekeeper's verdict,
-`source=Notarized Developer ID`. On a Mac, `bun run build:app` does the same with the certificate
-in the keychain:
+Actions → Build → Run workflow on `main`, with "Sign and notarise as on a tag" ticked (or `bun
+scripts/gh.ts workflow run build.yml --ref main -f sign=true`): everything is signed as on a tag,
+without a release, and the jobs `sign-mac` end with Gatekeeper's verdict,
+`source=Notarized Developer ID`. On a Mac, with the certificate in the keychain:
 
 ```sh
+bun run build:app && bun scripts/release.ts collect darwin-arm64 built
 APPLE_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" \
 APPLE_NOTARY_KEY=~/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8 \
 APPLE_NOTARY_KEY_ID=XXXXXXXXXX APPLE_NOTARY_ISSUER=<issuer, team key only> \
-bun run build:app
+node scripts/sign-mac.ts built/Obeya-macOS-arm64.dmg signed
 ```
 
 ## Windows and Linux
 
-Not signed. SmartScreen warns about the Windows installer until it has a reputation ("More
-info", then "Run anyway"), which the site and the README say. The release notes say how to check a
-download against `SHA256SUMS`.
+Signed with Obeya's own key (Checking a download), which neither system knows: SmartScreen warns about
+the Windows installer until it has a reputation ("More info", then "Run anyway"), which the site and
+the README say.
 
 ### The SignPath Foundation
 
@@ -204,7 +234,7 @@ Actions build after an approver has approved its signing request. Applied for af
 After an acceptance: SignPath creates an account for the applicant (turn on MFA there), then the
 build workflow submits the unsigned installer and the programs in it through SignPath's GitHub
 action (`signpath/github-action-submit-signing-request`) and waits for the approved, signed
-result, before the updater's signature is made over it. `obeya.exe` carries Bun's metadata unless
+result, between the jobs `build` and `sign`, so that the updater's signature is made over it. `obeya.exe` carries Bun's metadata unless
 `bun build --compile` sets its own (`--windows-title`, `--windows-version` …). The sentence on the
 policy page, the site, the README and the release notes about the unsigned installer go.
 

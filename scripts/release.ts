@@ -3,46 +3,36 @@
 //
 //   bun scripts/release.ts collect <target> <dir>
 //       copies the installers of <target> (darwin-arm64, …, as in scripts/targets.ts) from
-//       app/target/release/bundle/ (scripts/build-app.ts) into <dir> under the release's fixed
-//       names, with the update artifact and its signature when there is one.
-//   bun scripts/release.ts notes <tag> <file>
+//       app/target/release/bundle/ (scripts/build-app.ts) into <dir> under the release's fixed names.
+//   node scripts/release.ts notes <tag> <file>
 //       writes the release's notes: the subjects of the commits since the version tag before, those
 //       that change what runs (not only docs or the site); the first release says that it is one.
-//   bun scripts/release.ts manifest <dir> <tag> <owner/repo> [<notes>]
+//   node scripts/release.ts manifest <dir> <tag> <owner/repo> [<notes>]
 //       writes latest.json (the version, what changed for the bar's hover, and per platform the
 //       update's URL in the tag's release and its signature) and SHA256SUMS over everything in <dir>.
 //
 // The names carry no version: the README and the site link the newest release's installers through
-// `releases/latest/download/<name>`. Without the updater's key (TAURI_SIGNING_PRIVATE_KEY at the
-// build) there are no update artifacts, and latest.json names no platform.
+// `releases/latest/download/<name>`. The signatures come from scripts/sign-packages.ts and the Macs'
+// updates from scripts/sign-mac.ts; without a platform's, latest.json does not name it. Plain Node,
+// so that the job with the token that writes the release runs no other project's setup action.
 
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { INERT } from '../src/core/inert';
-import { git } from './common';
-import { bundled, isTarget, TARGETS, unknownTarget } from './targets';
+import { INERT } from '../src/core/inert.ts';
+import { git, ROOT } from './common.ts';
+import { bundled, isTarget, TARGETS, unknownTarget } from './targets.ts';
 
 /** Copies the installers of `target` in `bundle` (Tauri's bundle directory) into `dir`; returns their names. */
 export function collect(target: string, bundle: string, dir: string): string[] {
   if (!isTarget(target)) throw new Error(unknownTarget(target));
-  const release = TARGETS[target];
   mkdirSync(dir, { recursive: true });
-  const copied: string[] = [];
-  const put = (from: string, name: string) => {
-    copyFileSync(from, join(dir, name));
-    copied.push(name);
-  };
-  for (const a of release.installers) {
+  return TARGETS[target].installers.map((a) => {
     const from = bundled(bundle, a);
     if (!from) throw new Error(`no ${a.ends} in ${join(bundle, a.from)}`);
-    put(from, a.name);
-  }
-  const update = bundled(bundle, release.update);
-  if (update && existsSync(`${update}.sig`)) {
-    if (!copied.includes(release.update.name)) put(update, release.update.name);
-    put(`${update}.sig`, `${release.update.name}.sig`);
-  }
-  return copied;
+    copyFileSync(from, join(dir, a.name));
+    return a.name;
+  });
 }
 
 export type Latest = { version: string; notes?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }> };
@@ -87,14 +77,14 @@ export function sums(dir: string): string {
   return readdirSync(dir)
     .filter((f) => f !== 'SHA256SUMS')
     .sort()
-    .map((f) => `${new Bun.CryptoHasher('sha256').update(readFileSync(join(dir, f))).digest('hex')}  ${f}\n`)
+    .map((f) => `${createHash('sha256').update(readFileSync(join(dir, f))).digest('hex')}  ${f}\n`)
     .join('');
 }
 
 if (import.meta.main) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'collect' && rest[1]) {
-    const copied = collect(rest[0]!, resolve(import.meta.dir, '..', 'app', 'target', 'release', 'bundle'), resolve(rest[1]));
+    const copied = collect(rest[0]!, join(ROOT, 'app', 'target', 'release', 'bundle'), resolve(rest[1]));
     for (const f of copied) console.log(f);
   } else if (command === 'notes' && rest[1]) {
     writeFileSync(rest[1], notes(process.cwd(), rest[0]!));
@@ -105,9 +95,9 @@ if (import.meta.main) {
     writeFileSync(join(dir, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     writeFileSync(join(dir, 'SHA256SUMS'), sums(dir));
     const named = Object.keys(manifest.platforms);
-    console.log(`latest.json: ${named.length ? named.join(', ') : 'no platform (the builds had no updater key)'}`);
+    console.log(`latest.json: ${named.length ? named.join(', ') : 'no platform (no signed update)'}`);
   } else {
-    console.error('usage: bun scripts/release.ts collect <target> <dir> | notes <tag> <file> | manifest <dir> <tag> <owner/repo> [<notes>]');
+    console.error('usage: release.ts collect <target> <dir> | notes <tag> <file> | manifest <dir> <tag> <owner/repo> [<notes>]');
     process.exit(2);
   }
 }

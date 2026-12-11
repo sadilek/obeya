@@ -1,9 +1,10 @@
 // The platforms Obeya is built and released for, in one table: scripts/build.ts compiles the server
-// for them, scripts/build-app.ts bundles and signs the app, scripts/release.ts collects the
-// installers, scripts/check-update.ts installs the update, scripts/release-status.ts checks a draft.
+// for them, scripts/build-app.ts bundles the app, scripts/release.ts collects the installers,
+// scripts/sign-packages.ts signs them, scripts/check-update.ts installs the update,
+// scripts/release-status.ts checks a draft. Plain Node, as scripts/release.ts is.
 
 import { join } from 'node:path';
-import { endingIn } from './common';
+import { endingIn } from './common.ts';
 
 /** A file Tauri's bundler leaves: in which directory of the bundle, ending in what, and its name in the release. */
 export type Asset = { from: string; ends: string; name: string };
@@ -14,7 +15,7 @@ type Platform = {
   /** The updater's name for it, in latest.json. */
   platform: string;
   installers: Asset[];
-  /** What the updater installs, signed with a `.sig` beside it. */
+  /** What the updater installs, signed with a `.sig` beside it: an installer, or on a Mac the app that scripts/sign-mac.ts packs. */
   update: Asset;
 };
 

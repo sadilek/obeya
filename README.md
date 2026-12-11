@@ -133,7 +133,9 @@ the rest. Then it opens your first canvas on one of your repositories.
 
 The Windows installer is not signed yet. An application for signing at the SignPath Foundation is
 pending ([code signing policy](https://obeya.si/code-signing/)). Until then SmartScreen warns about
-the installer, and "More info" followed by "Run anyway" continues. On Linux, make the AppImage
+the installer, and "More info" followed by "Run anyway" continues. From the release after 0.17.0
+on, each Windows and Linux package comes with
+[a signature you can check](https://obeya.si/code-signing/#check). On Linux, make the AppImage
 executable (`chmod +x`) first.
 
 The app keeps itself up to date. A new release shows in its top bar. When you install it, the app
