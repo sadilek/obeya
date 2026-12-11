@@ -625,8 +625,9 @@ function Where({ item, parent, worked, inFolder, change, onReadPlan }: { item: I
 
 /**
  * What a card in the queue waits for, with the buttons that start it anyway or take it out of the
- * queue. While Obeya still checks it, a stop beside the text takes the start back: a rare step, so
- * it stays in the background, but always in view, since the box shows too seldom to learn it on hover.
+ * queue. While Obeya still checks it, a stop beside the text takes the start back and a link after
+ * it starts the card without waiting for the check (held up by the usage limit, say): rare steps, so
+ * they stay in the background, but always in view, since the box shows too seldom to learn them on hover.
  */
 function QueueBox({ item, all, act, onClones }: { item: Item; all: Item[]; act: Act; onClones?: ((repo: string, field: 'clones' | 'slots') => void) | undefined }) {
   const q = item.queue;
@@ -634,7 +635,12 @@ function QueueBox({ item, all, act, onClones }: { item: Item; all: Item[]; act: 
   if ('checking' in q)
     return (
       <div className="question queue checking">
-        <div className="q-text">{t.queue.checkingLong}</div>
+        <div className="q-text">
+          {t.queue.checkingLong}{' '}
+          <button className="link" title={t.queue.forceCheckHint} onClick={() => act({ action: 'force' }, { close: true, ack: forcedText(q) })}>
+            {t.queue.force}
+          </button>
+        </div>
         <button className="turn-pause" title={t.queue.cancelCheckHint} aria-label={t.queue.cancelCheck} onClick={() => act({ action: 'dequeue' }, { close: false })}>
           <StopMark />
         </button>

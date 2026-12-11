@@ -99,11 +99,34 @@ export class Coordinator {
   private checks = new Map<string, number>();
   private unwatch: () => void;
 
+  /**
+   * The sessions reading for a check, each with what keeps its answer wanted: one whose check the
+   * owner took back (out of the queue, started anyway, deleted) ends at once, a wait for the usage
+   * limit included, so the decisions after it need not wait for it.
+   */
+  private reads = new Set<{ ctrl: AbortController; wanted: () => boolean }>();
+
   constructor(private o: CoordinatorOptions) {
     this.unwatch = o.board.onChange(() => {
+      this.dropUnwanted();
       this.scheduleDrain();
       this.readPendingDeps();
     });
+  }
+
+  /** A reading for a check, ended once `wanted` no longer holds; `done` once it is over. */
+  private reading(wanted: () => boolean): { signal: AbortSignal; done: () => void } {
+    const read = { ctrl: new AbortController(), wanted };
+    this.reads.add(read);
+    return { signal: read.ctrl.signal, done: () => this.reads.delete(read) };
+  }
+
+  private dropUnwanted() {
+    for (const r of [...this.reads])
+      if (!r.wanted()) {
+        this.reads.delete(r);
+        r.ctrl.abort();
+      }
   }
 
   /** After a restart: decide again on cards the Coordinator was checking, and start what is free. */
@@ -324,11 +347,16 @@ export class Coordinator {
       .sort((a, b) => a.queue!.since.localeCompare(b.queue!.since));
   }
 
-  /** Start a queued card anyway: should it wait for a workspace then, the owner's arrows no longer hold it. */
+  /**
+   * Start a queued card anyway, or one Obeya is still checking without waiting for the check (which
+   * is dropped): should it wait for a workspace then, the owner's arrows no longer hold it.
+   */
   force(cardId: string) {
     const card = this.card(cardId);
-    if (!card.queue || !('behind' in card.queue)) throw new BadRequest('notQueued', 'the card is not waiting');
+    if (card.state !== 'planned' || !card.queue || !('behind' in card.queue || 'checking' in card.queue)) throw new BadRequest('notQueued', 'the card is not waiting');
     const since = card.queue.since;
+    // its worker, branch and the owner know it by a title: the text's start, where naming it has not finished
+    if (nameless(card)) this.o.board.patch(cardId, { title: titleFrom(card.body) });
     this.setQueue(cardId, null);
     this.o.board.log(cardId, 'state', 'owner', this.o.board.t.coordinator.startedDespite);
     this.launch(cardId, since, true);
@@ -423,12 +451,28 @@ export class Coordinator {
   }
 
   private async decide(cardId: string) {
-    // a card started without a title gets one first: its worker, branch and the owner know it by it
-    await this.name(cardId);
-    const card = this.o.board.item(cardId);
-    // taken out of the queue or deleted while waiting for its turn
-    if (!card || card.state !== 'planned' || !card.queue || !('checking' in card.queue)) return;
     const check = this.checks.get(cardId);
+    const checking = () => {
+      const c = this.o.board.item(cardId);
+      return !!c && c.state === 'planned' && !!c.queue && 'checking' in c.queue && this.checks.get(cardId) === check;
+    };
+    // taken out of the queue or deleted while waiting for its turn
+    if (!checking()) return;
+    const read = this.reading(checking);
+    try {
+      await this.decideOn(cardId, check, read.signal);
+    } finally {
+      read.done();
+    }
+  }
+
+  /** Decides on the card for its check `check`; what it reads ends once `signal` says the check was taken back. */
+  private async decideOn(cardId: string, check: number | undefined, signal: AbortSignal) {
+    // a card started without a title gets one first: its worker, branch and the owner know it by it
+    await Promise.race([this.name(cardId), dropped(signal)]);
+    const card = this.o.board.item(cardId);
+    // taken out of the queue, started anyway or deleted while it was named
+    if (signal.aborted || !card || card.state !== 'planned' || !card.queue || !('checking' in card.queue)) return;
     if (card.repoDown) return this.repoGone(card);
     const active = this.inProgress(card.repo);
     const ahead = this.ahead(card);
@@ -452,8 +496,10 @@ export class Coordinator {
     }
     let scope: Scope;
     try {
-      scope = await this.estimate(card, active, ahead, pending, (until, outage) => this.o.board.waitsForLimit({ card: cardId }, until, outage));
+      scope = await this.estimate(card, active, ahead, pending, (until, outage) => this.o.board.waitsForLimit({ card: cardId }, until, outage), signal);
     } catch (e) {
+      // the owner took the check back meanwhile: nothing failed
+      if (signal.aborted) return;
       this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.coordinator.estimateFailed(messageOf(e)));
       scope = { files: [], conflictsWith: [], buildsOn: [], reason: '' };
     }
@@ -535,9 +581,12 @@ export class Coordinator {
       .filter((i) => i.repo === repo && !ids.has(i.id) && inQueue(i) && (project || i.queue!.since < last) && !batch.some((w) => waitsOn(i, w.id, items)))
       .sort((a, b) => a.queue!.since.localeCompare(b.queue!.since));
     let plan: Planned[];
+    // the turn ends once none of them waits for it any more
+    const read = this.reading(() => this.unplanned(key).some((w) => ours(w.id)));
     try {
-      plan = await this.schedule(project, batch, active, ahead);
+      plan = await this.schedule(project, batch, active, ahead, read.signal);
     } catch (e) {
+      if (read.signal.aborted) return;
       // judged one by one instead, each seeing the others it may build on
       // only those still waiting for it: taken out of the queue or deleted meanwhile, a card stays so
       const left = this.unplanned(key).filter((w) => ours(w.id));
@@ -548,6 +597,8 @@ export class Coordinator {
         this.serial(() => this.decide(w.id));
       }
       return;
+    } finally {
+      read.done();
     }
     if (this.o.board.item(batch[0]!.id)?.repoDown) return this.unplanned(key).forEach((w) => this.repoGone(w));
     // taken out of the queue or started anyway meanwhile
@@ -799,7 +850,7 @@ export class Coordinator {
   // ---------------------------------------------------------------- the estimate
 
   /** `onLimit`: where the estimate shows that it waits for the usage limit. */
-  private async estimate(card: Item, active: Item[], ahead: Item[], pending: Item[], onLimit: OnLimit): Promise<Scope> {
+  private async estimate(card: Item, active: Item[], ahead: Item[], pending: Item[], onLimit: OnLimit, signal?: AbortSignal): Promise<Scope> {
     let scope: Scope | undefined;
     const tags = new Map([...active, ...ahead, ...pending].map((a) => [cardTag(a.number), a.id]));
     // a conflict only with what runs or goes first; building on only a workstream of its project
@@ -811,6 +862,7 @@ export class Coordinator {
       cwd: this.o.repoFor(card).path,
       role: 'coordinator',
       onLimit,
+      ...(signal ? { signal } : {}),
       system: this.o.repoFor(card).folder ? FOLDER_SYSTEM(this.language) : SYSTEM(this.language),
       tools: (finish) => [
         {
@@ -839,7 +891,7 @@ export class Coordinator {
    * One turn over all the cards of a batch, a project's workstreams (`project`) or cards freed at
    * once: in which order they go, and which wait for what.
    */
-  private async schedule(project: Item | undefined, batch: Item[], active: Item[], ahead: Item[]): Promise<Planned[]> {
+  private async schedule(project: Item | undefined, batch: Item[], active: Item[], ahead: Item[], signal?: AbortSignal): Promise<Planned[]> {
     let plan: Planned[] | undefined;
     const tags = new Map([...active, ...ahead, ...batch].map((a) => [cardTag(a.number), a.id]));
     const hands = this.o.repoFor(batch[0]!);
@@ -851,6 +903,7 @@ export class Coordinator {
       onLimit: (until, outage) => {
         for (const w of batch) this.o.board.waitsForLimit({ card: w.id }, until, outage);
       },
+      ...(signal ? { signal } : {}),
       system: (hands.folder ? FOLDER_SCHEDULE_SYSTEM : SCHEDULE_SYSTEM)(this.language, !project),
       tools: (finish) => [
         {
@@ -1144,3 +1197,6 @@ export function overlaps(a: string, b: string): boolean {
   if (b.endsWith('/') && a.startsWith(b)) return true;
   return false;
 }
+
+/** Settles once `signal` aborts: what was awaited beside it is no longer wanted. */
+const dropped = (signal: AbortSignal) => new Promise<void>((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));

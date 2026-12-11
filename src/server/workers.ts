@@ -254,6 +254,7 @@ export class Workers {
   /** Ends the subscription to the board's changes. */
   private unwatch: () => void;
   private unlimits?: () => void;
+  private unlifts?: () => void;
   /** What the card's worker is told before it does anything: its instructions and its task. */
   private brief: WorkerBriefing;
   /** The app in the card's workspace while its worker is away from it. */
@@ -324,6 +325,8 @@ export class Workers {
     this.unlimits = o.limits?.onChange(() => {
       if ([...this.live.values()].some((l) => l.limited !== undefined)) o.board.changed();
     });
+    // and goes on at once when the limit lifts before its time (the owner reset it)
+    this.unlifts = o.limits?.onLift?.((harness, host) => this.limitLifted(harness, host));
     // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
     this.unwatch = o.board.onChange(() => {
       // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
@@ -2706,6 +2709,7 @@ export class Workers {
     // workers of a repository started afresh are its new ones: these settle no lease any more
     this.unwatch();
     this.unlimits?.();
+    this.unlifts?.();
     this.shut = true;
     // a worker in a turn, or paused for the restart, is resumed by the next start whatever its card's state
     for (const [id, l] of this.live) if ((l.busy || l.restartPaused) && this.o.board.item(id)) this.o.board.work(id, { resumes: 1 });
@@ -3616,11 +3620,22 @@ export class Workers {
     const t = this.o.board.t;
     this.o.board.work(cardId, { status_line: live.outage ? t.worker.outageStatusUntil(t.when(at)) : t.worker.limitStatusUntil(t.when(at)) });
     clearTimeout(live.lifts);
-    live.lifts = atTime(at, () => {
-      live.lifts = undefined;
-      if (this.live.get(cardId) !== live || !this.goesOnAfterLimit(cardId)) return;
-      this.deliver(cardId, live.outage ? OUTAGE_OVER : LIMIT_LIFTED);
-    });
+    live.lifts = atTime(at, () => this.limitOver(cardId, live));
+  }
+
+  /** The limit the worker waits for is over: it goes on where it stopped, if it is still at work on the card. */
+  private limitOver(cardId: string, live: Live) {
+    clearTimeout(live.lifts);
+    live.lifts = undefined;
+    if (this.live.get(cardId) !== live || !this.goesOnAfterLimit(cardId)) return;
+    this.deliver(cardId, live.outage ? OUTAGE_OVER : LIMIT_LIFTED);
+  }
+
+  /** The limit of `harness` (on `host`, else here) lifted before its time: the workers waiting for it go on now. */
+  private limitLifted(harness: Harness, host: string | null) {
+    for (const [cardId, live] of [...this.live]) {
+      if (live.lifts && live.host === host && (!live.on || live.on.harness === harness)) this.limitOver(cardId, live);
+    }
   }
 
   /** Whether the card's worker goes on by itself once the usage limit lifts: it is at work on the card, not waiting for the owner. */

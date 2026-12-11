@@ -24,11 +24,16 @@ check's text takes the start back ("Don’t start after all"; back to planned, a
 queue" does for a waiting one), without waiting for the judgement. It is a rare step, so it stays
 muted, but always in view rather than on hover: the check shows too seldom for the owner to learn a
 button that only appears there. Deleting such a card is no button of the check's; the owner asks
-Obeya for it (2026-11-21). What was read for a check taken back is dropped for that card: a start of
-it made after it (the card edited meanwhile, say) is judged afresh. The cards judged together with
-it keep their judgement, and one that builds on a workstream taken back still waits for it until it
-has landed, as in the queue. A card deleted while in the queue is out of it:
-brought back (the undo), it is planned and waits for the owner's start.
+Obeya for it (2026-11-21). "Start anyway" after the check's text, and the card's play button on
+hover, start it without waiting for the judgement, as for a card waiting in the queue; a card not
+named yet starts with its text's start as its title. What was read for a check taken back (out of
+the queue, started anyway, deleted) is dropped for that card, and its reading ends where it is, a
+wait for the usage limit included: the decisions after it, a start of the same card made after it
+(judged afresh), do not wait for it. A turn judging several cards together ends once none of them
+waits for it any more. The cards judged together with it keep their judgement, and one that builds
+on a workstream taken back still waits for it until it has landed, as in the queue. A card deleted
+while in the queue is out of it: brought back (the undo), it is planned and waits for the owner's
+start.
 
 A branch's change is measured from where it left the nearest branch that is not a card's
 (`obeya/…`): the main branch, or a long-lived branch the card was built on; from the main branch if
@@ -650,6 +655,10 @@ passed the words on through `to_obeya` hears that the owner finds the link under
   and a waiting card is checked again when its blockers finish.
 - **A new card does not overtake a queued one it likely conflicts with**, even one far from done:
   fairness over parallelism; "Start anyway" remains.
+- **A card still being checked starts anyway too, and a check taken back frees the queue**
+  (2026-12-11, owner): checks waiting for a usage limit two days off held their cards with no way
+  out, and since decisions go one at a time, a card taken out of the queue and started again waited
+  behind its own dropped check. Rejected: refusing the start until the judgement is in.
 - **A card waiting to start stays full size and takes notes** (2026-10-16; every planned card
   since 2026-10-30, see Card layout). Rejected: shrinking it to a planned card's panel while Obeya
   checks it, which left the owner's thoughts waiting until the agent ran. Spoken words still go to

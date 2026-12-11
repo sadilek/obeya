@@ -4,6 +4,7 @@ import { type AgentEvent, type AgentTool, claudeUnreachable, cleanEnv, failureRe
 import { Store } from './db';
 import { MESSAGES } from '../core/messages';
 import { FakeRuntime } from './testing';
+import { HarnessLimits } from './limits';
 
 test('an agent with onLimit waits for the usage limit and goes on where it stopped once it lifts; one without fails on it', async () => {
   const fake = new FakeRuntime();
@@ -59,6 +60,49 @@ test('an agent with onLimit waits out an outage the same way, told so, and tries
   await new Promise((r) => setTimeout(r, 50));
   expect(waits.at(-1)).toEqual([undefined, undefined]);
   expect(s.inbox.at(-1)).toBe(OUTAGE_OVER);
+});
+
+test('an agent waiting for the usage limit goes on at once when its harness lifts before its time, not for another harness', async () => {
+  const fake = new FakeRuntime();
+  const limits = new HarnessLimits(30);
+  const runtime = withLimitWait(fake, 10, limits);
+  const waits: (number | undefined)[] = [];
+  runtime.start({ cwd: '/r', system: '', tools: [], onLimit: (until) => waits.push(until), onEvent: () => {} }, 'Los.');
+  const s = fake.last;
+  s.emit({ type: 'session', id: 'claude-session' });
+  s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+  s.emit({ type: 'idle' });
+  limits.hit('claude', Date.now() + 3_600_000);
+  limits.hit('codex', Date.now() + 3_600_000);
+  // codex lifts: not what it waits for
+  limits.lifted('codex');
+  expect(s.inbox).toEqual(['Los.']);
+  // an agent on Claude Code works again (the owner reset the limit): it goes on now
+  limits.lifted('claude');
+  expect(waits.at(-1)).toBeUndefined();
+  expect(s.inbox).toEqual(['Los.', 'The usage limit that stopped your last turn has reset. Go on where you stopped.']);
+  // stopped again, the next lift so soon after is told once the gap has passed
+  s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+  s.emit({ type: 'idle' });
+  limits.hit('claude', Date.now() + 3_600_000);
+  limits.lifted('claude');
+  expect(s.inbox).toHaveLength(2);
+  await new Promise((r) => setTimeout(r, 60));
+  expect(s.inbox).toHaveLength(3);
+});
+
+test('a limit whose time came lifts without telling the agents waiting for it', async () => {
+  const limits = new HarnessLimits(0);
+  const heard: string[] = [];
+  limits.onLift((h) => heard.push(h));
+  limits.hit('claude', Date.now() + 10);
+  await new Promise((r) => setTimeout(r, 30));
+  expect(limits.of('claude')).toBeUndefined();
+  limits.lifted('claude');
+  expect(heard).toEqual([]);
+  limits.hit('claude', Date.now() + 60_000, false, 'box');
+  limits.lifted('claude', 'box');
+  expect(heard).toEqual(['claude']);
 });
 
 test('the turns an outage stopped are tried again soon at first, then every quarter of an hour', () => {

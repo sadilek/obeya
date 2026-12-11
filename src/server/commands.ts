@@ -520,6 +520,11 @@ export class Commander {
     if (this.held.size && !this.stopped && this.o.fallsBack?.()) void this.drain();
   }
 
+  /** A harness's limit lifted before its time (an agent works there again): what the limit holds is read now. */
+  limitLifted() {
+    if (this.held.size && !this.stopped) void this.drain();
+  }
+
   private waitForLimit() {
     clearTimeout(this.heldTimer);
     if (this.stopped) return;
@@ -899,7 +904,7 @@ export class Commander {
             'Do what the owner asked: one or more actions, in the order the owner said them. They run together after a short undo window, with one confirmation for all.',
             'Actions (card: the number of the card, K42; new_card and new_idea take none, except a follow-up):',
             `- new_card: a new card. title short and precise, body what the owner asked for in their words, start false only when the owner says it should wait („nur notieren“, „für später“, „noch nicht starten“), else true: work on it begins right away, as with a click on "Start agent" (checked for conflicts with work in progress, queued if need be); until when the owner names a time for the work („Anfang Dezember“, „erst am Montag“, „in zwei Wochen“): it is planned now and starts by itself then, as with snooze on a planned card (the local time as for snooze, 08:00 on a day without an hour, the first of a month for its beginning)${repos.length > 1 ? ', repo the repository it belongs to (an id from the list)' : ''}; canvas: where the owner wants it on another canvas of this Obeya („leg auf Super 59 eine Aufgabe an“), that canvas's name from the list, and it goes into that canvas's first repository. A follow-up of a card (for one of its findings, or something from its summary): card the number of that card, and body the finding or passage in full, then what the owner added. branch: where the owner wants the work done on a branch of theirs that exists already („arbeite auf feature/x weiter“, „mach auf dem Branch login-fix weiter“), its name as git has it; the card then works on that branch instead of a new one, and its work goes onto that branch's pull request where it has one. Where the owner names a pull request rather than a branch („übernimm PR #82“, its link), review_pr takes it, finding its branch. path, own_canvas and clone_from: where the work is to happen in a repository that does not exist here yet, as for build on an idea; the card is made and started there in one step (Obeya creates or clones the repository, its canvas, and moves the card there), so its agent finds the project in place instead of setting it up itself („forke home-assistant/frontend nach ~/dev/frontend und behebe dort …“: path ~/dev/frontend, clone_from home-assistant/frontend).`,
-            "- start: start work on a planned card; path, own_canvas and clone_from as for build on an idea, where the owner wants a planned task of theirs nobody has worked on yet started in a repository that does not exist yet. On a queued card (waiting behind cards in progress or queued ahead of it) it starts it now, despite the likely merge conflict; a card Obeya is still checking starts by itself unless its changes likely conflict with work in progress. On a project: all its planned workstreams go to Obeya together, which decides their order and which of them wait (for a dependency or a likely conflict); use it when the owner wants a project's workstreams started (\"starte das Projekt\", \"alle Workstreams\") rather than starting them one by one.",
+            "- start: start work on a planned card; path, own_canvas and clone_from as for build on an idea, where the owner wants a planned task of theirs nobody has worked on yet started in a repository that does not exist yet. On a queued card (waiting behind cards in progress or queued ahead of it) it starts it now, despite the likely merge conflict; on a card Obeya is still checking for conflicts, it starts it now without waiting for the check. On a project: all its planned workstreams go to Obeya together, which decides their order and which of them wait (for a dependency or a likely conflict); use it when the owner wants a project's workstreams started (\"starte das Projekt\", \"alle Workstreams\") rather than starting them one by one.",
             '- dequeue: take a card out of the queue (waiting behind other cards, for a free workspace, or still being checked by Obeya); it goes back to planned and does not start until started again („nimm … aus der Warteschlange“, „lass … doch noch nicht starten“).',
             "- note: text to the agent working on a card (working, in PR, waiting, or live or done while its agent finishes after the landing), or for the agent that will take on a planned card (in the queue or not, stopped too), which gets it with the task once it starts; it doesn't stop it. Whatever the owner says to the agent: an instruction, a remark on its work, a question to it; never a question the owner asks you about the canvas.",
             "- answer: text as the answer to the card's open question: the agent's, or the one in its demo report (the demo then still waits for approval). A bare „ja“ or „nein“ to a card with an open question is an answer, not an approval.",
@@ -1184,10 +1189,10 @@ export class Commander {
           break;
         }
         if (card.state !== 'planned') return `only a planned card can be started (${is})`;
-        if (card.queue && 'behind' in card.queue) return { do: 'force', card: card.id };
+        // queued behind others, or still checked by Obeya: the owner starts it now, without waiting
+        if (card.queue && ('behind' in card.queue || 'checking' in card.queue)) return { do: 'force', card: card.id };
         if (card.queue && 'workspace' in card.queue) return 'the card waits for a free workspace and starts by itself once one is free';
         if (card.queue && 'paused' in card.queue) return "the owner paused this canvas's agents: the card starts by itself once they resume them";
-        if (card.queue) return 'Obeya is still checking the card; it starts by itself unless it collides';
         break;
       case 'dequeue':
         if (card.state !== 'planned' || !card.queue) return `the card is not in the queue (${is})`;

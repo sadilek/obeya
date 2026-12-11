@@ -114,6 +114,13 @@ without the worker's text (it takes the card's title and the summary's start) an
 wish, whose owner waits in the dialog (see Wishes for Obeya's makers). Obeya's chat: see
 Confirmation and undo.
 
+A limit can lift before its time (the owner reset it, or bought more): once a turn of any agent on
+that harness works again (one the owner wrote to, say), every agent waiting for it goes on at once,
+workers, the other agents and the words Obeya's chat held alike, on whichever canvas; a host's
+harness only for the agents on that host. Where the limit was of one model only and still holds for
+them, they run into it again and wait anew; so that the turns of the others do not send them into it
+again and again, they hear of such a lift at most every five minutes.
+
 #### Claude not reachable
 
 A turn that failed because the Claude API could not be reached or did not serve it waits the same
@@ -382,6 +389,13 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   which read as a login fault ("Failed to authenticate … 403 … Cloudflare") and left every agent
   stopped until the owner wrote again, card by card; and a fixed retry every minute, which would
   have tried for hours at the same pace in a long outage.
+- **A limit that lifts before its time ends every wait for it** (2026-12-11, owner): after the owner
+  reset the usage limit, workers they wrote to went on, but the Coordinator's checks kept waiting for
+  the reset time two days off, with no way to make them go on. A turn on the harness that works again
+  is the sign that it lifted, the one Obeya already used for the fallback. Rejected: a button to try
+  again now (rare, and a working turn of any agent says it as well); trying on every working turn
+  regardless of the gap, which with a limit of one model only sends the waiting agents into it again
+  with every turn of the others.
 - **The pause sits on the bubble of the running turn** (2026-10-15), not in the action row: the row
   holds decisions about the card, pausing is about the turn now running, and the pause exists
   exactly when a turn runs (also while a worker takes in the owner's words on a waiting card, before

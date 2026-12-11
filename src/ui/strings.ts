@@ -703,6 +703,9 @@ const de = {
     forced: 'Gestartet, trotz möglicher Merge-Konflikte.',
     /** Started anyway where only the owner's arrows held it. */
     forcedDrawn: 'Gestartet, ohne auf die verbundenen Karten zu warten.',
+    forcedUnchecked: 'Gestartet, ohne die Prüfung auf Merge-Konflikte abzuwarten.',
+    /** While Obeya still checks the card: what starting it anyway does (the tooltip). */
+    forceCheckHint: 'Startet die Aufgabe jetzt, ohne das Ergebnis der Prüfung abzuwarten; die Prüfung entfällt.',
     earlier: 'Früher',
     later: 'Später',
     place: (n: number, of: number) => `Platz ${n} von ${of} in der Warteschlange.`,
@@ -3183,6 +3186,9 @@ const en: Strings = {
     drag: 'Drag to move the task to another place',
     forced: 'Started, despite possible merge conflicts.',
     forcedDrawn: 'Started without waiting for the cards you connected it to.',
+    forcedUnchecked: 'Started without waiting for the check for merge conflicts.',
+    /** While Obeya still checks the card: what starting it anyway does (the tooltip). */
+    forceCheckHint: 'Starts the task now, without waiting for the check; the check is dropped.',
     earlier: 'Earlier',
     later: 'Later',
     place: (n: number, of: number) => `Place ${n} of ${of} in the queue.`,
