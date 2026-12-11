@@ -243,7 +243,7 @@ let oneAtATime = false;
 export const ONE_AT_A_TIME = ['oneAtATimeSpawn', 'oneAtATimeSpawnSync'];
 
 type Options = Omit<Bun.SpawnOptions.SpawnOptions<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>, 'stdout' | 'stderr'>;
-type Output = { code: number; stdout: string; stderr: string; signal: string | null };
+type Output = { code: number; stdout: string; stderr: string; signal: string | number | null };
 
 /**
  * Where `spawnOutput` starts its processes: on threads of their own, not the server's. Starting a
