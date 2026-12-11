@@ -1,13 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AccessView, Pairing } from '../core/types';
 import { canvas, dir, eachTest, store } from './canvas-fixture';
 import { Config } from './config';
+import type { Listener } from './listeners';
 import { MachineSetup } from './machine';
 import { AppReach } from './app-reach';
-import { Access, deviceName, machineAddresses, PAIRING_MS, UNUSED_MS } from './remote';
+import { Access, previewHost, deviceName, machineAddresses, PAIRING_MS, UNUSED_MS } from './remote';
 import { serve } from './server';
 import { Tailscale } from './tailscale';
 import { Push } from './push';
@@ -22,13 +23,16 @@ let access: Access;
 let server: ReturnType<typeof serve>;
 let clock: number;
 let push: Push;
+/** Whose what listens where a card's app runs is. */
+let listener: Listener;
 /** What went to the push service: to where. */
 let pushed: string[];
 
-eachTest({ files: { 'README.md': 'hi\n', '.obeya/settings.json': '{ "workspaces": "clones" }\n' }, repo: { clones: 0 } });
+eachTest({ files: { 'README.md': 'hi\n', '.obeya/settings.json': '{ "workspaces": "clones" }\n' }, repo: { clones: 0 }, deps: () => ({ listener: async () => listener }) });
 beforeEach(() => {
   ts = join(dir, 'ts');
   clock = Date.now();
+  listener = { state: 'own' };
   access = new Access({ store, home: dir, tailscale: new Tailscale(fakeTailscale(ts)), now: () => clock });
   pushed = [];
   push = new Push({
@@ -200,7 +204,7 @@ describe("a card's app on the phone", () => {
             ? Response.redirect(`http://localhost:${srv.port}/there`, 302)
             : Response.json(
                 { path: new URL(req.url).pathname, host: req.headers.get('host'), cookie: req.headers.get('cookie'), origin: req.headers.get('origin') },
-                { headers: { 'set-cookie': 'obeya-device=taken; Path=/' } },
+                { headers: { 'set-cookie': 'obeya-device=taken; Path=/', 'clear-site-data': '"*"', 'strict-transport-security': 'max-age=1' } },
               ),
       websocket: { message: (ws, m) => void ws.send(`echo ${m}`) },
     });
@@ -215,8 +219,6 @@ describe("a card's app on the phone", () => {
       const cookie = await pairPhone();
       const card = canvas.board.create({ title: 'Shop', x: 0, y: 0 });
       canvas.board.work(card.id, { state: 'waiting', need: 'review', workspace: join(dir, 'ws'), app: `http://localhost:${app.port}/shop?x=1` });
-      // on this machine the link opens the app where it runs
-      expect((await local(`/api/c/main/cards/${card.id}/app/open`, { redirect: 'manual' })).headers.get('location')).toBe(`http://localhost:${app.port}/shop?x=1`);
       const there = await openApp(card.id, `${cookie}; other=1`);
       expect(there.status).toBe(302);
       expect(there.headers.get('location')).toBe(`https://${NAME}:${app.port}/shop?x=1`);
@@ -232,6 +234,9 @@ describe("a card's app on the phone", () => {
       expect(await res.json()).toEqual({ path: '/shop', host: `localhost:${app.port}`, cookie: 'other=1', origin: `http://localhost:${app.port}` });
       // the app sets no cookie of Obeya's on the phone, and its redirects stay at the address the phone has
       expect(res.headers.getSetCookie()).toEqual([]);
+      // nor does it clear what the phone keeps for the host, or want HTTPS of all of it
+      expect(res.headers.get('clear-site-data')).toBeNull();
+      expect(res.headers.get('strict-transport-security')).toBeNull();
       expect((await through('/go', { cookie })).headers.get('location')).toBe(`${origin}/there`);
       // its WebSocket too, with the protocol the app picks
       const ws = new WebSocket(proxy.replace('http', 'ws') + '/', { headers: { host: `${NAME}:${app.port}`, 'x-forwarded-proto': 'https', cookie, origin }, protocols: ['vite-hmr'] } as unknown as string[]);
@@ -300,10 +305,127 @@ describe("a card's app on the phone", () => {
   });
 });
 
+describe("a card's app on this machine", () => {
+  let app: Bun.Server<undefined>;
+  let cardId: string;
+  beforeEach(() => {
+    app = Bun.serve<undefined>({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (req, srv) => {
+        if (srv.upgrade(req)) return;
+        if (req.url.endsWith('/go')) return Response.redirect(`http://127.0.0.1:${srv.port}/there`, 302);
+        const headers = new Headers({ 'clear-site-data': '"cookies"' });
+        for (const c of ['mine=1; Domain=localhost; Path=/', `obeya-${server.port}=taken; Path=/`, 'obeya-device=taken']) headers.append('set-cookie', c);
+        return Response.json({ path: new URL(req.url).pathname, host: req.headers.get('host'), origin: req.headers.get('origin'), cookie: req.headers.get('cookie'), key: req.headers.get('x-obeya-key'), session: req.headers.get('x-obeya-session') }, { headers });
+      },
+      websocket: { message: (ws, m) => void ws.send(`echo ${m}`) },
+    });
+    const card = canvas.board.create({ title: 'Shop', x: 0, y: 0 });
+    canvas.board.work(card.id, { state: 'waiting', need: 'review', workspace: join(dir, 'ws'), app: `http://localhost:${app.port}/shop?x=1#top` });
+    cardId = card.id;
+  });
+  afterEach(async () => {
+    access.release();
+    await app.stop(true);
+  });
+  const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const opened = async () => {
+    const res = await local(`/api/c/main/cards/${cardId}/app/open`, { redirect: 'manual', headers: { 'user-agent': CHROME } });
+    return { status: res.status, url: new URL(res.headers.get('location') ?? 'http://none/'), text: await res.text() };
+  };
+  /** What the browser asks of the app at `at`, which it finds on this machine. */
+  const ask = (at: URL, path: string, headers: Record<string, string> = {}, init: RequestInit = {}) => fetch(`http://127.0.0.1:${at.port}${path}`, { redirect: 'manual', ...init, headers: { host: at.host, ...headers } });
+
+  test('opens at a host of its own, where neither it nor Obeya sees the other’s cookies', async () => {
+    const { status, url } = await opened();
+    expect(status).toBe(302);
+    expect(url.hostname).toBe(`card-${canvas.board.item(cardId)!.short}.localhost`);
+    expect(url.port).not.toBe(String(app.port));
+    expect(url.pathname + url.search + url.hash).toBe('/shop?x=1#top');
+    const res = await ask(url, '/shop', { origin: url.origin, cookie: `mine=1; obeya-${server.port}=x; obeya-device=y; obeya-other=2`, 'x-obeya-key': access.owner.key, 'x-obeya-session': access.browsers.signIn('Chrome').token });
+    expect(await res.json()).toEqual({ path: '/shop', host: `localhost:${app.port}`, origin: `http://localhost:${app.port}`, cookie: 'mine=1; obeya-other=2', key: null, session: null });
+    expect(res.headers.getSetCookie()).toEqual(['mine=1; Path=/']);
+    expect(res.headers.get('clear-site-data')).toBeNull();
+    // an app that is an Obeya itself (a scratch one) gets what its own page names
+    expect(await (await ask(url, '/', { 'x-obeya-key': 'k', 'x-obeya-session': 's' })).json()).toMatchObject({ key: 'k', session: 's' });
+    // its redirect by another name of this machine stays at its address here
+    expect((await ask(url, '/go')).headers.get('location')).toBe(`${url.origin}/there`);
+    const ws = new WebSocket(`ws://127.0.0.1:${url.port}/`, { headers: { host: url.host, origin: url.origin } } as unknown as string[]);
+    expect(
+      await new Promise<string>((done, fail) => {
+        ws.onopen = () => ws.send('hi');
+        ws.onmessage = (e) => done(String(e.data));
+        ws.onerror = fail;
+      }),
+    ).toBe('echo hi');
+    ws.close();
+    // under no other name: one rebound to this machine, say
+    expect((await ask(new URL(`http://evil.example:${url.port}`), '/shop')).status).toBe(421);
+    expect((await ask(new URL(`http://127.0.0.1:${url.port}`), '/shop')).status).toBe(421);
+    // the same address again, and another card's app at another host
+    expect((await opened()).url.href).toBe(url.href);
+  });
+
+  test('opens only what is the card’s own, and leads nowhere else once something other listens there', async () => {
+    listener = { state: 'other' };
+    expect(await opened()).toMatchObject({ status: 404 });
+    listener = { state: 'own' };
+    const { url } = await opened();
+    expect((await ask(url, '/shop')).status).toBe(200);
+    listener = { state: 'other' };
+    const then = Date.now() + 31_000;
+    setSystemTime(new Date(then));
+    try {
+      expect((await ask(url, '/shop')).status).toBe(502);
+      // the card's app runs again
+      listener = { state: 'own' };
+      setSystemTime(new Date(then + 31_000));
+      expect((await ask(url, '/shop')).status).toBe(200);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test('follows the app to another port', async () => {
+    const { url } = await opened();
+    const other = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('anew') });
+    canvas.board.work(cardId, { app: `http://localhost:${other.port}/` });
+    const again = (await opened()).url;
+    expect(again.host).toBe(url.host);
+    expect(await (await ask(url, '/')).text()).toBe('anew');
+    await other.stop(true);
+  });
+
+  test('stands again at the same address after Obeya starts anew, for a tab still open', async () => {
+    const { url } = await opened();
+    access.release();
+    await server.stop(true);
+    expect(await ask(url, '/shop').then((r) => r.status, () => 'gone')).toBe('gone');
+    access = new Access({ store, home: dir, tailscale: new Tailscale(fakeTailscale(ts)), now: () => clock });
+    server = serve([canvas], 0, { transcriber: silent, access, push });
+    expect((await ask(url, '/shop')).status).toBe(200);
+    expect((await opened()).url.port).toBe(url.port);
+    // it waits for the app to run again as long as the card offers it
+    await app.stop(true);
+    expect((await ask(url, '/shop')).status).toBe(502);
+  });
+
+  test('takes a host the browser finds', async () => {
+    const at = (host: string, ua: string) => new Request('http://x/', { headers: { host, 'user-agent': ua } });
+    const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+    const no = async () => false;
+    expect(await previewHost('card-1', at('127.0.0.1:4417', CHROME), no)).toBe('card-1.localhost');
+    expect(await previewHost('card-1', at('127.0.0.1:4417', SAFARI), async () => true)).toBe('card-1.localhost');
+    expect(await previewHost('card-1', at('127.0.0.1:4417', SAFARI), no)).toBe('localhost');
+    expect(await previewHost('card-1', at('localhost:4417', SAFARI), no)).toBe('127.0.0.1');
+  });
+});
+
 test("the proxy in front of a card's app goes once the app has stopped answering for a while", async () => {
   const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('app') });
-  const reach = new AppReach({ tailscale: new Tailscale(fakeTailscale(ts)), paired: () => 'phone', notPaired: () => new Response(null, { status: 401 }) });
-  const at = await reach.reach(`http://localhost:${app.port}/`, { via: 'tailscale', name: NAME });
+  const reach = new AppReach({ tailscale: new Tailscale(fakeTailscale(ts)), paired: () => 'phone', notPaired: () => new Response(null, { status: 401 }), ours: () => false, owner: () => false });
+  const at = await reach.reach('card', async () => `http://localhost:${app.port}/`, { via: 'tailscale', name: NAME });
   const served = () => !!JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8')).Web[new URL(at).host];
   expect(served()).toBe(true);
   await reach.sweep();

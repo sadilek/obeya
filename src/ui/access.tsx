@@ -1,7 +1,8 @@
 // Other devices reaching Obeya (src/server/remote.ts): the dialog "Connect a phone" the phone icon
 // in the bar opens, with the QR code that pairs a phone, and the section "Other devices" of the
-// configuration, with the setting, what the network lacks, the address and the paired devices. Both
-// show the setting and the network the same way (`Reach`), and only on this machine itself.
+// configuration, with the setting, what the network lacks, the address, the paired devices and the
+// browsers signed in on this machine. Both show the setting and the network the same way (`Reach`),
+// and only on this machine itself.
 
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { encode } from 'uqr';
@@ -167,6 +168,11 @@ export function AccessSection({ on, onConnect }: { on: boolean; onConnect: () =>
       await api.removeDevice(id);
       setView({ ...view, devices: view.devices.filter((d) => d.id !== id) });
     });
+  const signOut = (id: string) =>
+    act(async () => {
+      await api.signOut(id);
+      setView({ ...view, browsers: view.browsers.filter((b) => b.id !== id) });
+    });
   return (
     <>
       <Head title={t.config.sections.devices} hint={a.hint} file={view.file} />
@@ -197,8 +203,28 @@ export function AccessSection({ on, onConnect }: { on: boolean; onConnect: () =>
           {a.connect}
         </button>
       )}
-      {status && <p className="hint c-status">{status}</p>}
       <p className="hint acc-note">{a.whileRunning}</p>
+      {view.browsers.length > 0 && (
+        <>
+          <Head sub title={a.browsers} hint={a.browsersHint} />
+          <ul className="acc-devices">
+            {view.browsers.map((b) => (
+              <li key={b.id}>
+                <span>
+                  <span className="acc-name">{b.name}</span>
+                  {b.id === view.browser && <span className="hint"> · {a.thisBrowser}</span>}
+                </span>
+                <span className="hint">{a.signedInAt(when(b.signedInAt))}</span>
+                <span className="hint">{a.seenAt(when(b.lastSeen))}</span>
+                <button className="btn small" onClick={() => void signOut(b.id)}>
+                  {a.signOut}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {status && <p className="hint c-status">{status}</p>}
     </>
   );
 }

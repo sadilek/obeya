@@ -7,6 +7,7 @@ import { chapterAt } from '../core/card';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { languageName, preferredTrack } from '../core/locale';
 import { api, cardAt, holdRestart } from './api';
+import { linked } from './session';
 import { demoMark, markSeen, sameDemo, unseen } from './demoSeen';
 import { know } from './stored';
 import { Body } from './markdown';
@@ -58,7 +59,7 @@ export function DemoView({
   const [opened] = useState(latest);
   const [autostart] = useState(() => autoplay && latest.kind !== 'html' && !document.hidden && unseen(localStorage, cardId, latest));
   // a new handover often renders into the same directory: its handover in the address makes a card left open load it afresh
-  const src = (f: string) => cardAt(cardId, `${shown.latest ? `/demo/${f}` : `/demos/${(demo as EarlierDemo).n}/${f}`}${demo.handover === undefined ? '' : `?v=${demo.handover}`}`);
+  const src = (f: string) => linked(cardAt(cardId, `${shown.latest ? `/demo/${f}` : `/demos/${(demo as EarlierDemo).n}/${f}`}${demo.handover === undefined ? '' : `?v=${demo.handover}`}`));
   return (
     <>
       <div className="demo-view">

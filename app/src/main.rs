@@ -739,6 +739,15 @@ fn window(app: &AppHandle, obeya: Arc<Obeya>, placed: Option<&Placed>) -> tauri:
       true
     })
     .on_page_load(move |webview, payload| {
+      // the window's page was signed out (it got the page that says how to sign in, at /login without
+      // a link's token): the shell, which holds the key, signs it in and leads it back
+      let url = payload.url();
+      let asks = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+      if matches!(payload.event(), PageLoadEvent::Finished) && loaded.ours(url) && url.path() == "/login" && asks("token").is_none() {
+        *loaded.first.lock().unwrap() = asks("next");
+        let (app, obeya) = (webview.app_handle().clone(), loaded.clone());
+        thread::spawn(move || navigate(&app, &obeya));
+      }
       if let (PageLoadEvent::Finished, Some(check)) = (payload.event(), &check) {
         if loaded.ours(payload.url()) && payload.url().scheme() == "http" && payload.url().host_str() != Some("tauri.localhost") {
           let _ = webview.eval(format!("import({check:?})"));

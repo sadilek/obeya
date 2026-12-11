@@ -1,13 +1,17 @@
 // The app in a card's workspace while its worker is away from it: stopped once the card has waited
 // for the owner a while (`app.stop`), unless the owner opened it to try it by hand, and forwarded to
-// the owner's browser from a workspace on another machine.
+// the owner's browser from a workspace on another machine. The owner opens it only while what listens
+// at its address is the card's own (listeners.ts).
 
 import { answering } from '../core/card';
 import { clip } from '../core/text';
+import { isLoopback } from './access';
 import { runAppCommand } from './app-command';
 import { type Forward, remote } from './hosts';
+import { APP_URL } from './worker-live';
 import type { WorkerOptions } from './worker-options';
 import { CardTimers } from './card-timers';
+import { type Listener, listenerOf, notOwn } from './listeners';
 
 /** A quick reply from the owner should not pay for starting the stack again. */
 const PARK_GRACE = 5 * 60_000;
@@ -15,6 +19,19 @@ const PARK_GRACE = 5 * 60_000;
 const TRY_GRACE = 30 * 60_000;
 /** How long Obeya waits for the app to answer when it looks whether it runs. */
 const PROBE_MS = 1500;
+/** How long Obeya waits for the app to listen, for a worker that names it as it starts. */
+const LISTEN_MS = 3000;
+
+/** The app's port where its address names the machine it runs on (`localhost`, a name under it, a loopback address, every address); none where it leads anywhere else. */
+function localPort(app: string): number | null {
+  try {
+    const { hostname, port, protocol, username } = new URL(app);
+    if (username || !isLoopback(hostname)) return null;
+    return Number(port) || (protocol === 'https:' ? 443 : 80);
+  } catch {
+    return null;
+  }
+}
 
 /** What the card's app needs of the workers. */
 export interface CardAppsHost {
@@ -130,9 +147,44 @@ export class CardApps {
     this.forwards.delete(cardId);
   }
 
+  /** Whose the app at `app` in the card's workspace is. */
+  private listener(cardId: string, app: string): Promise<Listener> {
+    const workspace = this.o.board.row(cardId).workspace;
+    const port = localPort(app);
+    if (!workspace || !port) return Promise.resolve({ state: 'none' });
+    return (this.o.listener ?? listenerOf)(workspace, cardId, port);
+  }
+
+  /** The card's worker says where its app runs: what it hears of it. Only an app of the card's own is recorded. */
+  async offer(cardId: string, url: string): Promise<string> {
+    if (!url) {
+      this.o.board.work(cardId, { app: null });
+      return 'Recorded: the card no longer offers the app.';
+    }
+    if (!APP_URL.test(url)) return 'Not recorded: give the address as http(s)://host:port/….';
+    const port = localPort(url);
+    if (!port) return "Not recorded: the card offers the app that runs on your workspace's machine, at http(s)://localhost:port/…. Another address goes into what you tell the owner.";
+    const still = this.w.sameRun(cardId);
+    let l = await this.listener(cardId, url);
+    for (const until = Date.now() + LISTEN_MS; l.state === 'none' && Date.now() < until && still(); l = await this.listener(cardId, url)) await Bun.sleep(200);
+    if (!still()) return "Not recorded: the card's work ended meanwhile.";
+    if (l.state !== 'own') return notOwn(l, port);
+    this.o.board.work(cardId, { app: url });
+    return 'Recorded: the card offers the app to the owner while it answers there. They open it through a proxy of Obeya\'s, at an address other than localhost: what its page calls on another port sees that address as its origin, and gets no SameSite cookies.';
+  }
+
+  /** Where the owner's browser reaches the card's app (`appAt`), while what listens there is the card's; none else. */
+  async target(cardId: string): Promise<string | null> {
+    const app = this.o.board.item(cardId)?.app;
+    if (!app || (await this.listener(cardId, app)).state !== 'own') return null;
+    const url = await this.appAt(cardId);
+    // the worker may have named another meanwhile
+    return this.o.board.item(cardId)?.app === app ? url : null;
+  }
+
   /** Whether the app the card's worker said runs answers at its address now: any HTTP answer counts, an error page too. */
   async appUp(cardId: string): Promise<boolean> {
-    const url = await this.appAt(cardId);
+    const url = await this.target(cardId);
     if (!url) return false;
     try {
       await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(PROBE_MS), tls: { rejectUnauthorized: false } });
@@ -147,7 +199,7 @@ export class CardApps {
    * while after (`TRY_GRACE`), so it does not stop under them once the card waits. None once it no longer runs.
    */
   async openApp(cardId: string): Promise<string | null> {
-    const url = await this.appAt(cardId);
+    const url = await this.target(cardId);
     if (!url) return null;
     this.tried.set(cardId, Date.now());
     if (this.parking.has(cardId)) this.parkLater(cardId);

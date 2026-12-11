@@ -314,6 +314,7 @@ export class Workers {
       showsFiles: (id) => this.showsFiles(id),
       close: (id, by) => this.close(id, by),
       inWorktree: (id) => this.inWorktree(id),
+      offerApp: (id, url) => this.apps.offer(id, url),
       landingOf: (id) => this.landingOf(id),
       reviews: this.reviews,
       brief: this.brief,
@@ -3665,6 +3666,11 @@ export class Workers {
   /** The owner opens the card's app to try it by hand: its address (`CardApps.openApp`). */
   openApp(cardId: string): Promise<string | null> {
     return this.apps.openApp(cardId);
+  }
+
+  /** Where the card's app answers now, as long as it is the card's (`CardApps.target`). */
+  appTarget(cardId: string): Promise<string | null> {
+    return this.apps.target(cardId);
   }
 
   /**

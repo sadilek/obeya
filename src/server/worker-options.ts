@@ -12,6 +12,7 @@ import type { Board } from './board';
 import type { FolderWorkspaces } from './folder';
 import type { Forge } from './forge';
 import type { InputContext } from './learner';
+import type { listenerOf } from './listeners';
 import type { StoredDemo } from './row';
 import type { AgentRuntime } from './runtime';
 import type { CardWorkspaces, Landed, Workspaces } from './workspaces';
@@ -80,6 +81,8 @@ export interface WorkerOptions {
   parkGrace?: number;
   /** How long after the owner last opened the card's app Obeya leaves it running at the least, for them to try it by hand. */
   tryGrace?: number;
+  /** Whose the listener on a port of a workspace's machine is (`listenerOf` when left out); a stand-in in tests, whose apps run in the test itself. */
+  listener?: typeof listenerOf;
   /** How long the owner's comments on places in the demo video wait at most for them to finish watching. */
   holdGrace?: number;
   /** How long comments the owner finished watching with wait for an approval clicked at the same time, which takes them. */

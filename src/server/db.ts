@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AdoptedBranch, CardEvent, ChangeSize, DeviceView, CardKind, CardState, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
+import type { AdoptedBranch, BrowserView, CardEvent, ChangeSize, DeviceView, CardKind, CardState, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
 import type { CardAgent } from '../core/agents';
 import type { RepoCommands } from '../core/config';
 import type { CardFile } from '../core/files';
@@ -670,6 +670,16 @@ export const MIGRATIONS = [
   // the setting of the repository a friction note concerns (`FrictionNote.setting`), and the value of a
   // waiting setting proposal as the owner has edited it so far (`Store.draftSettingProposal`)
   'ALTER TABLE friction ADD COLUMN setting TEXT; ALTER TABLE setting_proposals ADD COLUMN draft TEXT;',
+  // the browsers on this machine that are signed in: the hashes of each one's session and of the key in its links (browsers.ts)
+  `CREATE TABLE browsers (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    link_hash TEXT NOT NULL UNIQUE,
+    port INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    signed_in_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+  );`,
 ];
 
 /**
@@ -1630,9 +1640,38 @@ export class Store {
   removeDevice(id: string): boolean {
     return this.db.query('DELETE FROM devices WHERE id = $id').run({ id }).changes > 0;
   }
+
+  // ---------------------------------------------------------------- browsers on this machine
+
+  browsers(): BrowserView[] {
+    return this.db.query(`SELECT ${BROWSER} FROM browsers ORDER BY signed_in_at`).all() as BrowserView[];
+  }
+
+  browserByToken(hash: string, port: number): BrowserView | null {
+    return this.db.query(`SELECT ${BROWSER} FROM browsers WHERE token_hash = $hash AND port = $port`).get({ hash, port }) as BrowserView | null;
+  }
+
+  browserByLink(hash: string, port: number): BrowserView | null {
+    return this.db.query(`SELECT ${BROWSER} FROM browsers WHERE link_hash = $hash AND port = $port`).get({ hash, port }) as BrowserView | null;
+  }
+
+  addBrowser(b: BrowserView & { tokenHash: string; linkHash: string; port: number }) {
+    this.db.query('INSERT INTO browsers (id, token_hash, link_hash, port, name, signed_in_at, last_seen) VALUES ($id, $token, $link, $port, $name, $at, $seen)').run({ id: b.id, token: b.tokenHash, link: b.linkHash, port: b.port, name: b.name, at: b.signedInAt, seen: b.lastSeen });
+  }
+
+  browserSeen(id: string, at: string) {
+    this.db.query('UPDATE browsers SET last_seen = $at WHERE id = $id').run({ id, at });
+  }
+
+  removeBrowser(id: string): boolean {
+    return this.db.query('DELETE FROM browsers WHERE id = $id').run({ id }).changes > 0;
+  }
 }
 
 const now = () => new Date().toISOString();
+
+/** The columns of a `BrowserView`. */
+const BROWSER = 'id, name, signed_in_at AS signedInAt, last_seen AS lastSeen';
 
 /** One piece of friction in a worker's run: what went wrong, what it cost, what would have prevented it. */
 export interface FrictionNote {

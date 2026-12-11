@@ -18,7 +18,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   'advisor.ts': { why: "server path, cheap: a stat of each file the assistant's answer names, to tell which are none", calls: { existsSync: 1, statSync: 1 } },
   'answers.ts': { why: "server path, cheap: creates an answer's directory before its agent starts", calls: { mkdirSync: 2 } },
   'app-command.ts': { why: "server path, cheap: whether the script an app command names is there, before it starts", calls: { existsSync: 1 } },
-  'app-reach.ts': { why: "the tailscale serve entries made for cards' apps: a small file written when one is made or goes, and the entries taken back as the server stops", calls: { existsSync: 1, readFileSync: 1, rmSync: 1, unserveSync: 1, writeFileSync: 1 } },
+  'app-reach.ts': { why: "the proxies and tailscale serve entries made for cards' apps: a small file each, written when one is made or goes, and the entries taken back as the server stops", calls: { existsSync: 1, readFileSync: 1, rmSync: 1, unserveSync: 1, writeFileSync: 1 } },
   'artifact-copy.ts': {
     why: "server path: an artifact's own files read by their real path while its copy is put together (a share, an export); small files, a candidate for fs/promises",
     calls: { readFileSync: 1, realpathSync: 2 },
@@ -93,7 +93,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
     why: "server path, rare: making a card's new repository checks its folder and runs git rev-parse with the server waiting (gitOrNull, counted in git.ts; git-setup.ts does the rest); a candidate for gitTry",
     calls: { existsSync: 5, mkdirSync: 1, realpathSync: 2, rmSync: 3, rmdirSync: 1, statSync: 2 },
   },
-  'owner.ts': { why: "the owner's key file, read or made at startup; two starts at once wait 10 ms for each other", calls: { chmodSync: 1, readFileSync: 1, sleepSync: 1, statSync: 1, writeFileSync: 1 } },
+  'owner.ts': { why: "the owner's key file, read, made or replaced at startup; two starts at once wait 10 ms for each other", calls: { chmodSync: 1, readFileSync: 1, renameSync: 1, sleepSync: 1, statSync: 1, writeFileSync: 2 } },
   'path.ts': { why: "startup: which installer directories exist, for the PATH; server path, cheap: a path's real path (realPath: the read tree's worktree checked, a workspace's files, a repository found again after a landing)", calls: { existsSync: 1, realpathSync: 1 } },
   'personal-site.ts': { why: "the owner's personal site settings, a small file read and written when they change", calls: { existsSync: 1, mkdirSync: 2, readFileSync: 2, rmSync: 1, statSync: 1, writeFileSync: 2 } },
   'push.ts': { why: 'the push notification keys, read or made once per server', calls: { chmodSync: 1, existsSync: 1, readFileSync: 1, writeFileSync: 1 } },

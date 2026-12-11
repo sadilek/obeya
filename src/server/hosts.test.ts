@@ -860,7 +860,7 @@ describe('the app of a card on a host', () => {
     spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
     expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 1, () => undefined)).toBeNull();
     runtime = new FakeRuntime();
-    workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
+    workers = new Workers({ board, runtime, workspaces: spaces, listener: async () => ({ state: 'own' }), adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
   });
   afterEach(() => {
     workers.shutdown();
@@ -872,7 +872,7 @@ describe('the app of a card on a host', () => {
     await workers.start(card.id);
     expect(runtime.last.inbox[0]).toContain("Obeya forwards that address's port, and only that one");
     const first = app('erste');
-    runtime.last.call('app_running', { url: `${first}seite?x=1` });
+    await runtime.last.call('app_running', { url: `${first}seite?x=1` });
     expect(await workers.appUp(card.id)).toBe(true);
     const opened = (await workers.openApp(card.id))!;
     expect(opened).toMatch(/^http:\/\/localhost:\d+\/seite\?x=1$/);
@@ -882,17 +882,17 @@ describe('the app of a card on a host', () => {
     expect(await workers.openApp(card.id)).toBe(opened);
     expect(forwards()).toHaveLength(1);
     // a new address: the forward goes there instead
-    runtime.last.call('app_running', { url: app('zweite') });
+    await runtime.last.call('app_running', { url: app('zweite') });
     await closed(opened);
     const second = (await workers.openApp(card.id))!;
     expect(await answers(second)).toBe('zweite');
     // the worker stops the app
-    runtime.last.call('app_running', { url: '' });
+    await runtime.last.call('app_running', { url: '' });
     await closed(second);
     expect(await workers.appUp(card.id)).toBe(false);
     expect(await workers.openApp(card.id)).toBeNull();
     // the workspace goes with the card's work
-    runtime.last.call('app_running', { url: app('dritte') });
+    await runtime.last.call('app_running', { url: app('dritte') });
     const third = (await workers.openApp(card.id))!;
     expect(await answers(third)).toBe('dritte');
     await workers.stop(card.id);
@@ -903,7 +903,7 @@ describe('the app of a card on a host', () => {
   overSsh('is forwarded again after its connection dropped, on the same port, and not while the host does not answer', async () => {
     const card = board.create({ title: 'Weit weg', x: 0, y: 0 });
     await workers.start(card.id);
-    runtime.last.call('app_running', { url: app('da') });
+    await runtime.last.call('app_running', { url: app('da') });
     const opened = (await workers.openApp(card.id))!;
     process.kill(forwards()[0]!, 'SIGTERM');
     await closed(opened);
@@ -924,10 +924,10 @@ describe('the app of a card on a host', () => {
 
   overSsh('ends when the card is parked', async () => {
     workers.shutdown();
-    workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr', app: { run: 'true', stop: 'true' } }, parkGrace: 10, tryGrace: 0 });
+    workers = new Workers({ board, runtime, workspaces: spaces, listener: async () => ({ state: 'own' }), adapter: { ...generic, workspaces: 'clones', land: 'pr', app: { run: 'true', stop: 'true' } }, parkGrace: 10, tryGrace: 0 });
     const card = board.create({ title: 'Weit weg', x: 0, y: 0 });
     await workers.start(card.id);
-    runtime.last.call('app_running', { url: app('da') });
+    await runtime.last.call('app_running', { url: app('da') });
     const opened = (await workers.openApp(card.id))!;
     expect(await answers(opened)).toBe('da');
     runtime.last.call('ask', { question: 'Welche Farbe?' });

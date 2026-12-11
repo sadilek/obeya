@@ -31,8 +31,8 @@ visible on a card.
   `pull_requests` names those the work went onto instead of the branch (see Live and done). The demo's `question`
   (text, options, multiple, pick, pick_why) is asked and answered as with `ask`, while the card goes
   on waiting for approval (see Waiting for approval in Card lifecycle).
-- `app_running(url)`: where the app in its workspace opens, for the owner to try by hand (see Trying
-  the app by hand); for a workspace on another machine Obeya forwards the port.
+- `app_running(url)`: where the app in its workspace opens, for the owner to try by hand, refused
+  where no program of the card's listens there (see Trying the app by hand); for a workspace on another machine Obeya forwards the port.
 - `snooze(until, why, card, state)` (see Snoozing a card).
 - `to_obeya(request)`: what the owner's words ask of Obeya rather than of the worker (see Passing a
   request on to Obeya).

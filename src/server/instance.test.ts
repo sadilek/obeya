@@ -103,7 +103,7 @@ test('a second Obeya on the same home ends and says where the first runs; the fi
     const link = said.match(/Open it signed in: (\S+)/)![1]!;
     const signed = await fetch(link, { redirect: 'manual' });
     expect(signed.status).toBe(200);
-    expect(signed.headers.get('set-cookie')).toContain('HttpOnly; SameSite=Strict');
+    expect(await signed.text()).toContain('obeya-session');
 
     expect(await (await fetch(`${i.url}/api/stop`, { method: 'POST', headers: ownerHeaders(home) })).json()).toEqual({ stopping: true });
     expect(await first.exited).toBe(0);

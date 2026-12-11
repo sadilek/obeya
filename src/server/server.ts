@@ -26,6 +26,7 @@ import type { VoiceSetup } from './voice-setup';
 import { AppUpdates, HandOver } from './app-update';
 import type { SourceUpdates } from './source-update';
 import { Store } from './db';
+import type { App } from './app-reach';
 import { Access } from './remote';
 import { Push } from './push';
 import { Pages, type Served, type Socket } from './pages';
@@ -249,8 +250,8 @@ function pageRoutes() {
 function accessRoutes(x: Routing) {
   const { access, push, here } = x;
   return area({
-    // a browser on this machine signing in with a one-time link (owner.ts)
-    '/login': { GET: (req, srv) => access.loginRoute(req, srv) },
+    // a browser on this machine signing in with a link, and its page's request for the session (owner.ts)
+    '/login': { GET: (req, srv) => access.loginRoute(req, srv), POST: here((req) => access.signIn(req)) },
     // such a link, for whoever holds the owner's key (the app's shell, a second start, scripts); `next`: where it leads; `once`: for one browser
     '/api/login-link': {
       POST: here(async (req) => {
@@ -262,9 +263,10 @@ function accessRoutes(x: Routing) {
     '/pair': { GET: (req, srv) => access.pairRoute(req, srv), POST: (req, srv) => access.pairRoute(req, srv) },
     // "Other devices": the setting, what the network allows, the devices; only on this machine
     '/api/access': {
-      GET: async (req, srv) => (access.isLocal(req, srv) ? handle(() => access.view()) : Response.json({ local: false, tailnet: await access.tailnet() })),
-      PUT: here((req) => handle(async () => access.save(await req.json()))),
+      GET: async (req, srv) => (access.isLocal(req, srv) ? handle(async () => ({ ...(await access.view()), browser: access.browserOf(req) })) : Response.json({ local: false, tailnet: await access.tailnet() })),
+      PUT: here((req) => handle(async () => ({ ...(await access.save(await req.json())), browser: access.browserOf(req) }))),
     },
+    '/api/access/browsers/:id': { DELETE: here((req) => handle(() => ({ removed: access.browsers.remove(req.params.id) }))) },
     '/api/access/pair': { POST: here(() => handle(() => access.pair())) },
     '/api/access/devices/:id': { DELETE: here((req) => handle(() => ({ removed: access.remove(req.params.id) }))) },
     // the device's push subscription (`on`: Obeya has one for this device); pushes go only to paired devices
@@ -718,16 +720,15 @@ function canvasRoutes(x: Routing) {
         } catch (e) {
           if (!(e instanceof BadRequest)) throw e;
         }
-        if (!url) return text(c.board.t.worker.appGone, 404);
-        // another device cannot reach this machine's localhost: it opens the app through a proxy at Obeya's address for it
-        if (!x.access.isLocal(req, srv)) {
-          try {
-            url = await x.access.reach(url);
-          } catch (e) {
-            return text(c.board.t.worker.appUnreachable((e as Error).message), 502);
-          }
+        const card = c.board.item(req.params.id);
+        if (!url || !card) return text(c.board.t.worker.appGone, 404);
+        // never the app's own address, where it would share the browser's cookies with Obeya and other apps, and which another device does not reach
+        try {
+          url = await x.access.openApp(req, srv, { id: card.id, code: card.short ?? card.id }, appOf(() => c, card.id));
+        } catch (e) {
+          return text(c.board.t.worker.appUnreachable((e as Error).message), 502);
         }
-        return Response.redirect(url, 302);
+        return new Response(null, { status: 302, headers: { location: url, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
       },
     },
     '/api/c/:canvas/cards/:id/plan': { GET: on((c, req) => c.board.planDoc(req.params.id!)) },
@@ -939,6 +940,12 @@ function talkRoutes(x: Routing) {
   });
 }
 
+/** The app of the card `id`, for the proxy in front of it, on the canvas `on` finds. */
+const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
+  at: async () => (await on()?.appTarget(id)) ?? null,
+  offered: () => !!on()?.board.item(id)?.app,
+});
+
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
@@ -1099,7 +1106,7 @@ export function serve(served: Served | CanvasRuntime[], port: number, deps: Serv
     .start(server.port!, (address) => {
       other?.stop(true);
       other = address ? Bun.serve({ ...options, hostname: address, port: server.port! }) : null;
-    })
+    }, (card) => appOf(() => canvases.all().find((c) => c.board.item(card)), card))
     .then(() => {
       const address = access.address();
       if (address) console.log(`Obeya: other devices reach it at ${address}`);

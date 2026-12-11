@@ -311,13 +311,13 @@ function revision(s: string): string {
  */
 function FileView({ item, file, rev, changes, onChanges }: { item: Item; file: ShownFile; rev: string; changes: boolean; onChanges: (changes: boolean) => void }) {
   const [note, setNote] = useState('');
-  const url = `${cardFile(item.id, file.path)}?v=${rev}`;
+  const url = cardFile(item.id, file.path, { rev });
   const open = (show: boolean) => {
     setNote('');
     api.openCardFile(item.id, file.path, show).catch(() => {
       // from another device, or where the system has no app for it: the browser saves it instead
       if (show) setNote(t.files.notHere);
-      else location.assign(cardFile(item.id, file.path, true));
+      else location.assign(cardFile(item.id, file.path, 'download'));
     });
   };
   return (
@@ -342,7 +342,7 @@ function FileView({ item, file, rev, changes, onChanges }: { item: Item; file: S
             {t.files.show}
           </button>
           {' · '}
-          <a className="link" href={cardFile(item.id, file.path, true)} title={t.download} aria-label={t.download}>
+          <a className="link" href={cardFile(item.id, file.path, 'download')} title={t.download} aria-label={t.download}>
             ↓
           </a>
         </span>
@@ -361,7 +361,7 @@ function Shown({ item, file, url, rev, onOpen }: { item: Item; file: ShownFile; 
         <Text url={url}>
           {(md) => (
             // its images from beside it, as far as the card serves them
-            <DocImages.Provider value={(src) => (imageAt(file.path, src) ? `${cardFile(item.id, imageAt(file.path, src)!)}?v=${rev}` : null)}>
+            <DocImages.Provider value={(src) => (imageAt(file.path, src) ? cardFile(item.id, imageAt(file.path, src)!, { rev }) : null)}>
               <div className="r-doc">
                 <Doc md={md} />
               </div>

@@ -35,7 +35,7 @@ import { PROPOSAL_QUESTIONS, proposalQuestions, proposalTask, retractedText } fr
 import { AFTER_LANDING, SESSION_ENDED, snoozedUntil } from './worker-texts';
 import { snoozeTarget } from './snooze-args';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
-import { APP_URL, type Live } from './worker-live';
+import type { Live } from './worker-live';
 
 /** The question of a demo report as the demo keeps it: its text, options and the worker's pick, as `ask` takes them. */
 function demoQuestion(q: { text: string } & Omit<Asked, 'question'>): Pick<Demo, 'question' | 'options' | 'multiple' | 'pick'> {
@@ -158,6 +158,8 @@ export interface ToolsHost {
   showsFiles(cardId: string): Promise<boolean>;
   close(cardId: string, by: 'owner' | 'worker'): string;
   inWorktree(cardId: string): boolean;
+  /** The card's worker says where its app runs (`CardApps.offer`). */
+  offerApp(cardId: string, url: string): Promise<string>;
   landingOf(cardId: string): Promise<{ land: 'main' | 'pr'; direct: boolean; own?: CardLanding }>;
   reviews: ReviewCards;
   brief: WorkerBriefing;
@@ -740,16 +742,7 @@ export class WorkerTools {
         name: 'app_running',
         description: `The app runs in your workspace and opens in a browser: its address as you open it (http://localhost:5173, say), so the owner can open it from the card to try it by hand while it runs. Again each time you start it anew or its address changes; an empty url once you stop it.`,
         schema: { url: z.string() },
-        run: ({ url }) => {
-          const u = String(url).trim();
-          if (!u) {
-            this.o.board.work(cardId, { app: null });
-            return 'Recorded: the card no longer offers the app.';
-          }
-          if (!APP_URL.test(u)) return 'Not recorded: give the address as http(s)://host:port/….';
-          this.o.board.work(cardId, { app: u });
-          return 'Recorded: the card offers the app to the owner while it answers there.';
-        },
+        run: ({ url }) => this.w.offerApp(cardId, String(url).trim()),
       },
       ...(this.w.inWorktree(cardId)
         ? [

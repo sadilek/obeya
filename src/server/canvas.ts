@@ -60,6 +60,7 @@ import { changesCode, RESTART_PATIENCE_MS, whenIdle } from './self-update';
 import { Sharing } from './share';
 import { dimensions } from '../core/page-tags';
 import { type DueRestart, finishedRow, PLANNED_AGAIN, releaseHeld, Workers } from './workers';
+import type { WorkerOptions } from './worker-options';
 import { type CardWorkspaces, type FileAt, type Landed, Workspaces } from './workspaces';
 import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
@@ -106,6 +107,8 @@ export interface CanvasDeps {
   workerEnv?: Record<string, string>;
   /** How long a waiting card's app runs on before it is stopped (Parking); five minutes when left out. */
   parkGrace?: number;
+  /** Whose the listener on a port is (`WorkerOptions.listener`). */
+  listener?: WorkerOptions['listener'];
   /** How often the watcher looks at open pull requests; two minutes when left out. */
   prPollMs?: number;
   /** The language of Obeya's interface now (`ownerLanguage`): its own words; German when left out (the tests). */
@@ -963,6 +966,7 @@ export class CanvasRuntime {
       keptDemos: join(deps.home, 'kept-demos'),
       trustedProgram,
       ...(deps.parkGrace !== undefined ? { parkGrace: deps.parkGrace } : {}),
+      ...(deps.listener ? { listener: deps.listener } : {}),
     });
     Object.assign(repo, { ref, info, adapter, site, read, workspaces, workers, projectAgents, ready: Promise.all([placed, cloned]).then(() => {}) });
     void this.lookVisibility(repo);
@@ -1613,6 +1617,11 @@ export class CanvasRuntime {
   /** The address of the card's app as the owner opens it, which keeps it running a while (`Workers.openApp`); none once it no longer runs. */
   openApp(cardId: string): Promise<string | null> {
     return this.repoOf(cardId).workers.openApp(cardId);
+  }
+
+  /** Where the card's app answers now; none once it no longer runs or is no longer the card's (`Workers.appTarget`). */
+  async appTarget(cardId: string): Promise<string | null> {
+    return this.board.item(cardId) ? this.repoOf(cardId).workers.appTarget(cardId) : null;
   }
 
   /** The owner edits a card; what they write in it is offered for learning once they have written it. */

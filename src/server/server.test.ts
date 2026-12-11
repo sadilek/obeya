@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bu
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { basename, dirname, join } from 'node:path';
-import type { ArchivePage, CardAction, ClientMessage, ServerMessage } from '../core/types';
+import type { AccessView, ArchivePage, CardAction, ClientMessage, ServerMessage } from '../core/types';
 import { MAX_MESSAGE_CHARS } from '../core/types';
 import type { Board } from './board';
 import { CanvasRuntime } from './canvas';
@@ -37,7 +37,7 @@ const DELAY_MS = 200;
 
 // A canvas in clone mode without any clone registered: every start fails for want of a workspace.
 // It has settings of its own that work in clones, none registered; the canvas is named after the directory.
-eachTest({ files: { 'README.md': 'hi\n', '.obeya/settings.json': '{ "workspaces": "clones" }\n' }, repo: { clones: 0 }, deps: () => ({ commandDelayMs: DELAY_MS }) });
+eachTest({ files: { 'README.md': 'hi\n', '.obeya/settings.json': '{ "workspaces": "clones" }\n' }, repo: { clones: 0 }, deps: () => ({ commandDelayMs: DELAY_MS, listener: async () => ({ state: 'own' }) }) });
 beforeEach(() => {
   board = canvas.board;
   executed = [];
@@ -176,6 +176,9 @@ describe('who may', () => {
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('<html');
     expect((await at('/', { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'iframe' })).status).toBe(403);
+    // nor in a frame of an app's on another port, which is the same site to a browser
+    expect((await at('/', { 'sec-fetch-site': 'same-site', 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate' })).status).toBe(403);
+    expect((await at('/login', { 'sec-fetch-site': 'same-site', 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate' })).status).toBe(403);
     // a link on another site opens the page in the window, but not the API
     const link = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
     expect((await at('/', link)).status).toBe(200);
@@ -193,12 +196,12 @@ describe('who may', () => {
     const demo = artifact();
     writeFileSync(join(demo.dir, 'chart.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     board.work(c.id, { state: 'waiting', need: 'review', demo: JSON.stringify(demo) });
-    // the frame itself, from the canvas, with the owner's cookie: to the path with its directory's cap
+    // the frame itself, from the canvas, with the session's link key or the owner's: to the path with its directory's cap
     const frame = await at(api(`/cards/${c.id}/demo/index.html`), { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'iframe' }, { redirect: 'manual' });
     expect(frame.status).toBe(302);
     const capped = frame.headers.get('location')!;
     expect(capped).toMatch(new RegExp(`^${api(`/cards/${c.id}/demo/~`)}[0-9a-f]{32}/index\\.html$`));
-    // what the page in it loads: from an origin of its own, without the cookie, beside it under the cap
+    // what the page in it loads: from an origin of its own, without either, beside it under the cap
     const frameless = (path: string, headers: Record<string, string> = {}) => globalThis.fetch(new URL(path, server.url), { headers: { origin: 'null', 'sec-fetch-site': 'cross-site', ...headers } });
     expect((await frameless(capped)).status).toBe(200);
     expect(await (await frameless(capped.replace('index.html', 'chart.svg'))).text()).toContain('<svg');
@@ -247,19 +250,29 @@ describe('who may', () => {
 });
 
 describe('only the owner', () => {
-  // another program or account on this machine: neither the key nor the cookie
+  // another program or account on this machine: neither the key nor a session
   const bare = (path: string, init: RequestInit = {}) => globalThis.fetch(new URL(path, server.url), { redirect: 'manual', ...init });
-  const opens = (headers: Record<string, string>) =>
-    new Promise<boolean>((done) => {
-      const ws = new globalThis.WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')), { headers } as unknown as string[]);
-      ws.onopen = () => (ws.close(), done(true));
-      ws.onerror = () => done(false);
+  const opens = (headers: Record<string, string>, protocols: string[] = []) =>
+    new Promise<string | null>((done) => {
+      const ws = new globalThis.WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')), { headers, protocols } as unknown as string[]);
+      ws.onopen = () => (ws.close(), done(ws.protocol));
+      ws.onerror = () => done(null);
     });
-  /** Where a signed-in page goes on to: from a page of its own, not a redirect (owner.ts). */
-  const onward = async (res: Response) => (await res.text()).match(/location\.replace\("([^"]*)"\)/)?.[1];
   const link = async (next?: string, once = false) => ((await (await post('/api/login-link', JSON.stringify({ ...(next ? { next } : {}), ...(once ? { once } : {}) }))).json()) as { url: string }).url;
+  /** What the page at a sign-in link asks, as its script does: the token and where it goes on to. */
+  const asks = async (res: Response) => {
+    const [token, next] = JSON.parse(`[${(await res.text()).match(/\}\)\((.*?)\)<\/script>/)![1]}]`) as string[];
+    return { token: token!, next: next! };
+  };
+  const signIn = async (body: object) => {
+    const res = await bare('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return res.ok ? ((await res.json()) as { token: string; link: string }) : res.status;
+  };
+  /** A browser signed in through the link at `url`. */
+  const signedIn = async (url: string) => (await signIn(await asks(await bare(url)))) as { token: string; link: string };
+  const as = (s: { token: string }) => ({ headers: { 'x-obeya-session': s.token } });
 
-  test('nothing without the key: not the API, not the page, not the WebSocket', async () => {
+  test('nothing without the key: not the API, not the WebSocket; the page comes with nothing of the owner’s', async () => {
     const res = await bare(api('/cards'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Fremd', x: 0, y: 0 }) });
     expect(res.status).toBe(401);
     expect(((await res.json()) as { code: string }).code).toBe('notOwner');
@@ -267,70 +280,104 @@ describe('only the owner', () => {
     expect((await bare('/api/stop', { method: 'POST' })).status).toBe(401);
     expect((await bare('/api/login-link', { method: 'POST' })).status).toBe(401);
     expect((await bare('/api/c/main/cards/x/act', { method: 'POST', headers: { 'x-obeya-key': 'guessed' } })).status).toBe(401);
-    const page = await bare('/');
-    expect(page.status).toBe(401);
-    expect(await page.text()).toContain('nicht bei Obeya angemeldet');
-    expect(await opens({})).toBe(false);
+    expect((await bare(api('/canvas'), as({ token: 'guessed' }))).status).toBe(401);
+    for (const path of ['/', '/c/main/card/a1b2c3']) {
+      const page = await bare(path);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('<div id="root">');
+    }
+    const how = await bare('/login');
+    expect(how.status).toBe(401);
+    expect(await how.text()).toContain('nicht bei Obeya angemeldet');
+    expect(await opens({})).toBeNull();
+    expect(await opens({}, ['obeya', 'obeya-session.guessed'])).toBeNull();
     expect(board.snapshot().items).toEqual([]);
   });
 
-  test('a link signs browsers in: its cookie carries the key, to the page, the API and the WebSocket', async () => {
+  test('a link signs browsers in, each with a session of its own that is neither the key nor a cookie', async () => {
     const url = await link('/?c=main');
     expect(url).toStartWith(`${server.url.origin}/login?token=`);
-    const signed = await bare(url);
-    expect(signed.status).toBe(200);
-    const set = signed.headers.get('set-cookie')!;
-    expect(await onward(signed)).toBe('/?c=main');
-    expect(set).toContain(`obeya-${server.port}=`);
-    expect(set).toContain('HttpOnly; SameSite=Strict');
-    const cookie = set.split(';')[0]!;
-    expect((await bare('/', { headers: { cookie } })).status).toBe(200);
-    expect((await bare(api('/canvas'), { headers: { cookie } })).status).toBe(200);
-    expect(await opens({ cookie, origin: server.url.origin })).toBe(true);
-    // another browser (Chrome beside Safari) with the same link, until the server stops; the same link from a second start
-    expect((await bare(url)).headers.get('set-cookie')).toBe(set);
+    const page = await bare(url);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('set-cookie')).toBeNull();
+    const { token, next } = await asks(page);
+    expect(next).toBe('/?c=main');
+    const session = (await signIn({ token })) as { token: string; link: string };
+    expect(session.token).not.toBe(keyOf(server));
+    expect((await bare(api('/canvas'), as(session))).status).toBe(200);
+    expect(await opens({ origin: server.url.origin }, ['obeya', `obeya-session.${session.token}`])).toBe('obeya');
+    // what a browser sends to every port of the host, an app's too, lets nothing in: not as a cookie, not as the key
+    expect((await bare(api('/canvas'), { headers: { cookie: `obeya-${server.port}=${session.token}; obeya-session=${session.token}` } })).status).toBe(401);
+    expect((await bare(api('/canvas'), { headers: { cookie: `obeya-${server.port}=${keyOf(server)}` } })).status).toBe(401);
+    expect((await bare(api('/canvas'), { headers: { 'x-obeya-key': session.token } })).status).toBe(401);
+    // another browser with the same link, until the server stops; the same link from a second start
+    expect((await signedIn(url)).token).not.toBe(session.token);
     expect(await link('/?c=main')).toBe(url);
-    expect(await onward(await bare(url, { headers: { cookie } }))).toBe('/?c=main');
-    // a cookie of the Obeya on another port, or with another key, names nobody
-    expect((await bare(api('/canvas'), { headers: { cookie: cookie.replace(`obeya-${server.port}`, `obeya-${server.port! + 1}`) } })).status).toBe(401);
-    expect((await bare(api('/canvas'), { headers: { cookie: `obeya-${server.port}=guessed` } })).status).toBe(401);
+    // the same browser again keeps its session
+    expect(await signIn({ token, held: session.token })).toEqual(session);
+    // another site's page, or an app's on another port, signs nobody in
+    expect((await bare('/login', { method: 'POST', body: JSON.stringify({ token }), headers: { origin: 'http://127.0.0.1:5173' } })).status).toBe(403);
+    // the cookie an Obeya before kept the key in goes
+    expect((await bare('/login', { headers: { cookie: `obeya-${server.port}=old` } })).headers.get('set-cookie')).toStartWith(`obeya-${server.port}=; Path=/; Max-Age=0`);
   });
 
-  test('a link for one browser (through the system’s `open`) signs in only the first', async () => {
+  test('a link for one browser (through the system’s `open`) signs in only the first, and a look at it does not spend it', async () => {
     const url = await link('/?c=main', true);
     expect(url).not.toBe(await link('/?c=main'));
-    const cookie = (await bare(url)).headers.get('set-cookie')!.split(';')[0]!;
-    expect((await bare(api('/canvas'), { headers: { cookie } })).status).toBe(200);
+    await bare(url);
+    const session = await signedIn(url);
+    expect((await bare(api('/canvas'), as(session))).status).toBe(200);
     const again = await bare(url);
     expect(again.status).toBe(401);
-    expect(await again.text()).toContain('für einen einzigen Browser');
-    expect(await onward(await bare(url, { headers: { cookie } }))).toBe('/?c=main');
+    expect(await again.clone().text()).toContain('für einen einzigen Browser');
+    const { token } = await asks(again);
+    expect(await signIn({ token })).toBe(401);
+    expect(await signIn({ token, held: session.token })).toEqual(session);
   });
 
-  test('a page a link from another site opened goes there again from its own, which carries the cookie', async () => {
-    const cookie = (await bare(await link())).headers.get('set-cookie')!.split(';')[0]!;
-    const opened = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
-    // the browser does not send the Strict cookie with it
-    expect(await onward(await bare('/?c=main', { headers: opened }))).toBe('/?c=main');
-    // a path that looks like another host stays one of Obeya's
-    expect(await onward(await bare(`${server.url.origin}//evil.example/`, { headers: opened }))).toBe('/evil.example/');
-    expect((await bare('/?c=main', { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate' } })).status).toBe(401);
-    expect((await bare('/?c=main', { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate', cookie } })).status).toBe(200);
+  test('a session’s link key opens files, and nothing else', async () => {
+    const session = await signedIn(await link());
+    const c = card();
+    const demo = artifact();
+    board.work(c.id, { state: 'waiting', need: 'review', demo: JSON.stringify(demo) });
+    const at = (path: string) => bare(api(`${path}${path.includes('?') ? '&' : '?'}key=${session.link}`));
+    const frame = await at(`/cards/${c.id}/demo/index.html?v=1`);
+    expect(frame.status).toBe(302);
+    // the page in the frame does not see it in its own address
+    expect(frame.headers.get('location')).not.toContain(session.link);
+    expect(frame.headers.get('location')).toEndWith('/index.html?v=1');
+    expect((await at('/images/none.png')).status).toBe(404);
+    expect((await at(`/cards/${c.id}/app/open`)).status).toBe(404);
+    for (const path of ['/canvas', '/archive', `/cards/${c.id}/events`]) expect((await at(path)).status).toBe(401);
+    expect((await bare(api(`/cards/${c.id}?key=${session.link}`), { method: 'DELETE' })).status).toBe(401);
+    expect((await bare(api('/canvas'), as({ token: session.link }))).status).toBe(401);
+    expect((await bare(api('/images/none.png?key=guessed'))).status).toBe(401);
+    // a link to one signs in and goes on there; the key of another browser's session is not passed on
+    expect((await asks(await bare(await link(`${api('/files/stored/a/b.txt')}?key=other&x=1`)))).next).toBe(`${api('/files/stored/a/b.txt')}?x=1`);
+    rmSync(demo.dir, { recursive: true, force: true });
   });
 
-  test('a canvas’s and a card’s address serve the page, to the owner only', async () => {
-    const cookie = (await bare(await link())).headers.get('set-cookie')!.split(';')[0]!;
-    const page = await bare('/c/main/card/a1b2c3', { headers: { cookie } });
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain('<div id="root">');
-    expect((await bare('/c/main', { headers: { cookie } })).status).toBe(200);
-    expect((await bare('/c/main/card/a1b2c3')).status).toBe(401);
+  test('a browser signed out is out at once, the others stay', async () => {
+    const one = await signedIn(await link());
+    const two = await signedIn(await link());
+    const ws = new globalThis.WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')), { protocols: ['obeya', `obeya-session.${one.token}`] } as unknown as string[]);
+    await new Promise((r) => (ws.onopen = r));
+    const closed = new Promise<number>((r) => (ws.onclose = (e) => r(e.code)));
+    const view = (await (await bare('/api/access', as(one))).json()) as AccessView;
+    expect(view.browsers).toHaveLength(2);
+    expect(view.browser).toBe(view.browsers[0]!.id);
+    expect(await (await bare(`/api/access/browsers/${view.browser}`, { method: 'DELETE', ...as(two) })).json()).toEqual({ removed: true });
+    expect(await closed).toBe(4401);
+    expect((await bare(api('/canvas'), as(one))).status).toBe(401);
+    expect((await bare(api(`/images/none.png?key=${one.link}`))).status).toBe(401);
+    expect((await bare(api('/canvas'), as(two))).status).toBe(200);
   });
 
   test('a link leads only to a path of Obeya’s', async () => {
-    for (const next of ['https://evil.example/', '//evil.example/', '/\\evil.example/'])
-      expect(await onward(await bare(await link(next)))).toBe('/');
-    expect((await bare(`${server.url.origin}/login?token=made-up`)).status).toBe(401);
+    for (const next of ['https://evil.example/', '//evil.example/', '/\\evil.example/']) expect((await asks(await bare(await link(next)))).next).toBe('/');
+    const made = await bare(`${server.url.origin}/login?token=made-up`);
+    expect(made.status).toBe(401);
+    expect(await signIn(await asks(made))).toBe(401);
   });
 });
 
@@ -365,7 +412,9 @@ describe("a card's app", () => {
       expect(await (await fetch(new URL(api(`/cards/${c.id}/app`), server.url))).json()).toEqual({ up: true });
       const there = await open();
       expect(there.status).toBe(302);
-      expect(there.headers.get('location')).toBe(`http://localhost:${app.port}/`);
+      // at an address of its own, which the tests of remote.ts look into
+      const at = new URL(there.headers.get('location')!);
+      expect([at.hostname.endsWith('localhost'), at.port]).not.toEqual([true, String(app.port)]);
       board.work(c.id, { parked: new Date().toISOString() });
       const gone = await open();
       expect(gone.status).toBe(404);

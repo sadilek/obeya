@@ -12,6 +12,7 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import type { AnswerFile } from '../core/types';
 import { estimatedStarts, itemStarts, SLIDE_HEIGHT, SLIDE_WIDTH, type Walkthrough, wordsOf } from '../core/walkthrough';
 import { answerFile, api, at, beforeReload } from './api';
+import { ownFetch } from './session';
 import { captionPages, pageOf } from '../core/caption-pages';
 import { CAPTIONS_CHANGED, CAPTIONS_KEY_KNOWN, CAPTIONS_OFF, PLAYER_ICONS } from '../core/video-player';
 import { know, known, local, session, setFlag, takeJson, writeJson, useKnown } from './stored';
@@ -309,7 +310,7 @@ class Playback {
 
   private async poll() {
     try {
-      const r = await fetch(`${this.url}?playing=${this.playing ? this.slide : -1}`, { cache: 'no-store' });
+      const r = await ownFetch(`${this.url}?playing=${this.playing ? this.slide : -1}`, { cache: 'no-store' });
       if (r.status === 404) this.missing = true;
       else if (r.ok) this.data = (await r.json()) as Walkthrough;
     } catch {}

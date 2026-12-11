@@ -336,6 +336,40 @@ link shows only while the app answers (any HTTP answer, probed by the open card)
 Obeya, which keeps the app running at least 30 minutes after, so parking does not stop it under the
 owner.
 
+*Only the card's own app.* A worker names any address; Obeya takes only one on the workspace's
+machine (`localhost`, a name under it, a loopback address or the one for all of them, no user name
+in it) whose port a program of the card's listens on: one its agent or app command started (told by
+the card's mark in its environment), one that runs from the workspace, one such a program started,
+or a container that has the workspace mounted, that Compose or a dev container started from it, or
+that carries the label `obeya.card=<card id>`. Obeya itself never counts, though it may run from a
+workspace. Anything else (another card's app, a database of the owner's, Obeya) is refused when
+the worker names it, which hears whose the listener is; it waits up to 3 s for an app just
+starting. Obeya checks again at each probe and opening, and while the app is open: a proxy
+knows for 5 s where the app is, then asks beside passing a request on, after 30 s before it.
+
+*At an address of its own.* "Open app" never leads to the app's own address but to a proxy of
+Obeya's, so that what the browser keeps for Obeya and for the app stays apart. On this machine that
+is `http://card-<code>.localhost:<port>`, listening on `127.0.0.1` only: a host no other page has,
+since browsers keep cookies per host, whatever the port. Chrome, Edge and Firefox find names under
+`localhost` by themselves, Safari asks the system; where that finds none, the app opens at the
+loopback name Obeya is not open under (`localhost` or `127.0.0.1`). The port (20000 to 29999) comes from
+the card's id, so the address, and with it what the browser keeps for the app, stays the same. The
+proxy stays while the card offers the app, and stands again at the same address after Obeya
+restarts (noted in `app-proxies.json` in the home), so an open tab goes on; while
+the app does not run, it answers 502. It answers only under the names it was opened at (else 421).
+
+Requests and WebSockets reach the app as if they came from this machine: under the app's own
+`Host`, with `Origin` and `Referer` of the proxy's address turned into the app's, without
+forwarding headers and what names the owner to Obeya (its cookies, its key or a session of its in
+a header or a WebSocket protocol; an app that is an Obeya itself, a scratch one, keeps its own). The request's path is
+joined to the app's origin as text, so a path such as `//host/…` stays a path of the app. Of the
+app's answers, redirects to its own address (by any name of this machine) are turned into the
+proxy's, and what would hold for the whole host is dropped: cookies named as Obeya's, the `Domain` of
+others, `Clear-Site-Data`, `Strict-Transport-Security`, `Public-Key-Pins`, `Alt-Svc`. Here the
+proxy lets in whatever runs on the machine, which reaches the app itself as well. What a page
+of the app calls on another port sees the proxy's address as its `Origin`, and gets no
+`SameSite` cookies of its own: to the browser it is another site.
+
 For a workspace on another machine (see Hosts) the probe and link go through an `ssh -L` forward of
 that one port to a system-picked free port here (never the same number, which a local clone's stack
 may need), made at the first probe, ended when the app is no longer offered or Obeya stops; its
@@ -355,14 +389,10 @@ system-picked one; the address keeps the app's path and query. The proxy admits 
 devices, as Obeya does (others get the page that says how to connect); since the device cookie goes
 with what other sites' pages send too, from them (`Sec-Fetch-Site: cross-site`, or an `Origin` not
 the proxy's own) only opening a page of the app with GET passes, never a form post, a fetch or a
-WebSocket. A device removed loses its WebSockets to the apps at once, as its pages' to Obeya. It
-passes requests and
-WebSockets on as if they came from this machine: under the app's own `Host`, with `Origin` and
-`Referer` of the device's address turned into the app's, without Obeya's cookies (`obeya-*`) or
-forwarding headers; the app's redirects to its own address are turned into the device's, and a cookie
-`obeya-*` it sets is dropped, so it cannot sign the device out of Obeya. The request's path is
-joined to the app's origin as text, so a path such as `//host/…` stays a path of the app. One proxy serves each app
-address for all its cards. It goes once the app missed three looks in a row, a minute apart (a dev
+WebSocket. A device removed loses its WebSockets to the apps at once, as its pages' to Obeya. It shields
+the app and the device's sign-in from each other as the one on this machine does, though a machine
+has only one name there: the device cookie, which the browser sends it too, goes no further, and the
+app cannot change it. It goes once the app missed three looks in a row, a minute apart (a dev
 server restarting answers again soon), when the network for other devices changes or is turned off,
 and when Obeya stops. Its entries are noted in `tailscale-serve-apps.json` in the home until
 Tailscale has let them go, so one a run left behind (killed first, or Tailscale refusing) is removed
@@ -613,6 +643,17 @@ image.
   the machine's tailnet address, where the device cookie (`Secure`) does not go and the phone's
   browser allows no microphone. The app's own port number where free, so the address reads like
   the one the worker reported.
+- **Apps open through a proxy at a host of their own on this machine too** (2026-12-11, after a
+  security review): at `localhost` an app shared the browser's cookies with Obeya and every other
+  app. Rejected: the host name without a proxy (an app checks `Host`, and dev servers refuse names
+  they do not know); a path of Obeya's own address (one origin for both); trusting the workers'
+  code with a cookie marked `SameSite` or `HttpOnly`. From another device the app stays at Obeya's
+  name there, on another port, since `tailscale serve` gives a machine one name: the proxy keeps
+  the device cookie from the app instead.
+- **An app counts only with a listener of the card's own** (2026-12-11, the same review): Obeya probed and
+  passed on to the phone whatever address a worker named. Rejected: any port on loopback (Obeya,
+  databases and other cards' apps listen there as well), a port Obeya hands the worker (most dev
+  servers and Compose files pick theirs), asking the owner about each address (they cannot tell).
 - **A card's files are its result, in tabs beside the demo** (owner, 2026-10-21), named files first.
   Rejected: an open button per change-list entry (no place for the result, Markdown unread in the
   browser), Markdown formatted only in the diff overlay (the result hidden behind "Show"), a
