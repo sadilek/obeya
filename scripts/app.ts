@@ -3,9 +3,13 @@
 // the checkout as `bun start` does) and stops it when the app quits. No compiled server and no
 // installer: those are scripts/build-app.ts.
 //
-//   bun run app [--debug]            builds the shell and runs it from this terminal
-//   bun run app install [--no-open]  installs it as an app of its own, "Obeya (checkout)", and opens it
-//   bun run app --check              checks the shell after a change under app/, without building it
+//   bun run app [--debug]               builds the shell and runs it from this terminal
+//   bun run app install [--no-open]     installs it as an app of its own, "Obeya (checkout)", and opens it
+//   bun run app [install] --build-only  builds the shell and ends: opens and installs nothing
+//   bun run app --check                 checks the shell after a change under app/, without building it
+//
+// --build-only leaves the program in app/target/checkout/release/ (debug/ with --debug); with install
+// it is the one install would put in place (its name, what is compiled in, its signature).
 //
 // --check runs `cargo check` and `cargo fmt --check` in app/, both also when the first fails, and
 // exits 1 when either does. It needs neither cargo on the PATH nor the files a release bundles
@@ -18,9 +22,9 @@
 // checkout). Started from there, it runs this checkout's server as `bun run app` does. Once app/ on
 // HEAD is another than it was built from, the installed shell runs `install --no-open` itself in the
 // background and starts again with the new build (app/src/update.rs); everything else follows HEAD
-// through the server's own self-update. --build-only builds it without installing. On a Mac, install
-// signs it with a code-signing certificate from the keychain where there is one (app-sign.ts), so
-// the permissions given to it survive its rebuilds; without one it is signed ad hoc.
+// through the server's own self-update. On a Mac, install signs it with a code-signing certificate
+// from the keychain where there is one (app-sign.ts), so the permissions given to it survive its
+// rebuilds; without one it is signed ad hoc.
 //
 // Needs Rust (rustup) and, on Linux, WebKitGTK's development files, as scripts/build-app.ts says.
 // The first build takes some minutes; it goes into app/target/checkout/ and is reused after that.
@@ -83,6 +87,8 @@ if (build.exitCode !== 0) fail('the shell did not build (Rust from https://rustu
 const built = join(target, debug ? 'debug' : 'release');
 const program = join(built, process.platform === 'win32' ? 'obeya.exe' : 'obeya');
 
+if (values['build-only']) process.exit(0);
+
 if (!install) {
   const shell = Bun.spawn([program], {
     stdio: ['inherit', 'inherit', 'inherit'],
@@ -90,8 +96,6 @@ if (!install) {
   });
   process.exit(await shell.exited);
 }
-
-if (values['build-only']) process.exit(0);
 
 /** `cargo check` and `cargo fmt --check` on the shell, what they found and a line on each at the end; exits. */
 function check(): never {
