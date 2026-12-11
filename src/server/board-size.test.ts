@@ -216,20 +216,25 @@ test('a rebuild of the canvas view after a change to one card reads the canvasâ€
   }
 });
 
-test('a rebuild of the canvas view costs about as much as reading the canvasâ€™s cards a few times', async () => {
-  // a read and a rebuild by turns, so that both meet the machine as busy; a single read is over too
-  // quickly for a median, and noise only adds: the fastest of each counts
-  const reads: number[] = [];
-  const rebuilds: number[] = [];
-  for (let n = 0; n < 10; n++) {
-    reads.push(await cpuTime(async () => void store.cards(canvas.board.canvas.id)));
-    rebuilds.push(await cpuTime(async () => {
-      canvas.board.changed();
-      JSON.stringify(canvas.board.snapshot());
-    }));
-  }
-  // three to four reads' worth on an idle machine; going over the archive for its revision and reading the cards and projects again for each part of the view cost seven or eight
-  // (the test above counts those reads). A busy machine slows the rebuild, which goes over far more memory, more than the read: four to five reads'
-  // worth with a test file on every core, eight on a CI runner. On Windows the view's look for each demo's files costs several times as much: six to eleven reads' worth there
-  expect(Math.min(...rebuilds) / Math.min(...reads)).toBeLessThan(process.platform === 'win32' ? 14 : 12);
-});
+// the last test: it deletes the archive
+test('a rebuild of the canvas view costs about as much as it would without the archive', async () => {
+  // noise only adds: the fastest counts
+  const rebuild = async () => {
+    const times: number[] = [];
+    for (let n = 0; n < 10; n++)
+      times.push(await cpuTime(async () => {
+        canvas.board.changed();
+        JSON.stringify(canvas.board.snapshot());
+      }));
+    return Math.min(...times);
+  };
+  const withArchive = await rebuild();
+  const { items } = canvas.board.snapshot();
+  const gone = store.db.query<{ id: string }, []>('SELECT id FROM cards WHERE archived_at IS NOT NULL').all();
+  store.db.transaction(() => gone.forEach(({ id }) => store.update(id, { deleted_at: new Date().toISOString() })))();
+  const without = await rebuild();
+  expect(canvas.board.archived.all()).toEqual([]);
+  expect(canvas.board.snapshot().items).toHaveLength(items.length);
+  // 1.0 to 1.2 on an idle machine; ten when it goes over the archive
+  expect(withArchive / without).toBeLessThan(2);
+}, 30_000);
