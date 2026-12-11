@@ -66,7 +66,7 @@ import { artifactFiles, captionTracks, demoFiles, silentVideo } from './demo-fil
 import { artifactHeaders, artifactPath, FEED, feedXml, HEADERS, type Meta, newest, NOT_FOUND, notFoundHtml, overviewHtml, pageHtml, pageUrl, ROBOTS, robotsTxt, SITEMAP, sitemapXml, unlistedHeaders, type VersionFiles } from './site-pages';
 import { artifactCopy } from './artifact-copy';
 import { BUN_ENV } from './resources';
-import { healingBunx } from './bunx';
+import { BUNX_DIR, bunxTemp, healingBunx, isBunx } from './bunx';
 import { spawnOutput } from './spawn';
 import { HERE } from './workspaces';
 import { isFolder } from './branches';
@@ -682,12 +682,14 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     const argv = scriptArgv(words, repo);
     const cwd = join(home, SHARE_CWD);
     await mkdir(cwd, { recursive: true });
+    // a deploy through bunx keeps its copy of the tool in the site's directory, not in the system's temp folder
+    const tools = isBunx(argv) ? await bunxTemp(join(base, BUNX_DIR)) : {};
     const run = async (): Promise<{ code: number; out: string }> => {
       try {
         const r = await spawnOutput(argv, {
           cwd,
           stdin: 'ignore',
-          env: { ...process.env, ...(argv[0] === process.execPath ? BUN_ENV : {}), OBEYA_HOME: home, OBEYA_REPO: repo, ...env },
+          env: { ...process.env, ...(argv[0] === process.execPath ? BUN_ENV : {}), OBEYA_HOME: home, OBEYA_REPO: repo, ...tools, ...env },
           timeout: COMMAND_TIMEOUT,
         });
         return { code: r.code, out: `${r.stdout}\n${r.stderr}`.trim() };

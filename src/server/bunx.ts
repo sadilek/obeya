@@ -1,12 +1,30 @@
 // bunx (`bun x`) installs a package once into a directory of its own under the temp directory
 // (`bunx-<uid>-<package>@<version>`) and runs it from there on every later call without checking it.
-// Whatever empties part of that directory (the system's cleanup of old temp files, an install cut
-// off) leaves a package whose dependencies are gone: every run then fails the same way, with
-// "Cannot find module" (2026-12-06: wrangler@4 lost `cloudflare`, and no demo could be shared).
-// Removing the directory makes the next run install the package afresh.
+// Whatever empties part of that directory (the system's cleanup of old temp files, another program
+// running the same package through bunx at the same time, an install cut off) leaves a package
+// whose dependencies are gone: every run then fails the same way, with "Cannot find module"
+// (2026-12-06 and again 2026-12-11: wrangler@4 lost `cloudflare`, and no demo could be shared).
+// So Obeya's own bunx runs keep their copies in a directory of Obeya's home, which neither the
+// system's cleanup nor other programs touch, and a run that fails so all the same removes the copy
+// and runs once more, which installs the package afresh.
 
-import { access, rm } from 'node:fs/promises';
+import { access, mkdir, rm } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
+
+/** The directory, under a site's (or Obeya's home), where its runs through bunx keep their copies. */
+export const BUNX_DIR = 'bunx';
+
+/** Whether the argv runs a package through bunx (as `scriptArgv` makes it: Obeya's own Bun with `x`). */
+export const isBunx = (argv: string[]) => argv[0] === process.execPath && argv[1] === 'x';
+
+/**
+ * The environment that has bunx keep its copies in `dir` (made here) instead of the system's temp
+ * folder: bunx puts them under the temp directory the environment names.
+ */
+export async function bunxTemp(dir: string): Promise<Record<string, string>> {
+  await mkdir(dir, { recursive: true });
+  return { TEMP: dir, TMP: dir, TMPDIR: dir };
+}
 
 /**
  * The bunx directory a failed run's output blames for a module it could not find; null where the

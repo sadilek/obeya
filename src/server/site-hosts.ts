@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BUN_ENV } from './resources';
-import { healingBunx } from './bunx';
+import { BUNX_DIR, bunxTemp, healingBunx } from './bunx';
 import { spawnOutput } from './spawn';
 import { AS_OBEYA } from './git';
 import { UNLISTED_META } from './demo-page';
@@ -108,9 +108,14 @@ export async function setupCloudflare(o: { home: string; name: string; account?:
 
 async function cloudflareIn(cwd: string, o: Parameters<typeof setupCloudflare>[0]): Promise<{ url: string; project: string; env?: Record<string, string> }> {
   const base = o.x ?? exec;
-  // wrangler runs through bunx: a cached copy of it that lost part of itself is installed afresh
+  // wrangler runs through bunx, its copy kept under Obeya's home; a copy that lost part of itself is installed afresh
+  const tools = await bunxTemp(join(o.home, BUNX_DIR));
   const x: Exec = (argv, opts) =>
-    healingBunx(() => base(argv, { ...opts, cwd }), (r) => r.out + r.err, (pkg) => o.log(`The cached copy of ${pkg} was incomplete; installing it afresh…`));
+    healingBunx(
+      () => base(argv, { ...opts, env: { ...tools, ...opts?.env }, cwd }),
+      (r) => r.out + r.err,
+      (pkg) => o.log(`The cached copy of ${pkg} was incomplete; installing it afresh…`),
+    );
   // another account's API token, the account of a site this machine deploys to, or the machine's login
   const env = o.token ?? (o.account ? cloudflareAccounts(o.home).find((a) => a.site === o.account)?.env : undefined);
   if (!o.token && o.account && !env) throw new SetupRefused(`no Cloudflare credentials of ${o.account} on this machine`);

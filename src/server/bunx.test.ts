@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { brokenBunxDir, healingBunx } from './bunx';
+import { brokenBunxDir, bunxTemp, healingBunx, isBunx } from './bunx';
 
 let dir: string;
 let copy: string;
@@ -62,5 +62,19 @@ describe('a bunx copy that lost part of itself', () => {
     const refused = async () => (tries++, { code: 3, out: 'upload refused: token expired' });
     expect((await healingBunx(refused, (r) => r.out)).code).toBe(3);
     expect(tries).toBe(1);
+  });
+});
+
+describe("Obeya's runs through bunx", () => {
+  test('are told apart from other commands by Bun with `x`', () => {
+    expect(isBunx([process.execPath, 'x', 'wrangler@4', 'pages', 'deploy'])).toBe(true);
+    expect(isBunx([process.execPath, 'deploy.ts'])).toBe(false);
+    expect(isBunx(['rsync', '-a', 'x'])).toBe(false);
+  });
+
+  test("keep their copies in a directory of Obeya's own, named as the temp directory on every platform", async () => {
+    const tools = join(dir, 'sites', 'demos', 'bunx');
+    expect(await bunxTemp(tools)).toEqual({ TEMP: tools, TMP: tools, TMPDIR: tools });
+    expect(existsSync(tools)).toBe(true);
   });
 });
