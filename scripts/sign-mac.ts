@@ -126,7 +126,8 @@ function sign() {
   output('hdiutil', 'resize', '-size', '1g', copy);
   const volume = join(tmp, 'volume');
   output('hdiutil', 'attach', '-quiet', '-nobrowse', '-noautoopen', '-mountpoint', volume, copy);
-  undo.push(() => existsSync(join(volume, 'Obeya.app')) && output('hdiutil', 'detach', '-force', volume));
+  let mounted = true;
+  undo.push(() => mounted && output('hdiutil', 'detach', '-force', volume));
 
   const app = join(volume, 'Obeya.app');
   const programs = join(app, 'Contents', 'MacOS');
@@ -142,6 +143,7 @@ function sign() {
   output('ditto', app, packed);
   // Spotlight may look at it just then
   persist([2, 5, 10], 'hdiutil', 'detach', volume);
+  mounted = false;
   mkdirSync(to!, { recursive: true });
   const name = basename(from!, '.dmg');
   const dmg = join(to!, `${name}.dmg`);

@@ -27,8 +27,11 @@ import { TARGETS } from './targets';
 const MAIN = 'main';
 /** What the build workflow signs with (docs/release.md); APPLE_NOTARY_ISSUER only with a team key. */
 export const SECRETS = ['APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_NOTARY_KEY', 'APPLE_NOTARY_KEY_ID', 'TAURI_SIGNING_PRIVATE_KEY'];
-/** The GitHub environment that holds them, open only to main and to version tags. */
+/** The others it signs with where they are set. */
+const OPTIONAL = ['APPLE_NOTARY_ISSUER', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
+/** The GitHub environment that holds them, and what alone may use it. */
 export const SIGNING = 'signing';
+const MAY_SIGN = ['branch main', 'tag v*'];
 const UI = 'src/ui';
 
 /** A gh call: its output, or null when it failed. */
@@ -134,14 +137,16 @@ export function status(cwd: string, gh: Gh): Status {
   const uiSinceVideo = since ? Number(git(cwd, 'rev-list', '--count', `--since=${since}`, MAIN, '--', UI) ?? 0) : 0;
 
   const named = (...where: string[]) => gh(['secret', 'list', ...where, '--json', 'name', '--jq', '.[].name'])?.split('\n') ?? null;
-  // a job that only names the environment makes it, unprotected, so its being there says little
-  const guarded = gh(['api', `repos/{owner}/{repo}/environments/${SIGNING}`, '--jq', '.deployment_branch_policy != null']);
-  const secrets = guarded === null ? null : named('--env', SIGNING);
+  const secrets = named('--env', SIGNING);
   const missing = secrets && SECRETS.filter((s) => !secrets.includes(s));
   if (missing === null) problems.push(`The secrets of the environment ${SIGNING} could not be read (docs/release.md, The keys).`);
   else if (missing.length) problems.push(`Secrets missing in the environment ${SIGNING}: ${missing.join(', ')} (docs/release.md, The keys).`);
-  if (guarded === 'false') problems.push(`The environment ${SIGNING} is open to every branch: limit it to main and v* (docs/release.md, The keys).`);
-  const everywhere = named()?.filter((s) => SECRETS.includes(s) || s === 'APPLE_NOTARY_ISSUER') ?? [];
+  // a job that only names the environment makes it, open to every branch, so its being there says little
+  const rules = gh(['api', `repos/{owner}/{repo}/environments/${SIGNING}/deployment-branch-policies`, '--jq', '.branch_policies[] | .type + " " + .name']);
+  if (rules?.split('\n').sort().join() !== MAY_SIGN.join()) problems.push(`The environment ${SIGNING} is not limited to the branch main and the tags v* (docs/release.md, The keys).`);
+  const repository = named();
+  const everywhere = repository?.filter((s) => SECRETS.includes(s) || OPTIONAL.includes(s)) ?? [];
+  if (repository === null) problems.push("The repository's secrets could not be read.");
   if (everywhere.length) problems.push(`Every job can read ${everywhere.join(', ')}: remove from the repository's secrets what the environment ${SIGNING} holds (docs/release.md, The keys).`);
 
   return { version, tag, changes, commits: all, propose, tagTaken, github, latest, siteMedia, drafts, ui, uiSinceVideo, missing, problems };

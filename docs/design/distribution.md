@@ -210,8 +210,9 @@ Building runs a lot of other people's code (npm packages, crates and their build
 Actions), any of which could read a key or change a file within its reach. So what signs is kept
 apart from what builds: the build jobs see no key and leave unsigned files; on a tag (or a manual run
 with "sign"), once the tests have passed, jobs of their own sign those files and build or install
-nothing from outside but GitHub's own actions and Ubuntu's minisign. They take each file by the ID
-GitHub gave the build job's upload, which another job cannot replace. The keys are secrets of a GitHub
+nothing from outside but GitHub's own actions and Ubuntu's minisign. They take each build's upload by
+the ID GitHub gave it, and from it only the files that build is to leave; a release that lacks one
+fails. The keys are secrets of a GitHub
 environment that only `main` and version tags may use, and each is given only to the step that signs
 with it. Every action is named by its full commit, since a tag can be moved to other code, and a tag's
 build uses no cache, which runs of other commits could have filled. This keeps the keys safe; it

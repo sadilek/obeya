@@ -35,14 +35,14 @@ function repo(name: string) {
 
 type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets?: { name: string; updated_at?: string }[] };
 
-function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywhere = [] as string[], limited = true, files = {} as Record<string, string> } = {}): Gh {
+function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywhere = [] as string[], rules = 'tag v*\nbranch main', files = {} as Record<string, string> } = {}): Gh {
   return (args) => {
     const call = args.join(' ');
     if (call === 'api repos/{owner}/{repo}/releases') return JSON.stringify(releases.map((r) => ({ draft: false, prerelease: false, assets: [], ...r })));
     if (call === 'api repos/{owner}/{repo}/releases/latest --jq .tag_name') return latest;
     if (call.startsWith('secret list --env signing')) return secrets.join('\n');
     if (call.startsWith('secret list')) return everywhere.join('\n');
-    if (call.startsWith('api repos/{owner}/{repo}/environments/signing')) return String(limited);
+    if (call.startsWith('api repos/{owner}/{repo}/environments/signing')) return rules;
     if (args[1] === 'download') return files[args[args.indexOf('--pattern') + 1]!] ?? null;
     return null;
   };
@@ -131,9 +131,9 @@ test('a key any job can read, or an environment open to every branch, stands in 
   git('', 'tag', 'v0.1.0');
   commit('2026-10-09T10:00:00Z', 'src/a.ts', 'A');
   git('', 'push', '-q', 'origin', 'main');
-  const s = status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()], { everywhere: ['TAURI_SIGNING_PRIVATE_KEY', 'SOMETHING_ELSE'], limited: false }));
+  const s = status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()], { everywhere: ['TAURI_SIGNING_PRIVATE_KEY', 'SOMETHING_ELSE'], rules: 'branch *' }));
   expect(s.problems).toEqual([
-    'The environment signing is open to every branch: limit it to main and v* (docs/release.md, The keys).',
+    'The environment signing is not limited to the branch main and the tags v* (docs/release.md, The keys).',
     "Every job can read TAURI_SIGNING_PRIVATE_KEY: remove from the repository's secrets what the environment signing holds (docs/release.md, The keys).",
   ]);
 });
@@ -148,6 +148,8 @@ test('without gh it says that GitHub could not be read', () => {
     'Nothing that runs changed since v0.1.0.',
     "GitHub's releases could not be read (gh login of the repository's owner?).",
     'The secrets of the environment signing could not be read (docs/release.md, The keys).',
+    'The environment signing is not limited to the branch main and the tags v* (docs/release.md, The keys).',
+    "The repository's secrets could not be read.",
   ]);
 });
 

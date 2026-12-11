@@ -4,6 +4,10 @@
 //   bun scripts/release.ts collect <target> <dir>
 //       copies the installers of <target> (darwin-arm64, …, as in scripts/targets.ts) from
 //       app/target/release/bundle/ (scripts/build-app.ts) into <dir> under the release's fixed names.
+//   node scripts/release.ts gather <from> <dir> [--signatures]
+//       copies a release's files into <dir> from the build run's uploads in <from>, each upload in a
+//       directory of its name: from each only the files it is to hold, so that no build can slip in
+//       another's, and all of them, with --signatures also those of scripts/sign-packages.ts.
 //   node scripts/release.ts notes <tag> <file>
 //       writes the release's notes: the subjects of the commits since the version tag before, those
 //       that change what runs (not only docs or the site); the first release says that it is one.
@@ -17,10 +21,11 @@
 // so that the job with the token that writes the release runs no other project's setup action.
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { INERT } from '../src/core/inert.ts';
 import { git, ROOT } from './common.ts';
+import { toSign } from './sign-packages.ts';
 import { bundled, isTarget, TARGETS, unknownTarget } from './targets.ts';
 
 /** Copies the installers of `target` in `bundle` (Tauri's bundle directory) into `dir`; returns their names. */
@@ -33,6 +38,23 @@ export function collect(target: string, bundle: string, dir: string): string[] {
     copyFileSync(from, join(dir, a.name));
     return a.name;
   });
+}
+
+/** Copies the release's files in the uploads in `from` into `dir`, which is to be empty; returns their names. */
+export function gather(from: string, dir: string, signatures: boolean): string[] {
+  const uploads = Object.entries(TARGETS).map(([target, { installers, update }]): [string, string[]] => [
+    `${target.startsWith('darwin') ? 'signed' : 'obeya'}-${target}`,
+    [...new Set([...installers, update].map((a) => a.name))],
+  ]);
+  if (signatures) uploads.push(['signatures', toSign().flatMap((f) => [...(f.minisig ? [`${f.name}.minisig`] : []), ...(f.sig ? [`${f.name}.sig`] : [])])]);
+  const files = uploads.flatMap(([upload, names]) => names.map((name) => ({ name, path: join(from, upload, name) })));
+  // a link could name a file of the machine it is unpacked on
+  const missing = files.filter((f) => !lstatSync(f.path, { throwIfNoEntry: false })?.isFile());
+  if (missing.length) throw new Error(`not in ${from}: ${missing.map((f) => f.name).join(', ')}`);
+  mkdirSync(dir, { recursive: true });
+  if (readdirSync(dir).length) throw new Error(`${dir} is not empty`);
+  for (const f of files) copyFileSync(f.path, join(dir, f.name));
+  return files.map((f) => f.name);
 }
 
 export type Latest = { version: string; notes?: string; pub_date: string; platforms: Record<string, { url: string; signature: string }> };
@@ -86,6 +108,8 @@ if (import.meta.main) {
   if (command === 'collect' && rest[1]) {
     const copied = collect(rest[0]!, join(ROOT, 'app', 'target', 'release', 'bundle'), resolve(rest[1]));
     for (const f of copied) console.log(f);
+  } else if (command === 'gather' && rest[1]) {
+    for (const f of gather(resolve(rest[0]!), resolve(rest[1]), rest[2] === '--signatures')) console.log(f);
   } else if (command === 'notes' && rest[1]) {
     writeFileSync(rest[1], notes(process.cwd(), rest[0]!));
   } else if (command === 'manifest' && rest[2]) {
@@ -97,7 +121,7 @@ if (import.meta.main) {
     const named = Object.keys(manifest.platforms);
     console.log(`latest.json: ${named.length ? named.join(', ') : 'no platform (no signed update)'}`);
   } else {
-    console.error('usage: release.ts collect <target> <dir> | notes <tag> <file> | manifest <dir> <tag> <owner/repo> [<notes>]');
+    console.error('usage: release.ts collect <target> <dir> | gather <from> <dir> [--signatures] | notes <tag> <file> | manifest <dir> <tag> <owner/repo> [<notes>]');
     process.exit(2);
   }
 }

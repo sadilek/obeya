@@ -27,16 +27,16 @@
     <p class="lead">Free code signing provided by <a href="https://signpath.io">SignPath.io</a>, certificate by
       <a href="https://signpath.org">SignPath Foundation</a>.</p>
     <p>Obeya has applied to the SignPath Foundation. Until the application is accepted, the Windows installer
-      is not signed. The Mac apps are signed with the maintainer's Apple Developer ID and notarised by Apple.
+      carries no signature that Windows recognises. The Mac apps are signed with the maintainer's Apple Developer ID and notarised by Apple.
       From the release after 0.17.0 on, every Windows and Linux package comes with
       <a href="#check">a signature made with Obeya's own key</a>. Every release lists the SHA-256 of each
       of its files in <code>SHA256SUMS</code>.</p>
 
     <h2>What is signed</h2>
-    <p>The Windows installer (<code>Obeya-Windows-x64-setup.exe</code>) and the programs Obeya builds into it.
-      They are built from a version tag of <a href="https://github.com/sadilek/obeya">github.com/sadilek/obeya</a>
+    <p>SignPath's certificate is for the Windows installer (<code>Obeya-Windows-x64-setup.exe</code>) and the
+      programs Obeya builds into it. They are built from a version tag of <a href="https://github.com/sadilek/obeya">github.com/sadilek/obeya</a>
       by the repository's GitHub Actions workflow (<code>.github/workflows/build.yml</code>). Nothing built
-      anywhere else is signed, and neither is the software of other projects.</p>
+      anywhere else is signed with it, and neither is the software of other projects.</p>
 
     <h2 id="check">Checking a download</h2>
     <p>On Windows and Linux you can check that a package comes from Obeya and that nobody has changed it.
@@ -44,8 +44,8 @@
       <a href="https://github.com/sadilek/obeya/releases/latest">release</a> into the same folder, install
       <a href="https://jedisct1.github.io/minisign/">minisign</a> and run, with the name of your package:</p>
     <pre><code>minisign -Vm Obeya-Windows-x64-setup.exe -P RWRqWWabq/zc0ze1YwFD1F5c9Gvz+OzYROZ67gVs392MG5ptee/G5jLE</code></pre>
-    <p>It answers “Signature and comment signature verified” and names the file and its version.
-      Do not install a package for which it says anything else.</p>
+    <p>It answers “Signature and comment signature verified” and names the file and its version,
+      which have to be the ones you downloaded. Do not install a package for which it says anything else.</p>
 
     <h2>Team roles</h2>
     <ul>

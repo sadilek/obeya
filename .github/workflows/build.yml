@@ -7,15 +7,25 @@
 # and the type check on Linux, Windows and macOS; the installers stay a week as the
 # run's artifacts. A tag v<version of package.json> does the same and then makes a draft release
 # with every installer, SHA256SUMS and latest.json for the updater (scripts/release.ts), its notes
-# the commits since the tag before; the owner publishes it, and installed apps then offer it. Update artifacts and their signatures come only with the secret
-# TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, if the key has one).
-# On a tag, the Macs' app is signed with the Developer ID and notarised, the ticket stapled to the
-# DMG (scripts/build-app.ts), with the secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
-# APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID and, for a team key, APPLE_NOTARY_ISSUER (docs/release.md);
-# without them a tag fails rather than releasing an app macOS would not open. Run by hand with
-# "sign", the workflow does that on any branch, to try the secrets before a tag. Windows and Linux
-# stay unsigned; SHA256SUMS lists every file of the release. The Libraries workflow runs it on an
-# update of the libraries before that reaches main (scripts/libraries.ts).
+# the commits since the tag before; the owner publishes it, and installed apps then offer it.
+#
+# What signs is kept apart from what builds (docs/design/distribution.md, Signing):
+# - Building runs other people's code (packages, crates, actions), so those jobs see no key. The jobs
+#   that sign build and install nothing of the kind: they take the files of the finished builds, once
+#   the tests have passed, by the ID GitHub gave the upload, and from each build only its own files
+#   (scripts/release.ts gather).
+# - The keys are secrets of the environment `signing`, which is to be open only to main and to version
+#   tags, and each goes only to the step that signs with it. docs/release.md (The keys) lists them.
+# - An action is named by its full commit, with its version behind it: a tag can be moved to other code.
+#   scripts/workflows.test.ts holds these files to all of that.
+# - What a tag releases is built without caches, which the runs of other commits fill.
+#
+# On a tag, sign-mac signs the Macs' app with the Developer ID and has it notarised
+# (scripts/sign-mac.ts), and sign signs the updates and the Windows and Linux packages
+# (scripts/sign-packages.ts). A missing key fails the run rather than releasing what macOS would not
+# open. Run by hand with "sign", the workflow does that on main without a release, to try the keys.
+# The Libraries workflow runs it on an update of the libraries before that reaches main
+# (scripts/libraries.ts).
 name: Build
 
 on:
@@ -29,7 +39,7 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign and notarise the macOS app, as on a tag
+        description: Sign and notarise as on a tag, without a release
         type: boolean
         default: false
 
@@ -53,18 +63,19 @@ jobs:
     defaults:
       run: { shell: bash }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - name: The tag is the version in package.json
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           version="v$(node -p "require('./package.json').version")"
           [ "$GITHUB_REF_NAME" = "$version" ] || { echo "::error::tag $GITHUB_REF_NAME, but package.json says $version"; exit 1; }
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with: { bun-version-file: .bun-version }
       # the demo voice's tests run its sidecars through uv, and ffmpeg makes their WAVs; setup-uv
       # tags only whole versions since v8. No cache: the sidecars' few dependencies come with
       # `uv run --with`, so there is no lock or requirements file to key one on.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { enable-cache: false }
       - uses: ./.github/actions/ffmpeg
       - run: bun install --frozen-lockfile
@@ -85,10 +96,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with: { bun-version-file: .bun-version }
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { enable-cache: false }
       - uses: ./.github/actions/ffmpeg
       - run: bun scripts/check-voice.ts
@@ -103,8 +115,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with: { bun-version-file: .bun-version }
       - run: bun install --frozen-lockfile
       - run: |
@@ -125,18 +138,24 @@ jobs:
           - { os: ubuntu-22.04-arm, target: linux-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      SIGN_MACOS: ${{ startsWith(matrix.target, 'darwin') && (startsWith(github.ref, 'refs/tags/') || inputs.sign) }}
+    # each target's upload, by its ID: every leg of the matrix sets its own
+    outputs:
+      darwin-arm64: ${{ steps.uploaded.outputs.darwin-arm64 }}
+      darwin-x64: ${{ steps.uploaded.outputs.darwin-x64 }}
+      windows-x64: ${{ steps.uploaded.outputs.windows-x64 }}
+      linux-x64: ${{ steps.uploaded.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.uploaded.outputs.linux-arm64 }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version-file: .bun-version }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24 }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version-file: .bun-version, no-cache: "${{ startsWith(github.ref, 'refs/tags/') }}" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-11
+        with: { toolchain: stable }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with: { workspaces: 'app -> target' }
       - name: WebKitGTK and GStreamer
         if: runner.os == 'Linux'
@@ -145,58 +164,123 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
       - run: bun install --frozen-lockfile
-      - name: The Apple secrets are there
-        if: env.SIGN_MACOS == 'true'
-        env:
-          HAVE: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_NOTARY_KEY != '' && secrets.APPLE_NOTARY_KEY_ID != '' }}
-        run: '[ "$HAVE" = true ] || { echo "::error::signing needs the secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY and APPLE_NOTARY_KEY_ID (docs/release.md)"; exit 1; }'
       - name: The compiled server and the app around it
         run: bun scripts/build-app.ts
-        env:
-          APPLE_CERTIFICATE: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_NOTARY_KEY: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_NOTARY_KEY || '' }}
-          APPLE_NOTARY_KEY_ID: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_NOTARY_KEY_ID || '' }}
-          APPLE_NOTARY_ISSUER: ${{ env.SIGN_MACOS == 'true' && secrets.APPLE_NOTARY_ISSUER || '' }}
       - name: Smoke test of the compiled server
         shell: bash
         run: |
           version="$(bun -p "require('./package.json').version")"
           bun scripts/check-binary.ts "dist/obeya-$version-${{ matrix.target }}/obeya${{ runner.os == 'Windows' && '.exe' || '' }}"
       - run: bun scripts/release.ts collect ${{ matrix.target }} release
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: obeya-${{ matrix.target }}
           path: release
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 30 || 7 }}
           if-no-files-found: error
+          # a job run again has uploaded before
+          overwrite: true
+      - id: uploaded
+        shell: bash
+        run: echo "${{ matrix.target }}=${{ steps.upload.outputs.artifact-id }}" >> "$GITHUB_OUTPUT"
+
+  # the Macs' app and DMG: signed with the Developer ID, notarised, and packed for the updater
+  sign-mac:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') || inputs.sign
+    needs: [test, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [darwin-arm64, darwin-x64]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: signing
+    outputs:
+      darwin-arm64: ${{ steps.uploaded.outputs.darwin-arm64 }}
+      darwin-x64: ${{ steps.uploaded.outputs.darwin-x64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { artifact-ids: "${{ needs.build.outputs[matrix.target] }}", path: built }
+      - name: Sign and notarise
+        run: node scripts/sign-mac.ts built/*.dmg signed
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "signed-${{ matrix.target }}", path: signed, retention-days: 30, if-no-files-found: error, overwrite: true }
+      - id: uploaded
+        run: echo "${{ matrix.target }}=${{ steps.upload.outputs.artifact-id }}" >> "$GITHUB_OUTPUT"
+
+  # the signatures of the updates and of the Windows and Linux packages, with Obeya's own key
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') || inputs.sign
+    needs: [test, build, sign-mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: signing
+    outputs:
+      signatures: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: >-
+            ${{ needs.sign-mac.outputs.darwin-arm64 }},${{ needs.sign-mac.outputs.darwin-x64 }},${{ needs.build.outputs.windows-x64 }},${{ needs.build.outputs.linux-x64 }},${{ needs.build.outputs.linux-arm64 }}
+          path: artifacts
+      - run: node scripts/release.ts gather artifacts release
+      - name: minisign, from Ubuntu
+        run: sudo apt-get update && sudo apt-get install -y -o Acquire::Retries=3 minisign
+      - name: Sign
+        run: node scripts/sign-packages.ts release signatures
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: signatures, path: signatures, retention-days: 30, if-no-files-found: error, overwrite: true }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [test, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [test, build, sign-mac, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       # the notes need the history back to the tag before
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version-file: .bun-version }
-      - uses: actions/download-artifact@v8
-        with: { path: release, pattern: 'obeya-*', merge-multiple: true }
-      - run: bun scripts/release.ts notes "$GITHUB_REF_NAME" notes.md
-      - run: bun scripts/release.ts manifest release "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" notes.md
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: >-
+            ${{ needs.sign.outputs.signatures }},${{ needs.sign-mac.outputs.darwin-arm64 }},${{ needs.sign-mac.outputs.darwin-x64 }},${{ needs.build.outputs.windows-x64 }},${{ needs.build.outputs.linux-x64 }},${{ needs.build.outputs.linux-arm64 }}
+          path: artifacts
+      - run: node scripts/release.ts gather artifacts release --signatures
+      - run: node scripts/release.ts notes "$GITHUB_REF_NAME" notes.md
+      - run: node scripts/release.ts manifest release "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" notes.md
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           # goes before the commits since the tag before (scripts/release.ts notes)
           NOTES: >-
-            The Mac apps are signed and notarised. The Windows installer and the Linux packages are
-            not signed: SmartScreen warns about the installer ("More info", then "Run anyway"). Every
-            file's SHA-256 is in `SHA256SUMS`: `sha256sum --check --ignore-missing SHA256SUMS` beside
-            the download, or `Get-FileHash Obeya-Windows-x64-setup.exe` in PowerShell.
-            [Code signing policy](https://obeya.si/code-signing/)
+            The Mac apps are signed and notarised. Windows does not recognise the installer's signature
+            yet: SmartScreen warns about it ("More info", then "Run anyway"). Each Windows and Linux
+            package has Obeya's own signature beside it, a `.minisig` file
+            ([how to check a download](https://obeya.si/code-signing/#check)), and every file's SHA-256
+            is in `SHA256SUMS`. [Code signing policy](https://obeya.si/code-signing/)
         run: |
           { printf '%s\n\n' "$NOTES"; cat notes.md; } > body.md
           gh release create "$GITHUB_REF_NAME" --draft --latest --verify-tag --title "Obeya ${GITHUB_REF_NAME#v}" --notes-file body.md release/*
