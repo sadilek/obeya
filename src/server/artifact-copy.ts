@@ -24,7 +24,7 @@
 // What goes into the copy comes from the artifact's directory only: a file there that is a link to
 // elsewhere, or a module import that leads out of it, would publish a file of this machine.
 
-import { closeSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { inScript, jsonInScript, sandboxedOnly, sealed, withHeightReport } from '../core/frame';
 import { demoFile } from './demo-files';
@@ -58,19 +58,13 @@ const SNIFFED = 1500;
  * (an SVG, XML, a type a host may not know), name an active one before it, or start with a tag, so a host that guesses a type by the content could
  * call them HTML.
  */
-export function withheld(dir: string, files: string[]): string[] {
-  return files.filter((f) => !isPageFile(f) && (!INERT.test(f) || ACTIVE.test(basename(f)) || startsWithTag(join(dir, f))));
+export async function withheld(dir: string, files: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const f of files) if (!isPageFile(f) && (!INERT.test(f) || ACTIVE.test(basename(f)) || (await startsWithTag(join(dir, f))))) out.push(f);
+  return out;
 }
 
-function startsWithTag(path: string): boolean {
-  const start = Buffer.alloc(SNIFFED);
-  const fd = openSync(path, 'r');
-  try {
-    return /^(?:\xef\xbb\xbf|\s)*</.test(start.subarray(0, readSync(fd, start, 0, SNIFFED, 0)).toString('latin1'));
-  } finally {
-    closeSync(fd);
-  }
-}
+const startsWithTag = async (path: string) => /^(?:\xef\xbb\xbf|\s)*</.test(Buffer.from(await Bun.file(path).slice(0, SNIFFED).arrayBuffer()).toString('latin1'));
 
 /** The withheld files of an artifact's directory as a ZIP to save; null without any. */
 export function withheldZip(dir: string, held: string[]): Uint8Array<ArrayBuffer> | null {

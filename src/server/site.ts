@@ -694,7 +694,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
           const { canonical } = canonicalOf(slug, f === 'index.html' ? sub : null);
           await writeFile(path, sitePage(await readFile(path, 'utf8'), origin, aloneUrl(site, slug, sub), canonical));
         }
-        const held = withheld(at, files);
+        const held = await withheld(at, files);
         const heldZip = withheldZip(at, held);
         // one over the host's limit would keep the whole site from going out
         if (heldZip && heldZip.length <= (site.maxFile ?? MAX_FILE)) await writeFile(join(target, sub, ARTIFACT_ZIP), heldZip);
@@ -908,7 +908,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             const sub = i ? String(i + 1) : '';
             // what the artifact loads goes into its copy, which runs in a sandbox alone (artifact-copy.ts);
             // on a listed site it names its address for search engines
-            const held = html ? withheld(d.dir, files) : [];
+            const held = html ? await withheld(d.dir, files) : [];
             const copy = html ? await artifactCopy(d.dir, files, origin, { page: aloneUrl(site, slug, sub), ...canonicalOf(slug, sub), held }) : new Map<string, string>();
             const heldZip = withheldZip(d.dir, held);
             const out = files.filter((f) => !held.includes(f));

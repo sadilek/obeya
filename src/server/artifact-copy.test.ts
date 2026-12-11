@@ -86,7 +86,7 @@ describe('an artifact on a site', () => {
       'photo.PNG': 'png',
     });
     const files = artifactFiles(dir);
-    const held = withheld(dir, files);
+    const held = await withheld(dir, files);
     expect(held).toEqual(['LICENSE', 'bom.csv', 'feed.xml', 'guessed.txt', 'img/a.svg', 'named.html.toml', 'packed.html.gz', 'page.xhtml', 'run.php', 'unknown.foo']);
     const written = opened((await artifactCopy(dir, files, 'https://demos.example.com', { ...site, held })).get('index.html')!, 'null').written!;
     const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
