@@ -50,6 +50,11 @@ export class FakeSession implements AgentSession {
     this.inbox.push(text);
     this.images.push(images);
   }
+  /** The models it was switched to, in order. */
+  models: string[] = [];
+  switchModel(model: string) {
+    this.models.push(model);
+  }
   close() {
     this.closed = true;
     this.abort.abort();

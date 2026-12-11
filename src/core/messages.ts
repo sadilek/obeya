@@ -369,6 +369,16 @@ const de = {
     /** Why it is asked: the repository's settings ask before commands that start so. */
     askedBefore: (prefix: string) => `Die Einstellungen des Repositorys verlangen eine Rückfrage vor \`${prefix}\`.`,
     allow: 'Erlauben',
+    /** The safeguards of the agent's model stopped it, as the question the card waits on; `to`: the model its harness offers instead, where it does. */
+    flagged: (from: string, to?: string) =>
+      `Die Sicherheitsprüfung von ${from} hat die Arbeit des Agenten gestoppt. Das passiert auch bei harmlosen Aufgaben.\n\n${
+        to
+          ? `Mit ${to} kann der Agent da weitermachen, wo er stehen geblieben ist. Wenn du stattdessen etwas schreibst, versucht er es damit noch einmal auf ${from}.`
+          : `Ein anderes Modell bietet Claude Code dafür nicht an. Schreib, was der Agent anders machen soll, dann versucht er es noch einmal.`
+      }`,
+    switchModel: (to: string) => `Zu ${to} wechseln`,
+    /** As its settings have it, Claude Code went on with another model by itself. */
+    switched: (from: string, to: string) => `Die Sicherheitsprüfung von ${from} hat die Arbeit des Agenten gestoppt. Er macht mit ${to} weiter, wie es Claude Code eingestellt ist.`,
     deny: 'Ablehnen',
     limitStatus: 'Nutzungslimit',
     limitStatusUntil: (when: string) => `Nutzungslimit · weiter ${when}`,
@@ -988,6 +998,14 @@ const en: Messages = {
     permission: (what: string, reason?: string) => `The agent wants to do this, and the settings ask for your confirmation:\n\n${what}${reason ? `\n\nWhy it asks: ${reason}` : ''}`,
     askedBefore: (prefix: string) => `the repository’s settings ask before \`${prefix}\`.`,
     allow: 'Allow',
+    flagged: (from: string, to?: string) =>
+      `${from}'s safeguards stopped the agent's work. This also happens with harmless tasks.\n\n${
+        to
+          ? `With ${to}, the agent can go on where it stopped. If you write something instead, it tries again with that on ${from}.`
+          : `Claude Code offers no other model for it. Write what the agent should do differently, and it tries again.`
+      }`,
+    switchModel: (to: string) => `Switch to ${to}`,
+    switched: (from: string, to: string) => `${from}'s safeguards stopped the agent's work. It goes on with ${to}, as Claude Code is set to.`,
     deny: 'Deny',
     limitStatus: 'Usage limit',
     limitStatusUntil: (when: string) => `Usage limit · continues ${when}`,

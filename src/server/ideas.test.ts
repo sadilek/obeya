@@ -61,6 +61,32 @@ describe('an idea', () => {
     expect(board().decisions(null)).toMatchObject([{ card_id: i.id, question: 'Format?', answer: 'CSV', by: 'owner' }]);
   });
 
+  test("asks whether to switch once the safeguards of its agent's model stop it, and gets the reply from the other model", () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Wie sicher ist der Login?' });
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    s.emit({ type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
+    s.emit({ type: 'error', message: "API Error: Opus 5.5's safeguards flagged this session." });
+    s.emit({ type: 'idle' });
+    const [q] = item(i.id).idea!.questions;
+    expect(q!.options).toEqual(['Zu Opus 4.8 wechseln']);
+    expect(item(i.id).idea).toMatchObject({ thinking: false, yourTurn: true });
+    expect(board().events(i.id).some((e) => e.kind === 'error')).toBe(false);
+    // as the card's conversation sends a picked option
+    canvas.act(i.id, { action: 'discuss', text: `**${q!.text.replace(/\s+/g, ' ')}** Zu Opus 4.8 wechseln\n\nNur die Passwörter.` });
+    expect(explorer().spec).toMatchObject({ resume: 'sess-1', harness: 'claude', model: 'claude-opus-4-8' });
+    expect(explorer().inbox[0]).toContain('Wie sicher ist der Login?');
+    expect(explorer().inbox[0]).toContain('go on with Opus 4.8');
+    expect(explorer().inbox[0]).toContain('Nur die Passwörter.');
+    turn(explorer(), 'Sie sind gehasht.');
+    // the effort may still change on the model no menu offers, and another one be picked
+    canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'claude-opus-4-8', effort: 'low' } });
+    expect(item(i.id).agent).toEqual({ harness: 'claude', model: 'claude-opus-4-8', effort: 'low' });
+    canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'sonnet' } });
+    expect(() => canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'claude-opus-4-8' } })).toThrow();
+  });
+
   test('keeps what its agent read and thought on the way to a reply, but not its words after it', () => {
     const i = idea();
     canvas.act(i.id, { action: 'discuss', text: 'Was meinst du?' });

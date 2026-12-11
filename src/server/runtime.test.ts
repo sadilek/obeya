@@ -96,6 +96,20 @@ test("an agent's environment keeps a machine's Claude login but not another sess
   expect(env).toEqual({ PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 't' });
 });
 
+test('a session switched to another model resumes on it once it gave up its process', async () => {
+  const fake = new FakeRuntime();
+  const session = withLimitWait(withRest(fake, 10)).start({ cwd: '/r', system: '', model: 'opus', tools: [], onLimit: () => {}, onEvent: () => {} }, 'Go.');
+  fake.last.emit({ type: 'session', id: 's1' });
+  session.switchModel!('claude-opus-4-8');
+  expect(fake.last.models).toEqual(['claude-opus-4-8']);
+  fake.last.emit({ type: 'idle' });
+  await Bun.sleep(40);
+  session.send('Go on.');
+  await Bun.sleep(0);
+  expect(fake.sessions).toHaveLength(2);
+  expect(fake.last.spec).toMatchObject({ resume: 's1', model: 'claude-opus-4-8' });
+});
+
 test('a session waiting past the prompt cache gives up its process, and the next message resumes it by its id', async () => {
   const fake = new FakeRuntime();
   const runtime = withRest(fake, 30);

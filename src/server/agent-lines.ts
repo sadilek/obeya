@@ -1,9 +1,12 @@
 // Lines every kind of agent shares (a card's worker, an idea's agent, a look-up's): a built-in
 // tool call as the card's log shows it, a call that needs the owner's permission as their question
-// shows it, and what is said of the owner's words that came through speech recognition.
+// shows it, the question whether the agent goes on with another model, and what is said of the
+// owner's words that came through speech recognition.
 
 import type { Messages } from '../core/messages';
-import { clip } from '../core/text';
+import type { Question } from '../core/types';
+import { modelName } from '../core/agents';
+import { clip, oneLine } from '../core/text';
 
 /** Said of the owner's words when they came through speech recognition. */
 export const SPOKEN = 'spoken, so speech recognition may have misheard words';
@@ -54,3 +57,17 @@ const code = (text: string) =>
     .filter((l) => l.trim())
     .map((l) => (l.includes('`') ? l : `\`${l}\``))
     .join('\n');
+
+/** What the owner decides once the safeguards of the agent's model `from` stopped its turn: whether it goes on with `to`, the model its harness offers instead, where it does. */
+export const flaggedQuestion = (t: Messages, from: string, to?: string): Question => ({
+  text: t.worker.flagged(modelName(from), to && modelName(to)),
+  options: to ? [t.worker.switchModel(modelName(to))] : [],
+  stuck: true,
+});
+
+/** Whether the owner's answer to that question picks the switch: its option, alone (a worker's) or after the question (an idea's), or the same in their own words. */
+export function switchPicked(text: string, q: Question): boolean {
+  const [lead = ''] = text.split('\n\n');
+  const says = (s: string) => s.trim().replace(/[.!]+$/, '').toLowerCase();
+  return q.options.some((o) => says(lead) === says(o) || says(lead) === says(`**${oneLine(q.text)}** ${o}`));
+}

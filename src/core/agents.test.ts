@@ -72,6 +72,8 @@ test("a Gemini setting names one of Gemini's own families, as Codex's do, and ru
   expect(cardAgentOf(JSON.stringify({ harness: 'gemini', model: 'gemini-4-neon' }))).toEqual({ harness: 'gemini', model: 'gemini-#-neon' });
   expect(agentDefault('worker', 'gemini')).toEqual({ harness: 'gemini', model: 'gemini-#-neon', effort: 'high' });
   expect(agentName({ harness: 'gemini', model: 'gemini-#-hydrogen' })).toBe('Gemini · Hydrogen');
+  expect(agentName({ harness: 'claude', model: 'opus' })).toBe('Claude Code · Opus');
+  expect(agentName({ harness: 'claude', model: 'claude-opus-4-8' })).toBe('Claude Code · Opus 4.8');
   const view: HarnessView = { id: 'gemini', ready: true, models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high', 'xhigh'] }, { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', efforts: ['medium'] }] };
   expect(modelChoices(view)).toEqual([
     { value: 'gemini-#-neon', name: 'Neon', version: '4', efforts: ['low', 'high', 'xhigh'] },

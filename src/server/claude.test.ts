@@ -4,7 +4,7 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
+import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
 import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT } from './shell';
@@ -163,6 +163,28 @@ test("a call that needs permission goes to the owner with Claude Code's reason; 
   // the settings' own question says what they ask before, instead of Claude Code's words for it
   await askOwner(ask, 'Bash', { command: 'git push' }, { signal, decisionReason: 'a hook asked', before: 'git push' });
   expect(asked.at(-1)).toEqual({ name: 'Bash', input: { command: 'git push' }, before: 'git push' });
+});
+
+test("Claude Code's question whether to go on with another model is told from its other dialogs", () => {
+  const payload = { originalModel: 'claude-opus-5-5', fallbackModel: 'claude-opus-4-8', apiRefusalCategory: 'cyber', retractedMessageUuids: [] };
+  expect(modelDialog({ dialogKind: 'refusal_fallback_prompt', payload })).toEqual({ type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
+  expect(modelDialog({ dialogKind: 'something_else', payload })).toBeUndefined();
+});
+
+test('a message waits for what the session is held by, in the middle of it too', async () => {
+  const inbox = new Inbox();
+  inbox.push('one');
+  const it = inbox[Symbol.asyncIterator]();
+  expect((await it.next()).value.message.content).toBe('one');
+  let release!: () => void;
+  inbox.hold(new Promise<void>((r) => (release = r)));
+  inbox.push('two');
+  let got = false;
+  const next = it.next().then((m) => ((got = true), m.value.message.content));
+  await Bun.sleep(5);
+  expect(got).toBe(false);
+  release();
+  expect(await next).toBe('two');
 });
 
 test("a resumed session's first message waits for its MCP servers to connect, at most a while", async () => {

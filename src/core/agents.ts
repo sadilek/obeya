@@ -135,9 +135,12 @@ export function replacement(group: AgentSetting, on: Harness, effort: AgentEffor
 /** The harnesses by their names, the same in every language. */
 export const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
+/** A Claude Code model by its name: an alias with a capital, a model id (a card switched to one) by family and version. */
+export const claudeName = (model: string): string => (modelName(model) !== model ? modelName(model) : `${model[0]!.toUpperCase()}${model.slice(1)}`);
+
 /** An agent's harness and model as the card's conversation names them: Codex · Sol, Gemini · Neon, Claude Code · Opus. */
 export function agentName(s: { harness: Harness; model: string }): string {
-  const model = s.harness === 'opencode' ? s.model : byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : `${s.model[0]!.toUpperCase()}${s.model.slice(1)}`;
+  const model = s.harness === 'opencode' ? s.model : byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : claudeName(s.model);
   return `${HARNESS_NAMES[s.harness]} · ${model}`;
 }
 

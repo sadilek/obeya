@@ -1091,9 +1091,11 @@ export class Board {
     if (agent !== null) {
       const { harness, model, effort, ...other } = (agent && typeof agent === 'object' ? agent : {}) as Record<string, unknown>;
       const both = harness !== undefined || model !== undefined;
+      // the model the card was switched to (`Workers.switchModel`), which no menu offers otherwise
+      const kept = !!card?.agent?.model && harness === card.agent.harness && model === card.agent.model;
       if (
         Object.keys(other).length ||
-        (both && (!HARNESSES.some((h) => h === harness) || typeof model !== 'string' || !modelFits(harness as Harness, model))) ||
+        (both && (!HARNESSES.some((h) => h === harness) || typeof model !== 'string' || !(kept || modelFits(harness as Harness, model)))) ||
         (effort !== undefined && !AGENT_EFFORTS.some((e) => e === effort)) ||
         (!both && effort === undefined)
       )
@@ -1102,6 +1104,16 @@ export class Board {
     }
     this.store.update(id, { agent: chosen && toJson(chosen) });
     this.changed();
+  }
+
+  /**
+   * The card's agents run on Claude Code's `model` (an id) from now on: the owner had the one at work
+   * switch to it, as the safeguards of the one it had stopped it. The card's own choice, as one
+   * picked before the start (`chooseAgent`), with the effort it has.
+   */
+  switchedTo(id: string, model: string) {
+    const own = fromJson(this.own(id).agent);
+    this.work(id, { agent: toJson<CardAgent>({ ...own, harness: 'claude', model }), model });
   }
 
   /**
