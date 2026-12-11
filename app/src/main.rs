@@ -146,40 +146,34 @@ fn say(de: &str, en: &str) -> String {
 /// A request to the server that names the owner's key and waits up to `patience` for its answer:
 /// its status and its JSON (null where it has none), or none when it does not answer.
 fn request(port: u16, method: &str, path: &str, body: Option<&serde_json::Value>, patience: Duration) -> Option<(u16, serde_json::Value)> {
-  // a redirect is an answer of its own, not followed: what answers on the port is Obeya or not
-  let agent = ureq::AgentBuilder::new()
-    .timeout_connect(Duration::from_millis(500))
-    .timeout(patience)
-    .redirects(0)
-    .build();
-  let req = agent.request(method, &format!("http://127.0.0.1:{port}{path}"));
-  let req = match key() {
-    Some(key) => req.set(KEY_HEADER, &key),
-    None => req,
-  };
-  let res = match body {
-    Some(body) => req.set("content-type", "application/json").send_string(&body.to_string()),
-    // an empty POST says so (Content-Length: 0)
-    None if method == "POST" => req.send_string(""),
-    None => req.call(),
-  };
-  match res {
-    // the status counts as the answer, whether or not its body arrives whole
-    Ok(res) => {
-      let status = res.status();
-      Some((
-        status,
-        res
-          .into_string()
-          .ok()
-          .and_then(|text| serde_json::from_str(&text).ok())
-          .unwrap_or(serde_json::Value::Null),
-      ))
-    }
-    // ureq takes a status from 400 up for an error
-    Err(ureq::Error::Status(status, _)) => Some((status, serde_json::Value::Null)),
-    Err(_) => None,
+  let agent = ureq::Agent::config_builder()
+    .timeout_connect(Some(Duration::from_millis(500)))
+    .timeout_global(Some(patience))
+    // a redirect is an answer of its own, not followed: what answers on the port is Obeya or not
+    .max_redirects(0)
+    .http_status_as_error(false)
+    // the server is on this machine: a proxy the environment names (HTTP_PROXY) has no way to it
+    .proxy(None)
+    .build()
+    .new_agent();
+  let mut req = ureq::http::Request::builder().method(method).uri(format!("http://127.0.0.1:{port}{path}"));
+  if let Some(key) = key() {
+    req = req.header(KEY_HEADER, key);
   }
+  let res = match body {
+    Some(body) => agent.run(req.header("content-type", "application/json").body(body.to_string()).ok()?),
+    // an empty POST says so (Content-Length: 0)
+    None if method == "POST" => agent.run(req.body("").ok()?),
+    None => agent.run(req.body(()).ok()?),
+  };
+  let mut res = res.ok()?;
+  let status = res.status().as_u16();
+  // the status counts as the answer, whether or not its body arrives whole
+  let text = res.body_mut().read_to_string().ok();
+  Some((
+    status,
+    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(serde_json::Value::Null),
+  ))
 }
 
 /// A JSON request to the server; its answer, or none when it fails.
