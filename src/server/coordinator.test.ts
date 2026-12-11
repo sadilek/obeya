@@ -364,11 +364,13 @@ describe('Coordinator', () => {
     const b = card('B');
     k.request(b.id);
     await settle();
+    const first = estimates().at(-1)!;
     k.dequeue(b.id);
+    // the first check's reading ends with it, so it cannot decide on the start made after it
+    await until(() => first.closed);
     board.patch(b.id, { body: 'Ganz anders.' });
     k.request(b.id);
-    // the first check's estimate comes in: it would have held B behind A
-    await scope(['src/a.ts'], [tag(a)]);
+    await until(() => estimates().length === 3);
     expect(item(b.id).queue).toMatchObject({ checking: true });
     expect(estimates().at(-1)!.inbox[0]).toContain('Ganz anders.');
     await scope(['src/b.ts']);
@@ -1149,7 +1151,7 @@ describe('Coordinator starts all workstreams of a project', () => {
     expect(item(w3.id).queue).toBeUndefined();
   });
 
-  test('a project’s start taken back and made again is judged afresh, not by the turn still running for the first', async () => {
+  test('a project’s start taken back ends the turn running for it, and one made again is judged afresh', async () => {
     const { p, w2, w3, w4 } = project();
     k.request(p.id);
     await settle();
@@ -1157,14 +1159,10 @@ describe('Coordinator starts all workstreams of a project', () => {
     docs = [{ ...docs[0]!, workstreams: [ws('W1', true), { ...ws('W2'), body: 'Ganz anders.' }, ws('W3'), ws('W4')] }];
     board.docsChanged();
     k.request(p.id);
-    // the first turn's schedule comes in: it would have started all three
-    await schedule([
-      [tag(w2), ['src/w2.ts'], [], [], ''],
-      [tag(w3), ['src/w3.ts'], [], [], ''],
-      [tag(w4), ['src/w4.ts'], [], [], ''],
-    ]);
+    // the first turn ended with the start taken back: it cannot start any of them
+    await until(() => schedules().length === 2);
+    expect(schedules()[0]!.closed).toBe(true);
     expect([w2, w3, w4].map((w) => item(w.id).queue)).toEqual([0, 1, 2].map(() => expect.objectContaining({ checking: true, together: p.id })));
-    expect(schedules()).toHaveLength(2);
     expect(schedules().at(-1)!.inbox[0]).toContain('Ganz anders.');
   });
 
