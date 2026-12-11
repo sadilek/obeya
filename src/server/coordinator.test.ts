@@ -542,6 +542,50 @@ describe('Coordinator', () => {
     expect(item(b.id).limitedUntil).toBeDefined();
   });
 
+  test('a card whose check waits for the usage limit starts anyway at the owner’s word, and the check holds up no card after it', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const a = card('A');
+    k.request(a.id);
+    await scope(['src/a.ts']);
+    const b = card('B');
+    k.request(b.id);
+    await settle();
+    const s = estimates().at(-1)!;
+    s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    s.emit({ type: 'idle' });
+    expect(item(b.id).limitedUntil).toBeDefined();
+    k.force(b.id);
+    await settle();
+    // it starts now; the check ends with its wait
+    expect(item(b.id).state).toBe('working');
+    expect(item(b.id).limitedUntil).toBeUndefined();
+    expect(s.closed).toBe(true);
+    expect(board.events(b.id).some((e) => e.kind === 'error')).toBe(false);
+    // the next card is judged at once, not after the limit
+    const c = card('C');
+    k.request(c.id);
+    await until(() => estimates().length === 3);
+  });
+
+  test('a check taken back while the usage limit holds it holds up no decision after it', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const a = card('A');
+    k.request(a.id);
+    await scope(['src/a.ts']);
+    const b = card('B');
+    k.request(b.id);
+    await settle();
+    const s = estimates().at(-1)!;
+    s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    s.emit({ type: 'idle' });
+    k.dequeue(b.id);
+    await until(() => s.closed);
+    expect(item(b.id).limitedUntil).toBeUndefined();
+    // started again, it is judged afresh right away
+    k.request(b.id);
+    await until(() => estimates().length === 3);
+  });
+
   test('without an estimate the card still starts, and says why', async () => {
     const a = card('A');
     k.request(a.id);

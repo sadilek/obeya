@@ -383,7 +383,9 @@ function agentRuntime() {
   const newest: AgentRuntime = { start: (spec, ...more) => sdkRuntime.start(spec.model ? { ...spec, model: harnesses.claudeModel(spec.model, hostName(spec.cwd) ?? undefined) } : spec, ...more) };
   // a harness that is at its usage limit for two hours from the start (`OBEYA_FAKE_LIMIT`: claude, codex or gemini), for demos and live checks of its fallback
   const fake = process.env.OBEYA_FAKE_LIMIT;
-  const atLimit = (h: Harness, r: AgentRuntime) => (fake === h ? limitedRuntime(Date.now() + 2 * 3_600_000) : r);
+  // (`OBEYA_FAKE_LIMIT_LIFTS`, in seconds: it lifts that long after the start, before its time, as one the owner reset)
+  const lifts = process.env.OBEYA_FAKE_LIMIT_LIFTS ? Date.now() + Number(process.env.OBEYA_FAKE_LIMIT_LIFTS) * 1000 : undefined;
+  const atLimit = (h: Harness, r: AgentRuntime) => (fake === h ? limitedRuntime(Date.now() + 2 * 3_600_000, lifts === undefined ? undefined : { at: lifts, runtime: r }) : r);
   // a worker's demos and artifacts go to the demo directory, outside its workspace
   const gemini = geminiRuntime({ dir: join(home, 'gemini'), writable: () => [demoDirectory(readDemoSettings(home))] });
   const opencode = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [demoDirectory(readDemoSettings(home))] });

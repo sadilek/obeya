@@ -6,6 +6,7 @@ import type { Language } from '../core/locale';
 import type { Item, UpstreamRef } from '../core/types';
 import type { AgentEffort, AgentSetting, Harness } from '../core/agents';
 import type { Listeners } from '../core/watched';
+import type { LiftNews } from './limits';
 import type { RepoSettings } from '../core/config';
 import type { Board } from './board';
 import type { FolderWorkspaces } from './folder';
@@ -115,8 +116,11 @@ export interface WorkerOptions {
    * itself; none where none is. Without it no card offers it.
    */
   moveTo?: (on: Harness, effort?: AgentEffort, to?: Harness) => AgentSetting | undefined;
-  /** Which harness is at its limit (`HarnessLimits`): a waiting worker's card offers to go on elsewhere once that changes. */
-  limits?: Listeners;
+  /**
+   * Which harness is at its limit (`HarnessLimits`): a waiting worker's card offers to go on elsewhere
+   * once that changes, and the worker goes on at once when the limit lifts before its time.
+   */
+  limits?: Listeners & Partial<LiftNews>;
   /** Where Obeya keeps a copy of each demo handed over (`keepDemo`), by card and handover; without it a demo's files are only where the worker made them. */
   keptDemos?: string;
   /** The directory demos go into on this machine (the demo settings'); `~/demos` when left out. */

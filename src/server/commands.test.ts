@@ -453,7 +453,7 @@ describe('the Coordinator remembers', () => {
     expect(heard.token).toBeDefined();
   });
 
-  test('starting a queued card starts it now despite the likely conflict; one still being checked starts by itself', async () => {
+  test('starting a queued card starts it now despite the likely conflict, one still being checked without waiting for the check', async () => {
     const running = board.create({ title: 'Export', x: 0, y: 0 });
     board.work(running.id, { state: 'working' });
     const behind = board.create({ title: 'Archiv', x: 0, y: 0 });
@@ -466,13 +466,14 @@ describe('the Coordinator remembers', () => {
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`${tag(behind)} [queued behind "Export"] "Archiv"`);
     expect(s.inbox[0]).toContain(`${tag(checking)} [queued: Obeya checks it for merge conflicts] "Login"`);
-    const refused = await s.call('act', { actions: [{ do: 'start', card: tag(behind) }, { do: 'start', card: tag(checking) }], confirm: 'Beide starten.' });
-    expect(refused).toContain(`action 2 (start on ${tag(checking)}): Obeya is still checking the card`);
-    s.call('act', { actions: [{ do: 'start', card: tag(behind) }], confirm: '„Archiv“ startet trotz Überschneidung.' });
+    s.call('act', { actions: [{ do: 'start', card: tag(behind) }, { do: 'start', card: tag(checking) }], confirm: 'Beide starten.' });
     s.emit({ type: 'idle' });
     k.arm((await heard).token!);
     await ran(k);
-    expect(executed).toEqual([{ do: 'force', card: behind.id }]);
+    expect(executed).toEqual([
+      { do: 'force', card: behind.id },
+      { do: 'force', card: checking.id },
+    ]);
   });
 
   test('a queued card is taken out of the queue; one that waits for nothing is not', async () => {

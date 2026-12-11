@@ -13,6 +13,7 @@ import { describeTool } from './agent-lines';
 import { board, dir, eachTest, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
 import { git } from './git';
 import { OUTAGE_OVER } from './runtime';
+import { HarnessLimits } from './limits';
 
 eachTest();
 
@@ -854,6 +855,28 @@ describe('workers', () => {
     expect(state(c.id)).toBe('working');
     runtime.last.emit({ type: 'text', text: 'Weiter mit den Tests.' });
     expect(board.item(c.id)!.statusLine).toBe('Exporter steht');
+    await workers.stop(c.id);
+  });
+
+  test('a worker the usage limit stopped goes on at once when an agent on its harness works again before the reset', async () => {
+    const limits = new HarnessLimits();
+    rebuild({ limits });
+    const c = manual();
+    await workers.start(c.id);
+    runtime.last.emit({ type: 'session', id: 'run-1' });
+    runtime.last.emit({ type: 'text', text: 'Ich schreibe die Tests.' });
+    runtime.last.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    runtime.last.emit({ type: 'idle' });
+    limits.hit('claude', Date.now() + 3_600_000);
+    const sent = runtime.last.inbox.length;
+    // a limit of another harness lifting is not its own
+    limits.hit('codex', Date.now() + 3_600_000);
+    limits.lifted('codex');
+    expect(runtime.last.inbox.length).toBe(sent);
+    // the owner reset the limit, and an agent on Claude Code works again
+    limits.lifted('claude');
+    expect(runtime.last.inbox.length).toBe(sent + 1);
+    expect(runtime.last.inbox.at(-1)).toContain('usage limit');
     await workers.stop(c.id);
   });
 
