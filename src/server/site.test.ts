@@ -155,7 +155,7 @@ const earlier = (path: string, text: string) => {
   for (const at of [siteDir(), deployed()]) {
     writeFileSync(join(at, path), text);
     const m = JSON.parse(readFileSync(join(at, MANIFEST), 'utf8'));
-    m.pages[slug].files[file] = { size: text.length, hash: new Bun.CryptoHasher('sha256').update(text).digest('hex') };
+    m.pages[slug].files[file] = { size: Buffer.byteLength(text), hash: new Bun.CryptoHasher('sha256').update(text).digest('hex') };
     writeFileSync(join(at, MANIFEST), JSON.stringify(m));
   }
 };
@@ -380,7 +380,7 @@ describe('a site Obeya keeps', () => {
     expect(copy).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off"><link rel="canonical" href="${URL_}auswertung-abc123/artifact/"><script>`);
     // opened at its own address, where it would run in the site's origin, it goes to its page
     expect(copy).toEndWith(`else location.replace("${URL_}auswertung-abc123/?alone")</script>`);
-    expect(copy).not.toContain('<h2>');
+    expect(copy).not.toContain('</h2>');
     expect(html_(copy)).toStartWith('<html><body><h2>Graph</h2>');
     // the host sends that again with its files, with the sandbox, and keeps their connections to the site
     expect(readFileSync(join(siteDir(), '_headers'), 'utf8')).toBe(
@@ -564,6 +564,10 @@ describe('a site Obeya keeps', () => {
     writeFileSync(join(art, 'a.svg'), 'x'.repeat(3000));
     const small = make(SITE({ maxFile: 2900 }));
     expect(await small.publish(page('two', { ...artifact, shared: ['one'] }))).toMatchObject({ why: expect.stringContaining('artifact-files.zip') });
+    // beside a file of the artifact's own of that name too
+    writeFileSync(join(art, 'artifact-files.zip'), 'PK');
+    expect(await small.publish(page('two', { ...artifact, shared: ['one'] }))).toMatchObject({ why: expect.stringContaining('artifact-files.zip') });
+    rmSync(join(art, 'artifact-files.zip'));
     // without such files it offers none
     rmSync(join(art, 'a.svg'));
     await target.publish(page('one', artifact));
@@ -586,6 +590,8 @@ describe('a site Obeya keeps', () => {
     expect(meta('video')).not.toHaveProperty('isolated');
     earlier('old/meta.json', JSON.stringify(was));
     for (const f of ['index.html', 'more/second.html']) earlier(`old/2/artifact/${f}`, `<body>${f} as it was</body>`);
+    const drawing = (url: string) => `<link rel="canonical" href="https://elsewhere.example/"><a href="${url}">the drawing</a>`;
+    earlier('old/2/artifact/index.html', drawing('a.svg'));
     earlier('old/2/artifact/a.svg', '<svg/>');
     // (another Obeya's: this one has read the directory already)
     rmSync(art, { recursive: true });
@@ -595,14 +601,23 @@ describe('a site Obeya keeps', () => {
     const said: string[] = [];
     writeFileSync(join(dir, 'fail'), '');
     expect(await other.publish(page('video', { shared: ['old'] }), (x) => said.push(x))).toMatchObject({ why: expect.stringContaining('deploy failed') });
+    // undone with the deploy that failed: its revision must not count up unseen
+    const kept = join(siteDir(there), 'old');
+    expect(JSON.parse(readFileSync(join(siteDir(there), 'obeya-site.json'), 'utf8')).pages.old.rev).toBe(before.rev);
+    expect(JSON.parse(readFileSync(join(kept, 'meta.json'), 'utf8'))).toEqual(was);
+    expect(readFileSync(join(kept, '2/artifact/index.html'), 'utf8')).toBe(drawing('a.svg'));
+    expect(readFileSync(join(kept, '2/artifact/a.svg'), 'utf8')).toBe('<svg/>');
+    expect(existsSync(join(kept, '2/artifact-files.zip'))).toBe(false);
     rmSync(join(dir, 'fail'));
     expect(await other.publish(page('video', { shared: ['old'] }), (x) => said.push(x))).toMatchObject({ url: `${URL_}video/` });
-    // said once: it stays secured here though the deploy failed
-    expect(said).toEqual([MESSAGES.en.share.isolated(1)]);
+    expect(said).toEqual([MESSAGES.en.share.isolated(1), MESSAGES.en.share.isolated(1)]);
+    // nothing set aside is left over
+    expect(readdirSync(join(siteDir(there), '../backup'))).toEqual([]);
     const at = join(deployed(), 'old');
     for (const f of ['index.html', 'more/second.html']) {
       const copy = readFileSync(join(at, '2/artifact', f), 'utf8');
-      expect(html_(copy)).toBe(`<body>${f} as it was</body>`);
+      // the link to a file that went into the ZIP leads to it inside the page
+      expect(html_(copy)).toBe(f === 'index.html' ? drawing(`data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`).replace(/<link.*?>/, '') : `<body>${f} as it was</body>`);
       expect(copy).toContain(`location.replace("${URL_}old/?alone=2")`);
       expect(copy.includes('rel="canonical"')).toBe(f === 'index.html');
     }
@@ -615,6 +630,24 @@ describe('a site Obeya keeps', () => {
     expect(entry).toMatchObject({ rev: before.rev + 1, at: before.at });
     expect(Object.keys(entry.files!)).toContain('2/artifact-files.zip');
     expect(Object.keys(entry.files!)).not.toContain('2/artifact/a.svg');
+  });
+
+  test('an older page too large for the site once secured goes into its ZIP, so the deploys go on', async () => {
+    const art = join(dir, 'artifact');
+    mkdirSync(art);
+    writeFileSync(join(art, 'index.html'), '<body>index</body>');
+    await target.publish(page('old', { title: 'T', text: 'Text.', kind: 'html', chapters: [], dir: art }));
+    const { isolated: _, ...was } = meta('old') as ReturnType<typeof meta> & { isolated?: true };
+    earlier('old/meta.json', JSON.stringify(was));
+    // two bytes of UTF-8 each, six as its code
+    const large = `<body>${'ü'.repeat(6000)}</body>`;
+    earlier('old/artifact/index.html', large);
+    const there = join(dir, 'there');
+    cpSync(home, there, { recursive: true });
+    const other = make(SITE({ maxFile: 30_000 }), there);
+    expect(await other.publish(page('video', { shared: ['old'] }))).toMatchObject({ url: `${URL_}video/` });
+    expect(existsSync(join(deployed(), 'old/artifact/index.html'))).toBe(false);
+    expect(readFileSync(join(deployed(), 'old/artifact-files.zip')).toString('utf8')).toContain(large);
   });
 
   test('a page names its repository the same from every clone of it, by a hash', async () => {

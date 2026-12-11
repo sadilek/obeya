@@ -57,10 +57,14 @@ const sealedHead = (own?: string) => `<!doctype html><html><head><meta charset="
  * end the string). `head`: what the head says besides, sandboxed or not.
  */
 export const sandboxedOnly = (html: string, own: string, page: string, head = ''): string =>
-  `${sealedHead(own)}${head}<script>document.currentScript.remove();if(self.origin==='null')document.write(${ascii(jsonInScript(html))});else location.replace(${ascii(jsonInScript(page))})</script>`;
+  `${sealedHead(own)}${head}<script>document.currentScript.remove();if(self.origin==='null')document.write(${asciiInScript(html)});else location.replace(${asciiInScript(page)})</script>`;
 
-/** JSON in ASCII alone, each other character by its code. */
-const ascii = (json: string) => json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/**
+ * Text as JSON for a `<script>` element in ASCII alone, each other character by its code. Of the `<`
+ * only those written so that could close the element or open a comment (`<!`, `</`, `<s`): a page is
+ * full of them, and a host takes a file only up to a size.
+ */
+const asciiInScript = (text: string) => JSON.stringify(text).replace(/<(?=[!/s])|[\u0080-\uffff]/gi, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * The page's height, sent to the page around it whenever it changes, by a pixel too: there the

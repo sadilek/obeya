@@ -141,14 +141,23 @@ alone (`?alone`). It is written while the document is parsed, so the page behave
 the file; whatever keeps the script from running keeps the artifact from running too. The text is
 ASCII: a host that claims a legacy encoding (Shift_JIS) could otherwise let the artifact end the
 string it stands in. Files that a browser could show as a page otherwise, or a server run (an SVG,
-XML, PHP, a type not known to be harmless, one with such a type earlier in its name, one starting
-with a tag, which a host may guess to be HTML) stay off the site: the page offers them as "Download
-files (ZIP)", and a link to one in the artifact opens it as a `data:` URL in the frame. A script that
-loads one by its name at run time finds it only through `fetch`.
+XML, PHP, a type not known to be harmless, one with such a type earlier in its name), or whose
+content could pass for HTML stay off the site: one that starts with a tag (after white space or
+control characters, which Safari looks past), and one that holds a tag anywhere if a host may not
+know its type (Markdown, source code, a log), since Safari shows a file sent without a type as HTML.
+The page offers them as "Download files (ZIP)", and a link to one in the artifact opens it as a
+`data:` URL in the frame (not at the artifact's own address under a host's `sandbox` header, where
+browsers open no `data:` page). A script that loads one by its name at run time finds it only through
+`fetch`, and only the one of the artifact's `index.html`.
 
 The first deploy after Obeya learned this (2026-12-11) secures the pages shared before in place, whichever
 machine shared them and also where their demos are gone, with a line in the log of the card whose
-change goes out; a page's `meta.json` says so (`isolated`). Its revision counts up, its dates stay.
+change goes out; a page's `meta.json` says so (`isolated`). Its revision counts up, its dates stay. It
+is undone with the change where the deploy fails or another machine's came in between: a revision
+counted up unseen could match the one under which another machine withdraws the page meanwhile, and
+bring it back. Where the live site has a newer revision that could not be fetched, it does not count
+up, so the newer one still wins. An older page that secured is over the host's limit for a file goes
+into the ZIP instead of holding every later deploy up.
 
 On a site the frame loads the artifact by its directory's address (`…/artifact/`, a later version's
 `…/2/artifact/`), and on a listed site the copy's `index.html` names that address for search engines

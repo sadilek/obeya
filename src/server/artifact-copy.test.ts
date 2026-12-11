@@ -77,6 +77,10 @@ describe('an artifact on a site', () => {
       'data.csv': 'a,b',
       'guessed.txt': ' \n<html><script>steal()</script>',
       'bom.csv': '\ufeff<html>',
+      'control.json': '\0\x1f<html>',
+      'doc.md': 'a <b>tag</b>',
+      'shell.sql': 'select 1 where a < 2',
+      'graph.rdf.csv': 'x',
       'chart.js': 'draw()',
       'build.ts': 'make()',
       'jquery.min.js': '1',
@@ -87,10 +91,12 @@ describe('an artifact on a site', () => {
     });
     const files = artifactFiles(dir);
     const held = await withheld(dir, files);
-    expect(held).toEqual(['LICENSE', 'bom.csv', 'feed.xml', 'guessed.txt', 'img/a.svg', 'named.html.toml', 'packed.html.gz', 'page.xhtml', 'run.php', 'unknown.foo']);
+    expect(held).toEqual(['LICENSE', 'bom.csv', 'control.json', 'doc.md', 'feed.xml', 'graph.rdf.csv', 'guessed.txt', 'img/a.svg', 'named.html.toml', 'packed.html.gz', 'page.xhtml', 'run.php', 'unknown.foo']);
     const written = opened((await artifactCopy(dir, files, 'https://demos.example.com', { ...site, held })).get('index.html')!, 'null').written!;
     const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
     expect(written).toContain(`<a href="${data}#part">the drawing</a><iframe src="${data}"></iframe><a href="data.csv">the data</a><a href="second.html">more</a>`);
+    // what its scripts may fetch of them is inside the page, whatever the type
+    expect(written).toContain('"control.json"');
     const zip = Buffer.from(withheldZip(dir, held)!).toString('latin1');
     for (const f of held) expect(zip).toContain(f);
     expect(zip).not.toContain('chart.js');
