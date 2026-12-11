@@ -656,6 +656,7 @@ const de = {
     downloadBad: (file: string) => `${file} von der Site passt nicht zu ihrem Manifest.`,
     pageKept: (file: string, here: boolean) =>
       `${file} von der Site passt nicht zu ihrem Manifest, auch ohne das, was der Host selbst einfügt. ${here ? 'Diese Seite geht in dem Stand hinaus, den dieser Rechner von ihr hat' : 'Diese Seite fehlt in diesem Deploy'}; der Rechner, der sie geteilt hat, deployt sie wieder, sobald er es bemerkt.`,
+    isolated: (n: number) => `Ältere Seiten mit Artefakten abgesichert (${n}): Auch unter ihrer eigenen Adresse laufen die Artefakte jetzt nur noch in der Sandbox.`,
     cameBetween: 'Der Deploy eines anderen Rechners kam dazwischen; noch eine Runde.',
     lostTwice: 'Zweimal kam der Deploy eines anderen Rechners dazwischen; die Site zeigt die Änderung nicht. Bitte noch einmal.',
     notSeenYet: 'Die Site zeigt den neuen Stand noch nicht; der nächste Deploy prüft wieder.',
@@ -1245,6 +1246,7 @@ const en: Messages = {
     downloadBad: (file: string) => `${file} from the site does not match its manifest.`,
     pageKept: (file: string, here: boolean) =>
       `${file} from the site does not match its manifest, even without what the host adds itself. ${here ? 'This page goes out as this machine has it' : 'This deploy goes without this page'}; the machine that shared it deploys it again once it notices.`,
+    isolated: (n: number) => `Secured older pages with artifacts (${n}): at their own address too, the artifacts now run in the sandbox only.`,
     cameBetween: 'Another machine’s deploy came in between; one more round.',
     lostTwice: 'Another machine’s deploy came in between twice; the site does not show the change. Please try again.',
     notSeenYet: 'The site does not show the new state yet; the next deploy checks again.',

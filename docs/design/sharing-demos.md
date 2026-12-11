@@ -131,6 +131,23 @@ an owner's file into a public page. Still not loading: a Web Worker's script, an
 computed path, a font set from a script, and behind a login a file a script names at run time. A
 ZIP's page opened from disk lets the frame keep its origin (`file:` has no site to protect).
 
+On a site every file also has an address of its own, outside that frame, where a script would run in
+the site's origin: with the rights of every page there (on `<user>.github.io`, of every Pages site of
+that user), behind a login with the viewer's. No host is relied on to prevent that (see the headers
+below). Each HTML page of the copy holds the artifact's HTML as text in a script, which writes it into
+the document only where the document has no origin (`self.origin` is `null`: in the page's sandboxed
+frame, or under a host's `sandbox` header); elsewhere it goes to the shared page showing that artifact
+alone (`?alone`). It is written while the document is parsed, so the page behaves as if it stood in
+the file; whatever keeps the script from running keeps the artifact from running too. Files that a
+browser could show as a page otherwise (an SVG, XML, a type not known to be harmless, one starting
+with a tag, which a host may guess to be HTML) stay off the site: the page offers them as "Download
+files (ZIP)", and a link to one in the artifact opens it as a `data:` URL in the frame. A script that
+loads one by its name at run time finds it only through `fetch`.
+
+The first deploy after Obeya learned this (2026-12-11) secures the pages shared before in place, whichever
+machine shared them and also where their demos are gone, with a line in the log of the card whose
+change goes out; a page's `meta.json` says so (`isolated`). Its revision counts up, its dates stay.
+
 On a site the frame loads the artifact by its directory's address (`…/artifact/`, a later version's
 `…/2/artifact/`), and on a listed site the copy's `index.html` names that address for search engines
 (`<link rel="canonical">`, absolute, in place of one the artifact names itself), so each artifact is
@@ -142,11 +159,12 @@ demo on the card): each HTML page of the copy starts with that CSP as a meta tag
 `file:`; a single-file export carries it through `srcdoc`. The page around allows its frame only its
 own files, so the artifact cannot navigate elsewhere, and turns DNS prefetching off. Where the host
 reads `_headers` (Cloudflare Pages, Netlify), Obeya writes one: the artifact's files get the CSP, the
-sandbox (opened directly, a file does not run in the site's origin) and `Connection-Allowlist:
-(response-origin)` against `preconnect` and WebRTC (Chrome 152 on). Elsewhere, and in Firefox and
-Safari, those two stay open (no meta tag carries the header, no engine heeds `webrtc 'block'`), as
-does an SVG with scripts opened in the frame; under `file:` the artifact may load any file of the
-disk.
+sandbox (so the artifact shows at its own address too, for search engines) and `Connection-Allowlist:
+(response-origin)` against `preconnect` and WebRTC (Chrome 152 on). These headers are a second line,
+not the isolation: Cloudflare Pages matches its rules against the address as written and serves
+`…/%61rtifact/` without any of them, and GitHub Pages sends none of a site's own (2026-12-11).
+Elsewhere, and in Firefox and Safari, `preconnect` and WebRTC stay open (no meta tag carries the
+header, no engine heeds `webrtc 'block'`); under `file:` the artifact may load any file of the disk.
 
 #### Outdated pages
 
@@ -580,6 +598,14 @@ lacking that revision with its next check and deploys it again.
   `index.html`, and the artifact named no address. Every host answers the directory's address, as it
   does a page's. Rejected: a canonical to the page around it (a different page, which search
   engines take as a hint they may ignore), `noindex` on artifacts (an analysis is worth finding).
+- **An artifact's own address is isolated by the file, not by the host** (2026-12-11): what hosts send
+  differs, and even Cloudflare Pages leaves the headers out for an address written another way.
+  Rejected: a host name of its own for artifacts (a second site to set up at each host, and one per
+  user is all `github.io` gives), checking the live site's headers and publishing accordingly (the
+  check sees one spelling of one address), every artifact as a download (nobody opens an analysis
+  from a ZIP), the artifact as the frame's `srcdoc` (its links, `#` parts and relative addresses
+  break, and it could not be listed), a guard script before the artifact's markup (where it does not
+  run, the artifact does).
 - **A page of work landed without a PR links its commit** (owner, 2026-10-30): a repository that
   commits to `main` directly has no PR to link back to, but its commit is as good a source. Several
   commits get the comparison over them, since the last alone shows only part of the change.

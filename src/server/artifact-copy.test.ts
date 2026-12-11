@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { artifactCopy } from './artifact-copy';
+import { artifactCopy, withheld, withheldZip } from './artifact-copy';
 import { artifactFiles } from './demo-files';
 
 const root = mkdtempSync(join(tmpdir(), 'obeya-artifact-copy-'));
@@ -35,6 +35,62 @@ function answering(index: string, href: string) {
   return { fetch: window.fetch as (input: RequestInfo, init?: RequestInit) => Promise<Response>, xhr: () => new XMLHttpRequest(), asked, opened };
 }
 
+/** What a site's page does, opened in a document of this origin: the HTML it writes into it, or where it goes. */
+function opened(page: string, origin: string): { written?: string; to?: string } {
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  // nothing of the artifact stands in the file as markup
+  expect(scripts).toHaveLength(1);
+  expect(page).toEndWith('</script>');
+  const did: { written?: string; to?: string } = {};
+  new Function('self', 'document', 'location', scripts[0]![1]!)({ origin }, { currentScript: { remove() {} }, write: (html: string) => (did.written = html) }, { replace: (url: string) => (did.to = url) });
+  return did;
+}
+
+describe('an artifact on a site', () => {
+  const site = { page: 'https://demos.example.com/chart/?alone' };
+
+  test('runs in a sandbox alone: opened in the site\'s origin, each of its pages goes to the page around it', async () => {
+    const files = { 'index.html': '<h1>Chart</h1><script>draw("<!--</script>")</script><img src="a.svg">', 'a.svg': '<svg/>', 'more/second.HTM': '<p>\u2028second</p>' };
+    const { dir } = await copyOf(files);
+    const copy = await artifactCopy(dir, artifactFiles(dir), 'https://demos.example.com', site);
+    for (const [f, has] of [['index.html', '<h1>Chart</h1><script>draw("<!--</script>")</script><img src="data:image/svg+xml;base64,'], ['more/second.HTM', '<p>\u2028second</p>']] as const) {
+      const page = copy.get(f)!;
+      expect(page).toStartWith(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' https://demos.example.com data: blob:;`);
+      expect(opened(page, 'null').written).toContain(has);
+      for (const origin of ['https://demos.example.com', 'http://localhost:4000']) expect(opened(page, origin)).toEqual({ to: site.page });
+    }
+  });
+
+  test('keeps the files a browser may show as a page off the site, in a ZIP; a link to one finds it inside the page', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>steal()</script></svg>';
+    const { dir } = await copyOf({
+      'index.html': '<a href="img/a.svg#part">the drawing</a><iframe src="img/a.svg"></iframe><a href="data.csv">the data</a><a href="second.html">more</a>',
+      'second.html': 'second',
+      'img/a.svg': svg,
+      'feed.xml': '<rss/>',
+      'page.xhtml': '<html/>',
+      'unknown.foo': 'x',
+      'LICENSE': 'x',
+      'data.csv': 'a,b',
+      'guessed.txt': ' \n<html><script>steal()</script>',
+      'bom.csv': '\ufeff<html>',
+      'chart.js': 'draw()',
+      'build.ts': 'make()',
+      'photo.PNG': 'png',
+    });
+    const files = artifactFiles(dir);
+    const held = withheld(dir, files);
+    expect(held).toEqual(['LICENSE', 'bom.csv', 'feed.xml', 'guessed.txt', 'img/a.svg', 'page.xhtml', 'unknown.foo']);
+    const written = opened((await artifactCopy(dir, files, 'https://demos.example.com', { ...site, held })).get('index.html')!, 'null').written!;
+    const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+    expect(written).toContain(`<a href="${data}#part">the drawing</a><iframe src="${data}"></iframe><a href="data.csv">the data</a><a href="second.html">more</a>`);
+    const zip = Buffer.from(withheldZip(dir, held)!).toString('latin1');
+    for (const f of held) expect(zip).toContain(f);
+    expect(zip).not.toContain('chart.js');
+    expect(withheldZip(dir, [])).toBeNull();
+  });
+});
+
 describe('artifactCopy', () => {
   test('gives its other pages the same policy, which it may open in its frame', async () => {
     const { copy } = await copyOf({ 'index.html': '<a href="more/second.html">more</a>', 'more/second.html': '<script>fetch("https://elsewhere.example/")</script>' });
@@ -54,13 +110,14 @@ describe('artifactCopy', () => {
   test('names the address it is to be listed under, in its head and in place of one the artifact names itself', async () => {
     const files = { 'index.html': '<!doctype html><html lang="en"><head><link rel="canonical" href="https://elsewhere.example/chart"><title>T</title></head><body><a href="more.html">more</a></body></html>', 'more.html': '<link rel=canonical href="https://elsewhere.example/more">' };
     const { dir } = await copyOf(files);
-    const copy = await artifactCopy(dir, artifactFiles(dir), 'https://demos.example.com', 'https://demos.example.com/chart/artifact/');
+    const copy = await artifactCopy(dir, artifactFiles(dir), 'https://demos.example.com', { page: 'https://demos.example.com/chart/?alone', canonical: 'https://demos.example.com/chart/artifact/' });
     const index = copy.get('index.html')!;
-    expect(index).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off"><link rel="canonical" href="https://demos.example.com/chart/artifact/"><!doctype html><html lang="en"><head>`);
+    expect(index).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off"><link rel="canonical" href="https://demos.example.com/chart/artifact/"><script>`);
+    expect(opened(index, 'null').written).toStartWith('<!doctype html><html lang="en"><head>');
     expect(index).not.toContain('elsewhere.example/chart');
     expect(index.match(/rel="?canonical/g)).toHaveLength(1);
     // its other pages are only ever at their own address
-    expect(copy.get('more.html')).toContain('<link rel=canonical href="https://elsewhere.example/more">');
+    expect(opened(copy.get('more.html')!, 'null').written).toContain('<link rel=canonical href="https://elsewhere.example/more">');
     // without an address to name (an unlisted site, a ZIP) it keeps the artifact's own
     expect((await copyOf(files)).copy.get('index.html')).toContain('<link rel="canonical" href="https://elsewhere.example/chart">');
   });
