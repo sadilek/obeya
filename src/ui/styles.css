@@ -2201,6 +2201,10 @@ button.link:hover { text-decoration: underline; }
 @keyframes markhint { 0% { opacity: 0; } 6% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; } }
 
 #ringback { position: fixed; inset: 0; z-index: 70; }
+/* a group deleted in the ring has its "Undo" within reach while the ring is open: over it, and at the
+   top where a ring low on the screen stands in the confirmations' place */
+#ringback ~ #acks { z-index: 71; }
+#ringback.low ~ #acks { bottom: auto; top: 70px; }
 #ringback .ring { position: absolute; width: 0; height: 0; }
 /* the canvas behind the ring and its names steps back under a frosted halo that fades out at its
    edge, so they stand out on a busy canvas and the cards further away stay in view */

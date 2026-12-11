@@ -163,7 +163,7 @@ const de = {
     none: 'Keine Gruppe',
     name: 'Name der Gruppe',
     remove: 'Gruppe löschen',
-    removed: (name: string) => `Gruppe „${name}“ gelöscht`,
+    removed: (names: string[]) => `${names.length === 1 ? 'Gruppe' : 'Gruppen'} ${names.map((n) => `„${n}“`).join(', ')} gelöscht`,
     open: (n: number) => (n === 0 ? 'Keine offenen Aufgaben' : n === 1 ? '1 offene Aufgabe' : `${n} offene Aufgaben`),
     /** On a group's name on the canvas. */
     markTip: 'Klick: alle Aufgaben der Gruppe markieren (mit Umschalt: dazunehmen)',
@@ -2711,7 +2711,7 @@ const en: Strings = {
     none: 'No group',
     name: 'Group name',
     remove: 'Delete group',
-    removed: (name: string) => `Group “${name}” deleted`,
+    removed: (names: string[]) => `${names.length === 1 ? 'Group' : 'Groups'} ${names.map((n) => `“${n}”`).join(', ')} deleted`,
     open: (n: number) => (n === 0 ? 'No open tasks' : n === 1 ? '1 open task' : `${n} open tasks`),
     markTip: 'Click: mark all tasks of the group (with Shift: add them)',
   },

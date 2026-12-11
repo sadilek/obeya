@@ -40,6 +40,14 @@ export function useMarking({ placed, byId, cam, showAck, fail }: { placed: Place
     return () => clearTimeout(h);
   }, [markHint]);
   const [ring, setRing] = useState<{ at: Pos; ids: string[] } | null>(null);
+  /** The groups deleted in the open ring, which one "Undo" brings back together. */
+  const deleted = useRef<{ group: Group; cards: string[] }[]>([]);
+  // a group deleted in the ring goes from it at once, before the server's word
+  const [goneGroups, setGoneGroups] = useState<string[]>([]);
+  const openRing = (at: Pos, ids: string[]) => {
+    deleted.current = [];
+    setRing({ at, ids });
+  };
 
   /** Shift + press on the empty canvas: a lasso starts. */
   const startLasso = (e: React.PointerEvent) => {
@@ -99,11 +107,13 @@ export function useMarking({ placed, byId, cam, showAck, fail }: { placed: Place
     if (i?.parent) i = byId(i.parent);
     if (!i) return;
     e.preventDefault();
-    setRing({ at: { x: e.clientX, y: e.clientY }, ids: marked.includes(i.id) ? marked : [i.id] });
+    openRing({ x: e.clientX, y: e.clientY }, marked.includes(i.id) ? marked : [i.id]);
   }
   async function assignGroup(to: { group: string | null } | { name: string }) {
     const r = ring!;
     setRing(null);
+    // "Undo" for a group deleted just now leaves these cards where they go
+    for (const d of deleted.current) d.cards = d.cards.filter((id) => !r.ids.includes(id));
     // the territory grows from the pointer, or from the one card it is for
     const one = r.ids.length === 1 ? placed.find((p) => p.item.id === r.ids[0])?.b : undefined;
     growFrom(r.ids, one ? centre(one) : toWorld(cam.current, r.at.x, r.at.y));
@@ -114,15 +124,26 @@ export function useMarking({ placed, byId, cam, showAck, fail }: { placed: Place
       fail(e);
     }
   }
-  /** The × on a group's name in the colour ring: its cards belong to none, with a moment to undo. */
+  /**
+   * The × on a group's name in the colour ring: its cards belong to none, with a moment to undo. The
+   * ring stays open for the next one, so "Undo" brings back all deleted while it was.
+   */
   async function deleteGroup(g: Group) {
-    setRing(null);
+    const list = deleted.current;
+    setGoneGroups((ids) => [...ids, g.id]);
     try {
-      const gone = await api.deleteGroup(g.id);
-      showAck(t.groups.removed(g.name), () => api.createGroup(gone.group.name, gone.cards, gone.group.hue));
+      list.push(await api.deleteGroup(g.id));
     } catch (e) {
-      fail(e);
+      setGoneGroups((ids) => ids.filter((id) => id !== g.id));
+      return fail(e);
     }
+    showAck(t.groups.removed(list.map((d) => d.group.name)), async () => {
+      try {
+        for (const { group, cards } of list.splice(0)) if (cards.length) await api.createGroup(group.name, cards, group.hue);
+      } catch (e) {
+        fail(e);
+      }
+    });
   }
   return {
     lasso,
@@ -140,10 +161,11 @@ export function useMarking({ placed, byId, cam, showAck, fail }: { placed: Place
     dropped,
     clear: () => setSelection([]),
     ringAt,
-    groupMarked: (at: Pos) => setRing({ at, ids: marked }),
+    groupMarked: (at: Pos) => openRing(at, marked),
     closeRing: () => setRing(null),
     assignGroup,
     deleteGroup,
+    goneGroups,
   };
 }
 
@@ -169,7 +191,7 @@ export function MarkingLayer({ m, placed, cam, side, still, groups, items }: { m
         <Ring
           at={m.ring.at}
           count={m.ring.ids.length}
-          groups={groups}
+          groups={groups.filter((g) => !m.goneGroups.includes(g.id))}
           open={openPerGroup(items)}
           onPick={(group) => m.assignGroup({ group })}
           onCreate={(name) => m.assignGroup({ name })}

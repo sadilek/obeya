@@ -454,7 +454,11 @@ Each group's name stands beside its ball with its count of cards still to be don
 pale, a candidate for deleting. Behind the ring the canvas steps back under a frosted halo and holds
 still. A ball or a group's name lights up while the pointer is on it and a click on it takes it; a
 click anywhere else (the halo, the canvas, the middle) or Esc closes the ring and changes nothing.
-The lit group's name carries a × that deletes it (its cards, archived ones too, belong to none), with "Undo".
+The lit group's name carries a × that deletes it (its cards, archived ones too, belong to none), with
+"Undo". The ring stays open, so that several can be deleted before one is picked, and "Undo" brings
+back all deleted in it, except cards put into a group there since. The other balls keep their places
+meanwhile (the gap closes the next time the ring opens), so that no ball slides under the pointer, and
+the second press of a double click on the × does nothing.
 
 The Coordinator has the tools `group` (by name; a new name creates the group), `ungroup` and
 `rename_group`, and sees each card's group.

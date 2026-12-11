@@ -461,7 +461,7 @@ export function inside(p: Pt, poly: Pt[]) {
 
 // ------------------------------------------------------------------ colour ring
 
-type Ball = { kind: 'group'; g: Group } | { kind: 'new' } | { kind: 'none' };
+type Ball = { kind: 'group'; g: Group } | { kind: 'gap' } | { kind: 'new' } | { kind: 'none' };
 const RADIUS = 84;
 /** Where a group's name starts, out from the middle: just past its ball, also when that is picked and grows. */
 const LABEL_RADIUS = 124;
@@ -472,11 +472,26 @@ const RING_MARGIN = 120;
 const BALL_RADIUS = 19;
 /** How far beyond its edge a ball takes clicks, where its neighbours leave room for that. */
 const BALL_REACH = 8;
+/** The room the confirmations above the microphone take at the bottom of the screen (`#acks` in styles.css). */
+const ACKS_ROOM = 190;
+/** How long after a press on a group's × the ring takes no press: the second half of a double click, where the × was. */
+const DOUBLE_PRESS_MS = 500;
+
+/**
+ * Which group sits where in the open ring: one that goes leaves its seat empty (`null`), so the
+ * others stay where they are; one that comes takes the first empty seat, or a new one.
+ */
+export function seats(before: (string | null)[], ids: string[]): (string | null)[] {
+  const come = ids.filter((id) => !before.includes(id));
+  const kept = before.map((id) => (id && ids.includes(id) ? id : (come.shift() ?? null)));
+  return [...kept, ...come];
+}
 
 /**
  * A ring of colour balls around `at` (screen): the groups, each with its name and how many of its
  * cards are still to be done beside it, a new one, none. A ball or its name lights up under the pointer and a click takes it; a new
- * group asks for its name first. A click anywhere else closes the ring. The lit group's name carries a × that deletes the group.
+ * group asks for its name first. A click anywhere else closes the ring. The lit group's name carries a × that deletes the group and
+ * leaves the ring open, the other balls where they are.
  */
 export function Ring({
   at: pointer,
@@ -499,14 +514,21 @@ export function Ring({
   onClose: () => void;
 }) {
   // the ring stays clear of the screen's edges and the bar, the groups' names with it
-  const mx = groups.length ? LABEL_RADIUS + LABEL_MAX : RING_MARGIN;
-  const my = groups.length ? LABEL_RADIUS + 24 : RING_MARGIN;
+  const seated = useRef<(string | null)[]>([]);
+  seated.current = seats(seated.current, groups.map((g) => g.id));
+  const mx = seated.current.length ? LABEL_RADIUS + LABEL_MAX : RING_MARGIN;
+  const my = seated.current.length ? LABEL_RADIUS + 24 : RING_MARGIN;
   const at = { x: Math.min(Math.max(pointer.x, mx), innerWidth - mx), y: Math.min(Math.max(pointer.y, my + 50), innerHeight - my) };
-  const balls: Ball[] = [...groups.map((g) => ({ kind: 'group' as const, g })), { kind: 'new' }, { kind: 'none' }];
+  const inSeat = (id: string | null): Ball => {
+    const g = groups.find((x) => x.id === id);
+    return g ? { kind: 'group', g } : { kind: 'gap' };
+  };
+  const balls: Ball[] = [...seated.current.map(inSeat), { kind: 'new' }, { kind: 'none' }];
   const [hot, setHot] = useState(-1);
   const [naming, setNaming] = useState(false);
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const deletedAt = useRef(-Infinity);
   const angle = (k: number) => -Math.PI / 2 + (k * 2 * Math.PI) / balls.length;
   // a ball's click area reaches at most halfway to the next ball, so with many groups a click on a
   // ball's visible edge never lands in its neighbour's area
@@ -527,37 +549,55 @@ export function Ring({
   }, [naming]);
   function pick(k: number) {
     const b = balls[k]!;
+    if (b.kind === 'gap') return;
     if (b.kind === 'new') return setNaming(true);
     onPick(b.kind === 'group' ? b.g.id : null);
   }
   const hb = balls[hot];
-  const caption = naming ? '' : !hb ? t.groups.cards(count) : hb.kind === 'group' ? hb.g.name : hb.kind === 'new' ? t.groups.create : t.groups.none;
+  const caption = naming ? '' : !hb || hb.kind === 'gap' ? t.groups.cards(count) : hb.kind === 'group' ? hb.g.name : hb.kind === 'new' ? t.groups.create : t.groups.none;
   // a ball or a name lights up under the pointer and takes a click; a click anywhere else closes the ring unchanged
   const hover = (k: number) => (e: React.PointerEvent) => (e.stopPropagation(), naming || setHot(k));
   const take = (k: number) => (e: React.PointerEvent) => (e.preventDefault(), e.stopPropagation(), naming ? onClose() : pick(k));
+  const remove = (g: Group) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    deletedAt.current = e.timeStamp;
+    setHot(-1);
+    onDelete(g);
+  };
   return (
-    <div id="ringback" onPointerMove={() => setHot(-1)} onPointerDown={(e) => (e.preventDefault(), onClose())} onContextMenu={(e) => e.preventDefault()}>
+    <div
+      id="ringback"
+      className={at.y + my > innerHeight - ACKS_ROOM ? 'low' : ''}
+      onPointerMove={() => setHot(-1)}
+      onPointerDownCapture={(e) => e.timeStamp - deletedAt.current < DOUBLE_PRESS_MS && (e.preventDefault(), e.stopPropagation())}
+      onPointerDown={(e) => (e.preventDefault(), onClose())}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <div className={`ring${open ? ' open' : ''}`} style={{ left: at.x, top: at.y, '--reach': `${reach}px` } as React.CSSProperties}>
         <div className="rhalo" />
-        {balls.map((b, k) => (
-          <div
-            key={b.kind === 'group' ? b.g.id : b.kind}
-            className={`ball ${b.kind}${k === hot ? ' hot' : ''}`}
-            aria-label={b.kind === 'group' ? b.g.name : b.kind === 'new' ? t.groups.create : t.groups.none}
-            style={
-              {
-                '--h': b.kind === 'group' ? b.g.hue : 0,
-                '--bx': `${Math.cos(angle(k)) * RADIUS}px`,
-                '--by': `${Math.sin(angle(k)) * RADIUS}px`,
-                transitionDelay: `${k * 28}ms`,
-              } as React.CSSProperties
-            }
-            onPointerMove={hover(k)}
-            onPointerDown={take(k)}
-          >
-            {b.kind === 'new' ? '+' : b.kind === 'none' ? '∅' : ''}
-          </div>
-        ))}
+        {balls.map(
+          (b, k) =>
+            b.kind !== 'gap' && (
+              <div
+                key={b.kind === 'group' ? b.g.id : b.kind}
+                className={`ball ${b.kind}${k === hot ? ' hot' : ''}`}
+                aria-label={b.kind === 'group' ? b.g.name : b.kind === 'new' ? t.groups.create : t.groups.none}
+                style={
+                  {
+                    '--h': b.kind === 'group' ? b.g.hue : 0,
+                    '--bx': `${Math.cos(angle(k)) * RADIUS}px`,
+                    '--by': `${Math.sin(angle(k)) * RADIUS}px`,
+                    transitionDelay: `${k * 28}ms`,
+                  } as React.CSSProperties
+                }
+                onPointerMove={hover(k)}
+                onPointerDown={take(k)}
+              >
+                {b.kind === 'new' ? '+' : b.kind === 'none' ? '∅' : ''}
+              </div>
+            ),
+        )}
         {balls.map(
           (b, k) =>
             b.kind === 'group' && (
@@ -585,7 +625,7 @@ export function Ring({
                     className="gdel"
                     title={t.groups.remove}
                     aria-label={t.groups.remove}
-                    onPointerDown={(e) => (e.preventDefault(), e.stopPropagation(), onDelete(b.g))}
+                    onPointerDown={remove(b.g)}
                   >
                     ×
                   </button>
