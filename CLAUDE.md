@@ -25,6 +25,8 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   `~/.obeya` of a running Obeya): `bun scripts/scratch-obeya.ts <stage.json>` stages one with its
   cards in about a second (its header describes the stage file; `--stop <port>` ends it). Its
   workers are idle; with `--real-workers` they are real agents on the machine's Claude login.
+  With real OpenCode agents, use OpenCode's free models wherever possible instead of a local model
+  server (llama-server, Ollama), which takes up too much of the owner's memory.
 - After a change under `app/` (the Mac app's shell): `bun run app --check`.
 - UI checks run in a headless browser through the `browser` skill of Obeya's plugin
   (`obeya:browser`; a session without the plugin reads `plugin/skills/browser/SKILL.md`): `input`
