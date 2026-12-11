@@ -52,10 +52,15 @@ const sealedHead = (own?: string) => `<!doctype html><html><head><meta charset="
  * Opened at its own address without one, it would run in the site's origin; there the script goes
  * to `page`, which shows it in its frame. Whatever keeps the script from running keeps the page from
  * running too. The HTML is parsed right where the script stands, so the page is the same as a sealed
- * one. `head`: what the head says besides, sandboxed or not.
+ * one. The text is ASCII, which reads the same in whatever character encoding a host says the file
+ * has (in Shift_JIS, the last byte of a character could take the backslash before a quote along and
+ * end the string). `head`: what the head says besides, sandboxed or not.
  */
 export const sandboxedOnly = (html: string, own: string, page: string, head = ''): string =>
-  `${sealedHead(own)}${head}<script>document.currentScript.remove();if(self.origin==='null')document.write(${jsonInScript(html)});else location.replace(${jsonInScript(page)})</script>`;
+  `${sealedHead(own)}${head}<script>document.currentScript.remove();if(self.origin==='null')document.write(${ascii(jsonInScript(html))});else location.replace(${ascii(jsonInScript(page))})</script>`;
+
+/** JSON in ASCII alone, each other character by its code. */
+const ascii = (json: string) => json.replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * The page's height, sent to the page around it whenever it changes, by a pixel too: there the

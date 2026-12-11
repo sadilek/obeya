@@ -25,7 +25,7 @@
 // elsewhere, or a module import that leads out of it, would publish a file of this machine.
 
 import { closeSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { inScript, jsonInScript, sandboxedOnly, sealed, withHeightReport } from '../core/frame';
 import { demoFile } from './demo-files';
 import { esc } from './demo-page';
@@ -45,19 +45,21 @@ function read(dir: string, f: string): Buffer | null {
 export const isPageFile = (f: string) => /\.html?$/i.test(f);
 
 /** Types no browser runs on their own: media, fonts, scripts and styles (which a page must load), data, text, source code. */
-const INERT = /\.(?:[cm]?[jt]sx?|css|py|sh|sql|ya?ml|toml|log|diff|patch|json|map|txt|md|csv|tsv|vtt|srt|png|apng|jpe?g|gif|webp|avif|bmp|ico|mp4|m4v|mov|webm|ogv|mp3|m4a|wav|ogg|oga|flac|aac|woff2?|ttf|otf|eot|wasm|glb|pdf|zip|gz)$/i;
+const INERT = /\.(?:[cm]?[jt]sx?|css|sql|ya?ml|toml|log|diff|patch|json|map|txt|md|csv|tsv|vtt|srt|png|apng|jpe?g|gif|webp|avif|bmp|ico|mp4|m4v|mov|webm|ogv|mp3|m4a|wav|ogg|oga|flac|aac|woff2?|ttf|otf|eot|wasm|glb|pdf|zip)$/i;
+/** A type a browser or a server runs, anywhere in a file's name: a host may go by it where it does not know the last one (Apache takes `a.html.toml` for HTML). */
+const ACTIVE = /\.(?:[xs]?html?|xht|svgz?|xml|xslt?|mht|mhtml|php\d?|phtml|phar|cgi|pl|py|rb|sh|aspx?|jsp)(?:\.|$)/i;
 
 /** How much of a file a browser or a host reads to guess the type of one it has none for (1445 bytes, WHATWG MIME Sniffing). */
 const SNIFFED = 1500;
 
 /**
  * The files of an artifact's directory that stay off a site, where a browser may show them as a page
- * of the site's origin: all but the artifact's pages that are of no inert type (an SVG, XML, a type
- * a host may not know), or start with a tag, so a host that guesses a type by the content could
+ * of the site's origin, or a host run them: all but the artifact's pages that are of no inert type
+ * (an SVG, XML, a type a host may not know), name an active one before it, or start with a tag, so a host that guesses a type by the content could
  * call them HTML.
  */
 export function withheld(dir: string, files: string[]): string[] {
-  return files.filter((f) => !isPageFile(f) && (!INERT.test(f) || startsWithTag(join(dir, f))));
+  return files.filter((f) => !isPageFile(f) && (!INERT.test(f) || ACTIVE.test(basename(f)) || startsWithTag(join(dir, f))));
 }
 
 function startsWithTag(path: string): boolean {

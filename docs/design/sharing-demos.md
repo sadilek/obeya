@@ -138,8 +138,10 @@ below). Each HTML page of the copy holds the artifact's HTML as text in a script
 the document only where the document has no origin (`self.origin` is `null`: in the page's sandboxed
 frame, or under a host's `sandbox` header); elsewhere it goes to the shared page showing that artifact
 alone (`?alone`). It is written while the document is parsed, so the page behaves as if it stood in
-the file; whatever keeps the script from running keeps the artifact from running too. Files that a
-browser could show as a page otherwise (an SVG, XML, a type not known to be harmless, one starting
+the file; whatever keeps the script from running keeps the artifact from running too. The text is
+ASCII: a host that claims a legacy encoding (Shift_JIS) could otherwise let the artifact end the
+string it stands in. Files that a browser could show as a page otherwise, or a server run (an SVG,
+XML, PHP, a type not known to be harmless, one with such a type earlier in its name, one starting
 with a tag, which a host may guess to be HTML) stay off the site: the page offers them as "Download
 files (ZIP)", and a link to one in the artifact opens it as a `data:` URL in the frame. A script that
 loads one by its name at run time finds it only through `fetch`.

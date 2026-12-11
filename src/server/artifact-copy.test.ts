@@ -50,13 +50,16 @@ describe('an artifact on a site', () => {
   const site = { page: 'https://demos.example.com/chart/?alone' };
 
   test('runs in a sandbox alone: opened in the site\'s origin, each of its pages goes to the page around it', async () => {
-    const files = { 'index.html': '<h1>Chart</h1><script>draw("<!--</script>")</script><img src="a.svg">', 'a.svg': '<svg/>', 'more/second.HTM': '<p>\u2028second</p>' };
+    // Á is two bytes in UTF-8, whose second starts a character with the backslash after it in Shift_JIS
+    const files = { 'index.html': '<p title="Á">\u{1f600}</p><h1>Chart</h1><script>draw("<!--</script>")</script><img src="a.svg">', 'a.svg': '<svg/>', 'more/second.HTM': '<p>\u2028second</p>' };
     const { dir } = await copyOf(files);
     const copy = await artifactCopy(dir, artifactFiles(dir), 'https://demos.example.com', site);
-    for (const [f, has] of [['index.html', '<h1>Chart</h1><script>draw("<!--</script>")</script><img src="data:image/svg+xml;base64,'], ['more/second.HTM', '<p>\u2028second</p>']] as const) {
+    for (const [f, has] of [['index.html', '<p title="Á">\u{1f600}</p><h1>Chart</h1><script>draw("<!--</script>")</script><img src="data:image/svg+xml;base64,'], ['more/second.HTM', '<p>\u2028second</p>']] as const) {
       const page = copy.get(f)!;
       expect(page).toStartWith(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' https://demos.example.com data: blob:;`);
       expect(opened(page, 'null').written).toContain(has);
+      // and it reads the same in any encoding a host may claim
+      expect(page).toMatch(/^[\x00-\x7f]*$/);
       for (const origin of ['https://demos.example.com', 'http://localhost:4000']) expect(opened(page, origin)).toEqual({ to: site.page });
     }
   });
@@ -76,11 +79,15 @@ describe('an artifact on a site', () => {
       'bom.csv': '\ufeff<html>',
       'chart.js': 'draw()',
       'build.ts': 'make()',
+      'jquery.min.js': '1',
+      'named.html.toml': 'x',
+      'packed.html.gz': 'x',
+      'run.php': 'x',
       'photo.PNG': 'png',
     });
     const files = artifactFiles(dir);
     const held = withheld(dir, files);
-    expect(held).toEqual(['LICENSE', 'bom.csv', 'feed.xml', 'guessed.txt', 'img/a.svg', 'page.xhtml', 'unknown.foo']);
+    expect(held).toEqual(['LICENSE', 'bom.csv', 'feed.xml', 'guessed.txt', 'img/a.svg', 'named.html.toml', 'packed.html.gz', 'page.xhtml', 'run.php', 'unknown.foo']);
     const written = opened((await artifactCopy(dir, files, 'https://demos.example.com', { ...site, held })).get('index.html')!, 'null').written!;
     const data = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
     expect(written).toContain(`<a href="${data}#part">the drawing</a><iframe src="${data}"></iframe><a href="data.csv">the data</a><a href="second.html">more</a>`);
