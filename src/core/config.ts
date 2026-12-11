@@ -259,8 +259,11 @@ export interface SettingValue<T> {
  * owner counts as long as the default branch has it so (design: Trusting a repository's commands).
  */
 export interface RepoCommands {
-  /** `app.stop` and `app.keep` of `.obeya/settings.json`, which park a waiting card: one without the other could stop what `keep` keeps. */
-  app?: { stop?: string; keep?: string };
+  /**
+   * `app.stop` and `app.keep` of `.obeya/settings.json`, which park a waiting card: one without the
+   * other could stop what `keep` keeps. `program`: what of the repository they run.
+   */
+  app?: { stop?: string; keep?: string; program?: AppProgram };
   /** What of `demo.site` the deploy runs with and the live site is read from, and whether it deploys without a click on "Share". */
   site?: Pick<DemoSite, 'url' | 'deploy' | 'env' | 'headers' | 'publish'>;
   /** The repository's own Claude Code configuration by file (everything under `.claude/`, `.mcp.json`): hooks, MCP servers, helpers. */
@@ -276,6 +279,12 @@ export interface ClaudeFile {
   text: string;
 }
 
+/**
+ * What of a repository its app commands run (`readProgram`): by the path of each script, and of what
+ * it imports, its text; by `<package.json>#<name>`, a package script's lines.
+ */
+export type AppProgram = Record<string, string>;
+
 export type TrustGroup = keyof RepoCommands;
 
 /** The commands of a repository that do not count yet (`held`), as its default branch has them and as the owner last confirmed them. */
@@ -290,7 +299,11 @@ export function commandLines(c: RepoCommands | undefined, g: TrustGroup): string
   const v = c?.[g];
   if (!v) return [];
   if (g === 'claude') return Object.entries(v as Record<string, ClaudeFile>).flatMap(([file, f]) => [`${file}:`, ...f.text.split('\n').map((l) => `  ${l}`)]);
-  return Object.entries(v).map(([k, x]) => `${g === 'app' ? 'app' : 'demo.site'}.${k}: ${typeof x === 'string' ? x : JSON.stringify(x)}`);
+  const { program, ...fields } = v as NonNullable<RepoCommands['app']>;
+  const files = Object.entries(program ?? {}).flatMap(([file, text]) => [`${file}:`, ...text.split('\n').map((l) => `  ${l}`)]);
+  return Object.entries(fields)
+    .map(([k, x]) => `${g === 'app' ? 'app' : 'demo.site'}.${k}: ${typeof x === 'string' ? x : JSON.stringify(x)}`)
+    .concat(files);
 }
 
 /**

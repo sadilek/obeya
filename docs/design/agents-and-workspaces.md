@@ -840,6 +840,31 @@ runtime or shell runs (`node`, `python`, `sh`); the command's other words are no
 missing one says nothing (a file of process IDs it reads, an address like `localhost:3000/stop`, a
 log it writes). The same holds for `keep`.
 
+Nobody looks at what these commands run before they do: a workspace's scripts are the agent's to
+change. So Obeya runs `stop` and `keep`, wherever it does (here, and as a workspace is given back or
+goes), only with the program the owner trusted (see Trusting a repository's commands), in the
+machine's sandbox, and with little of its environment:
+
+- *The program.* Where the workspace has another one than was trusted, the command does not run: the
+  card says so and the app keeps running (a `keep` that does not run
+  counts as one that keeps); a workspace that is cleaned up has its processes ended by Obeya itself.
+- *The sandbox.* Writable are the workspace and the temporary directories; reading and the network
+  are open, as for an agent. The git directory a worktree commits into is not writable (hooks in it
+  run outside). Seatbelt on macOS, bubblewrap on Linux, on hosts too: one POSIX shell script does it
+  here and there, since a host need have neither Bun nor Node. Unlike OpenCode's, it lets the
+  command see and end processes outside it, which a stop is there for: no process namespace of its
+  own on Linux (its own user namespace still keeps it from `/proc/<pid>/root` of the others, a way
+  around the mounts). That also hides which process holds a port (`lsof -i`, `fuser`) on Linux,
+  measured 2026-12-11: there a stop goes by process ID, name or a request to the app. Docker's
+  socket stays reachable, and writes anywhere.
+- *The environment.* The path, home, user, locale, temporary and XDG directories and Docker's
+  settings, the card's id, and package managers' caches in a directory of that run's; on Windows
+  what programs need there. None of the tokens Obeya, or the host's GitHub login, runs with.
+
+Where there is no sandbox (Windows, Linux without bubblewrap, a host without one, Obeya itself in
+one), a command runs only where Obeya can tell that all it runs is what the owner trusted; else the
+card says so and the app keeps running. A sandbox that is there but fails fails the command.
+
 Every agent session of a card, and every app command Obeya runs for it, starts with the environment
 variable `OBEYA_CARD=<card id>`, which all they start inherits, a detached server included. When a
 card gives its workspace back and the folder stays, `app.stop` runs in it, and then Obeya ends the
@@ -1396,6 +1421,14 @@ server's context), and what the repository's work needs.
   the files it then names only by their timestamps are compared by content. Rejected: a copy of the
   index for each look (one more file to copy per look, and over SSH a shell on the host); retrying
   the command that found the lock held (each of Obeya's, the agents' and the owner's own would need it).
+- **App commands run in the sandbox, and only as trusted** (2026-12-11): Obeya runs them by itself in
+  a folder an agent has written to, so with Obeya's own rights a changed script reached whatever the
+  owner can, past the harness's checks. Rejected: the sandbox alone (reading and the network stay
+  open in it, so a script could still send secrets off unasked); comparing alone (what a script
+  loads beyond its imports is not seen); running the main branch's script in place of the
+  workspace's (it finds its files, process IDs say, by where it lies); no commands at all without a
+  sandbox (on Windows no app would stop); stopping the app without its command while the card waits
+  (Obeya could not tell it from a test that runs for days).
 - **Leftovers in a free clone go onto a branch of their own, by themselves in a clone Obeya made**
   (2026-11-11): files a landed card left uncommitted, or a generated file with other line endings,
   blocked a clone for every card until the owner cleaned it up by hand, while cards waited. Kept on a

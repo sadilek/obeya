@@ -321,6 +321,10 @@ const de = {
     },
     parked: 'App im Workspace gestoppt, solange die Karte wartet. Der Agent startet sie wieder, wenn er sie braucht.',
     parkKept: 'Die App im Workspace läuft weiter, während die Karte wartet: Sie hält Daten, die bleiben sollen. Soll sie trotzdem gestoppt werden, sag es dem Agenten.',
+    parkRefused: {
+      changed: 'Die App im Workspace läuft weiter, während die Karte wartet: Das Programm, das sie stoppt, ist hier nicht das, dem du vertraut hast, deshalb führt Obeya es nicht selbst aus. Soll die App gestoppt werden, sag es dem Agenten.',
+      open: 'Die App im Workspace läuft weiter, während die Karte wartet: Auf diesem Rechner kann Obeya nicht verhindern, dass das Programm, das sie stoppt, Dateien außerhalb des Workspace ändert. Soll die App gestoppt werden, sag es dem Agenten.',
+    },
     parkFailed: (output: string) => `Die App im Workspace zu stoppen, ist fehlgeschlagen: ${output}`,
     /** The page the owner's browser gets for a card whose app no longer runs. */
     appGone: 'Die App dieser Karte läuft nicht mehr. Soll der Agent sie wieder starten, sag es ihm auf der Karte.',
@@ -941,6 +945,10 @@ const en: Messages = {
     },
     parked: 'Stopped the app in the workspace while the card waits. The agent starts it again when it needs it.',
     parkKept: 'The app in the workspace keeps running while the card waits: it holds data that should stay. To have it stopped anyway, tell the agent.',
+    parkRefused: {
+      changed: 'The app in the workspace keeps running while the card waits: the program that stops it is not the one you trusted here, so Obeya does not run it by itself. To have the app stopped, tell the agent.',
+      open: 'The app in the workspace keeps running while the card waits: on this machine Obeya cannot keep the program that stops it from changing files outside the workspace. To have the app stopped, tell the agent.',
+    },
     parkFailed: (output: string) => `Stopping the app in the workspace failed: ${output}`,
     /** The page the owner's browser gets for a card whose app no longer runs. */
     appGone: 'The app of this card no longer runs. To have the agent start it again, tell it on the card.',

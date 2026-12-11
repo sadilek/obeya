@@ -35,11 +35,15 @@ export class CardApps {
   private forwards = new Map<string, { app: string; workspace: string; forward: Forward; port?: number }>();
   /** Cards whose stack is being stopped: a message to their worker waits until it is. */
   readonly stopping = new Map<string, Promise<void>>();
+  /** Whether the settings had an `app.stop` when they were last looked at (`follow`). */
+  private stops: boolean;
 
   constructor(
     private o: WorkerOptions,
     private w: CardAppsHost,
-  ) {}
+  ) {
+    this.stops = !!o.adapter.app?.stop;
+  }
 
   /** A forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone. */
   unforwardGone() {
@@ -60,6 +64,13 @@ export class CardApps {
     if ((answering(card) && !card.paused) || this.w.busy(cardId)) return false;
     const row = this.o.board.row(cardId);
     return !!row.workspace && !row.parked;
+  }
+
+  /** The repository's settings changed: where they have an `app.stop` only now (the owner trusts it since), the cards that wait already are parked as well. */
+  follow() {
+    const stops = !!this.o.adapter.app?.stop;
+    if (stops && !this.stops) for (const i of this.o.board.items()) if (!this.o.repo || i.repo === this.o.repo) this.parkLater(i.id);
+    this.stops = stops;
   }
 
   /** A card that waits for the owner has its app stopped once a quick reply has not come (`app.stop`). */
@@ -155,16 +166,22 @@ export class CardApps {
     if (!stop) return;
     const workspace = this.o.board.row(cardId).workspace!;
     const still = this.w.sameRun(cardId);
-    const kept = keep ? await runAppCommand(workspace, keep, { card: cardId }) : null;
-    if (kept?.ok && !kept.missing) {
-      if (still()) this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.parkKept);
+    const run = (command: string) => runAppCommand(workspace, command, { card: cardId, trusted: this.o.trustedProgram });
+    const kept = keep ? await run(keep) : null;
+    // a keep Obeya did not run may have had something to keep
+    if (kept && (kept.refused || (kept.ok && !kept.missing))) {
+      if (still()) this.o.board.log(cardId, 'state', 'obeya', kept.refused ? this.o.board.t.worker.parkRefused[kept.refused] : this.o.board.t.worker.parkKept);
       return;
     }
-    const result = await runAppCommand(workspace, stop, { card: cardId });
+    const result = await run(stop);
     // the card's work ended or started afresh meanwhile: its row is no longer this workspace's
     if (!still()) return;
     // a branch older than the stop command: nothing of the app runs there to stop
     if (result.missing) return;
+    if (result.refused) {
+      this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.parkRefused[result.refused]);
+      return;
+    }
     if (!result.ok) {
       this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.worker.parkFailed(clip(result.output, 600)));
       return;

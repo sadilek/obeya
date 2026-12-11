@@ -5,7 +5,9 @@ import type { GithubForNewRepo } from './new-repo';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { defaultsFor } from '../adapters';
+import { defaultsFor, filesAt } from '../adapters';
+import type { TrustedProgram } from './app-command';
+import { readProgram } from './app-program';
 import { Answers, answersDir, answerTag, questionTask } from './answers';
 import type { CanvasRemains } from './canvas-delete';
 import { type DefaultRead, keepCanvasId, keepRepoIds, listedClones, machineSettings, namesClones, originUrl, readRepos, readTreeOf, type RepoReads, type Resolved, resolveCanvas, setShare, SHARE_FIELDS, settled, shareRef, siteOf, upstreamOf, visibilityKey } from './canvas-config';
@@ -59,7 +61,7 @@ import { Sharing } from './share';
 import { dimensions } from '../core/page-tags';
 import { type DueRestart, finishedRow, PLANNED_AGAIN, releaseHeld, Workers } from './workers';
 import { type CardWorkspaces, type FileAt, type Landed, Workspaces } from './workspaces';
-import { useBranchSetting } from './branches';
+import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
@@ -781,6 +783,14 @@ export class CanvasRuntime {
     const isPublic = !info.folder && board.setting(visibilityKey(info.path)) === 'public';
     // whether the repository shares here, which the UI shows
     Object.assign(ref, shareRef(site, deps.home, info.path, isPublic));
+    // what the owner trusted an app command to run of the repository: with the command, as its main branch had it, or,
+    // where the command is this machine's own, what its main branch has now; in a folder the agents write what is there
+    const trustedProgram: TrustedProgram = async (command) => {
+      const mine = this.settingsOf(rc)()?.app;
+      if (info.folder) return {};
+      if (mine?.stop !== command && mine?.keep !== command) return this.deps.store.trustedCommands(info.path)?.app?.program ?? {};
+      return (await readProgram([command], filesAt(info.path, (await defaultBranchCommit(info.path)).commit))).parts;
+    };
     // until its set-up stops: what git finishes for it after that changes nothing
     let running = true;
     const stops: (() => void)[] = [() => (running = false)];
@@ -830,6 +840,7 @@ export class CanvasRuntime {
         machines: [{ host: null, ...(rc.slots !== undefined ? { slots: rc.slots } : {}) }, ...remoteHosts.map((h) => ({ host: h.name, ...(h.slots !== undefined ? { slots: h.slots } : {}) }))],
         busy: (host) => workers.busyOn(host),
         ...(adapter.app?.stop ? { stop: adapter.app.stop } : {}),
+        trustedProgram,
         origins: [info.remote, info.path].filter((x): x is string => !!x),
         changed: () => board.changed(),
       });
@@ -950,6 +961,7 @@ export class CanvasRuntime {
       limits: this.limits,
       demoDirectory: () => demoDirectory(readDemoSettings(deps.home)),
       keptDemos: join(deps.home, 'kept-demos'),
+      trustedProgram,
       ...(deps.parkGrace !== undefined ? { parkGrace: deps.parkGrace } : {}),
     });
     Object.assign(repo, { ref, info, adapter, site, read, workspaces, workers, projectAgents, ready: Promise.all([placed, cloned]).then(() => {}) });
@@ -1514,6 +1526,7 @@ export class CanvasRuntime {
       // where work lands on the local main, the checkout is the read tree; otherwise a worktree on the default branch
       r.read.retarget(r.info.folder || r.adapter.land === 'main' ? null : join(this.deps.home, 'read', this.id, r.ref.id));
       this.watch(r);
+      r.workers.settingsChanged();
     }
     this.board.docsChanged();
   }

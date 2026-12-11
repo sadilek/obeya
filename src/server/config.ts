@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { readShared, REPO_ADAPTER_DIR, REPO_SETTINGS_FILE } from '../adapters';
+import { readShared, readSharedAt, REPO_ADAPTER_DIR, REPO_SETTINGS_FILE, type SharedRead } from '../adapters';
 import { settingsShape, withoutGone as goneSettings } from '../adapters/schema';
 import type { ProposedSetting } from '../core/types';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type DemoSite, type ConfigChecked, type ConfigProblem, type ConfigSaved, type ConfigView, type RepoSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, type SettingsShared, type SharedSettings, type ResolvedCanvas, layerSettings, type RepoTrust, type RepoValues, commandLines } from '../core/config';
@@ -293,15 +293,16 @@ export class Config {
   }
 
   /**
-   * The repository's `.obeya/settings.json` changed from `before` to `after`: this machine's values
+   * The repository's `.obeya/settings.json` changed from `before` to what was `read` now: this machine's values
    * that it now holds, and did not before, were taken over for everyone (here, or by whoever
    * merged the same values), so they go from this machine's settings and come from the
    * repository. Saved without anything following; the caller follows.
    */
-  takenOver(path: string, before: SharedSettings | undefined, after: SharedSettings | undefined) {
+  takenOver(path: string, before: SharedSettings | undefined, read: Pick<SharedRead, 'settings' | 'program'>) {
+    const after = read.settings;
     if (!after) return;
     // commands the owner set here are theirs in the file too: they need no confirming
-    const trusted = trustTakenOver(this.o.store.trustedCommands(path), after, this.repoSettings(path));
+    const trusted = trustTakenOver(this.o.store.trustedCommands(path), read, this.repoSettings(path));
     if (trusted) this.o.store.trustCommands(path, trusted);
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const changed = this.dropSettings(path, (s) => {
@@ -403,7 +404,8 @@ export class Config {
       const { after, ...done } = await pushShared(repoPath, mine);
       console.log(`Obeya: settings of ${repoPath} for everyone, ${sharedHow(done, true)}`);
       // origin's had them already: only what the main branch Obeya reads has goes (the local one may be ahead of origin's)
-      this.takenOver(repoPath, undefined, 'unchanged' in done ? (await readShared(repoPath)).settings : after);
+      const read = await readShared(repoPath);
+      this.takenOver(repoPath, undefined, 'unchanged' in done ? read : { ...(await readSharedAt(repoPath, done.committed)), settings: after });
       this.o.onSettings?.();
       return done;
     }
@@ -430,13 +432,15 @@ export class Config {
       console.log(`Obeya: ${what} of ${path} for everyone, ${sharedHow(done, true)}`);
       if ('pr' in done) return done;
       // only what the main branch Obeya reads has: the local one may be ahead of origin's
-      this.takenOver(path, undefined, (await readShared(path)).settings);
+      this.takenOver(path, undefined, await readShared(path));
       return done;
     }
     const { before: _, after, ...done } = await commitShared(path, patch);
     console.log(`Obeya: ${what} of ${path} for everyone, ${sharedHow(done, false)}`);
     // all of it is in the file now, also what it held already
-    this.takenOver(path, undefined, after);
+    // (what its commands run as well is as the commit has it)
+    const at = 'committed' in done ? done.committed : 'unchanged' in done ? `refs/heads/${done.branch}` : undefined;
+    this.takenOver(path, undefined, { ...(at ? await readSharedAt(path, at) : {}), settings: after });
     return done;
   }
 

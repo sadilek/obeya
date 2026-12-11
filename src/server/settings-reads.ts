@@ -21,7 +21,7 @@ export interface SettingsReadsOptions {
   /** The settings the owner set on this machine for the repository at a path, as they apply now. */
   mine: (path: string) => RepoSettings | undefined;
   /** The repository's `.obeya/settings.json` changed: this machine's values it now holds as well go (`Config.takenOver`). */
-  takenOver?: (path: string, before: SharedSettings | undefined, now: SharedSettings | undefined) => void;
+  takenOver?: (path: string, before: SharedSettings | undefined, now: SharedRead) => void;
   /** A theme was read for the repository at `path`; `changed` where it differs from the one known before. */
   themeRead: (path: string, changed: boolean) => void;
 }
@@ -197,7 +197,7 @@ export class SettingsReads {
   problemSources(path: string, adapterModule: boolean): string {
     this.adapterModules.set(path, adapterModule);
     const read = this.shared.get(path);
-    return JSON.stringify([read?.raw, read?.problems, read?.claude, this.heldOf(path), adapterModule]);
+    return JSON.stringify([read?.raw, read?.problems, read?.claude, read?.program, this.heldOf(path), adapterModule]);
   }
 
   /**
@@ -207,14 +207,14 @@ export class SettingsReads {
    */
   reread(path: string, now: SharedRead): boolean {
     const before = this.shared.get(path);
-    if (JSON.stringify([now.settings, now.claude]) === JSON.stringify([before?.settings, before?.claude])) {
+    if (JSON.stringify([now.settings, now.claude, now.program]) === JSON.stringify([before?.settings, before?.claude, before?.program])) {
       // a field that does not count changed alone: the problems change, the settings do not
       this.shared.set(path, now);
       return false;
     }
     this.shared.set(path, now);
     for (const p of now.problems) console.warn(`Obeya: ${path}: ${p} (ignored)`);
-    this.o.takenOver?.(path, before?.settings, now.settings);
+    this.o.takenOver?.(path, before?.settings, now);
     return true;
   }
 }

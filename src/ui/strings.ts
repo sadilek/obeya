@@ -1591,7 +1591,7 @@ const de = {
     savesAll: 'Speichern nimmt die Änderungen aller Leinwände mit; links markiert.',
     groups: { workspaces: 'Wo die Agenten arbeiten', landing: 'Branch und Landen', github: 'GitHub', app: 'App und Prüfungen', plans: 'Pläne und Sprache', demos: 'Demos' },
     trust: {
-      app: 'App stoppen und behalten (app.stop, app.keep): Obeya führt sie aus, wenn eine Karte wartet. Bis dahin bleibt die App laufen.',
+      app: 'App stoppen und behalten (app.stop, app.keep) mit den Skripten dahinter: Obeya führt sie aus, wenn eine Karte wartet oder ihr Workspace aufgeräumt wird. Wo es eine Sandbox gibt (macOS, Linux mit bubblewrap), ändern sie nur Dateien im Workspace, sonst laufen sie mit deinen Rechten. Bis dahin bleibt die App laufen.',
       site: 'Demo-Seite (demo.site): Obeya veröffentlicht mit diesem Befehl und liest die Seite unter dieser Adresse. Bis dahin werden Demos exportiert.',
       claude: 'Agenten-Konfiguration des Repositorys (.claude/, .mcp.json; .agents/ für Gemini): Agenten führen ihre Hooks und MCP-Server ohne Rückfrage aus. Bis dahin arbeiten sie ohne sie, Gemini startet in so einem Repository dann nicht.',
       trust: 'Diesen Befehlen vertrauen',
@@ -4001,7 +4001,7 @@ const en: Strings = {
     savesAll: 'Saving takes the changes of all canvases; marked on the left.',
     groups: { workspaces: 'Where agents work', landing: 'Branch and landing', github: 'GitHub', app: 'App and checks', plans: 'Plans and language', demos: 'Demos' },
     trust: {
-      app: 'Stopping and keeping the app (app.stop, app.keep): Obeya runs them while a card waits. Until then the app keeps running.',
+      app: 'Stopping and keeping the app (app.stop, app.keep), with the scripts behind them: Obeya runs them while a card waits or its workspace is cleaned up. Where there is a sandbox (macOS, Linux with bubblewrap) they only change files in the workspace, elsewhere they run with your rights. Until then the app keeps running.',
       site: 'Demo site (demo.site): Obeya deploys with this command and reads the site at this address. Until then demos are exported.',
       claude: 'The repository’s agent configuration (.claude/, .mcp.json; .agents/ for Gemini): agents run its hooks and MCP servers without asking. Until then they work without it, and Gemini does not start in such a repository.',
       trust: 'Trust these commands',

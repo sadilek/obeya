@@ -2060,8 +2060,9 @@ export class Workers {
       await this.apps.stopping.get(cardId)?.catch(() => {});
       const stop = this.o.adapter.app?.stop;
       if (stop) {
-        const result = await runAppCommand(path, stop, { card: cardId });
-        if (!result.ok) this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.worker.parkFailed(clip(result.output, 600)));
+        const result = await runAppCommand(path, stop, { card: cardId, trusted: this.o.trustedProgram });
+        // one Obeya did not run: what the card's agents started there ends as the clone changes hands (`Workspaces.quiet`)
+        if (!result.ok && !result.refused) this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.worker.parkFailed(clip(result.output, 600)));
       }
       let kept: string | null;
       try {
@@ -2269,6 +2270,11 @@ export class Workers {
   /** What the owner's pause holds for the worker, or null when it is not paused. */
   private pausedOf(cardId: string): PausedState | null {
     return fromJson(this.o.board.row(cardId).paused);
+  }
+
+  /** The repository's settings changed, which apply where they are read. */
+  settingsChanged() {
+    this.apps.follow();
   }
 
   /** After a restart (`repo`: of this repository's agents alone): resume every card whose worker was in the middle of a turn. */

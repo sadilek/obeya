@@ -1,7 +1,8 @@
 import { defaultBranchCommit, isFolder } from '../server/branches';
 import { onGitHub } from '../server/repo';
-import { type ClaudeFile, isNested, SHARED_FIELDS, type NESTED_SETTINGS, type NestedSetting, type RepoSettings, type RepoValues, type SharedSettings } from '../core/config';
+import { type AppProgram, type ClaudeFile, isNested, SHARED_FIELDS, type NESTED_SETTINGS, type NestedSetting, type RepoSettings, type RepoValues, type SharedSettings } from '../core/config';
 import { gitTry } from '../server/git';
+import { type ReadFile, readProgram } from '../server/app-program';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { generic } from './generic';
@@ -91,6 +92,8 @@ export interface SharedRead {
   problems: string[];
   /** The repository's own Claude Code configuration on the default branch, by file (`CLAUDE_PATHS`); none where it has none. */
   claude?: Record<string, ClaudeFile>;
+  /** What of the repository its app commands (`app.stop`, `app.keep`) run, on the default branch; none where they run nothing of it, or in a folder without git, whose files are the agents' own. */
+  program?: AppProgram;
   /** The git tree of `.obeya/` on the default branch, which its theme is read from (theme.ts); none where it has none, or the repository is a folder without git. */
   obeyaTree?: string;
 }
@@ -158,7 +161,7 @@ export async function readSharedAt(cwd: string, commit: string): Promise<SharedR
     gitTry(cwd, 'ls-tree', '-r', '-z', commit, '--', ...CLAUDE_PATHS),
     gitTry(cwd, 'rev-parse', '--verify', '-q', `${commit}:.obeya`),
   ]);
-  const read: SharedRead = { ...(text != null ? parseShared(text) : { problems: [] }), ...(tree ? { obeyaTree: tree } : {}) };
+  const read = await withProgram({ ...(text != null ? parseShared(text) : { problems: [] }), ...(tree ? { obeyaTree: tree } : {}) }, filesAt(cwd, commit));
   // `<mode> <type> <object>\t<path>`: a blob's text is read (trimmed, for reading: its object tells
   // contents apart), a submodule's commit stands for what it holds
   const entries = (listed ?? '')
@@ -175,6 +178,22 @@ export async function readSharedAt(cwd: string, commit: string): Promise<SharedR
     entries.map((e) => [e.file, { id: e.id, text: e.type === 'blob' ? (texts[blobs.indexOf(e)] ?? '') : `(${e.type} ${e.id})` }]),
   );
   return { ...read, claude };
+}
+
+/** Reads the files of the repository at `cwd` as `commit` has them; a symlink is none, as in a workspace (`filesIn`). */
+export const filesAt =
+  (cwd: string, commit: string): ReadFile =>
+  async (path) => {
+    const [mode, , object] = ((await gitTry(cwd, 'ls-tree', '--full-tree', commit, '--', `:(literal)${path}`)) ?? '').split(/\s/);
+    return mode?.startsWith('100') ? gitTry(cwd, 'cat-file', 'blob', object!) : null;
+  };
+
+/** `read` with what its app commands run of the repository, whose files `files` reads. */
+async function withProgram(read: SharedRead, files: ReadFile): Promise<SharedRead> {
+  const commands = [read.settings?.app?.stop, read.settings?.app?.keep].filter((c): c is string => !!c?.trim());
+  if (!commands.length) return read;
+  const { parts } = await readProgram(commands, files);
+  return Object.keys(parts).length ? { ...read, program: parts } : read;
 }
 
 /** The `.obeya/settings.json` alone of the repository at `cwd` at `commit`, read as `readSharedAt` reads it. */

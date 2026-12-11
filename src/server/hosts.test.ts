@@ -115,7 +115,19 @@ describe('a workspace on a host', () => {
     const r = await runAppCommand(onHost(name, join(dir, 'ws')), 'pwd -P && echo stopped > stack.log');
     expect(r.ok).toBe(true);
     expect(readFileSync(join(dir, 'ws', 'stack.log'), 'utf8')).toBe('stopped\n');
+    // without the GitHub login there, and only as the owner trusted what they run
+    host.tokenFor(dir, () => 'ghp_secret');
+    const { output } = await runAppCommand(onHost(name, join(dir, 'ws')), 'env', { card: 'card-1' });
+    expect(output).toContain('OBEYA_CARD=card-1');
+    expect(output).not.toContain('ghp_secret');
+    writeFileSync(join(dir, 'ws', 'stop.sh'), 'echo stopped\n');
+    const trusted = (text: string) => ({ trusted: async () => ({ 'stop.sh': text }) });
+    expect(await runAppCommand(onHost(name, join(dir, 'ws')), 'sh stop.sh', trusted('echo stopped'))).toEqual({ ok: true, output: 'stopped' });
+    expect(await runAppCommand(onHost(name, join(dir, 'ws')), 'sh stop.sh', trusted('echo'))).toEqual({ ok: false, output: '', refused: 'changed' });
     writeFileSync(join(dir, 'net', 'down'), '');
+    // a host that does not answer is no changed program
+    const down = await runAppCommand(onHost(name, join(dir, 'ws')), 'sh stop.sh', trusted('echo'));
+    expect([down.ok, down.refused]).toEqual([false, undefined]);
     expect((await runAppCommand(onHost(name, join(dir, 'ws')), 'true')).ok).toBe(false);
   });
 

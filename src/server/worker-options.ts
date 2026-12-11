@@ -7,6 +7,7 @@ import type { Item, UpstreamRef } from '../core/types';
 import type { AgentEffort, AgentSetting, Harness } from '../core/agents';
 import type { Listeners } from '../core/watched';
 import type { RepoSettings } from '../core/config';
+import type { TrustedProgram } from './app-command';
 import type { Board } from './board';
 import type { FolderWorkspaces } from './folder';
 import type { Forge } from './forge';
@@ -73,6 +74,8 @@ export interface WorkerOptions {
   backgroundLimit?: number;
   /** How long a worker asked to pause at a safe point has for it, before Obeya pauses it at once. */
   pauseLimit?: number;
+  /** What of the repository the owner trusted an app command (`app.stop`, `app.keep`) to run; left out, it is not looked at. */
+  trustedProgram?: TrustedProgram;
   /** How long a card waits for the owner, its worker idle, before Obeya stops its workspace's app (`app.stop`). */
   parkGrace?: number;
   /** How long after the owner last opened the card's app Obeya leaves it running at the least, for them to try it by hand. */
