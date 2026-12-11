@@ -3,6 +3,7 @@ import type { SDKControlGetUsageResponse } from '@anthropic-ai/claude-agent-sdk'
 import { type PlanLimits, UsageMeter, UsageMeters, type UsageSource, usageOf } from './usage';
 import { settle } from './testing';
 import type { Harness } from '../core/agents';
+import type { UsageLimit } from '../core/types';
 
 const AT = new Date('2026-10-28T08:00:00Z');
 const answer = (rateLimits: Record<string, unknown> | null, available = true) =>
@@ -192,6 +193,19 @@ test("the meters of the harnesses: each runs while its harness has a login, and 
   meters.setOn(false);
   expect(meters.current()).toBeNull();
   expect([claude.counts.closed, codex.counts.closed]).toEqual([1, 1]);
+  unwatch();
+  meters.stop();
+});
+
+test("each plan shows its session above its weeks, whichever its harness reports first", async () => {
+  const gemini = fakeSource();
+  const limit = (kind: string, group: string, scope?: string): UsageLimit => ({ kind, group, ...(scope ? { scope } : {}), percent: 10, severity: 'normal' });
+  // as agy reports them: the week before the five hours
+  gemini.answers.push({ at: AT.toISOString(), limits: [limit('weekly_all', 'weekly'), limit('session', 'session'), limit('weekly_scoped', 'weekly', 'Argon')] });
+  const meters = new UsageMeters([{ harness: 'gemini', meter: new UsageMeter(gemini.open, { everyMs: 60_000, lingerMs: 0 }) }], { on: true, ready: () => true });
+  const unwatch = meters.watch();
+  await settle();
+  expect(meters.current()?.plans[0]!.limits.map((l) => l.kind)).toEqual(['session', 'weekly_all', 'weekly_scoped']);
   unwatch();
   meters.stop();
 });
