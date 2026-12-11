@@ -403,7 +403,9 @@ is refused. The click ends the waiting
 session and, once it has gone (its background work with it), starts a new one on that harness in the card's workspace, briefed as a worker
 resumed on its branch, with the card's conversation so far (who said what, oldest first) and the
 path of the transcript of the agent before it (none on a host). The card runs there from then on,
-after a restart too: its own harness and model become that one's.
+after a restart too: its own harness and model become that one's. The same goes for the model the
+owner switches to when a model's safeguards stop the worker (see A model's safeguards in
+Communication), which may be one the menus do not list.
 
 A card may run on another harness, model or effort than its groups. The choice is the card's,
 stored with it, and holds for every agent that works on it: an idea's exploration agent, the worker
