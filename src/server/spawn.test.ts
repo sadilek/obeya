@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHere } from './runtime';
-import { AGENT_PRIORITY, endThreads, forTests, hidden, hideConsoleWindows, lowerAutogroup, onStart, OWN_GROUP, spawnOutput } from './spawn';
+import { AGENT_PRIORITY, endThreads, failureText, forTests, hidden, hideConsoleWindows, lowerAutogroup, NOT_STARTED, onStart, OWN_GROUP, spawnOutput } from './spawn';
 import { PATIENCE, removeDir } from './testing';
 
 // first in the file: after other tests have run, Bun no longer shows the wait this test is about
@@ -90,6 +90,24 @@ test('a process a thread cannot be given starts on the server’s thread, once, 
     stop();
     Bun.spawn = spawn;
   }
+});
+
+test('a process the system refuses to start for want of memory fails the call instead of throwing; a program not there still throws', async () => {
+  const spawn = Bun.spawn;
+  Bun.spawn = (() => {
+    throw Object.assign(new Error('EUNKNOWN: unknown error, uv_spawn'), { code: 'EUNKNOWN', errno: -4094, syscall: 'uv_spawn' });
+  }) as unknown as typeof Bun.spawn;
+  try {
+    // a function among the environment's values starts it on the server's thread, where Bun.spawn is the one above
+    const env = { ...process.env, OBEYA_SPAWN_TEST: Object.assign(() => '', { toString: () => 'x' }) as unknown as string };
+    const out = await spawnOutput(['git', 'status'], { env });
+    expect(out.code).toBe(NOT_STARTED);
+    expect(out.stderr).toContain('git could not be started: EUNKNOWN');
+    expect(failureText(out)).toContain('uv_spawn');
+  } finally {
+    Bun.spawn = spawn;
+  }
+  expect(await spawnOutput(['obeya-no-such-program']).then(() => null, (e: unknown) => (e as { code?: string }).code)).toBe('ENOENT');
 });
 
 // Windows alone: elsewhere no process inherits another's pipes, and there is no lock to test

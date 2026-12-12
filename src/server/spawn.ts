@@ -409,10 +409,34 @@ export function onStart(fn: (argv: string[], out: Promise<Output>) => void): () 
 /** How a command that failed reads: what it said, else its exit code. */
 export const failureText = (r: { code: number; stdout: string; stderr: string }): string => r.stderr.trim() || r.stdout.trim() || `exit code ${r.code}`;
 
-/** Runs `argv` and waits for it: its exit code, its output, and the signal that stopped it (a timeout), if one did. */
+/** The exit code of a call whose process the system could not start: one no program exits with. */
+export const NOT_STARTED = -1;
+
+/** What a refused start says when the program or the folder to run it in is not there: it stays an error, which callers take for "not installed". */
+const NOT_THERE = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM']);
+
+/**
+ * A start the system refused for its own state (memory, handles or processes running out on a
+ * saturated machine: `EUNKNOWN`, `ENOMEM`, `EAGAIN` from `uv_spawn`) as a call that failed, with
+ * `NOT_STARTED` and what the system said on stderr: the runner's callers wait for an exit code,
+ * and an error from a call nothing waited on for one ended the whole server.
+ */
+function notStarted(argv: string[], e: unknown): Output {
+  // the system's errors carry a code (`EUNKNOWN`); others (a thread lost while its process ran) stay errors
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string' || NOT_THERE.has(code)) throw e;
+  return { code: NOT_STARTED, stdout: '', stderr: `${argv[0]} could not be started: ${e instanceof Error ? e.message : String(e)}`, signal: null };
+}
+
+/**
+ * Runs `argv` and waits for it: its exit code, its output, and the signal that stopped it (a
+ * timeout), if one did. Throws where the program or the folder to run it in is not there, or its
+ * thread was lost while it ran; a start the system refused otherwise reads as a failed call
+ * (`notStarted`).
+ */
 export function spawnOutput(argv: string[], o: Options = {}): Promise<Output> {
   // started only after this: the ones told may change what it finds
-  const out = start(argv, o);
+  const out = start(argv, o).catch((e: unknown) => notStarted(argv, e));
   for (const fn of starting) fn(argv, out);
   return out;
 }
