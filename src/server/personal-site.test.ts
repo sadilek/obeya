@@ -386,6 +386,9 @@ describe('setting up at Cloudflare', () => {
     async (argv, o) => {
       calls.push(argv);
       cwds.push(o?.cwd ?? process.cwd());
+      // bunx keeps wrangler under Obeya's home, out of the system's temp folder
+      expect(o?.env?.TEMP).toBe(join(home, 'bunx'));
+      expect(o?.env?.TMPDIR).toBe(join(home, 'bunx'));
       if (!argv.includes('deploy')) expect(readdirSync(o!.cwd!)).toEqual([]);
       return { ...answer(argv.slice(3).join(' ')), err: '' };
     };

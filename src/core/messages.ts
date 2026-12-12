@@ -657,6 +657,7 @@ const de = {
     pageKept: (file: string, here: boolean) =>
       `${file} von der Site passt nicht zu ihrem Manifest, auch ohne das, was der Host selbst einfügt. ${here ? 'Diese Seite geht in dem Stand hinaus, den dieser Rechner von ihr hat' : 'Diese Seite fehlt in diesem Deploy'}; der Rechner, der sie geteilt hat, deployt sie wieder, sobald er es bemerkt.`,
     cameBetween: 'Der Deploy eines anderen Rechners kam dazwischen; noch eine Runde.',
+    toolAfresh: (pkg: string) => `Die zwischengespeicherte Kopie von ${pkg} war unvollständig; sie wird neu installiert und der Deploy wiederholt.`,
     lostTwice: 'Zweimal kam der Deploy eines anderen Rechners dazwischen; die Site zeigt die Änderung nicht. Bitte noch einmal.',
     notSeenYet: 'Die Site zeigt den neuen Stand noch nicht; der nächste Deploy prüft wieder.',
     withdrawnElsewhere: (machine: string) => `Die Seite wurde auf einem anderen Rechner (${machine}) zurückgezogen; der Link ist weg.`,
@@ -1246,6 +1247,7 @@ const en: Messages = {
     pageKept: (file: string, here: boolean) =>
       `${file} from the site does not match its manifest, even without what the host adds itself. ${here ? 'This page goes out as this machine has it' : 'This deploy goes without this page'}; the machine that shared it deploys it again once it notices.`,
     cameBetween: 'Another machine’s deploy came in between; one more round.',
+    toolAfresh: (pkg: string) => `The cached copy of ${pkg} was incomplete; installing it afresh and deploying again.`,
     lostTwice: 'Another machine’s deploy came in between twice; the site does not show the change. Please try again.',
     notSeenYet: 'The site does not show the new state yet; the next deploy checks again.',
     withdrawnElsewhere: (machine: string) => `The page was withdrawn on another machine (${machine}); the link is gone.`,
