@@ -43,6 +43,7 @@ interface FjPr {
   draft?: boolean;
   body?: string | null;
   head: { sha: string; ref?: string; repo?: { clone_url?: string; full_name?: string } | null };
+  base?: { ref?: string };
   user: FjUser;
 }
 interface FjReview {
@@ -180,7 +181,16 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
       const conflict = !pr.mergeable && !pr.draft && unmergeable.get(url) === pr.head.sha;
       if (pr.mergeable || pr.draft) unmergeable.delete(url);
       else unmergeable.set(url, pr.head.sha);
+      // closed unmerged: no commit of its head missing from the base means its changes are there already
+      const onBase =
+        stateOf(pr) === 'CLOSED' && pr.base?.ref
+          ? await (api(cwd, base, 'GET', `${repo}/compare/${pr.base.ref}...${pr.head.sha}`) as Promise<{ total_commits?: number } | undefined>).then(
+              (c) => (typeof c?.total_commits === 'number' ? c.total_commits === 0 : undefined),
+              () => undefined,
+            )
+          : undefined;
       return {
+        ...(onBase === undefined ? {} : { onBase }),
         state: stateOf(pr),
         mergeable: pr.mergeable ? 'MERGEABLE' : conflict ? 'CONFLICTING' : 'UNKNOWN',
         mergeState: pr.draft ? 'DRAFT' : pr.mergeable ? 'CLEAN' : conflict ? 'DIRTY' : 'UNKNOWN',

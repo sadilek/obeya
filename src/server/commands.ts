@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
-import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime } from '../core/card';
+import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
 import type { AgentSetting } from '../core/agents';
 import { blocksSaving, type CanvasConfig } from '../core/config';
 import { holdsNotes, notStarted, startable } from '../core/queue';
@@ -1218,7 +1218,7 @@ export class Commander {
         if (card.proposal?.revising) return 'the proposal is still being reworked by what the owner said before; reply that the new text comes in a moment, and to say it again then';
         return { do: 'revise', card: card.id, text: a.text.trim() };
       case 'stop':
-        if (card.state !== 'working' && card.state !== 'waiting' && !card.finishing) return `no agent works on this card (${is})`;
+        if (!stoppable(card)) return `no agent works on this card (${is})`;
         break;
       case 'pause':
         if (card.paused) return 'its agent is paused already';

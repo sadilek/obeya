@@ -281,6 +281,53 @@ describe('a pull request in another repository, reported after the work landed o
     expect(state(id)).toBe('live');
   });
 
+  test('closed, but its changes are on the base branch already: it counts as merged, and the card is live', async () => {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    session.emit({ type: 'idle' });
+    status.state = 'CLOSED';
+    status.onBase = true;
+    await watcher.poll();
+    expect(state(id)).toBe('live');
+    expect(board.events(id).some((e) => e.text === board.t.pr.closedOnBase('docs #3'))).toBe(true);
+  });
+
+  test('reopening it came to nothing: the owner is asked again, and its changes found on the base later make it live', async () => {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    session.emit({ type: 'idle' });
+    status.state = 'CLOSED';
+    await watcher.poll();
+    workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
+    expect(state(id)).toBe('inPr');
+    // the worker could not open it again, and its turn ends without reporting it again
+    await watcher.poll();
+    expect(state(id)).toBe('inPr');
+    session.emit({ type: 'idle' });
+    await watcher.poll();
+    expect(board.item(id)).toMatchObject({ state: 'waiting', need: 'question' });
+    expect(board.item(id)!.question!.options).toEqual([board.t.worker.reopen, board.t.worker.keepOnMain('main')]);
+    expect(board.events(id).some((e) => e.text === board.t.worker.prStillClosed)).toBe(true);
+    // asked once: waiting for the owner, it is not asked again
+    const asked = board.events(id).length;
+    await watcher.poll();
+    expect(board.events(id).length).toBe(asked);
+    // reopening again; meanwhile the changes are found on the base
+    workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
+    session.emit({ type: 'idle' });
+    status.onBase = true;
+    await watcher.poll();
+    expect(state(id)).toBe('live');
+  });
+
+  test('in its pull request after the landing, the owner may stop it: it is live with that landing', async () => {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    session.emit({ type: 'idle' });
+    await workers.stop(id);
+    expect(state(id)).toBe('live');
+  });
+
   test('what the worker waited for after the landing still reaches it: its demo’s page, the restart', async () => {
     const { id, session } = await landed();
     board.work(id, { landed: JSON.stringify({ ...fromJson(board.row(id).landed), page: true, restarts: true }) });

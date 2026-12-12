@@ -7,7 +7,7 @@ import { LANGUAGES } from '../core/locale';
 import { MESSAGES, type Messages, type Pause } from '../core/messages';
 import { changeSize, docImages, fileKind, isImage, normalPath, shownFiles } from '../core/files';
 import { type Awaited, type MoveTo, type WorkerTurn, type ChangeSize, type Item, type Question, type RestartReason, type Share, type Snooze, type Spot, type SpotInput, type ChangeRoute, type UpstreamRef, type AdoptedPr, type ApproveResult } from '../core/types';
-import { answering, askable, pausable, pausableNow, formatQuestion, handedOver, needsYou } from '../core/card';
+import { answering, askable, pausable, pausableNow, formatQuestion, handedOver, needsYou, stoppable } from '../core/card';
 import { AGENT_EFFORTS, agentName, type AgentSetting, type CardAgent, cardAgentOf, type Harness, HARNESS_NAMES, HARNESSES, modelFits, storedModel } from '../core/agents';
 import { cardEnv } from './card-mark';
 import { findTranscript } from './transcript';
@@ -85,7 +85,8 @@ export const finishedRow = (row: CardRow): RowUpdate => ({
   pausing: null,
   snoozed: null,
   app: null,
-  ...(row.state === 'waiting' ? { state: fromJson(row.landed)?.unchanged ? 'done' : 'live', need: null, detail: null } : {}),
+  // one in its pull request in another repository after its landing (stopped there) is over too
+  ...(row.state === 'waiting' || row.state === 'inPr' ? { state: fromJson(row.landed)?.unchanged ? 'done' : 'live', need: null, detail: null } : {}),
 });
 
 /** What the card's row becomes where the owner's approval holds while its worker fixes what stands in the way of landing it. */
@@ -1891,12 +1892,15 @@ export class Workers {
     this.deliver(cardId, message);
   }
 
-  /** The pull request was closed without a merge: the owner decides what happens. */
-  prClosed(cardId: string) {
+  /**
+   * The pull request was closed without a merge: the owner decides what happens. `again` where the
+   * owner was asked before and what they answered came to nothing (it could not be opened again, say).
+   */
+  prClosed(cardId: string, again = false) {
     const pr = fromJson(this.o.board.row(cardId).pr);
     if (pr?.rollback) return void this.revocations.rollbackClosed(cardId);
     const t = this.o.board.t.worker;
-    this.o.board.log(cardId, 'state', 'obeya', t.prClosed);
+    this.o.board.log(cardId, 'state', 'obeya', again ? t.prStillClosed : t.prClosed);
     // a fork's work is on its main branch already: it stays there, or the pull request is opened again
     if (pr?.upstream) return this.toOwner(cardId, { text: t.upstreamClosedQuestion(pr.upstream.name, pr.upstream.into), options: [t.reopen, t.keepOnMain(pr.upstream.into)] });
     // the work landed on main before: it stays there, or the pull request is opened again
@@ -1981,8 +1985,8 @@ export class Workers {
       this.finish(cardId);
       return Promise.resolve();
     }
-    if (card.state !== 'working' && card.state !== 'waiting') throw new BadRequest('noAgent', 'no agent works on this card');
-    // its work is on main since its landing: stopped while asking about its pull request in another repository, the card is live with that landing, and nothing follows the pull request any more
+    if (!stoppable(card)) throw new BadRequest('noAgent', 'no agent works on this card');
+    // its work is on main since its landing: stopped while in or asking about its pull request in another repository, the card is live with that landing, and nothing follows the pull request any more
     if (card.onMain) {
       this.o.board.log(cardId, 'state', 'owner', this.o.board.t.worker.stopped);
       this.finish(cardId);

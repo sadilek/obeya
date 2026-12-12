@@ -55,6 +55,12 @@ export interface PrStatus {
   viewer?: string;
   /** Once merged: the commit the merge put on the base branch. */
   mergeCommit?: string;
+  /**
+   * Closed without a merge, but its head commit is on its base branch: its changes landed another
+   * way (merged by hand, say, or the branch brought up to a base that has them). Only asked of a
+   * closed one; absent where the forge cannot tell.
+   */
+  onBase?: boolean;
 }
 
 /**
@@ -391,6 +397,7 @@ interface GhPr {
   mergeable: PrStatus['mergeable'];
   mergeStateStatus?: string;
   headRefOid: string;
+  baseRefName?: string;
   mergeCommit?: { oid: string } | null;
   author: { login: string };
   statusCheckRollup: { __typename: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string; detailsUrl?: string; targetUrl?: string }[];
@@ -411,7 +418,7 @@ export const makeGhForge = (
       const at = atPr(cwd, url);
       // side by side: each is a round trip to GitHub
       const [pr, inline, threads] = await Promise.all([
-        run(at, 'pr', 'view', ghUrl(url), '--json', 'state,mergeable,mergeStateStatus,headRefOid,mergeCommit,author,statusCheckRollup,comments,reviews'),
+        run(at, 'pr', 'view', ghUrl(url), '--json', 'state,mergeable,mergeStateStatus,headRefOid,baseRefName,mergeCommit,author,statusCheckRollup,comments,reviews'),
         run(at, 'api', `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/comments`, '--paginate'),
         run(
           at,
@@ -427,7 +434,16 @@ export const makeGhForge = (
           'query=query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { databaseId } } } } comments(last: 100) { nodes { id updatedAt } } commits(last: 30) { nodes { commit { committedDate parents { totalCount } } } } } } }',
         ),
       ]);
-      return ghStatus(pr, inline, threads);
+      const s = ghStatus(pr, inline, threads);
+      const base = (JSON.parse(pr) as GhPr).baseRefName;
+      if (s.state !== 'CLOSED' || !base) return s;
+      // closed unmerged: its head behind or level with the base means its changes are there already
+      try {
+        const compared = (await run(at, 'api', `repos/${ref.owner}/${ref.repo}/compare/${base}...${s.head}`, '--jq', '.status')).trim();
+        return compared ? { ...s, onBase: compared === 'identical' || compared === 'behind' } : s;
+      } catch {
+        return s;
+      }
     },
     async body(cwd, url) {
       return (JSON.parse(await run(atPr(cwd, url), 'pr', 'view', ghUrl(url), '--json', 'body')) as { body: string }).body;
