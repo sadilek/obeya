@@ -69,7 +69,10 @@ export function fileForge(path: string): Forge {
       const f = read();
       const p = pr(f, url);
       const head = await headOf(f, p);
+      // closed unmerged: whether its head is on the branch checked out in the forge's repository
+      const onBase = p.state === 'CLOSED' ? await gitAsync(f.repo, 'merge-base', '--is-ancestor', head, 'HEAD').then(() => true, () => false) : undefined;
       return {
+        ...(onBase === undefined ? {} : { onBase }),
         state: p.state ?? 'OPEN',
         ...(await mergeableOf(f, p, head).then((m) => ({ mergeable: m, mergeState: m === 'CONFLICTING' ? 'DIRTY' : 'CLEAN' }))),
         head,

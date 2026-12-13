@@ -174,31 +174,32 @@ export class PrWatcher {
     return !!first?.url && !!first.merged && more.every((m) => m.merged || m.closed);
   }
 
-  /** The card's pull requests are all merged: it is live, with the first one's merge as its landing. */
-  private allMergedDone(cardId: string) {
+  /** The card's pull requests are all merged: it is live, with the first one's merge as its landing; its log says so with `note` where given. */
+  private allMergedDone(cardId: string, note?: string) {
     const first = this.prsOf(cardId)[0]!;
-    return this.workers.merged(cardId, typeof first.merged === 'string' ? first.merged : undefined);
+    return this.workers.merged(cardId, typeof first.merged === 'string' ? first.merged : undefined, note);
   }
 
   /**
    * The pull request at `url` merged, with `commit` the merge put on its base where the forge said:
    * once the card's others are merged too, the card is live, with the first one's merge as its
-   * landing; until then the card's log says what it still waits for.
+   * landing; until then the card's log says what it still waits for. `note`: what the log says
+   * instead of the merge, for one that only counts as merged.
    */
-  private mergedPr(cardId: string, pr: PrState, commit?: string, head?: string) {
+  private mergedPr(cardId: string, pr: PrState, commit?: string, head?: string, note?: string) {
     // its head as merged tells the commits the merge brought, should the approval be taken back
     if (head && this.prsOf(cardId)[0]?.url === pr.url) this.save(cardId, (pr = { ...pr, mergedHead: head }));
-    if (this.prsOf(cardId).length === 1) return this.workers.merged(cardId, commit);
+    if (this.prsOf(cardId).length === 1) return this.workers.merged(cardId, commit, note);
     this.save(cardId, { ...pr, merged: commit ?? true });
-    if (this.allMerged(cardId)) return this.allMergedDone(cardId);
+    if (this.allMerged(cardId)) return this.allMergedDone(cardId, note);
+    if (note) this.board.log(cardId, 'state', 'obeya', note);
     const left = this.prsOf(cardId).filter((p) => !p.merged && !p.closed);
     this.board.log(cardId, 'state', 'obeya', this.board.t.pr.mergedOne(prLabel(pr), left.map((p) => (p.url ? prLabel(p) : null))));
   }
 
   /** The pull request was closed without a merge, but its changes are on its base branch: it counts as merged. */
   private closedOnBase(cardId: string, pr: PrState, head: string) {
-    this.board.log(cardId, 'state', 'obeya', this.board.t.pr.closedOnBase(prLabel(pr)));
-    return this.mergedPr(cardId, pr, undefined, head);
+    return this.mergedPr(cardId, pr, undefined, head, this.board.t.pr.closedOnBase(prLabel(pr)));
   }
 
   /**
@@ -208,6 +209,7 @@ export class PrWatcher {
    * where none is merged or open after that, the owner is asked again what happens.
    */
   private async allClosed(cardId: string) {
+    const notes: string[] = [];
     for (const p of this.prsOf(cardId).filter((x) => x.closed)) {
       let s: PrStatus;
       try {
@@ -225,12 +227,16 @@ export class PrWatcher {
         continue;
       }
       if (s.state === 'MERGED' || s.onBase) {
-        if (s.state === 'CLOSED') this.board.log(cardId, 'state', 'obeya', this.board.t.pr.closedOnBase(prLabel(now)));
+        if (s.state === 'CLOSED') notes.push(this.board.t.pr.closedOnBase(prLabel(now)));
         this.save(cardId, { ...now, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.head } : {}) });
       }
     }
-    if (this.stopped || !this.idle(cardId) || this.openPrs(cardId).length) return;
-    if (this.allMerged(cardId)) return this.allMergedDone(cardId);
+    const going = !this.stopped && this.idle(cardId) && !this.openPrs(cardId).length;
+    // the one that makes the card live is said as its landing
+    const last = going && this.allMerged(cardId) ? notes.pop() : undefined;
+    for (const n of notes) this.board.log(cardId, 'state', 'obeya', n);
+    if (!going) return;
+    if (this.allMerged(cardId)) return this.allMergedDone(cardId, last);
     this.workers.prClosed(cardId, true);
   }
 
