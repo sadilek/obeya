@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeDir } from '../../../../src/server/testing';
 import { alive } from '../../../lib/process.ts';
+import { connect } from './browser.ts';
 
 // Real browsers, run with plain Node as the skill's commands are; each start takes about a second.
 const SCRIPT = join(import.meta.dir, 'browser.ts');
@@ -152,6 +153,25 @@ describe('browser skill', () => {
     expect(performance.now() - started).toBeLessThan(40_000);
     await browser(pid, 'stop');
   }, 60_000);
+
+  // as Chrome on Windows did at times while ending at `Browser.close`: `stop` waited its 30 s
+  test('a command whose connection closes before the answer fails at once, and so does one sent after', async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response('no', { status: 400 })),
+      websocket: { message: (ws) => ws.close(1000) },
+    });
+    try {
+      const connection = await connect(`ws://127.0.0.1:${server.port}/`);
+      const started = performance.now();
+      await expect(connection.send('Browser.close')).rejects.toThrow('closed');
+      await expect(connection.send('Browser.getVersion')).rejects.toThrow('closed');
+      expect(performance.now() - started).toBeLessThan(5000);
+    } finally {
+      server.stop(true);
+    }
+  });
 
   test('two sessions never share a browser; stop closes only its own', async () => {
     const a = session();

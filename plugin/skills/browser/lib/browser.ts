@@ -147,7 +147,7 @@ interface Connection {
 }
 
 /** A CDP connection to a tab or the browser (`webSocketDebuggerUrl`). */
-async function connect(wsUrl: string): Promise<Connection> {
+export async function connect(wsUrl: string): Promise<Connection> {
   const ws = new WebSocket(wsUrl);
   const failed = () => new Error(`WebSocket connection to ${wsUrl} failed`);
   // the connection gets the same 30 s as a command
@@ -180,12 +180,19 @@ async function connect(wsUrl: string): Promise<Connection> {
     } else if (msg.error) call.reject(new Error(`${call.method}: ${msg.error.message}`));
     else call.resolve(msg.result);
   };
-  ws.onerror = () => {
-    for (const i of [...pending.keys()]) take(i)!.reject(failed());
+  // A closed connection answers nothing more: what still waits fails at once. Chrome on Windows
+  // closed it while ending at `Browser.close`, at times before it sent the answer (1 in 20 under
+  // the CI's load), and without an error, so `stop` waited its 30 s.
+  const endAll = (error: () => Error) => () => {
+    for (const i of [...pending.keys()]) take(i)!.reject(error());
   };
+  ws.onerror = endAll(failed);
+  ws.onclose = endAll(() => new Error(`WebSocket connection to ${wsUrl} closed`));
   return {
     send: (method, params = {}, sessionId) =>
       new Promise((resolve, reject) => {
+        // a closed WebSocket drops what is sent on it without a word
+        if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`WebSocket connection to ${wsUrl} closed`));
         const i = ++id;
         const timer = setTimeout(() => take(i)?.reject(new Error(`Timeout waiting for ${method}`)), 30_000);
         pending.set(i, { method, timer, resolve, reject });
