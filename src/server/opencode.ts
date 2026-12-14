@@ -849,25 +849,39 @@ function contextIn(ps: unknown, model: string): number | undefined {
 const HOST_CONTEXT_MS = 30_000;
 
 /**
- * `ollamaContext` for the Ollama of a host, asked there (with curl, else wget) at the address its
- * environment there names, kept a while per model.
+ * Asks the Ollama its environment there names for its loaded models, giving up after 3 s: with curl
+ * where there is one, else with wget, which GNU's would otherwise try up to 20 times (BusyBox's
+ * tries once and knows no `-t`).
+ */
+const OLLAMA_PS_THERE =
+  'h=${OLLAMA_HOST:-127.0.0.1:11434}; case "$h" in http://*|https://*) ;; *) h="http://$h" ;; esac; u="${h%/}/api/ps"; ' +
+  'if command -v curl >/dev/null 2>&1; then curl -sf --max-time 3 "$u" 2>/dev/null; ' +
+  'else case "$(wget -V 2>&1)" in *GNU*) t=-t1 ;; *) t= ;; esac; wget -qO- -T 3 $t "$u" 2>/dev/null; fi';
+
+/**
+ * `ollamaContext` for the Ollama of a host, asked there (`OLLAMA_PS_THERE`), kept a while per model,
+ * an answer that did not come as well: an Ollama that takes connections but does not answer holds a
+ * request to the model a few seconds, not each one. Requests at the same time share one asking.
  */
 export function ollamaContextOn(host: SshHost): LocalContext {
   const kept = new Map<string, { at: number; size: number | undefined }>();
-  return async (model) => {
-    if (!model.startsWith('ollama/')) return undefined;
-    const known = kept.get(model);
-    if (known && Date.now() - known.at < HOST_CONTEXT_MS) return known.size;
-    const r = await host.run(
-      'h=${OLLAMA_HOST:-127.0.0.1:11434}; case "$h" in http://*|https://*) ;; *) h="http://$h" ;; esac; u="${h%/}/api/ps"; curl -sf --max-time 3 "$u" 2>/dev/null || wget -qO- -T 3 "$u" 2>/dev/null',
-      { timeout: 15_000 },
-    );
+  const asking = new Map<string, Promise<number | undefined>>();
+  const ask = async (model: string) => {
+    const r = await host.run(OLLAMA_PS_THERE, { timeout: 15_000 });
     let size: number | undefined;
     try {
       size = r.code === 0 ? contextIn(JSON.parse(r.stdout), model) : undefined;
     } catch {}
     if (r.code !== LOST) kept.set(model, { at: Date.now(), size });
     return size;
+  };
+  return async (model) => {
+    if (!model.startsWith('ollama/')) return undefined;
+    const known = kept.get(model);
+    if (known && Date.now() - known.at < HOST_CONTEXT_MS) return known.size;
+    let p = asking.get(model);
+    if (!p) asking.set(model, (p = ask(model).finally(() => asking.delete(model))));
+    return p;
   };
 }
 

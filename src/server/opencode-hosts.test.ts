@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { modelChoices, providerGroups } from '../core/agents';
 import { Harnesses, hostOpencode } from './harnesses';
 import { onHost, registerHost, type SshHost } from './hosts';
-import { opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
+import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
 import type { AgentEvent, AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
 import { fakeSsh, gitRepo, removeDir, until } from './testing';
@@ -199,6 +199,33 @@ describe('an OpenCode session on a host', () => {
       void ollama.stop(true);
     }
   }, 60_000);
+
+  overSsh("an Ollama there that takes connections but never answers holds the agent's requests a few seconds, once, and leaves the host reachable", async () => {
+    // it accepts each connection and says nothing
+    let connections = 0;
+    const silent = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { open: () => void connections++, data: () => {} } });
+    const before = process.env.OLLAMA_HOST;
+    process.env.OLLAMA_HOST = `127.0.0.1:${silent.port}`;
+    try {
+      const context = ollamaContextOn(host);
+      const t0 = Date.now();
+      // two requests to the model at once ask there once
+      expect(await Promise.all([context('ollama/qwen3-coder:30b'), context('ollama/qwen3-coder:30b')])).toEqual([undefined, undefined]);
+      expect(Date.now() - t0).toBeLessThan(6000);
+      expect(host.unreachable).toBe(false);
+      const asked = connections;
+      expect(asked).toBeGreaterThan(0);
+      // the next request goes by what it found
+      const t1 = Date.now();
+      expect(await context('ollama/qwen3-coder:30b')).toBeUndefined();
+      expect(Date.now() - t1).toBeLessThan(100);
+      expect(connections).toBe(asked);
+    } finally {
+      if (before === undefined) delete process.env.OLLAMA_HOST;
+      else process.env.OLLAMA_HOST = before;
+      silent.stop(true);
+    }
+  }, 30_000);
 
   overSsh('a host unreachable before OpenCode starts there loses the connection rather than failing the session', async () => {
     writeFileSync(join(dir, 'net', 'down'), '');

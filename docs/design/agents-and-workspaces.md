@@ -292,8 +292,13 @@ the card says so in its log, with how to give more (the server's context length 
 the context has room again. Obeya's instructions with OpenCode's own take some 17,000 tokens, so a
 server set to 16k cuts them off at the first request. A cloud model's context OpenCode compacts by
 itself; it gets no such line. On a host, the server asked is the host's own (its `OLLAMA_HOST`
-there, else `127.0.0.1:11434`, asked there with curl or wget), and what it said stands for 30
-seconds per model, since every request to the model asks and the host is a command away.
+there, else `127.0.0.1:11434`, asked there with curl, or wget where there is no curl), and what it
+said stands for 30 seconds per model, since every request to the model asks and the host is a
+command away. The request waits for that answer, so asking gives up after 3 seconds, without
+retrying (wget would try up to 20 times), and no answer stands for 30 seconds as well: an Ollama
+that takes connections but never answers then holds the agent 3 seconds every 30 seconds rather
+than each request for the 15 seconds after which a command there counts as a lost connection,
+which also made the host count as unreachable though it answered (2026-12).
 
 ### Harnesses, models and effort
 
