@@ -1594,7 +1594,7 @@ export class Commander {
         ? [
             `No words of the owner's this time: you take up a step you said you would take once you had looked something up. ${when(input.answered.at)} the owner ${input.answered.said ? `said: "${input.answered.said}"` : 'asked'}, and you answered: "${input.answered.promised}", looking up: "${input.answered.question}", to then: ${input.answered.then}`,
             `The answer ${answerTag(input.answered.from)} is in (the owner sees it too): ${input.answered.answer}`,
-            "Take that step now with act, as you said you would, from what the answer says. Where the answer does not allow it (the look-up failed, or found nothing to act on), tell the owner with reply instead. Your confirm (or reply) stands at the end of the answer the owner has just read, as what was done with it, and reaches them as a notice from which they can take the actions back: one short sentence on what you did (or why not), naming the cards.",
+            "Take that step now with act, as you said you would, from what the answer says. Where the answer does not allow it (the look-up failed, or found nothing to act on), tell the owner with reply instead. Your confirm (or reply) stands at the end of the answer the owner has just read, as what was done with it, and reaches them as a notice from which they can take the actions back: one short sentence on what you did (or why not), naming the cards by their titles.",
           ]
         : input.after
         ? [
