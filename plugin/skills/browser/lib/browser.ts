@@ -615,6 +615,24 @@ async function listTabs(port: number) {
 }
 
 /** Sends `tab` to `url` and prints its id, once the page has loaded unless `noWait`. */
+/** How long a new tab may take to get the init script that silences its `speechSynthesis`; milliseconds where it works. */
+const SILENCE_WAIT_MS = 10_000;
+
+/**
+ * Waits until the new tab `tab` has the init script that silences its `speechSynthesis`
+ * (`silenceSpeech`), which its blank page shows. Navigated before then, the page's first scripts
+ * ran without it: a navigation this command asks for goes ahead while the tab still waits for the
+ * browser's own connection, which then added the script only once the page had loaded (Linux,
+ * Playwright 1.66, 2026-12-14).
+ */
+async function silenced(tab: Tab) {
+  const deadline = Date.now() + SILENCE_WAIT_MS;
+  while ((await evalInTab(tab, '!!window.speechSynthesis?.__silent')) !== true) {
+    if (Date.now() > deadline) fail(`The new tab's speechSynthesis was not silenced within ${SILENCE_WAIT_MS / 1000} s: its pages could speak out loud. Run \`stop\` and \`start\` again.`);
+    await sleep(20);
+  }
+}
+
 async function navigate(port: number, tab: Tab, url: string, noWait: boolean) {
   await cdp(tab.webSocketDebuggerUrl, 'Page.navigate', { url });
   if (!noWait) await waitForLoad(port, tab.id);
@@ -656,7 +674,9 @@ async function main([command, ...args]: string[]) {
       const { port } = await loadState();
       // /json/new URL-decodes its query inconsistently across versions; opening
       // about:blank and navigating via CDP sidesteps that.
-      return navigate(port, await http(port, '/json/new', 'PUT'), url, noWait);
+      const opened: Tab = await http(port, '/json/new', 'PUT');
+      await silenced(opened);
+      return navigate(port, opened, url, noWait);
     }
 
     case 'nav': {

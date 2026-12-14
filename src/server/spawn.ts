@@ -245,7 +245,18 @@ let oneAtATime = false;
 /** The functions `oneStartAtATime` puts in front of Bun's, by name. */
 export const ONE_AT_A_TIME = ['oneAtATimeSpawn', 'oneAtATimeSpawnSync'];
 
-type Options = Omit<Bun.SpawnOptions.SpawnOptions<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>, 'stdout' | 'stderr'>;
+type Options = Omit<Bun.SpawnOptions.SpawnOptions<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>, 'stdout' | 'stderr'> & {
+  /**
+   * Whether its `timeout` ends what it started too, not only the process itself: a shell's
+   * commands, a sandbox's (bubblewrap ends the shell it starts, not what that shell starts),
+   * `cmd.exe`'s program. Each of them holds the output open, so the call waited for the last of
+   * them however soon the timeout ended the process. POSIX: the process leads a process group of
+   * its own, which the timeout signals whole; Windows: `taskkill` ends its process tree. The
+   * timeout also bounds the wait for the output where the process ended by itself and left one
+   * running that holds it.
+   */
+  tree?: boolean;
+};
 type Output = { code: number; stdout: string; stderr: string; signal: string | number | null };
 
 /**
@@ -266,6 +277,7 @@ const THREAD_CODE = `
 const acquire = ${acquire};
 const release = ${release};
 const tookOver = ${tookOver};
+const collect = ${collect};
 let ran = null, starts = null, owner = 0, limit = 0;
 self.onmessage = async ({ data: { id, argv, o, init } }) => {
   // first, before any process: where it says that it runs, the lock on starting them (Windows),
@@ -275,11 +287,10 @@ self.onmessage = async ({ data: { id, argv, o, init } }) => {
     return void Atomics.compareExchange(ran, 0, 0, 1);
   }
   if (Atomics.load(ran, 0) !== 1) return;
-  try {
+  const spawn = (argv, o) => {
     if (starts) tookOver(acquire(starts, owner, limit), limit);
-    let p;
     try {
-      p = Bun.spawn(argv, { ...o, stdout: 'pipe', stderr: 'pipe' });
+      return Bun.spawn(argv, o);
     } catch (e) {
       // the start itself failed: nothing ran
       e.starting = true;
@@ -287,15 +298,16 @@ self.onmessage = async ({ data: { id, argv, o, init } }) => {
     } finally {
       if (starts) release(starts, owner);
     }
-    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    postMessage({ id, out: { code, stdout, stderr, signal: p.signalCode } });
+  };
+  try {
+    postMessage({ id, out: await collect(argv, o, spawn) });
   } catch (e) {
     postMessage({ id, error: { message: String(e?.message ?? e), code: e?.code, errno: e?.errno, syscall: e?.syscall, path: e?.path, starting: e?.starting === true } });
   }
 };`;
 
 /** The options a thread can be given (what crosses to it is copied): the others start the process on the server's thread. */
-const THREADED = new Set(['cwd', 'env', 'stdin', 'timeout', 'killSignal', 'windowsHide', 'windowsVerbatimArguments', 'argv0', 'detached', 'maxBuffer']);
+const THREADED = new Set(['cwd', 'env', 'stdin', 'timeout', 'killSignal', 'windowsHide', 'windowsVerbatimArguments', 'argv0', 'detached', 'maxBuffer', 'tree']);
 
 /** A worker as Bun has it: one that may let the server end (`unref`) while it waits for nothing. */
 type RefWorker = Worker & { ref(): void; unref(): void };
@@ -552,14 +564,54 @@ async function threadOptions(o: Options): Promise<Record<string, unknown> | null
 }
 
 async function run(argv: string[], o: Options): Promise<Output> {
-  let p: Bun.Subprocess<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>;
+  const spawn: Spawn = (argv, o) => {
+    try {
+      return Bun.spawn<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>(argv, o as Bun.SpawnOptions.SpawnOptions<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>);
+    } catch (e) {
+      // the start itself failed: nothing ran
+      (e as { starting?: boolean }).starting = true;
+      throw e;
+    }
+  };
   try {
-    p = Bun.spawn<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>(argv, { ...o, stdout: 'pipe', stderr: 'pipe' });
+    return await collect(argv, o, spawn);
   } catch (e) {
-    const refused = refusedStart(argv, e);
+    const refused = (e as { starting?: boolean }).starting ? refusedStart(argv, e) : null;
     if (refused) return refused;
     throw e;
   }
-  const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, stdout, stderr, signal: p.signalCode };
+}
+
+type Spawn = (argv: string[], o: object) => Bun.Subprocess<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>;
+
+/**
+ * Starts `argv` through `spawn` (`Bun.spawn`, or a thread's, which takes its turn at starting)
+ * and waits for its exit and output; with `tree`, its timeout ends what it started too. Self-contained:
+ * threads are given its code.
+ */
+async function collect(argv: string[], o: Options, spawn: Spawn): Promise<Output> {
+  const { tree, timeout, killSignal, ...rest } = o;
+  const windows = process.platform === 'win32';
+  if (!tree || !timeout) {
+    const p = spawn(argv, { ...o, tree: undefined, stdout: 'pipe', stderr: 'pipe' });
+    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, stdout, stderr, signal: p.signalCode };
+  }
+  const p = spawn(argv, { ...rest, detached: windows ? rest.detached : true, stdout: 'pipe', stderr: 'pipe' });
+  let stopped: string | number | null = null;
+  const end = setTimeout(() => {
+    stopped = killSignal ?? 'SIGTERM';
+    try {
+      if (windows) spawn(['taskkill', '/pid', String(p.pid), '/T', '/F'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', windowsHide: true });
+      else process.kill(-p.pid, stopped);
+    } catch {
+      // ended meanwhile
+    }
+  }, timeout);
+  try {
+    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, stdout, stderr, signal: p.signalCode ?? stopped };
+  } finally {
+    clearTimeout(end);
+  }
 }

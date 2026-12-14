@@ -100,11 +100,11 @@ async function run(cwd: string, command: string, { card, timeout = APP_TIMEOUT, 
     if (boxed) return { ok: false, output: '', refused: 'open' };
     // cmd.exe takes the command as written, in quotes it drops (`/s`): escaped for a program as Bun
     // escapes arguments, its own quotes would reach cmd.exe as \"
-    return result(await spawnOutput(['cmd.exe', '/d', '/s', '/c', `"${command}"`], { cwd, stdin: 'ignore', timeout: left(), env: { ...plainEnv(), ...env }, windowsVerbatimArguments: true }));
+    return result(await spawnOutput(['cmd.exe', '/d', '/s', '/c', `"${command}"`], { cwd, stdin: 'ignore', timeout: left(), tree: true, env: { ...plainEnv(), ...env }, windowsVerbatimArguments: true }));
   }
   const caches = await mkdtemp(join(tmpdir(), 'obeya-app-'));
   try {
-    return result(await spawnOutput(['sh', '-c', appScript(command, { env, boxed, caches })], { cwd, stdin: 'ignore', timeout: left(), env: plainEnv() }));
+    return result(await spawnOutput(['sh', '-c', appScript(command, { env, boxed, caches })], { cwd, stdin: 'ignore', timeout: left(), tree: true, env: plainEnv() }));
   } finally {
     await rm(caches, { recursive: true, force: true }).catch(() => {});
   }

@@ -150,8 +150,8 @@ describe('Coordinator', () => {
     await scope(['src/a.ts'], [tag(a)]);
     expect(item(b.id).queue).toMatchObject({ behind: [a.id] });
     board.work(a.id, { state: 'live' });
-    await settle();
-    expect(item(b.id).state).toBe('working');
+    // the Coordinator starts it in a turn of its own, after what it does already: seconds under load
+    await until(() => item(b.id).state === 'working');
   });
 
   test('a waiting card is judged again against what started while it waited', async () => {
@@ -674,8 +674,8 @@ describe("Coordinator queues a review's follow-up tasks", () => {
     await settle();
     expect(item(f.id).state).toBe('planned');
     board.work(r.id, { state: 'live' });
-    await settle();
-    expect(item(f.id).state).toBe('working');
+    // the Coordinator starts it in a turn of its own, after what it does already: seconds under load
+    await until(() => item(f.id).state === 'working');
   });
 
   test('follow-up tasks freed by the merge are judged together: one may wait for another that came later in the queue', async () => {
