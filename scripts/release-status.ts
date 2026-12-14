@@ -31,7 +31,7 @@ export const SECRETS = ['APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPL
 const OPTIONAL = ['APPLE_NOTARY_ISSUER', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
 /** The GitHub environment that holds them, and what alone may use it. */
 export const SIGNING = 'signing';
-const MAY_SIGN = ['branch main', 'tag v*'];
+const MAY_SIGN = ['tag v*'];
 const UI = 'src/ui';
 
 /** A gh call: its output, or null when it failed. */
@@ -143,7 +143,16 @@ export function status(cwd: string, gh: Gh): Status {
   else if (missing.length) problems.push(`Secrets missing in the environment ${SIGNING}: ${missing.join(', ')} (docs/release.md, The keys).`);
   // a job that only names the environment makes it, open to every branch, so its being there says little
   const rules = gh(['api', `repos/{owner}/{repo}/environments/${SIGNING}/deployment-branch-policies`, '--jq', '.branch_policies[] | .type + " " + .name']);
-  if (rules?.split('\n').sort().join() !== MAY_SIGN.join()) problems.push(`The environment ${SIGNING} is not limited to the branch main and the tags v* (docs/release.md, The keys).`);
+  if (rules?.split('\n').sort().join() !== MAY_SIGN.join()) problems.push(`The environment ${SIGNING} is not limited to the tags v* (docs/release.md, The keys).`);
+  // only the owner sets a tag that opens the keys
+  const guarding = (gh(['api', 'repos/{owner}/{repo}/rulesets?targets=tag', '--jq', '.[] | select(.enforcement == "active") | .id']) ?? '').split('\n').filter(Boolean);
+  const guarded = guarding.some(
+    (id) =>
+      gh(['api', `repos/{owner}/{repo}/rulesets/${id}`, '--jq', '(.conditions.ref_name.include | index("refs/tags/v*") != null) and ([.rules[].type] | contains(["creation", "update", "deletion"])) and ((.bypass_actors // []) | all(.actor_type == "RepositoryRole" and .actor_id == 5))']) === 'true',
+  );
+  if (!guarded) problems.push('No active tag ruleset keeps everyone but the admins from setting, moving or deleting tags v* (docs/release.md, The keys).');
+  const tries = git(cwd, 'ls-remote', '--tags', 'origin', 'refs/tags/v*-try');
+  if (tries) problems.push(`Tags of a signing try are left: ${tries.split('\n').map((l) => l.split('refs/tags/')[1]).join(', ')} (scripts/try-signing.ts deletes them).`);
   const repository = named();
   const everywhere = repository?.filter((s) => SECRETS.includes(s) || OPTIONAL.includes(s)) ?? [];
   if (repository === null) problems.push("The repository's secrets could not be read.");

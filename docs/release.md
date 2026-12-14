@@ -93,9 +93,12 @@ pre-release, so it never becomes the latest release, and its tag does not count 
 What the build workflow signs with are secrets of the GitHub environment `signing` (Settings →
 Environments), not of the repository: every job can read a repository's secrets, while these reach
 only the jobs that name the environment, which build nothing. The environment's "Deployment branches
-and tags" are limited to the branch `main` and the tags `v*`, so a run of any other branch gets none
-of them. `bun scripts/release-status.ts` says when the environment is open or when a key is among the
-repository's secrets as well.
+and tags" are limited to the tags `v*`, and a tag ruleset (Settings → Rules → Rulesets, "Tag
+ruleset") restricts creating, updating and deleting `refs/tags/v*` to the repository's admins as the
+only bypass, so only the owner and what acts with the owner's login set such a tag. Not `main`: the
+Libraries workflow installs fresh packages and may push to `main` and start the build workflow, so
+code on `main` is not the owner's alone. `bun scripts/release-status.ts` says when the environment
+or the ruleset is missing or open, or when a key is among the repository's secrets as well.
 
 The same goes for a job that comes to the workflow later: one that needs a key names the environment,
 gives the secret to the one step that uses it, takes finished files, and installs or builds nothing
@@ -186,10 +189,10 @@ now and then, and a release fails the same way until it is accepted again.
 
 ### Trying it before a release
 
-Actions → Build → Run workflow on `main`, with "Sign and notarise as on a tag" ticked (or `bun
-scripts/gh.ts workflow run build.yml --ref main -f sign=true`): everything is signed as on a tag,
-without a release, and the jobs `sign-mac` end with Gatekeeper's verdict,
-`source=Notarized Developer ID`. On a Mac, with the certificate in the keychain:
+`bun scripts/try-signing.ts` tags GitHub's `main` as `v<version>-try`, runs the build workflow on that
+tag with "sign" (such a tag starts no run by itself), follows the run and deletes the tag. Everything
+is signed as on a tag, without a release, and the jobs `sign-mac` end with Gatekeeper's verdict,
+`source=Notarized Developer ID`. A run takes about half an hour. On a Mac, with the certificate in the keychain:
 
 ```sh
 bun run build:app && bun scripts/release.ts collect darwin-arm64 built

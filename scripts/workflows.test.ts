@@ -68,4 +68,6 @@ test('only a pushed tag signs a release; a run by hand signs to try the keys and
   expect(build.jobs['sign-mac']!.if).toBe(`${tag} || inputs.sign`);
   expect(build.jobs.sign!.if).toBe(`${tag} || inputs.sign`);
   expect(build.jobs.release!.if).toBe(tag);
+  // a try's tag opens the keys, but pushing it starts nothing
+  expect((build.on as { push: { tags: string[] } }).push.tags).toEqual(['v*', '!v*-try']);
 });

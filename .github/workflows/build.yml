@@ -14,8 +14,8 @@
 #   that sign build and install nothing of the kind: they take the files of the finished builds, once
 #   the tests have passed, by the ID GitHub gave the upload, and from each build only its own files
 #   (scripts/release.ts gather).
-# - The keys are secrets of the environment `signing`, which is to be open only to main and to version
-#   tags, and each goes only to the step that signs with it. docs/release.md (The keys) lists them.
+# - The keys are secrets of the environment `signing`, which is to be open only to version tags, which
+#   only the owner may set, and each goes only to the step that signs with it. docs/release.md (The keys) lists them.
 # - An action is named by its full commit, with its version behind it: a tag can be moved to other code.
 #   scripts/workflows.test.ts holds these files to all of that.
 # - What a tag releases is built without caches, which the runs of other commits fill.
@@ -23,7 +23,8 @@
 # On a tag, sign-mac signs the Macs' app with the Developer ID and has it notarised
 # (scripts/sign-mac.ts), and sign signs the updates and the Windows and Linux packages
 # (scripts/sign-packages.ts). A missing key fails the run rather than releasing what macOS would not
-# open. Run by hand with "sign", the workflow does that on main without a release, to try the keys.
+# open. Run by hand with "sign" on a tag v<version>-try, the workflow does that without a release, to
+# try the keys (scripts/try-signing.ts); such a tag starts no run by itself.
 # The Libraries workflow runs it on an update of the libraries before that reaches main
 # (scripts/libraries.ts).
 name: Build
@@ -32,14 +33,14 @@ on:
   push:
     # Dependabot's pull requests are built from their branches
     branches: [main, 'dependabot/**']
-    tags: ['v*']
+    tags: ['v*', '!v*-try']
     # what leaves the running code as it is (as INERT in src/core/inert.ts); path filters
     # do not apply to tags
     paths-ignore: ['docs/**', 'design/**', 'site/**', '**/*.md', '.github/workflows/pages.yml']
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign and notarise as on a tag, without a release
+        description: Sign and notarise as on a version tag, without a release (on a tag v<version>-try)
         type: boolean
         default: false
 
@@ -66,7 +67,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: The tag is the version in package.json
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
           version="v$(node -p "require('./package.json').version")"
           [ "$GITHUB_REF_NAME" = "$version" ] || { echo "::error::tag $GITHUB_REF_NAME, but package.json says $version"; exit 1; }

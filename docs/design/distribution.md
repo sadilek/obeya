@@ -213,7 +213,7 @@ with "sign"), once the tests have passed, jobs of their own sign those files and
 nothing from outside but GitHub's own actions and Ubuntu's minisign. They take each build's upload by
 the ID GitHub gave it, and from it only the files that build is to leave; a release that lacks one
 fails. The keys are secrets of a GitHub
-environment that only `main` and version tags may use, and each is given only to the step that signs
+environment that only version tags may use, which only the owner may set, and each is given only to the step that signs
 with it. Every action is named by its full commit, since a tag can be moved to other code, and a tag's
 build uses no cache, which runs of other commits could have filled. This keeps the keys safe; it
 cannot tell whether what a build left is what its source says.
@@ -468,7 +468,10 @@ no list.
   machine to try it on.
 - **Keys only in jobs that build nothing** (2026-12-11). Until then the build jobs held them, where every
   package and action of the build could have read them. Rejected: secrets on the build's signing step
-  alone, as an earlier step of the same job can change what that step runs.
+  alone, as an earlier step of the same job can change what that step runs. Only version tags open the
+  keys, not `main` (owner, 2026-12-14): the Libraries workflow installs fresh packages and may push to
+  `main` and start builds, so a bad package could otherwise put its own signing code on `main` and run
+  it. A try without a release runs on a throwaway tag `v<version>-try`.
 - **minisign with the updater's key for the packages installed by hand** (2026-12-11): one key to
   guard, its public half already in every app, and one command that works offline on every system.
   Rejected: GitHub's artifact attestations, which take `gh` and a GitHub login to check; a GPG key,
