@@ -23,8 +23,8 @@ let demo: string;
 let target: ShareTarget;
 
 // the deploy line's stand-in, a script in the repository: records the deploy with the env file's
-// TOKEN and fails while the file `fail` exists, or as a tool run through bunx whose cached copy lost a
-// module would while `bunx-7-tool@4/node_modules` does. While `lag` exists the host keeps serving the
+// TOKEN and fails while the file `fail` exists, or as a tool run from a bunx copy that lost a module
+// would while `bunx-7-tool@4/node_modules` does. While `lag` exists the host keeps serving the
 // deployment before; each line of `race` is another machine's snapshot, deployed right after this
 // one (one per deploy)
 const DEPLOY = deployScript({
@@ -461,13 +461,13 @@ describe('a site Obeya keeps', () => {
     expect(readdirSync(join(siteDir(), '../backup'))).toEqual([]);
   });
 
-  test("a deploy that fails as bunx's cached copy of its tool lost a module removes the copy and deploys again", async () => {
+  test('a deploy that is no run through bunx leaves a bunx copy its output blames alone', async () => {
     mkdirSync(join(dir, 'bunx-7-tool@4/node_modules/tool'), { recursive: true });
     const log: string[] = [];
-    expect(await target.publish(page('a-111111'), (l) => log.push(l))).toMatchObject({ url: `${URL_}a-111111/`, said: 'Uploaded 8 entries' });
-    expect(existsSync(join(dir, 'bunx-7-tool@4'))).toBe(false);
-    expect(log).toContain('The cached copy of tool@4 was incomplete; installing it afresh and deploying again.');
-    expect(deploys()).toHaveLength(2);
+    expect(await target.publish(page('a-111111'), (l) => log.push(l))).toMatchObject({ why: 'The site’s deploy failed (exit code 1).' });
+    expect(existsSync(join(dir, 'bunx-7-tool@4'))).toBe(true);
+    expect(log.join('\n')).not.toContain('installing it afresh');
+    expect(deploys()).toHaveLength(1);
   });
 
   test('a failed deployment of a page published again keeps the page it had', async () => {
