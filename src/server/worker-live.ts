@@ -99,6 +99,12 @@ export interface Live {
   limited?: number;
   /** Whether what it waits for is not the usage limit but the model's service, which could not be reached (an outage): Obeya tries again at `limited`. */
   outage?: boolean;
+  /**
+   * The `limited` it went on from before its time, its harness's limit having lifted (another agent
+   * works there again): the lift may have been another model's, so meeting the limit again, with
+   * nothing of its own since, is nothing new to say.
+   */
+  tryingEarly?: number;
   /** The harness its session runs on and the effort it runs with, once the session said (`session`). */
   on?: { harness: Harness; effort?: AgentEffort };
   /** The card's status line from before the worker waited for the limit, back once it works again. */

@@ -1528,9 +1528,10 @@ export class Board {
     if (this.store.spend(this.canvas.id, card, session, usd)) this.changedRows();
   }
 
-  /** Until when the usage limit (or an outage) holds back what goes by this key (`card:<id>`, `talk:<id>`). */
+  /** Until when the usage limit (or an outage) holds back what goes by this key (`card:<id>`, `talk:<id>`): the latest of its agents' waits. */
   private limited(key: string): { limitedUntil?: string; limitedByOutage?: true } {
-    const held = this.limits.get(key);
+    let held: { until: string; outage: boolean } | undefined;
+    for (const [k, h] of this.limits) if ((k === key || k.startsWith(`${key}#`)) && (!held || h.until > held.until)) held = h;
     return held ? { limitedUntil: held.until, ...(held.outage ? { limitedByOutage: true as const } : {}) } : {};
   }
 
@@ -1743,10 +1744,11 @@ export class Board {
   /**
    * The agent of a card (other than its worker), or the one looking up the question of an exchange
    * in the sheet, waits for the usage limit (or with `outage` for the Claude API to answer again)
-   * until `until`; nothing once it goes on.
+   * until `until`; nothing once it goes on. `by` tells a card's agent from another one of the card
+   * that may wait at the same time, so that the one's going on leaves the other's wait shown.
    */
-  waitsForLimit(at: { card: string } | { talk: number }, until: number | undefined, outage = false) {
-    const key = 'card' in at ? `card:${at.card}` : `talk:${at.talk}`;
+  waitsForLimit(at: { card: string; by?: string } | { talk: number }, until: number | undefined, outage = false) {
+    const key = 'card' in at ? `card:${at.card}${at.by ? `#${at.by}` : ''}` : `talk:${at.talk}`;
     const iso = until === undefined ? undefined : new Date(until).toISOString();
     const was = this.limits.get(key);
     if (was?.until === iso && was?.outage === outage) return;

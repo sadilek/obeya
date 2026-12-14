@@ -293,6 +293,7 @@ export class CanvasRuntime {
   limits!: HarnessLimits;
   avail!: Availability;
   private offLimits?: () => void;
+  private offLifts?: () => void;
 
   /**
    * Starts a canvas: what it reads of its repositories with git (`readRepos`), and the read tree of
@@ -330,7 +331,7 @@ export class CanvasRuntime {
     const runtime = (r: AgentRuntime) =>
       withToolNews(
         withSpend(
-          withFallback(withLimitWait(withRepoTrust(withAgentSetting(withLimitRecord(r, limits), agents, avail), this.claudeHeld), deps.limitMargin), agents, avail, limits),
+          withFallback(withLimitWait(withRepoTrust(withAgentSetting(withLimitRecord(r, limits), agents, avail), this.claudeHeld), deps.limitMargin, limits), agents, avail, limits),
           (card, session, usd) => this.board.spend(card, session, usd),
         ),
         deps.store,
@@ -526,6 +527,8 @@ export class CanvasRuntime {
     this.commander.resume();
     // what the limit holds is read at once once a fallback is to be had
     this.offLimits = this.limits.onChange(() => this.commander.fallbackReady());
+    // and so it is once the limit lifts before its time
+    this.offLifts = this.limits.onLift((harness, host) => this.commander.limitLifted(harness, host));
     this.answers.resumeAll();
     this.revisions = new Revisions({
       board,
@@ -2595,6 +2598,7 @@ export class CanvasRuntime {
     for (const r of this.repos) this.stopRepo(r);
     this.coordinator.shutdown();
     this.offLimits?.();
+    this.offLifts?.();
     this.commander.shutdown();
     this.explorers.shutdown();
   }

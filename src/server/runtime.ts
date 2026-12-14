@@ -3,7 +3,7 @@
 // gemini.ts), the decorators that wrap any of them, and what the runtimes share.
 
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
-import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { hostName, remote, type SshHost } from './hosts';
@@ -11,11 +11,11 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { filesIn } from './files';
 import { askedBefore } from './shell';
-import { belowNormal, belowNormalArgv, OWN_GROUP } from './spawn';
+import { belowNormal, belowNormalArgv, OWN_GROUP, startProcess } from './spawn';
 import type { Messages } from '../core/messages';
 import type { ToolWatch } from './folder';
 import { agentDefault, type AgentEffort, type AgentRole, type AgentSetting, type CardAgent, type Harness, replacement, storedModel } from '../core/agents';
-import type { HarnessLimit, HarnessLimits } from './limits';
+import type { HarnessLimit, HarnessLimits, LiftNews } from './limits';
 import type { Listeners } from '../core/watched';
 import { messageOf } from '../core/text';
 import { claudeLoginFailed, codexLoginLost, geminiLoginLost } from '../core/login';
@@ -401,7 +401,7 @@ export function withFallback(runtime: AgentRuntime, setting: (role: AgentRole) =
             ...(agent ? { agent } : {}),
             ...(spec.onLimit
               ? {
-                  onLimit: (until: number | undefined, outage?: boolean) => {
+                  onLimit: (until: number | undefined, outage?: boolean, again?: boolean) => {
                     if (mine !== generation) return;
                     if (until !== undefined && move({ until, ...(outage ? { outage: true as const } : {}) })) return;
                     waiting = until !== undefined;
@@ -409,7 +409,7 @@ export function withFallback(runtime: AgentRuntime, setting: (role: AgentRole) =
                       off = changes.onChange(() => {
                         if (mine === generation && waiting) move(avail.limit(on) ?? { until: until! });
                       });
-                    spec.onLimit!(until, outage);
+                    spec.onLimit!(until, outage, again);
                   },
                 }
               : {}),
@@ -576,26 +576,44 @@ export function withToolNews(runtime: AgentRuntime, heard: ToolsHeard): AgentRun
 /**
  * A harness at its usage limit until `resetsAt`: every turn of its agents fails at once on it, as
  * Claude Code's and Codex's do then. For demos and live checks of a group's fallback (`OBEYA_FAKE_LIMIT`).
+ * With `lifted`, the limit lifts at `lifted.at`, before its time, as one the owner reset does
+ * (`OBEYA_FAKE_LIMIT_LIFTS`): from then on its agents run on `lifted.runtime`, one that only ever
+ * hit the limit there from its first message on, which nothing of it has read yet.
  */
-export function limitedRuntime(resetsAt: number): AgentRuntime {
+export function limitedRuntime(resetsAt: number, lifted?: { at: number; runtime: AgentRuntime }): AgentRuntime {
   return {
-    start(spec, firstMessage) {
+    start(spec, firstMessage, images) {
+      if (lifted && Date.now() >= lifted.at) return lifted.runtime.start(spec, firstMessage, images);
+      let real: AgentSession | undefined;
       let closed = false;
       let ended!: () => void;
       const done = new Promise<void>((r) => (ended = r));
       const id = `${spec.harness === 'codex' ? CODEX_SESSION : spec.harness === 'gemini' ? GEMINI_SESSION : spec.harness === 'opencode' ? OPENCODE_SESSION : ''}${crypto.randomUUID()}`;
       const turn = () =>
         setTimeout(() => {
-          if (closed) return;
+          // gone on in a real session meanwhile: its limit is over
+          if (closed || real) return;
           spec.onEvent({ type: 'session', id });
           spec.onEvent({ type: 'error', message: `You've hit your session limit · resets ${new Date(resetsAt).toISOString()}`, limit: { resetsAt } });
           spec.onEvent({ type: 'idle' });
         }, 200);
+      // what it was sent while the limit held, which the session it goes on in hears in order, as a real harness's would
+      const sent: { text: string; images?: string[] | undefined }[] = firstMessage !== undefined ? [{ text: firstMessage, images }] : [];
       if (firstMessage !== undefined) turn();
       return {
-        send: () => void turn(),
+        send: (text, more) => {
+          if (real) return real.send(text, more);
+          sent.push({ text, images: more });
+          if (!lifted || Date.now() < lifted.at) return void turn();
+          const [first, ...rest] = sent;
+          real = lifted.runtime.start(spec, first!.text, first!.images);
+          for (const m of rest) real.send(m.text, m.images);
+          void real.done.then(ended);
+        },
+        switchModel: (model) => real?.switchModel?.(model),
         close: () => {
           closed = true;
+          real?.close();
           ended();
         },
         done,
@@ -672,9 +690,11 @@ export function startingLater(starting: Promise<() => AgentSession>, spec: Agent
 
 /**
  * Hears that an agent waits until `until` for the usage limit (or, with `outage`, for the model's
- * service to be reachable again), and `undefined` once it goes on or its session ends.
+ * service to be reachable again), and `undefined` once it goes on or its session ends. `again`: it
+ * tried before its time (its harness's limit lifted, perhaps another model's) and met the limit
+ * again, with nothing done since: the same wait, nothing new to tell the owner.
  */
-export type OnLimit = (until: number | undefined, outage?: boolean) => void;
+export type OnLimit = (until: number | undefined, outage?: boolean, again?: boolean) => void;
 
 /** What an agent the usage limit stopped is told once it lifts. */
 export const LIMIT_LIFTED = 'The usage limit that stopped your last turn has reset. Go on where you stopped.';
@@ -689,35 +709,66 @@ export const waitQuietly = () => {};
 /**
  * A runtime whose agents with `onLimit` wait for the account's usage limit: the turn it stopped
  * waits, without its error and its end, and `margin` after the limit lifts (`limitLifts`) the
- * session is told to go on where it stopped; one that runs into the limit again waits anew.
+ * session is told to go on where it stopped; one that runs into the limit again waits anew. Where
+ * `lifts` says that the limit of the harness it waits for lifted before its time (an agent there
+ * works again: the owner reset the limit, say), it goes on at once.
  */
-export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN): AgentRuntime {
+export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN, lifts?: LiftNews): AgentRuntime {
   return {
     start(spec, firstMessage, images) {
       const onLimit = spec.onLimit;
       if (!onLimit) return runtime.start(spec, firstMessage, images);
-      let lifts: ReturnType<typeof setTimeout> | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let off: (() => void) | undefined;
       // the end of the turn the limit stopped is not the end of its work
       let stopped = false;
       let closed = false;
+      // the harness it runs on, once its session said: until then a lift of any counts
+      let on: Harness | undefined;
+      const host = hostName(spec.cwd) ?? null;
+      // it tries again before the wait it said (`onLimit`) is over: the lift it heard of may be another
+      // model's, so that wait stands until it works again
+      let trying = false;
+      const unwait = () => {
+        clearTimeout(timer);
+        timer = undefined;
+        off?.();
+        off = undefined;
+      };
+      const goOnNow = (limit: TurnLimit, early = false) => {
+        unwait();
+        if (early) trying = true;
+        else onLimit(undefined);
+        session.send(goOn(limit));
+      };
       const session: AgentSession = runtime.start(
         {
           ...spec,
           onEvent: (e) => {
+            if (e.type === 'session') on = sessionHarness(e.id);
             if (e.type === 'error' && e.limit) {
               stopped = true;
               if (closed) return;
               const limit = e.limit;
               const until = limitLifts(limit, margin);
-              clearTimeout(lifts);
-              lifts = atTime(until, () => {
-                lifts = undefined;
-                onLimit(undefined);
-                session.send(goOn(limit));
+              unwait();
+              timer = atTime(until, () => goOnNow(limit));
+              off = lifts?.onLift((harness, at) => {
+                if (at === host && (!on || harness === on)) goOnNow(limit, true);
               });
-              onLimit(until, !!limit.outage);
+              // a try after a lift that runs into the limit again waits on quietly: nothing new to say
+              const again = trying && !limit.outage;
+              trying = false;
+              onLimit(until, !!limit.outage, again);
             } else if (e.type === 'idle' && stopped) stopped = false;
-            else spec.onEvent(e);
+            else {
+              // it works again: the wait it said is over
+              if (trying && (e.type === 'text' || e.type === 'tool' || e.type === 'idle')) {
+                trying = false;
+                onLimit(undefined);
+              }
+              spec.onEvent(e);
+            }
           },
         },
         firstMessage,
@@ -728,9 +779,9 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN): Age
         switchModel: (model) => session.switchModel?.(model),
         close: () => {
           closed = true;
-          if (lifts) onLimit(undefined);
-          clearTimeout(lifts);
-          lifts = undefined;
+          if (timer || trying) onLimit(undefined);
+          trying = false;
+          unwait();
           session.close();
         },
         done: session.done,
@@ -846,10 +897,12 @@ const here = new Set<ChildProcess>();
  */
 export function startHere(argv: string[], o: SpawnOptions): ChildProcess {
   const [program, ...args] = belowNormalArgv(argv);
-  const p = spawn(program!, args, o);
+  // a start the system refuses comes as its `error` event, which the harness's runtime hears
+  const p = startProcess(program!, args, o);
   belowNormal(p.pid, () => p.exitCode !== null || p.signalCode !== null);
   here.add(p);
-  p.once('exit', () => here.delete(p));
+  // one that never started has no `exit`, only `close`
+  for (const ended of ['exit', 'close']) p.once(ended, () => here.delete(p));
   return p;
 }
 
@@ -1040,6 +1093,9 @@ export async function carryTo(host: SshHost, dir: string | Promise<string>, text
     return { text, images };
   }
 }
+/** What a read-only session settles with when its `signal` dropped it. */
+export const READ_DROPPED = 'dropped';
+
 /**
  * A read-only session that reads `brief` (and `images`) and answers through its tools: it ends with
  * its turn, or once a tool calls `finish`. It settles with the error that ended it before a tool
@@ -1058,16 +1114,25 @@ export function readSession(
     onLimit?: OnLimit;
     /** The card it reads for, whose cost it counts to (`AgentSpec.spendOn`). */
     spendOn?: string;
+    /** Ends the session where it is (`READ_DROPPED`): its answer is no longer wanted, the wait for the usage limit included. */
+    signal?: AbortSignal;
   },
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
+    if (o.signal?.aborted) return resolve(READ_DROPPED);
     let done = false;
     const end = (error?: string) => {
       if (!done) {
         done = true;
+        o.signal?.removeEventListener('abort', drop);
         resolve(error);
       }
     };
+    const drop = () => {
+      session.close();
+      end(READ_DROPPED);
+    };
+    o.signal?.addEventListener('abort', drop);
     const finish = (r: string) => {
       end();
       return r;

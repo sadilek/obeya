@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { type AgentEvent, type AgentTool, claudeUnreachable, cleanEnv, failureReason, OUTAGE_OVER, outageRetry, withLimitWait, withRepoTrust, withRest, withSpend, withToolNews } from './runtime';
+import { type AgentEvent, type AgentTool, claudeUnreachable, cleanEnv, failureReason, limitedRuntime, OUTAGE_OVER, outageRetry, withLimitWait, withRepoTrust, withRest, withSpend, withToolNews } from './runtime';
 import { Store } from './db';
 import { MESSAGES } from '../core/messages';
 import { FakeRuntime } from './testing';
+import { HarnessLimits } from './limits';
 
 test('an agent with onLimit waits for the usage limit and goes on where it stopped once it lifts; one without fails on it', async () => {
   const fake = new FakeRuntime();
@@ -59,6 +60,110 @@ test('an agent with onLimit waits out an outage the same way, told so, and tries
   await new Promise((r) => setTimeout(r, 50));
   expect(waits.at(-1)).toEqual([undefined, undefined]);
   expect(s.inbox.at(-1)).toBe(OUTAGE_OVER);
+});
+
+test('an agent waiting for the usage limit goes on at once when its harness lifts before its time, not for another harness', async () => {
+  const fake = new FakeRuntime();
+  const limits = new HarnessLimits(30);
+  const runtime = withLimitWait(fake, 10, limits);
+  const waits: (number | undefined)[] = [];
+  runtime.start({ cwd: '/r', system: '', tools: [], onLimit: (until) => waits.push(until), onEvent: () => {} }, 'Los.');
+  const s = fake.last;
+  s.emit({ type: 'session', id: 'claude-session' });
+  s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+  s.emit({ type: 'idle' });
+  limits.hit('claude', Date.now() + 3_600_000);
+  limits.hit('codex', Date.now() + 3_600_000);
+  // codex lifts: not what it waits for
+  limits.lifted('codex');
+  expect(s.inbox).toEqual(['Los.']);
+  // an agent on Claude Code works again (the owner reset the limit): it goes on now, and its wait is over once it works
+  limits.lifted('claude');
+  expect(s.inbox).toEqual(['Los.', 'The usage limit that stopped your last turn has reset. Go on where you stopped.']);
+  expect(waits.at(-1)).toBeDefined();
+  s.emit({ type: 'text', text: 'Weiter.' });
+  expect(waits.at(-1)).toBeUndefined();
+  // stopped again, the next lift so soon after is told once the gap has passed
+  s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+  s.emit({ type: 'idle' });
+  limits.hit('claude', Date.now() + 3_600_000);
+  limits.lifted('claude');
+  expect(s.inbox).toHaveLength(2);
+  await new Promise((r) => setTimeout(r, 60));
+  expect(s.inbox).toHaveLength(3);
+});
+
+test('a try after a lift that meets the limit again says it waits anew without news; news of a lift the limit overtook is not told', async () => {
+  for (const resetsAt of [Date.now() + 3_600_000, undefined]) {
+    const fake = new FakeRuntime();
+    const limits = new HarnessLimits(30);
+    const runtime = withLimitWait(fake, 10, limits);
+    const waits: [number | undefined, boolean | undefined][] = [];
+    runtime.start({ cwd: '/r', system: '', tools: [], onLimit: (until, _, again) => waits.push([until, again]), onEvent: () => {} }, 'Los.');
+    const s = fake.last;
+    // without a reset time the harness says nothing of when it lifts: each stop is a try later
+    const weekly = () => {
+      s.emit({ type: 'error', message: "You've hit your weekly limit", limit: resetsAt ? { resetsAt } : {} });
+      s.emit({ type: 'idle' });
+      limits.hit('claude', resetsAt ?? Date.now() + 3_600_000);
+    };
+    s.emit({ type: 'session', id: 'claude-session' });
+    weekly();
+    expect(waits).toEqual([[expect.any(Number), false]]);
+    // another model works on: the lift was not this one's, and its try meets the limit again
+    limits.lifted('claude');
+    expect(s.inbox).toHaveLength(2);
+    weekly();
+    // the same wait: nothing new to tell the owner
+    expect(waits.at(-1)).toEqual([expect.any(Number), true]);
+    // news of the next lift waits for the gap, and the limit holds again before then: it is not told
+    limits.lifted('claude');
+    limits.hit('claude', resetsAt ?? Date.now() + 3_600_000);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.inbox).toHaveLength(2);
+    // a lift after the gap: it tries again, works, and its wait is over
+    limits.lifted('claude');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.inbox).toHaveLength(3);
+    s.emit({ type: 'text', text: 'Weiter.' });
+    expect(waits.at(-1)).toEqual([undefined, undefined]);
+  }
+});
+
+test('a session started at a faked limit that lifts early hears, in order, all it was sent meanwhile', async () => {
+  const fake = new FakeRuntime();
+  const runtime = limitedRuntime(Date.now() + 3_600_000, { at: Date.now() + 400, runtime: fake });
+  const events: string[] = [];
+  const s = runtime.start({ cwd: '/r', system: '', tools: [], onEvent: (e) => events.push(e.type) }, 'Die Aufgabe.');
+  await new Promise((r) => setTimeout(r, 250));
+  expect(events).toContain('error');
+  await new Promise((r) => setTimeout(r, 100));
+  // sent just before the lift: its turn fails at the limit only after the lift
+  s.send('Eine Notiz.');
+  expect(fake.sessions).toHaveLength(0);
+  await new Promise((r) => setTimeout(r, 100));
+  const failed = events.filter((e) => e === 'error').length;
+  s.send('Es geht weiter.', ['/tmp/shot.png']);
+  expect(fake.sessions).toHaveLength(1);
+  expect(fake.last.inbox).toEqual(['Die Aufgabe.', 'Eine Notiz.', 'Es geht weiter.']);
+  // the turn still pending from before the lift fails no more: the real session goes on
+  await new Promise((r) => setTimeout(r, 250));
+  expect(events.filter((e) => e === 'error')).toHaveLength(failed);
+  s.close();
+});
+
+test('a limit whose time came lifts without telling the agents waiting for it', async () => {
+  const limits = new HarnessLimits(0);
+  const heard: string[] = [];
+  limits.onLift((h) => heard.push(h));
+  limits.hit('claude', Date.now() + 10);
+  await new Promise((r) => setTimeout(r, 30));
+  expect(limits.of('claude')).toBeUndefined();
+  limits.lifted('claude');
+  expect(heard).toEqual([]);
+  limits.hit('claude', Date.now() + 60_000, false, 'box');
+  limits.lifted('claude', 'box');
+  expect(heard).toEqual(['claude']);
 });
 
 test('the turns an outage stopped are tried again soon at first, then every quarter of an hour', () => {

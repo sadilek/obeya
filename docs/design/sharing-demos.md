@@ -409,6 +409,20 @@ are split at spaces outside quotes; programs and scripts are found in the reposi
 run with Obeya's Bun, so the line works on Windows. Any host that takes a directory fits: Cloudflare
 Pages, Netlify, Vercel, `aws s3 sync`, `rsync`, a Pages branch, a script.
 
+`bunx` runs with Obeya's Bun as well. bunx keeps each package it installed in a directory of its own
+and runs it from there without checking that it is whole: on Windows `bunx-<uid>-<package>` under
+the temp directory the environment names, on macOS and Linux `.bunx-<uid>/<package>` under Bun's
+install cache (under the temp directory where that cache is unusable). Where part of that copy is
+gone, every run fails with "Cannot find module" and a path into it. So on Windows, a deploy through
+bunx and the setup of a Cloudflare site run with the temp directory (`TEMP`, `TMP`, `TMPDIR`) set to
+`bunx/` under Obeya's home, out of reach of the system's cleanup of old temp files; since the tools
+put their own temp files there too, each such run first removes what in it is not a bunx copy and
+is older than a day. On macOS and Linux the temp directory stays as it is: no cleanup of temp files
+reaches the install cache. On every platform, a run through bunx that fails so all the same removes
+that copy and runs once more, which installs the package afresh; the card's log says so. Only a copy
+where this run's bunx keeps its copies, laid out as bunx lays one out, goes, never another
+directory a failed run's output names, and nothing for a deploy line that does not run through bunx.
+
 The site lives in `sites/<key>/` under Obeya's home, the key from the URL's host and path, shared by
 all repositories naming it. `site/` holds a directory per page (demo files, `index.html`,
 `meta.json`: kind, title, text, chapters, PR (or without one the commit: its address, and whether it is a comparison over several), first shared, last changed, a hash of the demo's own
@@ -638,6 +652,16 @@ lacking that revision with its next check and deploys it again.
   approval always sharing.
 - **Deploys run in `share/` under Obeya's home** (2026-10-05): run in the checkout, wrangler's cache
   blocked the pool workspace from being leased.
+- **bunx copies of a deploy live under Obeya's home on Windows, and one that lost part of itself
+  heals itself** (2026-12-06, 2026-12-11, 2026-12-14): twice the copy of wrangler@4 in Windows'
+  temp folder had lost most of its packages, and no demo could be shared until it was removed by
+  hand. One directory under the home for all sites and the setup, not one per site: a copy of
+  wrangler takes about 280 MB. macOS and Linux keep the copy where Bun does, in its install cache,
+  which no temp cleanup reaches; the healing covers it there. Rejected: having bunx reinstall on
+  every deploy (minutes and a download each time), only telling the owner to clear the cache (a
+  step on the command line), healing alone on Windows (the copy in the temp folder stays exposed to
+  whatever emptied it), and pointing Bun's install cache at Obeya's home on macOS and Linux (a
+  second cache of every package wrangler needs, for a danger that does not reach it there).
 - **A repository's theme is a file in it, `.obeya/theme.css`, not settings** (owner, 2026-11-01):
   a stylesheet gives full freedom (colours, fonts, spacing, a logo), and Obeya manages nothing of
   it. Rejected: single colour fields in the settings (too narrow), a `theme.html` with pieces of

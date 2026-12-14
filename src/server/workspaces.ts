@@ -19,7 +19,7 @@ import { runAppCommand, type TrustedProgram } from './app-command';
 import { endProcessesIn } from './folder-processes';
 import { messageOf } from '../core/text';
 import { oneAtATime, shared } from '../core/one-at-a-time';
-import { failureText } from './spawn';
+import { failureText, NOT_STARTED } from './spawn';
 import { demoFile } from './demo-files';
 import { sameRemote } from './repo';
 import { branchSetting, type Branches, CARD_BRANCH, detectBranch, readBranches } from './branches';
@@ -211,11 +211,18 @@ export function pushRefusal(said: string): { problem: string; moved?: true } {
   return { problem, ...(moved ? { moved: true as const } : {}) };
 }
 
-/** The patch id of the change from `a` to `b` (`git patch-id --stable`): the same for the same change, whatever commits make it. */
+/**
+ * The patch id of the change from `a` to `b` (`git patch-id --stable`): the same for the same
+ * change, whatever commits make it; empty where they do not differ. Throws where git fails: read
+ * as "no such change", a failed call would take back a rebase-merged PR's last commit alone.
+ */
 async function patchId(ws: string, a: string, b: string): Promise<string> {
   const diff = await gitRun(ws, ['diff', '--no-color', '--full-index', a, b]);
-  if (diff.code !== 0 || !diff.stdout.trim()) return '';
-  return (await gitRun(ws, ['patch-id', '--stable'], { stdin: diff.stdout })).stdout.trim().split(/\s/)[0] ?? '';
+  if (diff.code !== 0) throw new WorkspaceError(`git diff ${a} ${b} in ${ws}: ${failureText(diff)}`);
+  if (!diff.stdout.trim()) return '';
+  const id = await gitRun(ws, ['patch-id', '--stable'], { stdin: diff.stdout });
+  if (id.code !== 0) throw new WorkspaceError(`git patch-id in ${ws}: ${failureText(id)}`);
+  return id.stdout.trim().split(/\s/)[0] ?? '';
 }
 
 /**
@@ -226,9 +233,15 @@ async function patchId(ws: string, a: string, b: string): Promise<string> {
  */
 async function mergedBase(ws: string, l: { base: string; commit: string; head?: string }): Promise<string> {
   if (!l.head) return l.base;
-  if (!(await hasCommit(ws, l.head))) await gitRun(ws, ['fetch', '--quiet', 'origin', l.head]);
+  // a git call that never ran is no answer: read as one, it would take back the last commit alone
+  const ran = (r: { code: number; stdout: string; stderr: string }, what: string) => {
+    if (r.code === NOT_STARTED) throw new WorkspaceError(`${what} in ${ws}: ${failureText(r)}`);
+    return r;
+  };
+  if (!(await hasCommit(ws, l.head))) ran(await gitRun(ws, ['fetch', '--quiet', 'origin', l.head]), 'git fetch');
   if (!(await hasCommit(ws, l.head))) return l.base;
-  const fork = await gitTry(ws, 'merge-base', l.head, `${l.commit}^1`);
+  const forked = ran(await gitRun(ws, ['merge-base', l.head, `${l.commit}^1`]), 'git merge-base');
+  const fork = forked.code === 0 ? forked.stdout.trim() : null;
   const want = fork && (await patchId(ws, fork, l.head));
   if (!want) return l.base;
   const line = (await gitAsync(ws, 'rev-list', '--first-parent', '--max-count=50', `${l.commit}^1`)).split('\n').filter(Boolean);
@@ -493,7 +506,8 @@ async function replayClash(repo: string, base: string, upstream: string, onto: s
       mergesTreesAsCommits = true;
       r = await run(await asCommit(repo, a), await asCommit(repo, b));
     }
-    if (r.code > 1 || (r.code === 1 && !r.stdout.trim())) throw new WorkspaceError(`git merge-tree in ${repo}: ${failureText(r)}`);
+    // 0 merged, 1 conflicts (with the files): any other code (a start the system refused, -1) is no answer
+    if ((r.code !== 0 && r.code !== 1) || (r.code === 1 && !r.stdout.trim())) throw new WorkspaceError(`git merge-tree in ${repo}: ${failureText(r)}`);
     const [tree, ...files] = r.stdout.trim().split('\n');
     return { tree: tree!, files: r.code === 1 ? files.filter(Boolean) : null };
   };
