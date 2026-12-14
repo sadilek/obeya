@@ -29,7 +29,7 @@ import { which } from './path';
 import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
 import { codexCost, type CodexTokens } from './prices';
-import { OWN_GROUP, spawnOutput } from './spawn';
+import { OWN_GROUP, spawnOutput, startProcess } from './spawn';
 import type { PlanLimits, UsageSource } from './usage';
 import { z } from 'zod';
 
@@ -1006,7 +1006,7 @@ export class CodexLogins {
     let server: AppServer;
     if (host) {
       const argv = host.argv(['codex', 'app-server'], { local: `localhost:${LOGIN_PORT}:localhost:${LOGIN_PORT}` });
-      server = new AppServer({ process: spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) });
+      server = new AppServer({ process: startProcess(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }) });
     } else {
       const bin = codexExecutable(this.env);
       if (!bin) throw new Error(NOT_INSTALLED);

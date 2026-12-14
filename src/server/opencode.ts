@@ -42,7 +42,7 @@ import { which } from './path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, osSandbox, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
-import { failureText, OWN_GROUP, spawnOutput } from './spawn';
+import { failureText, OWN_GROUP, spawnOutput, startProcess } from './spawn';
 
 type Env = Record<string, string | undefined>;
 
@@ -314,7 +314,7 @@ const serveArgv = (bin: string) => startArgv(bin, ['serve', '--stdio', '--hostna
 function serveHere(argv: string[], env: Env): Serve {
   return (password) => {
     // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
-    const p: ChildProcess = spawn(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
+    const p: ChildProcess = startProcess(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     return { process: p as ServerProcess, end: () => endTree(p), reach: async (url) => url };
   };
 }

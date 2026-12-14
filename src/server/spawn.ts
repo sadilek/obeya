@@ -1,8 +1,11 @@
 // A program run on this machine and waited for, with what it printed.
 
+import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { constants, getPriority, setPriority } from 'node:os';
+import { PassThrough } from 'node:stream';
 
 /**
  * Whether a process Obeya starts and ends itself goes into a process group of its own (POSIX):
@@ -277,13 +280,17 @@ self.onmessage = async ({ data: { id, argv, o, init } }) => {
     let p;
     try {
       p = Bun.spawn(argv, { ...o, stdout: 'pipe', stderr: 'pipe' });
+    } catch (e) {
+      // the start itself failed: nothing ran
+      e.starting = true;
+      throw e;
     } finally {
       if (starts) release(starts, owner);
     }
     const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     postMessage({ id, out: { code, stdout, stderr, signal: p.signalCode } });
   } catch (e) {
-    postMessage({ id, error: { message: String(e?.message ?? e), code: e?.code, errno: e?.errno, syscall: e?.syscall, path: e?.path } });
+    postMessage({ id, error: { message: String(e?.message ?? e), code: e?.code, errno: e?.errno, syscall: e?.syscall, path: e?.path, starting: e?.starting === true } });
   }
 };`;
 
@@ -342,12 +349,18 @@ function thread(): Thread | null {
   worker.unref();
   const t: Thread = { worker, waiting: new Map(), ran: new Int32Array(new SharedArrayBuffer(4)), lost: false, owner: ++lastOwner };
   worker.postMessage({ init: { ran: t.ran, starts: STARTS, owner: t.owner, limit: HOLD_MS } });
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; out?: Output; error?: Error & Record<string, unknown> }>) => {
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; out?: Output; error?: { message?: string; starting?: boolean } & Record<string, unknown> }>) => {
     const w = t.waiting.get(data.id);
     if (!w) return;
     t.waiting.delete(data.id);
     if (!t.waiting.size) worker.unref();
-    settle(() => (data.out ? w.done(data.out) : w.failed(Object.assign(new Error(data.error?.message), data.error))));
+    settle(() => {
+      if (data.out) return w.done(data.out);
+      const { starting, ...error } = data.error ?? {};
+      const e = Object.assign(new Error(error.message), error);
+      const refused = starting ? refusedStart(w.argv, e) : null;
+      return refused ? w.done(refused) : w.failed(e);
+    });
   };
   worker.onerror = (e) => lose(t, e.message);
   worker.addEventListener('close', () => {
@@ -416,27 +429,80 @@ export const NOT_STARTED = -1;
 const NOT_THERE = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM']);
 
 /**
- * A start the system refused for its own state (memory, handles or processes running out on a
- * saturated machine: `EUNKNOWN`, `ENOMEM`, `EAGAIN` from `uv_spawn`) as a call that failed, with
- * `NOT_STARTED` and what the system said on stderr: the runner's callers wait for an exit code,
- * and an error from a call nothing waited on for one ended the whole server.
+ * Whether `e`, thrown by a process start, is the system refusing it for its own state (memory,
+ * handles or processes running out on a saturated machine: `EUNKNOWN`, `ENOMEM`, `EAGAIN` from
+ * `uv_spawn`): a system error's code (`E…`), not one of `NOT_THERE`, and not a programming error's
+ * (`ERR_…`, an option out of range), which stays an error.
  */
-function notStarted(argv: string[], e: unknown): Output {
-  // the system's errors carry a code (`EUNKNOWN`); others (a thread lost while its process ran) stay errors
+const refused = (e: unknown): e is Error & { code: string } => {
   const code = (e as { code?: unknown } | null)?.code;
-  if (typeof code !== 'string' || NOT_THERE.has(code)) throw e;
-  return { code: NOT_STARTED, stdout: '', stderr: `${argv[0]} could not be started: ${e instanceof Error ? e.message : String(e)}`, signal: null };
+  return typeof code === 'string' && /^E[A-Z0-9]+$/.test(code) && !NOT_THERE.has(code);
+};
+
+/**
+ * A start the system refused (`refused`) as a call that failed, with `NOT_STARTED` and what the
+ * system said on stderr; null for any other error. The runner's callers wait for an exit code, and
+ * an error from a call nothing waited on for one ended the whole server.
+ */
+function refusedStart(argv: string[], e: unknown): Output | null {
+  return refused(e) ? { code: NOT_STARTED, stdout: '', stderr: `${argv[0]} could not be started: ${e.message}`, signal: null } : null;
+}
+
+/**
+ * `spawn` of node:child_process as Node has it: a start the system refuses comes as the process's
+ * `error` event (then `close`, with the error's number), in a turn of its own, as for a program
+ * that is not there. Bun throws it from `spawn` instead, for every error but `ENOENT`: callers that
+ * listen for `error` (the agent SDK, `AcpConnection`) never heard of it, and the throw from a start
+ * nothing waited on ended the whole server. Programming errors (`ERR_…`) still throw.
+ */
+export function startProcess(command: string, args: string[], o: SpawnOptions): ChildProcess {
+  try {
+    return spawn(command, args, o);
+  } catch (e) {
+    if (!refused(e) && !NOT_THERE.has((e as { code?: string } | null)?.code ?? '')) throw e;
+    // named as Node names a failed start, by which the agent SDK tells it from a process that failed later
+    const error = e as Error & { syscall?: string };
+    if (!error.syscall?.startsWith('spawn')) error.syscall = `spawn ${command}`;
+    return unstarted(error);
+  }
+}
+
+/** A process that never started, as `ChildProcess` has one: empty pipes, no pid, its `error` and `close` events to come. */
+function unstarted(e: Error): ChildProcess {
+  const [stdin, stdout, stderr] = [new PassThrough(), new PassThrough(), new PassThrough()];
+  const p = Object.assign(new EventEmitter(), {
+    pid: undefined,
+    exitCode: null,
+    signalCode: null,
+    killed: false,
+    connected: false,
+    stdin,
+    stdout,
+    stderr,
+    stdio: [stdin, stdout, stderr],
+    kill: () => false,
+    ref: () => {},
+    unref: () => {},
+    disconnect: () => {},
+  });
+  process.nextTick(() => {
+    p.emit('error', e);
+    stdout.end();
+    stderr.end();
+    p.emit('close', (e as { errno?: number }).errno ?? NOT_STARTED, null);
+  });
+  return p as unknown as ChildProcess;
 }
 
 /**
  * Runs `argv` and waits for it: its exit code, its output, and the signal that stopped it (a
- * timeout), if one did. Throws where the program or the folder to run it in is not there, or its
- * thread was lost while it ran; a start the system refused otherwise reads as a failed call
- * (`notStarted`).
+ * timeout), if one did. A start the system refused for its own state reads as a failed call
+ * (`refusedStart`); it throws where the program or the folder to run it in is not there, for an
+ * option it cannot take, or where its thread was lost while it ran.
  */
 export function spawnOutput(argv: string[], o: Options = {}): Promise<Output> {
   // started only after this: the ones told may change what it finds
-  const out = start(argv, o).catch((e: unknown) => notStarted(argv, e));
+  const out = start(argv, o);
   for (const fn of starting) fn(argv, out);
   return out;
 }
@@ -486,7 +552,14 @@ async function threadOptions(o: Options): Promise<Record<string, unknown> | null
 }
 
 async function run(argv: string[], o: Options): Promise<Output> {
-  const p = Bun.spawn<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>(argv, { ...o, stdout: 'pipe', stderr: 'pipe' });
+  let p: Bun.Subprocess<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>;
+  try {
+    p = Bun.spawn<Bun.SpawnOptions.Writable, 'pipe', 'pipe'>(argv, { ...o, stdout: 'pipe', stderr: 'pipe' });
+  } catch (e) {
+    const refused = refusedStart(argv, e);
+    if (refused) return refused;
+    throw e;
+  }
   const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, stdout, stderr, signal: p.signalCode };
 }

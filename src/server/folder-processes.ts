@@ -8,7 +8,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { CARD_VAR } from './card-mark';
 import { remote, sh } from './hosts';
-import { spawnOutput } from './spawn';
+import { failureText, NOT_STARTED, spawnOutput } from './spawn';
 
 /** A process as the machine lists it: its program, its command line and its working directory, where it lets Obeya read them. */
 export interface Running {
@@ -215,8 +215,11 @@ export async function endProcessesIn(path: string, card?: string): Promise<numbe
   const all = await localProcesses(windows ? born - BORN_SLACK_MS : 0);
   const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid), card);
   if (!pids.length) return [];
-  if (windows) await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/T', '/F'], { stdin: 'ignore', timeout: 30_000 });
-  else await endPosix(pids);
+  if (windows) {
+    // its exit code stays unread (a process ended meanwhile fails it); one that never ran ended none
+    const r = await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/T', '/F'], { stdin: 'ignore', timeout: 30_000 });
+    if (r.code === NOT_STARTED) throw new Error(failureText(r));
+  } else await endPosix(pids);
   return pids;
 }
 
@@ -244,7 +247,10 @@ export async function localProcesses(since = 0): Promise<Running[]> {
       worker.terminate();
     }
   }
-  return parsePosix((await spawnOutput(['sh', '-c', POSIX_LIST], { cwd: '/', stdin: 'ignore', timeout: 30_000 })).stdout);
+  const r = await spawnOutput(['sh', '-c', POSIX_LIST], { cwd: '/', stdin: 'ignore', timeout: 30_000 });
+  // a listing that never ran is no empty list
+  if (r.code === NOT_STARTED) throw new Error(failureText(r));
+  return parsePosix(r.stdout);
 }
 
 async function endPosix(pids: number[]) {

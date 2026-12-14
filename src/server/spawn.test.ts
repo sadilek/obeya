@@ -110,6 +110,52 @@ test('a process the system refuses to start for want of memory fails the call in
   expect(await spawnOutput(['obeya-no-such-program']).then(() => null, (e: unknown) => (e as { code?: string }).code)).toBe('ENOENT');
 });
 
+/** An environment that cannot go to a thread: the process starts on the server's thread. */
+const serverThread = () => ({ ...process.env, OBEYA_SPAWN_TEST: Object.assign(() => '', { toString: () => 'x' }) as unknown as string });
+
+// a command line the system refuses (E2BIG); Windows has a limit of its own, and another error for it
+test.skipIf(process.platform === 'win32')('a start the system refuses fails the call on a thread as on the server’s thread; an option a start cannot take still throws', async () => {
+  const long = ['git', 'x'.repeat(4_000_000)];
+  for (const out of [await spawnOutput(long), await spawnOutput(long, { env: serverThread() })]) {
+    expect(out.code).toBe(NOT_STARTED);
+    expect(out.stderr).toContain('git could not be started: E2BIG');
+  }
+  // a programming error, not the system's refusal: on both paths an error, not a call that failed
+  for (const env of [process.env, serverThread()]) {
+    expect(await spawnOutput(['git', 'version'], { timeout: -1, env }).then(() => null, (e: unknown) => (e as { code?: string }).code)).toBe('ERR_OUT_OF_RANGE');
+  }
+});
+
+test('an agent’s process the system refuses to start fails as its error event, as one whose program is not there, instead of throwing', async () => {
+  const spawn = Bun.spawn;
+  Bun.spawn = (() => {
+    throw Object.assign(new Error('EUNKNOWN: unknown error, uv_spawn'), { code: 'EUNKNOWN', errno: -4094, syscall: 'uv_spawn' });
+  }) as unknown as typeof Bun.spawn;
+  let p: ReturnType<typeof startHere>;
+  try {
+    // node:child_process starts it through Bun.spawn, and Bun throws what Node would emit
+    p = startHere(['git', 'status'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  } finally {
+    Bun.spawn = spawn;
+  }
+  // its pipes end, as a reader of its output waits for
+  const output = (async () => {
+    let text = '';
+    for await (const chunk of p.stdout!) text += String(chunk);
+    return text;
+  })();
+  const [error, closed] = await Promise.all([
+    new Promise<Error & { code?: string }>((resolve) => p.once('error', resolve)),
+    new Promise<number | null>((resolve) => p.once('close', resolve)),
+  ]);
+  expect(error.code).toBe('EUNKNOWN');
+  // as Node names a failed start, which the agent SDK tells from a process that failed later
+  expect((error as { syscall?: string }).syscall).toStartWith('spawn');
+  expect(closed).toBe(-4094);
+  expect(p.pid).toBeUndefined();
+  expect(await output).toBe('');
+});
+
 // Windows alone: elsewhere no process inherits another's pipes, and there is no lock to test
 test.skipIf(process.platform !== 'win32')('a process started next to slow ones, on a thread or the server’s, ends as quickly as it would alone', async () => {
   // a start takes turns with 24 others, each slow on a busy machine; the slow ones run twice as

@@ -191,6 +191,15 @@ describe('a workspace on a host', () => {
     expect(host.unreachable).toBe(false);
   });
 
+  overSsh('a command whose ssh the system refuses to start here gets no answer from the host, which stays reachable', async () => {
+    expect((await host.run('true')).code).toBe(0);
+    // a command line too long for the system (E2BIG): ssh never starts, and the host answers nothing
+    const r = await host.run(['test', '-e', 'x'.repeat(4_000_000)]);
+    expect(r.code).toBe(255);
+    expect(r.stderr).toContain('could not be started');
+    expect(host.unreachable).toBe(false);
+  });
+
   overSsh('runs commands there with what ssh gives where its login shell says nothing', async () => {
     writeFileSync(join(dir, 'net', 'profile'), 'exit 1\n');
     const r = await host.run('printf %s "$PATH"');
