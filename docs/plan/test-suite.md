@@ -1,0 +1,302 @@
+# Test suite: prune redundant tests, stabilise under load, cut runtime by 30 %
+
+> Plan doc for cleaning up, stabilising and speeding up Obeya's test suite (`bun run test`),
+> following up on recurring parallel-load failures on GitHub Actions' macOS runners. Deleted when
+> its last workstream ships. Nothing here changes user-facing behaviour; any runner or production
+> detail that passes the design's rebuild test updates the chapter it touches in the same change.
+
+## Goal
+
+Useless, vacuous, duplicate and overly brittle tests are gone; the remaining suite passes reliably
+under full parallel load locally and across GitHub Actions (`macos-latest`, `ubuntu-latest`,
+`windows-latest`) without load-dependent flakes; and `bun run test` runs at least 30 % faster than
+the baseline (at most 49 s wall-clock and 500 s summed test time locally, down from 71.0 s and
+716.5 s, with matching or larger reductions on macOS, Linux and Windows CI).
+
+## Where it stands
+
+Measured on 2026-12-14 at commit `d527effe` (`bun run test`, Bun 1.4.4):
+
+- **Local Mac (14 cores, `14x PARALLEL`)**: **71.00 s** wall-clock, **716.46 s** summed test time
+  across **205 files** (2,936 pass, 12 skip, 0 fail, 14,682 `expect()` calls; theoretical 14-core
+  floor = 51.18 s).
+- **GitHub Actions (recent runs on `main`, runs `49394755687`, `49356164356`, `49325950456`,
+  `49280570900`)**:
+  - `ubuntu-latest`: **116–154 s** test time (job 3 min 15 s – 3 min 35 s), intermittent parallel-load
+    failure in `src/server/long-history.test.ts`.
+  - `macos-latest`: **364 s** test time (job 2 min 44 s – 7 min 29 s — ~5× slower than a local Mac),
+    intermittent parallel-load failures on changing files (e.g. `src/server/codex.test.ts` timing
+    out at 3,372 ms against `until()`'s 3,000 ms default in run `49356164356`).
+  - `windows-latest`: **748–1,016 s** test time (job 15 min 35 s – 19 min 10 s).
+
+### Where the time goes
+
+The runtime is heavily concentrated: **9 files (>= 30 s each) take 335.6 s (46.8 % of summed time)**,
+**37 files (>= 5 s) take 619.5 s (86.5 %)**, and **132 files (< 1 s) take only 15.2 s (2.1 %)**.
+
+| # | File | Summed time | Tests | Avg / test | Main driver |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | `plugin/skills/browser/lib/browser.test.ts` | 55.83 s | 8 | 6,978 ms | Single 32.90 s hardcoded 30 s CDP timeout test; 7 sequential Chromium launches; 37+ `node` spawns |
+| 2 | `src/server/review.test.ts` | 39.31 s | 69 | 570 ms | `beforeEach` runs 7 git calls/test (483 spawns); 12 unprimed `git clone`s; 3× `openssl` |
+| 3 | `src/server/hosts.test.ts` | 38.01 s | 47 | 809 ms | 14 MB `playwright-core` tar/untar per session test; sequential `bun forward.ts` proxies; repeated remote clones |
+| 4 | `src/server/workers-landing.test.ts` | 37.25 s | 84 | 443 ms | Real git clones/worktrees for pure state-machine tests; 11 redundant mid-test `setup()` rebuilds |
+| 5 | `src/server/canvas.test.ts` | 35.52 s | 100 | 355 ms | ~112 unprimed real `git clone`s + 82 `git worktree add`s + ~820 `readRepos` git spawns |
+| 6 | `src/server/workspaces.test.ts` | 34.15 s | 74 | 461 ms | ~25+ unprimed `ensureClones`; overlapping process-cleanup tests; 1.15 s of fixed sleeps |
+| 7 | `scripts/scratch-obeya.test.ts` | 33.10 s | 10 | 3,310 ms | 12 full server boots; 5× 1.5 s `--stop` waits; 10+ unawaited background `ps`/`lsof` `--sweep` scans; cold `--code HEAD` boot |
+| 8 | `src/server/workers-worktrees.test.ts` | 31.54 s | 41 | 769 ms | Non-worktree tests running real git worktrees; `sleep 0.3` git hooks (1.2 s) |
+| 9 | `src/server/opencode-hosts.test.ts` | 30.89 s | 16 | 1,931 ms | Same 14 MB `playwright-core` tar + multi-proxy `fakeSsh` + 3.0 s `curl --max-time 3` |
+| 10 | `src/server/coordinator.test.ts` | 19.46 s | 81 | 240 ms | ~70 of 81 tests never need git; ~200× `Bun.sleep(5)` in `settle()` |
+
+`browser.test.ts` alone (55.83 s) imposes a hard 56-second wall-clock floor on the entire suite
+regardless of core count.
+
+### Why tests flake under parallel load (especially on macOS CI)
+
+1. **Subprocess storm saturating CI runners**: Across one run, the suite spawns ~394 unprimed real
+   `git clone`s, >1,500 git processes in pure state-machine tests, >215 `bun deploy.ts` processes,
+   ~100 `fakeTailscale` Bun processes, ~150+ sequential `bun forward.ts` SSH proxies, 15+ 14 MB
+   `tar` streams of `playwright-core`, 10+ unawaited background `ps`/`lsof` `--sweep` scans, ~40
+   `uv run` + ~45 `ffmpeg` spawns, and 7 sequential headless Chromium launches. On GitHub's 3-vCPU
+   `macos-latest` runners, this pushes routine 300 ms tests past 3–5 s.
+2. **Runner timeout mismatch**: `src/server/patience.ts` sets `PATIENCE = 5` on Windows and `1`
+   everywhere else, and `scripts/test.ts` throttles `--parallel` only on Windows. On `macos-latest`
+   CI runners (~5× slower than a local Mac), `until()` still times out at 3,000 ms and Bun tests at
+   5,000 ms.
+3. **Hardcoded sleeps, tight margins and noisy CPU-ratio checks**: Fixed sleeps (`Bun.sleep(5..3000)`,
+   `setTimeout(50..1500)`, shell `sleep 0.3..3`) and unscaled wall-clock / CPU-ratio assertions in
+   `runtime.test.ts`, `silent-speech.test.ts`, `harnesses.test.ts`, `usage.test.ts`,
+   `workers.test.ts`, `workers-demo.test.ts`, `canvas.test.ts`, `server.test.ts`,
+   `pr-watcher.test.ts`, `long-history.test.ts`, `board-size.test.ts`, `folder.test.ts` and
+   `site-stalls.test.ts`.
+4. **Concrete bugs, process leaks and missing teardowns found in the audit**:
+   - `src/server/sandbox.test.ts:70`: `expect(start).rejects.toThrow(...)` is not awaited.
+   - `src/server/claude.test.ts:250`: `while (out.length < 2) await Bun.sleep(20)` has no timeout.
+   - `src/server/stalls.test.ts:212,214`: asserts `0.\d s` for `sleep 0.7`, failing whenever load
+     pushes it to `1.0 s`.
+   - `src/ui/strings.test.ts:111-118`: `now.getDate() - 1` crosses into the previous year on 1
+     January and fails every New Year's Day.
+   - `src/server/config.test.ts:669-673`: `expands ~ in paths` returns early and asserts nothing
+     whenever `tmpdir()` is outside `$HOME` (true on macOS, Linux and Windows CI).
+   - `src/server/hosts.ts:68`: `terminalPath` kills only the wrapper subshell, leaking an orphaned
+     `sleep 15` process on every `readPath()` (~60+ leaked `sleep` processes per run).
+   - `src/server/folder-processes.ts:203`: remote `endProcessesIn` executes an unconditional
+     `sleep 3` even when the process dies immediately on `SIGTERM` (production and test slowdown).
+   - `src/server/hosts.ts:642-647`: `portThere()` picks a random port in `[10_000, 30_000)` without
+     checking availability, risking `EADDRINUSE` / SSH exit 255 collisions when parallel host test
+     files forward on loopback.
+   - Missing `await workers.freed()` or `await removeDir(...)` in `afterEach` of 11 test files
+     (`review.test.ts`, `coordinator.test.ts`, `pr-watcher.test.ts`, `upstream.test.ts`,
+     `adopted.test.ts`, `read-tree.test.ts`, `new-repo.test.ts`, `server.test.ts`,
+     `work-retro.test.ts`, `follow-prs.test.ts`, `opencode-hosts.test.ts`), plus unclosed servers
+     or processes outside `try/finally` (`awake.test.ts:86-93`, `browser.test.ts:225,251`,
+     `listeners.test.ts:101-106`, `remote.test.ts:143,392`, `sandbox.test.ts:63`,
+     `workers-demo.test.ts:215`).
+   - Temp files created inside the repo root (`app-command.test.ts:52`) and real `$HOME`
+     (`opencode.test.ts:187,201,217,254`, `opencode-hosts.test.ts:142`), and `scripts/hero-video/tipjar/calc.test.js`
+     (a demo-app fixture, not an Obeya test) executed as its own test worker on every run.
+
+### What is already good and stays untouched
+
+Most tests in the repository are genuine behavioural and regression tests. Do not delete or weaken:
+
+- `src/core/*.test.ts` (all 16 files: domain logic, parsers, CSP/XSS boundaries, layout math —
+  <10 ms total, apart from trimming one copy-pinning test in `locale.test.ts`).
+- `scripts/workflows.test.ts`, `scripts/sign-packages.test.ts` (security/signing checks),
+  `scripts/node-imports.test.ts`, `scripts/test-summary.test.ts`, `scripts/scratch/wait.test.ts`.
+- `src/adapters/index.test.ts` and `src/server/sync-calls.test.ts` (documented decision in
+  `docs/design/running-obeya.md`).
+- Real integration smoke tests for every external boundary (git clone/worktree/rebase/landing,
+  real Chromium, real `bun deploy.ts`, real `fakeTailscale`, real `uv`/Python, real OpenSSH): when
+  a workstream moves bulk cases to primed templates or in-process fakes, at least one real
+  end-to-end test for that boundary stays.
+
+## Rules for every workstream
+
+1. **Preserve real coverage.** Never delete a test that guards a user-facing invariant or a past
+   regression unless another test already covers it at least as directly. Name every deleted or
+   merged test in the handover with the reason.
+2. **Measure before and after.** Run `bun run test` before and after the workstream's changes, and
+   report exact measured numbers (touched file times and full suite wall-clock/summed time) in the
+   handover.
+3. **Stress-test stability.** Verify every touched test file passes both standalone and under full
+   `bun run test` parallel load, and run stabilised flaky files 5 times in a row.
+4. **No leaks.** No test may leave background processes, unawaited `removeDir`/`freed()` cleanups,
+   or scratch files in the repository root or real `$HOME`.
+5. **Cross-platform.** Every change must work on macOS, Linux and Windows (`path.join`, no POSIX
+   `mkdir -p` / `sleep` binaries where Node/Bun equivalents work).
+
+## Workstreams
+
+- [ ] **W1:** Delete useless, vacuous, duplicate and overly brittle tests. Exclude
+  `scripts/hero-video/tipjar/` from `bun run test` so the hero-video fixture `calc.test.js` no
+  longer runs as a test worker. Delete tautological and trivial micro-files (`src/ui/barFit.test.ts`,
+  `src/ui/pasteHint.test.ts`, `src/ui/aside.test.ts`, `src/ui/selection.test.ts`,
+  `src/ui/tell.test.ts`; fold `src/ui/groups.test.ts` into `territory.test.ts`,
+  `src/ui/keep.test.ts` into `draft.test.ts`, `src/ui/archive.test.ts:10-21` into `search.test.ts`,
+  and `scripts/site-counter.test.ts` into `site-sitemap.test.ts`). Delete dead, tautological or
+  duplicated cases (`src/server/walkthrough.test.ts:208-211`, `src/server/harnesses.test.ts:338-341`,
+  `src/server/spawn.test.ts:10-15`, `src/server/self-update.test.ts:44-46`,
+  `src/server/forge.test.ts:449-450,531-532`, `src/server/workers.test.ts:116-117`,
+  `plugin/skills/browser/lib/browser.test.ts:125-139`, `plugin/skills/demo/lib/range.test.ts:47-51`,
+  `src/server/site.test.ts:1049-1071,1104-1110`, `src/server/share.test.ts:1050-1061,1626-1632`,
+  `src/server/hosts.test.ts:186-194,320-327`, `src/server/board-size.test.ts:89-144,220-240`,
+  `src/server/workers-worktrees.test.ts:692-733`, `src/ui/strings.test.ts:33-47`,
+  `src/ui/configDraft.test.ts:106-129`, `src/ui/zoomBox.test.ts:19-21`; fix or delete the vacuous
+  `~` test in `src/server/config.test.ts:669-673`). Trim copy-pinning and overly granular tests
+  without losing invariants (`src/ui/talk.test.ts` table-driven `MESSAGES` cases,
+  `src/ui/strings.test.ts`, `src/ui/reach.test.ts:45-70`, `src/core/locale.test.ts:23-27`,
+  `plugin/skills/demo/lib/setup.test.ts:21-34,45-52,98-118`, `scripts/sign-packages.test.ts:39-55`,
+  `scripts/release.test.ts:30-35`, `scripts/release-status.test.ts:55-59,165`,
+  `scripts/hero-video/load.test.ts:48-52`, `src/server/site.test.ts` & `share.test.ts` exact
+  asset-count checks, `src/server/workers.test.ts:367-413`, `src/server/canvas.test.ts:1624-1634`).
+  Expected win: ~15–20 fewer Bun worker processes, ~50+ useless/duplicate tests gone, ~15–20 s
+  summed saved.
+- [ ] **W2:** Cut the 55.8 s browser and Playwright critical path. Touches `plugin/skills/browser/`,
+  `plugin/lib/` and `plugin/skills/demo/lib/overlay.test.ts`; after W1. Add an optional
+  `OBEYA_BROWSER_TIMEOUT_MS` override (default 30 s) in `plugin/skills/browser/lib/browser.ts` so
+  the stuck-page timeout test finishes in ~1.5 s instead of 32.9 s; fold the `speechSynthesis`
+  iframe/`window.open` checks into the first test's already-running browser and wait in-page
+  instead of polling with `node browser.ts eval` every 100 ms; start the two-session test's
+  browsers in parallel; wrap `Bun.serve` in `try/finally`. Replace `plugin/lib/silent-speech.test.ts`'s
+  real-clock Chromium timing assertions with fake-timer unit tests of `silent-speech.js` plus one
+  fast browser smoke test for `userActivation` and cross-frame silencing. Reuse the browser in
+  `plugin/lib/chromium.test.ts` with a shorter test `CLOSE_GRACE_MS` and wider upper bound; trim
+  fixed sleeps in `plugin/lib/playwright.test.ts`; fix `overlay.test.ts`'s screenshot clock window
+  and `waitForTimeout(300)` (`requestAnimationFrame`). Expected win: `browser.test.ts` 55.8 s →
+  ~11 s (−50+ s summed, removes the #1 wall-clock floor).
+- [ ] **W3:** Speed up scratch-Obeya, demo-voice and script tests. Touches `scripts/`,
+  `plugin/skills/demo/lib/{tts,kokoro}.test.ts` and `plugin/skills/{settings,theme}/`; after W1. In
+  `scripts/scratch/`, add `OBEYA_NO_SWEEP=1` (eliminating 10+ background `ps`/`lsof` `--sweep`
+  storms per test run), `OBEYA_SCRATCH_BASE` (isolating tests from global `/tmp` and port 49998)
+  and `OBEYA_STOP_GRACE_MS` (cutting 5× 1.5 s stop waits); refactor `scratch-obeya.test.ts`'s
+  4-server `--list`/ownership test and cold `--code HEAD` archive boot into fast stub-process/unit
+  tests, fix its test-order dependencies and non-portable `spawn('sleep', ['60'])`. In `tts.test.ts`
+  and `kokoro.test.ts`, resolve `uv`'s Python path once in `beforeAll` (−40 `uv run` spawns), reuse
+  one temp numpy venv for `qwen3.py` (−11 ephemeral `uv --with numpy` setups), fast-path copy
+  already-PCM mono 16-bit WAVs in `tts.py:to_wav()` (−45 `ffmpeg` spawns in tests and faster real
+  renders), fix `tts.test.ts:349,357` and shorten `time.sleep(1)`. In `scripts/libraries.test.ts`
+  and `release-status.test.ts`, copy a `beforeAll` git+bare-origin template (and skip git in
+  non-git `receive()`/mock tests, −125+ git spawns); fix `app-replace.test.ts`'s `tail -f` +
+  `sleep(200)` race, make `wait-up.test.ts`'s poll interval injectable, clean up
+  `android-phone.test.ts`'s leaked temp dir, and run CLI parser/check helpers in-process where one
+  smoke spawn suffices (`build`, `check-app`, `settings/check`, `theme/preview`). Expected win:
+  `scratch-obeya.test.ts` 33.1 s → ~9 s, −38 to −42 s summed, and far lower runner contention.
+- [ ] **W4:** Speed up and stabilise SSH host tests. Touches `src/server/hosts.ts`, `testing.ts`,
+  `hosts.test.ts`, `opencode-hosts.test.ts` and `hosts-openssh.test.ts`; after W1. Allow host tests
+  to omit the 14 MB / 125-file `node_modules/playwright-core` bundle from `sessionFiles()` while
+  keeping one test that verifies `playwright-core` is copied (cuts >210 MB of repeated tar/untar/rm
+  churn); collapse `fakeSsh`'s sequential `bun forward.ts` spawns into one multi-forward Bun
+  process; cache `readPath()` per `SshHost` and fix the leaked `sleep 15` child in `terminalPath`
+  (`hosts.ts:68`); make `portThere()` (`hosts.ts:642-647`) avoid local loopback port collisions;
+  pre-seed local clone directories for non-clone-creation host tests (−150 sequential SSH+git
+  spawns); make `OLLAMA_PS_THERE`'s `curl --max-time` configurable (`opencode.ts:856`, −2.8 s);
+  await `removeDir(dir)` (`opencode-hosts.test.ts:66`) and `session.done` (`hosts.test.ts:660`) and
+  keep temp dirs out of real `$HOME` (`opencode-hosts.test.ts:142`). In `hosts-openssh.test.ts`,
+  set `SHELL=/bin/sh` so `readPath()` does not stall 5 s on an interactive login shell without a
+  TTY, keep `ControlPath` inside `dir`, and cleanly stop `ControlMaster` + await `sshd` in
+  `afterAll`. Expected win: `hosts.test.ts` 38.0 s → ~9 s, `opencode-hosts.test.ts` 30.9 s → ~7 s,
+  `hosts-openssh.test.ts` 11.1 s → ~2 s (−60 to −65 s summed).
+- [ ] **W5:** Prime canvas clones and remove unneeded git setups. Touches
+  `src/server/canvas-fixture.ts`, `canvas.test.ts`, `ideas.test.ts`, `answers.test.ts`,
+  `snooze.test.ts`, `revisions.test.ts`, `workspaces.test.ts`, `config.test.ts`,
+  `canvas-delete.test.ts`, `new-repo.test.ts`, `server.test.ts`, `fixtures/history.ts`,
+  `long-history.test.ts` and `board-size.test.ts`; after W1.
+  Add `primeCanvasClones()` in `testing.ts` and wire it into `canvas-fixture.ts` and
+  `canvas.test.ts`; switch non-git canvas tests (`answers`, `revisions`, `snooze`, default `server`
+  canvas, non-worker describes of `ideas` and `canvas`) from `clones: 1`/`land: 'pr'` to `git:
+  false` or lazy worktrees. Switch non-cloning tests in `workspaces.test.ts` to `primedClones`,
+  merge overlapping process-cleanup tests (`1272`, `1293`, `1332`), and replace `sleep 0.3` /
+  `Bun.sleep(300/600)` waits with signal-file barriers. Remove unused `clones: 2` from
+  `fixtures/history.ts:21`, reduce `long-history.test.ts` from `SCALE = 10` to `SCALE = 2` (still
+  catching O(N) scans) with deterministic spy/query assertions where CPU ratios flake, share demo
+  folders in `board-size.test.ts` (−2,800 FS syscalls), lazy-copy repos and skip `CanvasRuntime`
+  for stateless HTTP routes in `config.test.ts`, replace `sleep 1`/`sleep 2` git hooks in
+  `server.test.ts:1459,1490` with signal-file barriers, and use `gitClone` in `new-repo.test.ts`.
+  Expected win: −80 to −100 s summed (~394 unprimed `git clone`s and ~3,000+ git spawns eliminated).
+- [ ] **W6:** Template multi-repo setups for review and git-sync suites. Touches
+  `src/server/review.test.ts`, `upstream.test.ts`, `adopted.test.ts`, `read-tree.test.ts`,
+  `follow-prs.test.ts` and `source-update.test.ts`; after W1. Build each suite's
+  multi-repo topology (`origin` + `main` + `ws/1` + initial PR/branch refs) once in `beforeAll` and
+  `cpSync` + rewrite `.git/config` URLs in `beforeEach`. In `review.test.ts`, scope top-level
+  `workers`/`primedClones` out of the canvas describe (and prime its clone), generate the
+  `gitHttpsServer` TLS cert once in `beforeAll`, and track `prHead` instead of calling synchronous
+  `git rev-parse` per lookup. Move non-git tests (`upstream.test.ts:319`, `read-tree.test.ts:345`)
+  outside git `beforeEach`, drop the unused bare `origin` in `follow-prs.test.ts`, and add missing
+  `await workers.freed()` to `afterEach` in all five files. Expected win: `review.test.ts` 39.3 s →
+  ~18–22 s, −32 to −40 s summed.
+- [ ] **W7:** Add `FakeWorkspaces` for worker, coordinator and PR state tests. Touches
+  `src/server/testing.ts`, `workers.test.ts`, `workers-demo.test.ts`, `workers-landing.test.ts`,
+  `workers-worktrees.test.ts`, `coordinator.test.ts`, `pr-watcher.test.ts`, `work-retro.test.ts`
+  and `commands.test.ts`; after W1 (coordinates minor `testing.ts` additions with W5). Implement an
+  in-memory `FakeWorkspaces` (`CardWorkspaces`) in
+  `testing.ts` and move pure state-machine tests onto it while keeping real-git tests for every git,
+  worktree and landing path (~119/128 tests in `workers.test.ts`, 67 in `workers-demo.test.ts`,
+  ~70/81 in `coordinator.test.ts`, state-only tests in `pr-watcher.test.ts`,
+  `workers-landing.test.ts` and `workers-worktrees.test.ts`, and tests 1–10 of
+  `work-retro.test.ts`). Remove 25 redundant mid-test `setup()` rebuilds (`workers-demo.test.ts` ×14,
+  `workers-landing.test.ts` ×11), replace Windows-breaking `mkdir -p` spawns
+  (`workers-demo.test.ts:232,807,869`) with `mkdirSync`, replace `sleep 0.3` hooks in
+  `workers-worktrees.test.ts:50,60` with signal barriers, shorten `fakeGh` delays/timeouts in
+  `pr-watcher.test.ts`, switch `coordinator.test.ts` `settle()` and `commands.test.ts` `say()` from
+  `Bun.sleep(5)`/`delayMs: 20` to `heard()`/`delayMs: 0` (except undo tests), and move
+  `describeTool` (`workers.test.ts:2130`) outside `eachTest()`. Expected win: −85 to −105 s summed
+  (>1,500 git spawns eliminated).
+- [ ] **W8:** Speed up sharing, remote, harness and OS/process tests. Touches
+  `src/server/share.test.ts`, `site.test.ts`, `personal-site.test.ts`, `site-stalls.test.ts`,
+  `demo.test.ts`, `demo-space.test.ts`, `git-setup.test.ts`, `remote.test.ts`, `opencode.test.ts`,
+  `gemini.test.ts`, `codex.test.ts`, `folder-processes.ts`/`.test.ts`, `listeners.test.ts`,
+  `sandbox.test.ts`, `repo.test.ts`, `spawn.test.ts`, `machine.test.ts`, `stalls.test.ts`,
+  `narration.test.ts`, `instance.test.ts` and `voice.test.ts`; after W1. Add an optional in-process `deploy` hook on `SiteOptions` (keeping
+  2–3 real `bun deploy.ts` tests; −215 `bun` spawns and ~180 non-git `git` spawns in `share.test.ts`),
+  fix `share.test.ts:1202`'s missing `hold` race, and downsize 25 MB / 20 MB / 2,000-file fixtures
+  (`site.test.ts:492`, `demo.test.ts:132`, `site-stalls.test.ts`, `demo-space.test.ts`,
+  `git-setup.test.ts:28`). Add an in-process `Tailscale` runner for `remote.test.ts` (keeping 2–3
+  `fakeTailscale` CLI tests; −100 Bun spawns). Merge single-turn `opencode.test.ts`/`gemini.test.ts`/
+  `codex.test.ts` tests into multi-turn sessions (−20+ Bun spawns), shorten `pluginWaitMs` /
+  `FAKE_OPENCODE_LOCAL_LATE` / `FAKE_CODEX_PLUGINS_MS` sleeps, synchronise `codex.test.ts:97,156`,
+  and keep `opencode.test.ts` temp dirs out of real `$HOME`. Poll `kill -0` in remote
+  `endProcessesIn` (`folder-processes.ts:203`) instead of unconditional `sleep 3` (also speeds up
+  production); merge overlapping tests in `folder-processes.test.ts` and stub `docker ps` / reduce
+  redundant `lsof`+`perl` scans in `listeners.test.ts`; cache `osSandbox.attempt()` and drop
+  `sleep 1`/`sleep 0.5` in `sandbox.test.ts`; share the live watcher in `repo.test.ts`; cut
+  `spawn.test.ts:72-88`'s 4.0 s dead sleep to ~0.3 s; stub unrelated CLI probes in `machine.test.ts`;
+  shorten dead sleeps in `stalls.test.ts`, `narration.test.ts`, `instance.test.ts` and
+  `voice.test.ts` (and guard `voice.test.ts:197` with `skipIf(!uv || !ffmpeg)`). Expected win:
+  −65 to −80 s summed.
+- [ ] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
+  `scripts/test.ts`, `src/server/patience.ts`, `.github/workflows/build.yml` and remaining test
+  files; after W2–W8. Fix every concrete test bug not yet landed: `await` on `sandbox.test.ts:70`,
+  bounded `until()` in `claude.test.ts:250`, `\d+\.\d s` regex in `stalls.test.ts:212,214`, pinned
+  clock for the 1 January bug in `src/ui/strings.test.ts:111-118`, `try/finally` cleanups in
+  `awake.test.ts:86-93`, `listeners.test.ts:101-106`, `remote.test.ts:143,392`,
+  `sandbox.test.ts:63`, `workers-demo.test.ts:215`, `src/ui/parts.test.ts:23-26`,
+  `src/ui/wish.test.ts:11-14`, test-order isolation in `src/ui/draft.test.ts:10-38`, and move
+  `app-command.test.ts:52` temp dirs out of the repo root. Inject a controllable clock in
+  `runtime.test.ts` and `usage.test.ts`; replace fixed `Bun.sleep(0..50)` waits with `until()` in
+  `harnesses.test.ts`, `workers.test.ts:1034-1199`, `coordinator.test.ts:1357-1378`,
+  `canvas.test.ts:1639-1688`, `new-repo.test.ts:48,126`, `personal-site.test.ts` and
+  `folder-canvas.test.ts`; replace `Bun.sleep(2..5)` mtime bumps in `folder.test.ts` and
+  `walkthrough.test.ts` with explicit `utimesSync`; scale remaining wall-clock bounds by `PATIENCE`
+  or replace them with spy assertions (`canvas.test.ts:692-712`, `server.test.ts:1512-1697`,
+  `pr-watcher.test.ts:726`, `site-stalls.test.ts:21,117`); and audit remaining `afterEach` hooks
+  for `await workers.freed()`, `await removeDir(...)` and temp-dir leaks. Tune `scripts/test.ts` /
+  `patience.ts` for GitHub Actions `macos-latest` runners (e.g. `OBEYA_TEST_PATIENCE=2` on macOS CI
+  and benchmarked `--parallel` cap so 3-vCPU runners do not thrash). Run 5 consecutive full
+  `bun run test` passes locally and verify the combined reduction meets or exceeds 30 % against the
+  71.0 s / 716.5 s baseline (and verify green runs on macOS, Ubuntu and Windows in CI).
+
+## Order and expected combined result
+
+W1 lands first so later workstreams do not optimise tests that are being removed. Once W1 has
+landed, **W2, W3, W4, W6 and W8 touch disjoint files and can run in parallel**; **W5 and W7** can
+run in parallel with them (sharing only small additive helpers in `src/server/testing.ts`). **W9**
+runs last to close remaining stability bugs, tune CI runner settings and measure the final suite
+against the baseline.
+
+| Metric | Baseline (`d527effe`) | 30 % goal | Projected after W1–W9 |
+| --- | ---: | ---: | ---: |
+| Local wall-clock (`bun run test`, 14 cores) | 71.0 s | <= 49.7 s | ~25–35 s (**−51 to −65 %**) |
+| Local summed test time | 716.5 s | <= 501.5 s | ~260–340 s (**−53 to −64 %**) |
+| Slowest single file (critical path) | 55.8 s (`browser.test.ts`) | <= 39.1 s | ~18–22 s |
+| GitHub `macos-latest` test time | ~364 s | <= 255 s | ~120–180 s |
+| GitHub `windows-latest` test time | ~748–1,016 s | <= 525–710 s | ~300–450 s |
