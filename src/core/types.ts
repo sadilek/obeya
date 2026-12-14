@@ -540,6 +540,7 @@ export interface Idea {
 
 /** The thread of looked-up answers a Question card holds, as its card shows it. */
 export interface Thread {
+  modelQuestion?: Question;
   /** The exchange with Obeya the thread started with: its id names the thread and its output directory. */
   talk: number;
   /** Its agent is reading, for what the owner asked on the card. */
@@ -1269,6 +1270,8 @@ export interface Reshare {
 
 /** One exchange between the owner and the Coordinator. */
 export interface Talk {
+  /** The model stopped this command or look-up. The owner can answer in the sheet. */
+  modelQuestion?: Question;
   id: number;
   at: string;
   /** What the owner said or typed. */

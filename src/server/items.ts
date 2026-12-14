@@ -294,7 +294,7 @@ function decided(r: CardRow): Pick<Item, 'brief' | 'mocks'> {
 
 function threadOf(r: CardRow): Thread {
   const t = fromJson(r.thread!);
-  return { talk: t.talk, ...(t.thinking ? { thinking: true } : {}), answers: t.answers, files: t.files };
+  return { talk: t.talk, ...(r.kind === 'question' && t.offer ? { modelQuestion: t.offer.question } : {}), ...(t.thinking ? { thinking: true } : {}), answers: t.answers, files: t.files };
 }
 
 function ideaOf(r: CardRow): Idea {

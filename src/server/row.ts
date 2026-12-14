@@ -329,6 +329,7 @@ export interface Message {
 
 /** A Question card's thread as stored: the exchange it started with, and its agent's turn. */
 export interface StoredThread {
+  offer?: ModelOffer;
   talk: number;
   /** Its agent is reading, for what the owner asked on the card. */
   thinking?: boolean;
@@ -424,7 +425,12 @@ export interface AskedPermission {
   input: Record<string, unknown>;
 }
 
-/** The models (ids) of an offer to switch (`detail.switch`, `StoredIdea.switch`): the safeguards of `from` stopped the agent, `to` can go on. */
+export interface ModelOffer {
+  question: Question;
+  switch?: ModelSwitch;
+}
+
+/** The models (ids) of an offer to switch: the safeguards of `from` stopped the agent, `to` can go on. */
 export interface ModelSwitch {
   from: string;
   to: string;

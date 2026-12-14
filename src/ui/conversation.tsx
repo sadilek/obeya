@@ -796,16 +796,21 @@ function SpotLink({ cardId, spot }: { cardId: string; spot: Spot }) {
  * `along`: what a click that takes the card on ("Accept and start", "Build it like this") takes along.
  */
 export function useOpenQuestions(item: Item, past = false) {
-  const json = JSON.stringify(past ? [] : openQuestions(item));
+  return useQuestions(cardDraft(item.id), past ? [] : openQuestions(item));
+}
+
+// A sheet answers one exchange at a time. Two questions can have identical
+// wording, so the draft also identifies the exchanges they came from.
+export function useQuestions(draft: string, open: Question[], exchanges?: number[]) {
+  const json = JSON.stringify(open);
   const questions = useMemo(() => JSON.parse(json) as Question[], [json]);
-  const draft = cardDraft(item.id);
-  const key = questionsKey(questions);
+  const key = (exchanges ? exchanges.join(',') + ':' : '') + questionsKey(questions);
   const saved = useDraft(draft).picks;
   const picks = saved?.of === key ? saved.picks : [];
   const choose = (i: number, o: string) =>
     updateDraft(draft, (d) => {
       const was = d.picks?.of === key ? d.picks.picks : [];
-      return { picks: { of: key, picks: questions.map((q, j) => (j === i ? toggle(q, was[j] ?? [], o) : (was[j] ?? []))) } };
+      return { picks: { of: key, picks: questions.map((q, j) => (j === i ? toggle(q, was[j] ?? [], o) : exchanges ? [] : (was[j] ?? []))) } };
     });
   const clear = () => updateDraft(draft, { picks: undefined });
   const picked = picks.some((x) => x.length > 0);
@@ -813,7 +818,7 @@ export function useOpenQuestions(item: Item, past = false) {
 }
 
 /** An agent's questions, each with its options as radio buttons, or checkboxes when several may be chosen. */
-function Questions(p: { questions: Question[]; picks: string[][]; choose: (i: number, option: string) => void }) {
+export function Questions(p: { questions: Question[]; picks: string[][]; choose: (i: number, option: string) => void }) {
   if (!p.questions.length) return null;
   return (
     <div className="question ask">

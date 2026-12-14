@@ -188,8 +188,9 @@ export function titleFrom(body: string): string {
  * questions are open: its conversation shows them at its end with the field under it set to answer
  * them, the canvas card and the phone's count show them, the Coordinator hears of them.
  */
-export function openQuestions(i: Pick<Item, 'archivedAt' | 'state' | 'need' | 'question' | 'idea' | 'proposal'>): Question[] {
+export function openQuestions(i: Pick<Item, 'archivedAt' | 'state' | 'need' | 'question' | 'idea' | 'proposal' | 'thread'>): Question[] {
   if (i.archivedAt) return [];
+  if (i.thread?.modelQuestion) return [i.thread.modelQuestion];
   if (i.state === 'idea') return i.idea?.status === 'open' && !i.idea.thinking ? i.idea.questions : [];
   if (i.state === 'proposal') return i.proposal && !i.proposal.revising ? i.proposal.questions : [];
   return i.state === 'waiting' && (i.need === 'question' || i.need === 'demo') && i.question ? [i.question] : [];
@@ -203,7 +204,7 @@ export function openQuestions(i: Pick<Item, 'archivedAt' | 'state' | 'need' | 'q
  */
 export const needsYou = (i: Item) =>
   !i.snoozed &&
-  ((i.state === 'waiting' && !answering(i) && !i.landing) || (i.state === 'proposal' && !i.proposal?.revising) || !!i.superseded || (i.state === 'inPr' && [i.pr, ...(i.morePrs ?? [])].some((p) => p?.ready && !p.merged && !p.closed)) || (!!i.idea && i.idea.status === 'open' && i.idea.yourTurn && !i.idea.thinking));
+  (!!i.thread?.modelQuestion || (i.state === 'waiting' && !answering(i) && !i.landing) || (i.state === 'proposal' && !i.proposal?.revising) || !!i.superseded || (i.state === 'inPr' && [i.pr, ...(i.morePrs ?? [])].some((p) => p?.ready && !p.merged && !p.closed)) || (!!i.idea && i.idea.status === 'open' && i.idea.yourTurn && !i.idea.thinking));
 
 /**
  * Whether the card a snoozed worker waits on gets it to wake: `reached` the state it waits for;

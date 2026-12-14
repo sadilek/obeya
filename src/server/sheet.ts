@@ -1,7 +1,12 @@
+import type { ModelOffer } from './row';
 import type { Database } from 'bun:sqlite';
 import { type AnswerFile, type Talk, type TalkAfter, type TalkCard, type TalkMoved, type TalkQuote, type TalkRef, type TalkWait } from '../core/types';
 import type { Place } from '../core/layout';
 import type { Wish } from '../core/wish';
+
+// A look-up begun on a workstream can need the owner in the project's sheet
+// or in chat. Both must show the same offer and accept a reply to it.
+const IN_SHEET = '(card_id IS NULL OR (model_offer IS NOT NULL AND question IS NOT NULL))';
 
 /** The question the Coordinator looks up for an exchange, and the project it is about (null: none). */
 export type TalkLookUp = { question: string; about: string | null };
@@ -220,6 +225,25 @@ export class Sheet {
     this.changed();
   }
 
+  /** A question about the model belongs to the exchange that stopped, even across a restart. */
+  offerModel(id: number, offer: ModelOffer, session?: string) {
+    this.db.query('UPDATE talk SET model_offer = $offer, session_id = COALESCE($session, session_id), unread = (card_id IS NULL OR question IS NOT NULL) AND card IS NULL WHERE id = $id AND canvas_id = $c')
+      .run({ id, offer: JSON.stringify(offer), session: session ?? null, c: this.canvasId });
+    this.changed();
+  }
+
+  takeOffer(id: number): ModelOffer | undefined {
+    const row = this.db.query('SELECT model_offer FROM talk WHERE id = $id AND canvas_id = $c').get({ id, c: this.canvasId }) as TalkRow | null;
+    if (!row?.model_offer) return;
+    this.db.query('UPDATE talk SET model_offer = NULL, unread = 0 WHERE id = $id').run({ id });
+    this.changed();
+    return JSON.parse(row.model_offer);
+  }
+
+  threadModel(thread: number, model: string) {
+    this.db.query('UPDATE talk SET thread_model = $model WHERE id = $thread AND canvas_id = $c').run({ thread, model, c: this.canvasId });
+  }
+
   /** The session of the agent that looks the exchange's question up. */
   lookedUpIn(id: number, session: string) {
     this.db.query('UPDATE talk SET session_id = $session WHERE id = $id').run({ id, session });
@@ -265,10 +289,10 @@ export class Sheet {
       .map((r) => withContinues(this.db, r));
   }
 
-  /** The latest exchanges, oldest first; with `withoutCard`, only those without an open card. */
+  /** The latest exchanges, oldest first; with `withoutCard`, those shown in the sheet. */
   latest(limit = 20, withoutCard = false): Talk[] {
     return (
-      this.db.query(`SELECT * FROM talk WHERE canvas_id = $c${withoutCard ? ' AND card_id IS NULL' : ''} ORDER BY id DESC LIMIT $limit`).all({ c: this.canvasId, limit }) as TalkRow[]
+      this.db.query(`SELECT * FROM talk WHERE canvas_id = $c${withoutCard ? ' AND ' + IN_SHEET : ''} ORDER BY id DESC LIMIT $limit`).all({ c: this.canvasId, limit }) as TalkRow[]
     )
       .reverse()
       .map((r) => withContinues(this.db, r));
@@ -286,10 +310,10 @@ export class Sheet {
     return r ? toTalk(r) : undefined;
   }
 
-  /** The message of the sheet `ref` names (an exchange with no card open), if it is one the owner can reply to there. */
+  /** The message of the sheet `ref` names, if it is one the owner can reply to there. */
   quote(ref: unknown): TalkQuote | undefined {
     if (!isTalkRef(ref)) return;
-    const sheet = this.db.query('SELECT 1 FROM talk WHERE id = $id AND canvas_id = $c AND card_id IS NULL').get({ id: ref.talk, c: this.canvasId });
+    const sheet = this.db.query(`SELECT 1 FROM talk WHERE id = $id AND canvas_id = $c AND ${IN_SHEET}`).get({ id: ref.talk, c: this.canvasId });
     return sheet ? quotedTalk(this.db, ref) : undefined;
   }
 
@@ -299,13 +323,14 @@ export class Sheet {
   }
 
   /** One exchange, with the card its question is about. */
-  exchange(id: number): (Talk & { about?: string; session?: string; thenPlace?: Place }) | null {
+  exchange(id: number): (Talk & { about?: string; session?: string; threadModel?: string; thenPlace?: Place }) | null {
     const r = this.db.query('SELECT * FROM talk WHERE id = $id').get({ id }) as TalkRow | null;
     return r
       ? {
           ...withContinues(this.db, r),
           ...(r.about ? { about: r.about } : {}),
           ...(r.session_id ? { session: r.session_id } : {}),
+          ...(r.thread_model ? { threadModel: r.thread_model } : {}),
           ...(r.then_place ? { thenPlace: JSON.parse(r.then_place) as Place } : {}),
         }
       : null;
@@ -331,6 +356,8 @@ export class Sheet {
 }
 
 interface TalkRow {
+  model_offer: string | null;
+  thread_model: string | null;
   id: number;
   at: string;
   said: string;
@@ -368,6 +395,7 @@ const toTalk = (r: TalkRow): Talk => ({
   id: r.id,
   at: r.at,
   said: r.said,
+  ...(r.model_offer ? { modelQuestion: (JSON.parse(r.model_offer) as ModelOffer).question } : {}),
   // empty while the Coordinator reads the words
   ...(r.reply ? { reply: r.reply } : {}),
   ...(r.card_id ? { cardId: r.card_id } : {}),

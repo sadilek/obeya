@@ -21,7 +21,7 @@ import { appended, cardDraft, dropDraft, typeAtCursor, updateDraft, useFieldOn }
 import { AttachButton, ShotStrip, Shots, useShotInput } from './shots';
 import { makingWords, newRepoWords, type RepoChoice, RepoPick, useRepoChoice } from './repoPick';
 import { ClockMark, SnoozeMenu, snoozeWho } from './snooze';
-import { kindLabel, snoozeWhen, t } from './strings';
+import { kindLabel, snoozeWhen, stateLabel, t } from './strings';
 import { agentWorks, ownerField, talkAlone, waitsFirstStart, worked as isWorked } from './cardState';
 import { type Act, type ActDone, CardAgentPick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
 import { ApproveReview, Findings, heldUpBy, useUnsentComments, useUnsentDecisions } from './review';
@@ -144,7 +144,7 @@ function QuestionView({ item, act, run, onTell, error }: View) {
   const thread = item.thread!;
   return (
     <>
-      <StateLine item={item} label={`${t.question.count(thread.answers, thread.files)} · ${thread.thinking ? t.question.reading : t.question.ready}`} />
+      <StateLine item={item} label={`${t.question.count(thread.answers, thread.files)} · ${stateLabel(item)}`} />
       {/* the conversation alone, as tall as the room down to the microphone allows */}
       <Split main={null} talk={<Talk item={item} past={!!item.archivedAt} field={item.archivedAt ? undefined : wordsField(t.question.compose, onTell, 'note', act, 'ask')} />} />
       <div className="actions">

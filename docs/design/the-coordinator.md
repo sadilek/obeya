@@ -592,10 +592,12 @@ K-number said then was a tag of that session and names another card now. Each co
 happened since the previous one (state changes, questions, answers, hand-overs, notes, errors, new
 cards; not the workers' steps), including a command the owner took back. Every exchange is stored.
 
-A session that fails (an error result, which the SDK may report as `success` with `is_error`) is
+When the model stops a command, Obeya waits for the owner's choice and resumes that session
+(see A model's safeguards in Communication). Otherwise a session that fails (an error result,
+which the SDK may report as `success` with `is_error`) is
 replaced by a fresh one for the same command; if that fails too, the owner hears the reason ("Claude
-is not logged in on this machine: …"), not "I did not understand that". Sessions are never resumed:
-after a restart, and after 30 commands, a fresh one starts from memory (the last 20 exchanges, the
+is not logged in on this machine: …"), not "I did not understand that". Normally, after a restart
+and after 30 commands, a fresh session starts from memory (the last 20 exchanges, the
 canvas's last 14 days, the newest five looked-up answers in full).
 
 ### Wishes for Obeya's makers

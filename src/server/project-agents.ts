@@ -3,6 +3,7 @@
 
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import type { Item } from '../core/types';
+import { cardAgentOf } from '../core/agents';
 import { oneAtATime } from '../core/one-at-a-time';
 import { type Briefing, decisionLog, INFORM_RULES, inform, type OwnerAnswer } from './advisor';
 import type { Board } from './board';
@@ -55,14 +56,16 @@ export class ProjectAgents {
   ): Promise<OwnerAnswer> {
     const { toObeya, rules = '', ...passed } = more;
     const tools = [...(more.tools ?? []), ...(toObeya ? [toObeya] : [])];
-    return oneAtATime(this.queues, project.id, () =>
-      inform({
+    return oneAtATime(this.queues, project.id, () => {
+      const row = this.board.row(project.id);
+      return inform({
         ...passed,
         tools,
         onLimit,
         runtime: this.runtime,
         cwd: this.repoPath(),
-        resume: this.board.row(project.id).session_id ?? undefined,
+        resume: row.session_id ?? undefined,
+        agent: row.agent ? cardAgentOf(row.agent) : undefined,
         spendOn: project.id,
         onSession: (id, model) => this.board.work(project.id, { session_id: id, model: model ?? null }),
         permissionMode: this.permissionMode,
@@ -70,7 +73,7 @@ export class ProjectAgents {
         system: `You are the project agent of the project "${project.title}", directed through Obeya. Its plan doc is ${project.plan?.file ?? '(none)'}${project.plan && outsidePlanDir(pathOfRef(project.plan.file)) ? '' : ' in this repository'}; you know it and the history of its workstreams.\n\n${INFORM_RULES}${rules}${toObeya ? `\n\n${TO_OBEYA}` : ''}`,
         message: [message, `Decisions taken in this project so far:\n${decisionLog(this.board.decisions(project.id))}`, this.preferences()].filter(Boolean).join('\n\n'),
         language: this.board.conversation(),
-      }),
-    );
+      });
+    });
   }
 }

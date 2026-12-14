@@ -1,6 +1,8 @@
 // What the agents that answer the owner's questions (the Coordinator, a project agent) share, and
 // how an agent's question to the owner is put together.
 
+import { modelEvent, type ModelStop } from './agent-lines';
+import type { CardAgent } from '../core/agents';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
@@ -18,6 +20,7 @@ export interface OwnerAnswer {
 
 export interface Briefing {
   runtime: AgentRuntime;
+  agent?: CardAgent;
   cwd: string;
   system: string;
   message: string;
@@ -82,6 +85,7 @@ export class Interrupted extends Error {
 export function inform(b: Briefing): Promise<OwnerAnswer> {
   return new Promise((resolve, reject) => {
     if (b.signal?.aborted) return reject(new Interrupted());
+    const turn: { flagged?: ModelStop } = {};
     let answer: OwnerAnswer | null = null;
     let last = '';
     let closed = false;
@@ -142,6 +146,7 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
       {
         cwd: b.cwd,
         role: 'coordinator',
+        agent: b.agent,
         ...(b.permissionMode ? { permissionMode: b.permissionMode } : {}),
         ...(b.askBefore ? { askBefore: b.askBefore } : {}),
         ...(b.resume ? { resume: b.resume } : {}),
@@ -171,6 +176,7 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
         onEvent: (e) => {
           // what a failed session still reports after its error
           if (closed) return;
+          modelEvent(turn, e);
           if (e.type === 'background') {
             work.changed(e.tasks.length);
             if (work.waiting) told();
@@ -184,7 +190,7 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
           else if (e.type === 'tool') b.onTool?.(e.name, e.input);
           else if (e.type === 'error' && !answer) {
             close();
-            reject(new Error(e.message));
+            reject(turn.flagged ?? new Error(e.message));
           } else if (e.type === 'idle') {
             work.running = e.background ?? 0;
             // the turn ended without the words passed in at its end: they start the turn that answers

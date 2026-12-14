@@ -21,7 +21,7 @@ import { imageNote } from './images';
 import type { ProjectAgents } from './project-agents';
 import type { AgentRuntime, OnLimit } from './runtime';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
-import { describeTool, SPOKEN } from './agent-lines';
+import { describeTool, modelAnswer, ModelStop, SPOKEN } from './agent-lines';
 import { clip, messageOf } from '../core/text';
 import { AnswerWalkthrough, prepareWalkthrough, readWalkthrough, type Told, type Voicing, WALKTHROUGH_RULES } from './walkthrough';
 import { isWalkthrough, type Walkthrough } from '../core/walkthrough';
@@ -170,6 +170,9 @@ export class Answers {
     };
     // the session of the answer it continues, else the thread's latest; a thread moved onto a card that is gone has the card's
     const resume = follow ? (this.o.board.sheet.thread(thread).findLast((x) => x.session && x.id <= (t.follows ?? t.id))?.session ?? this.cardSession(root)) : undefined;
+    const offer = stopped?.modelQuestion && stopped.stopped ? this.o.board.sheet.takeOffer(stopped.id) : undefined;
+    const { change, message } = modelAnswer(t.said, offer);
+    if (change) this.switchModel(thread, project, change.to);
     // looked up for an action: Obeya takes it with the answer, which brings what it needs
     const step = t.then ? stepNote(t.then) : '';
     const fresh = `${this.message(root.said, root.question!, about, project, root.askedIn)}${follow ? '' : step}`;
@@ -177,7 +180,9 @@ export class Answers {
     const asked = t.askedIn ? { images: this.o.imageFiles?.(t.images) ?? [], from: t.askedIn } : undefined;
     // following up on a question not answered yet (Obeya restarted while words joined its look-up): it answers both
     const unanswered = follow && t.follows !== undefined && this.o.board.sheet.exchange(t.follows)?.answer === undefined;
-    const goOn = `${unanswered ? added(t.said, t.askedIn ? undefined : t.question, stopped?.stopped ? 'stopped' : 'restarted') : followUp(t.said, t.askedIn ? undefined : t.question, false)}${step}`;
+    const question = t.askedIn ? undefined : t.question;
+    const next = unanswered ? added(t.said, question, stopped?.stopped ? 'stopped' : 'restarted') : followUp(t.said, question, false);
+    const goOn = (offer ? message : next) + step;
     // let go on after the owner stopped it: the session it read in goes on, and hears so
     const again = this.goingOn.delete(talkId) && t.session ? `${STOPPED_RESUMED}\n\n${t.askedIn ? `They wrote: "${t.said}"` : `The question, as Obeya understood it: ${t.question}`}${step}` : undefined;
     // the exchanges this turn answers: its own, and those whose words join it while it reads; the last shows the answer
@@ -193,6 +198,8 @@ export class Answers {
         about,
         project,
         ...(asked ? { asked } : {}),
+        model: change?.to ?? root.threadModel,
+        images: offer && !asked ? this.o.imageFiles?.(t.images) : undefined,
         onTool,
         onSession: (id) => {
           run.session = id;
@@ -227,15 +234,21 @@ export class Answers {
               }
             : { message: fresh }),
       })
-        .catch((e): OwnerAnswer | null => (e instanceof Interrupted ? null : { text: this.o.board.t.answer.failed(messageOf(e)) }))
+        .catch((e): OwnerAnswer | Interrupted | ModelStop => (e instanceof Interrupted || e instanceof ModelStop ? e : { text: this.o.board.t.answer.failed(messageOf(e)) }))
         .then((a) => {
           this.running.delete(thread);
           // stopped by the owner: no answer, and a walkthrough it began goes with the turn
-          if (!a) {
+          if (a instanceof Interrupted || a instanceof ModelStop) {
             this.o.board.waitsForLimit({ talk: last() }, undefined);
             this.o.board.sheet.showFiles(last(), []);
             if (reading) this.dropLive(reading, thread);
-            return this.o.board.sheet.stop(last(), true);
+            this.o.board.sheet.stop(last(), true);
+            if (a instanceof ModelStop) {
+              const offer = a.offer(this.o.board);
+              this.o.board.sheet.offerModel(last(), offer);
+              this.o.board.notify({ talk: last(), ...(project ? { project: project.id } : {}), text: offer.question.text });
+            }
+            return;
           }
           const answered = this.o.board.sheet.exchange(last()) ?? t;
           // asked on another card than the words it began with, or in the sheet: the answer stands there
@@ -299,7 +312,7 @@ export class Answers {
   /** "Resume" on a look-up the owner stopped: it goes on where it stopped, in the session it read in. */
   goOnWith(talkId: number) {
     const t = this.o.board.sheet.exchange(talkId);
-    if (!t?.stopped || t.joinedInto) throw new BadRequest('notStopped', 'the look-up is not stopped');
+    if (!t?.stopped || t.joinedInto || t.modelQuestion) throw new BadRequest('notStopped', 'the look-up is not stopped');
     this.o.board.sheet.stop(talkId, false);
     this.goingOn.add(talkId);
     this.lookUp(talkId);
@@ -314,8 +327,10 @@ export class Answers {
     const project = this.o.board.item(projectId);
     if (project?.kind !== 'project' || !project.plan) throw new BadRequest('invalid', 'not a project with a plan doc');
     const quoted = this.o.board.sheet.quote(replyTo);
-    const talk = this.o.board.sheet.add(text, '', { lookUp: { question: text, about: projectId }, images, replyTo: quoted, askedIn: projectId });
-    if (quoted && this.o.board.sheet.exchange(quoted.talk)?.thread) this.o.board.followTalk(talk, quoted.talk);
+    const prior = quoted && this.o.board.sheet.exchange(quoted.talk);
+    const question = prior?.modelQuestion && prior.question ? prior.question : text;
+    const talk = this.o.board.sheet.add(text, '', { lookUp: { question, about: projectId }, images, replyTo: quoted, askedIn: projectId });
+    if (prior?.thread) this.o.board.followTalk(talk, prior.id);
     this.lookUp(talk);
     return talk;
   }
@@ -332,10 +347,12 @@ export class Answers {
     const card = this.questionCard(cardId);
     const e = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: this.reading.has(cardId) && !this.listening.get(cardId)?.waiting && !talk });
     const quoted = replyTo ? this.o.board.quoted(cardId, replyTo) : undefined;
+    const thread = this.o.board.thread(cardId);
+    const { change, message } = modelAnswer(text, thread.offer);
+    if (change) this.switchModel(thread.talk, this.agentFor(this.o.board.sheet.exchange(thread.talk)!).project, change.to);
     // "Show as walkthrough": the agent hears what the button asks, and the walkthrough's player shows
     // at once, unless its agent is in a turn, which may be telling a walkthrough of its own
-    const said = walkthrough?.heard ?? `${replyNote(quoted, 'coordinator')}${text}${imageNote(images)}`;
-    const thread = this.o.board.thread(cardId);
+    const said = walkthrough?.heard ?? `${replyNote(quoted, 'coordinator')}${message}${imageNote(images)}`;
     if (walkthrough) {
       this.preparedOn.set(e.id, walkthrough.prepared);
       if (!this.reading.has(cardId)) this.showLive(cardId, 'talk', this.agentFor(this.o.board.sheet.exchange(thread.talk)!).by, thread.talk, walkthrough.files);
@@ -344,7 +361,7 @@ export class Answers {
     // the owner's words let a paused agent go on, with what it had not answered yet, and one about to pause read on
     if (card.paused) this.goOn(cardId);
     else if (card.pausing) this.o.board.pauseTakenBack(cardId);
-    this.o.board.setThread(cardId, { thinking: true, pending });
+    this.o.board.setThread(cardId, { thinking: true, pending, offer: undefined });
     this.listening.get(cardId)?.passOn();
     this.queue(thread.talk, () => this.cardTurn(card.id));
   }
@@ -595,7 +612,7 @@ export class Answers {
     const stored = card?.kind === 'question' ? this.o.board.thread(cardId) : undefined;
     const taken = [...(stored?.pending ?? [])];
     // paused while it waited for its turn: it goes on once the owner lets it
-    if (!card || !stored || !taken.length || card.paused) return;
+    if (!card || !stored || !taken.length || stored.offer || card.paused) return;
     const root = this.o.board.sheet.exchange(stored.talk);
     if (!root?.question) return;
     const { by, about, project } = this.agentFor(root);
@@ -647,6 +664,7 @@ export class Answers {
         about,
         project,
         card: cardId,
+        model: root.threadModel,
         images: taken.flatMap((p) => p.images),
         onTool: (name, input) => {
           if (!name.startsWith('mcp__')) this.o.board.log(cardId, 'activity', by, describeTool(name, input, this.o.board.t));
@@ -678,6 +696,13 @@ export class Answers {
     } catch (e) {
       // paused: what it was asked stays pending, and a walkthrough it began goes with the turn
       if (e instanceof Interrupted) return this.dropLive(cardId, stored.talk);
+      if (e instanceof ModelStop && this.o.board.item(cardId)?.kind === 'question') {
+        this.dropLive(cardId, stored.talk);
+        const offer = e.offer(this.o.board, cardId, by);
+        this.o.board.setThread(cardId, { thinking: false, offer });
+        this.o.board.notify({ cardId, text: offer.question.text, inTalk: true });
+        return;
+      }
       a = { text: this.o.board.t.answer.failed(messageOf(e)) };
     } finally {
       for (const id of asked) this.preparedOn.delete(id);
@@ -712,6 +737,7 @@ export class Answers {
     project: Item | undefined;
     message: string;
     resume?: string | undefined;
+    model?: string;
     fallback?: () => { message: string; images?: string[] };
     card?: string;
     images?: string[];
@@ -766,6 +792,7 @@ export class Answers {
     const ask = (message: string, images: string[] | undefined, resume?: string) =>
       inform({
         runtime: this.o.runtime,
+        agent: c.model ? { harness: 'claude', model: c.model } : undefined,
         cwd: this.o.pathFor(c.about),
         system: `You are the Coordinator of Obeya, a canvas on which the owner directs coding agents; the owner knows you simply as Obeya.\n\n${INFORM_RULES}${rules}${toObeya ? `\n\n${TO_OBEYA}` : ''}`,
         message: [message, filesNote(dir), this.o.preferences?.() ?? ''].filter(Boolean).join('\n\n'),
@@ -789,9 +816,16 @@ export class Answers {
     };
     if (!c.resume) return fresh();
     return ask(c.message, c.images, c.resume).catch((e) => {
-      if (e instanceof Interrupted) throw e;
+      if (e instanceof Interrupted || e instanceof ModelStop) throw e;
       return fresh();
     });
+  }
+
+  /** A project shares its session across threads. Else the choice belongs to the
+   * thread, separate from the worker the owner may start on a Question card. */
+  private switchModel(thread: number, project: Item | undefined, model: string) {
+    if (project) this.o.board.switchedTo(project.id, model);
+    else this.o.board.sheet.threadModel(thread, model);
   }
 
   /** Who answers a thread: the project agent for a project or one of its workstreams, else a Coordinator turn. */

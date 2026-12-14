@@ -682,6 +682,8 @@ export const MIGRATIONS = [
   );`,
   // Obeya's reply on a card that takes up the step it looked an answer up for: that answer's line, which it stands under
   'ALTER TABLE events ADD COLUMN takes_up INTEGER;',
+  // A command or look-up stopped by its model, and a look-up thread's chosen model.
+  'ALTER TABLE talk ADD COLUMN model_offer TEXT; ALTER TABLE talk ADD COLUMN thread_model TEXT;',
 ];
 
 /**
