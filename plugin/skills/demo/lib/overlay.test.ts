@@ -202,8 +202,9 @@ describe('the demo overlay', () => {
       },
       [button, label] as const,
     );
-    // the overlay places the label on the next frame
-    await page.waitForTimeout(300);
+    // the overlay places the label on the next frame: wait for two (a fixed 300 ms passed on a busy
+    // machine before the first, and the label still sat above the window)
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const tag = await page.evaluate((text) => {
       const el = [...document.querySelectorAll('div')].find((d) => d.textContent === text && !d.children.length);
       const r = el?.getBoundingClientRect();

@@ -251,8 +251,8 @@ test('a session waiting past the prompt cache gives up its process, and the next
   second.emit({ type: 'idle', more: true });
   await Bun.sleep(60);
   expect(second.closed).toBe(false);
+  // (sent in the same tick: a pause before it outlasted the rest on a busy machine)
   second.emit({ type: 'idle' });
-  await Bun.sleep(10);
   session.send('More.');
   await Bun.sleep(60);
   expect(second.closed).toBe(false);
