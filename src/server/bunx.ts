@@ -57,24 +57,33 @@ function installCache(env: Env): string {
 
 /** The directories a run with this environment has bunx keep its copies in, each with how a copy's path goes on from there. */
 function bunxRoots(env: Env, platform: NodeJS.Platform): { root: string; copy: string; sep: string }[] {
-  // a package's name, scoped or not: never `.` or `..`
-  // (`cls` the separators as they go into a character class, `sep` as a pattern of their own)
-  const name = (cls: string, sep: string) => `(?:@[^${cls}\\s'"\`]+${sep})?[^.${cls}\\s'"\`][^${cls}\\s'"\`]*`;
+  // a package's name, scoped or not: never `.` or `..`, and no separator of either kind in a part
+  const part = `[^.\\\\/\\s'"\`][^\\\\/\\s'"\`]*`;
   const temp = env.TMPDIR || env.TMP || env.TEMP || tmpdir();
   if (platform === 'win32') {
     const sep = '[\\\\/]';
-    return [{ root: temp, copy: `bunx-\\d+-${name('\\\\/', sep)}`, sep }];
+    return [{ root: temp, copy: `bunx-\\d+-(?:@${part}${sep})?${part}`, sep }];
   }
-  return [installCache(env), temp].map((root) => ({ root, copy: `\\.bunx-\\d+/${name('/', '/')}`, sep: '/' }));
+  // bunx's directory there is the user's own: `.bunx-<uid>`
+  const uid = process.getuid?.() ?? '\\d+';
+  return [installCache(env), temp].map((root) => ({ root, copy: `\\.bunx-${uid}/(?:@${part}/)?${part}`, sep: '/' }));
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Whether `path` is the directory `root`'s parts lead to, with no link anywhere on the way (the root's own aside). */
+async function within(root: string, parts: string[], platform: NodeJS.Platform): Promise<boolean> {
+  const real = await realpath(join(root, ...parts)).catch(() => null);
+  if (real === null || !(await lstat(real).catch(() => null))?.isDirectory()) return false;
+  const expected = join(await realpath(root).catch(() => root), ...parts);
+  return platform === 'win32' ? real.toLowerCase() === expected.toLowerCase() : real === expected;
+}
+
 /**
  * The bunx copy a failed run's output blames for a module it could not find: only a directory in
  * the places this run's bunx keeps its copies (`env`, the run's whole environment), laid out as
- * bunx lays out a copy, and there as a directory of its own (no link out of it). Null where the
- * output names no such failure or no such copy.
+ * bunx lays out a copy, and reached there without a link. Null where the output names no such
+ * failure or no such copy.
  */
 export async function brokenBunxDir(output: string, env: Env, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   if (!/Cannot find (?:module|package)|MODULE_NOT_FOUND/.test(output)) return null;
@@ -88,9 +97,8 @@ export async function brokenBunxDir(output: string, env: Env, platform: NodeJS.P
       const at = platform === 'win32' ? base.split(/[\\/]/).map(escape).join(sep) : escape(base);
       const re = new RegExp(`${at}${sep}(${copy})(?=${sep}+node_modules${sep})`, platform === 'win32' ? 'gi' : 'g');
       for (const m of text.matchAll(re)) {
-        const path = join(base, ...m[1]!.split(/[\\/]/));
-        const st = await lstat(path).catch(() => null);
-        if (st?.isDirectory() && !st.isSymbolicLink()) return path;
+        const parts = m[1]!.split(platform === 'win32' ? /[\\/]/ : '/');
+        if (await within(base, parts, platform)) return join(base, ...parts);
       }
     }
   }

@@ -11,6 +11,8 @@ let cache: string;
 const windows = () => ({ TEMP: temp, TMP: temp, TMPDIR: temp });
 const unix = () => ({ BUN_INSTALL_CACHE_DIR: cache, TMPDIR: temp });
 const onUnix = process.platform !== 'win32';
+/** bunx's directory in the install cache, the user's own. */
+const own = `.bunx-${process.getuid?.() ?? 501}`;
 
 beforeEach(() => {
   // a user's directory with a space in its name, as on Windows
@@ -55,6 +57,8 @@ describe('a bunx copy that lost part of itself, on Windows: bunx-<uid>-<package>
     // the doubled backslashes of the quoted require stack alone
     const quoted = await brokenBunxDir(`Cannot find module 'x'\n  requireStack: [ '${join(copy, 'node_modules/w.js').replaceAll('\\', '\\\\')}' ]`, windows(), 'win32');
     expect(quoted).toBe(copy);
+    // printed with backslashes, as on Windows
+    expect(await brokenBunxDir(nodeSays(copy).replaceAll('/', '\\'), windows(), 'win32')).toBe(copy);
     // a scoped package keeps its scope as a directory
     const scoped = copyAt(temp, 'bunx-1467024316-@acme', 'tool@1');
     expect(await brokenBunxDir(nodeSays(scoped), windows(), 'win32')).toBe(scoped);
@@ -71,39 +75,55 @@ describe('a bunx copy that lost part of itself, on Windows: bunx-<uid>-<package>
     expect(await brokenBunxDir(nodeSays(copy), windows(), 'win32')).toBeNull();
   });
 
-  test.skipIf(!onUnix)('is none where the copy is a link out of the temp directory', async () => {
+  test.skipIf(!onUnix)('is none where the copy, or its scope on the way to it, is a link out of the temp directory', async () => {
     const link = join(temp, 'bunx-1-wrangler@4');
     symlinkSync(copyAt(dir, 'project'), link);
     expect(await brokenBunxDir(nodeSays(link), windows(), 'win32')).toBeNull();
+    symlinkSync(join(dir, 'other'), join(temp, 'bunx-1-@acme'));
+    copyAt(dir, 'other', 'tool@1');
+    expect(await brokenBunxDir(nodeSays(join(temp, 'bunx-1-@acme', 'tool@1')), windows(), 'win32')).toBeNull();
   });
 });
 
 describe.skipIf(!onUnix)('a bunx copy that lost part of itself, on macOS and Linux: .bunx-<uid>/<package> in Bun’s install cache', () => {
   test('is the directory the missing module is blamed on, in the install cache or the temp directory', async () => {
-    const copy = copyAt(cache, '.bunx-501', 'wrangler@4');
+    const copy = copyAt(cache, own, 'wrangler@4');
     expect(await brokenBunxDir(nodeSays(copy), unix(), 'darwin')).toBe(copy);
     expect(await brokenBunxDir(bunSays(copy), unix(), 'linux')).toBe(copy);
-    const scoped = copyAt(cache, '.bunx-501', '@acme', 'tool@1');
+    const scoped = copyAt(cache, own, '@acme', 'tool@1');
     expect(await brokenBunxDir(nodeSays(scoped), unix(), 'darwin')).toBe(scoped);
     // where the install cache is unusable, bunx keeps them under the temp directory, laid out the same
-    const inTemp = copyAt(temp, '.bunx-501', 'wrangler@4');
+    const inTemp = copyAt(temp, own, 'wrangler@4');
     expect(await brokenBunxDir(nodeSays(inTemp), unix(), 'darwin')).toBe(inTemp);
   });
 
   test('is found in the install cache Bun’s environment names', async () => {
-    const copy = copyAt(dir, 'bun', 'install', 'cache', '.bunx-501', 'wrangler@4');
+    const copy = copyAt(dir, 'bun', 'install', 'cache', own, 'wrangler@4');
     expect(await brokenBunxDir(nodeSays(copy), { BUN_INSTALL: join(dir, 'bun'), TMPDIR: temp }, 'darwin')).toBe(copy);
     expect(await brokenBunxDir(nodeSays(copy), unix(), 'darwin')).toBeNull();
   });
 
   test('is none for Windows’ layout, a copy elsewhere, the cache itself, or a link', async () => {
     expect(await brokenBunxDir(nodeSays(copyAt(cache, 'bunx-501-wrangler@4')), unix(), 'darwin')).toBeNull();
-    expect(await brokenBunxDir(nodeSays(copyAt(dir, 'other', '.bunx-501', 'wrangler@4')), unix(), 'darwin')).toBeNull();
+    expect(await brokenBunxDir(nodeSays(copyAt(dir, 'other', own, 'wrangler@4')), unix(), 'darwin')).toBeNull();
     expect(await brokenBunxDir(`Cannot find module 'x' from '${cache}/.bunx-501/../node_modules/x.js'`, unix(), 'darwin')).toBeNull();
-    mkdirSync(join(cache, '.bunx-501'));
-    symlinkSync(copyAt(dir, 'project'), join(cache, '.bunx-501', 'tool@1'));
-    expect(await brokenBunxDir(nodeSays(join(cache, '.bunx-501', 'tool@1')), unix(), 'darwin')).toBeNull();
+    mkdirSync(join(cache, own));
+    symlinkSync(copyAt(dir, 'project'), join(cache, own, 'tool@1'));
+    expect(await brokenBunxDir(nodeSays(join(cache, own, 'tool@1')), unix(), 'darwin')).toBeNull();
     expect(existsSync(join(dir, 'project'))).toBe(true);
+  });
+
+  test('is none for a path that climbs out of the cache, or another user’s directory', async () => {
+    // a backslash is no separator here: `a\..\..\server` is one odd name, not a way out
+    copyAt(cache, 'server');
+    expect(await brokenBunxDir(`Cannot find module 'x' from '${cache}/${own}/a\\..\\..\\server/node_modules/cli.js'`, unix(), 'darwin')).toBeNull();
+    expect(await brokenBunxDir(nodeSays(copyAt(cache, '.bunx-99999', 'wrangler@4')), unix(), 'darwin')).toBeNull();
+  });
+
+  test('is none where the user’s bunx directory is a link out of the cache', async () => {
+    copyAt(dir, 'elsewhere', 'wrangler@4');
+    symlinkSync(join(dir, 'elsewhere'), join(cache, own));
+    expect(await brokenBunxDir(nodeSays(join(cache, own, 'wrangler@4')), unix(), 'darwin')).toBeNull();
   });
 });
 
