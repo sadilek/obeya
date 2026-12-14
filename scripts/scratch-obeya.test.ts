@@ -1,14 +1,14 @@
 import { afterAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasSnapshot } from '../src/core/types';
 import { ownerHeaders } from '../src/server/owner';
 import { alive, PATIENCE, removeDir, until } from '../src/server/testing';
 import { worked } from '../src/ui/cardState';
-import { scratchBase } from './common';
+import { ROOT, scratchBase, scratchDir } from './common';
 
 const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));
@@ -297,3 +297,184 @@ test.skipIf(process.platform === 'win32')('--sweep stops a scratch Obeya of olde
     kept.p.kill('SIGKILL');
   }
 }, 30_000 * PATIENCE);
+
+test('--list shows running scratch Obeyas with mine per worktree, skips stale dirs, and --stop/--restart refuse foreign worktrees unless --force', async () => {
+  const git = (cwd: string, ...a: string[]) => {
+    const r = Bun.spawnSync(['git', ...a], { cwd });
+    expect(r.exitCode).toBe(0);
+  };
+  // two real git worktrees running this checkout's scratch-obeya script
+  const wtA = join(tmp, 'wt-a');
+  const wtB = join(tmp, 'wt-b');
+  mkdirSync(wtA, { recursive: true });
+  git(wtA, 'init', '-q', '-b', 'main');
+  writeFileSync(join(wtA, 'README.md'), '# A\n');
+  git(wtA, 'add', '-A');
+  git(wtA, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init');
+  git(wtA, 'worktree', 'add', '-q', '-b', 'other', wtB);
+  for (const wt of [wtA, wtB]) {
+    cpSync(join(ROOT, 'scripts'), join(wt, 'scripts'), { recursive: true });
+    symlinkSync(join(ROOT, 'src'), join(wt, 'src'), 'junction');
+    symlinkSync(join(ROOT, 'plugin'), join(wt, 'plugin'), 'junction');
+    symlinkSync(join(ROOT, 'node_modules'), join(wt, 'node_modules'), 'junction');
+    copyFileSync(join(ROOT, 'package.json'), join(wt, 'package.json'));
+    copyFileSync(join(ROOT, 'tsconfig.json'), join(wt, 'tsconfig.json'));
+  }
+  const realA = realpathSync(wtA);
+  const realB = realpathSync(wtB);
+  const runIn = (wt: string, ...a: string[]) => {
+    const r = Bun.spawnSync([process.execPath, join(wt, 'scripts', 'scratch-obeya.ts'), ...a], { cwd: wt, env: process.env });
+    return { exit: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString().trim() };
+  };
+  type Listed = { port: number; pid: number; stage: string; checkout: string; mine: boolean; from: { stage: string; code?: string }; url: string };
+  const listIn = (wt: string, ...a: string[]) => {
+    const r = runIn(wt, '--list', ...a);
+    expect(r.exit).toBe(0);
+    expect(r.err).toBe('');
+    return r.out ? r.out.split('\n').map((l) => JSON.parse(l) as Listed) : [];
+  };
+
+  // stage files (same stage file tested too: staging from B must not stop A's instance)
+  const stageA = join(tmp, 'stage-a.json');
+  const stageB = join(tmp, 'stage-b.json');
+  writeFileSync(stageA, JSON.stringify({ cards: [{ key: 'A', title: 'Worktree A' }] }));
+  writeFileSync(stageB, JSON.stringify({ cards: [{ key: 'B', title: 'Worktree B' }] }));
+
+  // stale leftover dirs in scratchBase: dead pid + corrupt staged.json
+  const deadPort = 49980 + (process.pid % 15);
+  const corruptPort = deadPort + 1;
+  const deadDir = scratchDir(deadPort);
+  const corruptDir = scratchDir(corruptPort);
+  mkdirSync(deadDir, { recursive: true });
+  writeFileSync(join(deadDir, 'server.pid'), '99999999');
+  writeFileSync(join(deadDir, 'staged.json'), JSON.stringify({ port: deadPort, pid: 99999999, url: `http://127.0.0.1:${deadPort}`, dir: deadDir, checkout: realA, from: { stage: stageA }, endsItself: true, cards: {} }));
+  mkdirSync(corruptDir, { recursive: true });
+  writeFileSync(join(corruptDir, 'staged.json'), '{not json');
+
+  let a: { port: number; pid: number; dir: string; url: string; checkout: string; from: { stage: string } } | undefined;
+  let b: { port: number; pid: number; dir: string; url: string; checkout: string; from: { stage: string } } | undefined;
+  let bShared: { port: number; pid: number; dir: string; url: string; checkout: string; from: { stage: string } } | undefined;
+  try {
+    const resA = runIn(wtA, stageA);
+    expect(resA.exit).toBe(0);
+    expect(resA.err).toBe('');
+    a = JSON.parse(resA.out);
+
+    const resB = runIn(wtB, stageB);
+    expect(resB.exit).toBe(0);
+    expect(resB.err).toBe('');
+    b = JSON.parse(resB.out);
+
+    // staging the same stage file from another worktree picks a fresh port instead of stopping A
+    const resBShared = runIn(wtB, stageA);
+    expect(resBShared.exit).toBe(0);
+    expect(resBShared.err).toBe('');
+    bShared = JSON.parse(resBShared.out);
+    expect(bShared!.port).not.toBe(a!.port);
+    expect(alive(a!.pid)).toBe(true);
+    expect(runIn(wtB, '--stop', String(bShared!.port)).exit).toBe(0);
+    await removeDir(bShared!.dir);
+    bShared = undefined;
+
+    expect(a!.port).not.toBe(b!.port);
+    expect(a!.checkout).toBe(realA);
+    expect(a!.from.stage).toBe(realpathSync(stageA));
+    expect(b!.checkout).toBe(realB);
+    expect(b!.from.stage).toBe(realpathSync(stageB));
+    expect(JSON.parse(readFileSync(join(a!.dir, 'staged.json'), 'utf8'))).toMatchObject({ checkout: realA, from: { stage: realpathSync(stageA) } });
+
+    // --list from wtA shows both with mine set correctly, and skips dead/corrupt dirs
+    const fromA = listIn(wtA);
+    expect(fromA.find((e) => e.port === deadPort)).toBeUndefined();
+    expect(fromA.find((e) => e.port === corruptPort)).toBeUndefined();
+    expect(fromA.find((e) => e.port === a!.port)).toEqual({
+      port: a!.port,
+      pid: a!.pid,
+      stage: realpathSync(stageA),
+      checkout: realA,
+      mine: true,
+      from: { stage: realpathSync(stageA) },
+      url: a!.url,
+    });
+    expect(fromA.find((e) => e.port === b!.port)).toEqual({
+      port: b!.port,
+      pid: b!.pid,
+      stage: realpathSync(stageB),
+      checkout: realB,
+      mine: false,
+      from: { stage: realpathSync(stageB) },
+      url: b!.url,
+    });
+    // --list --mine from wtA returns only A
+    expect(listIn(wtA, '--mine').map((e) => e.port)).toEqual([a!.port]);
+
+    // --list from wtB shows both with mine inverted
+    const fromB = listIn(wtB);
+    expect(fromB.find((e) => e.port === a!.port)?.mine).toBe(false);
+    expect(fromB.find((e) => e.port === b!.port)?.mine).toBe(true);
+    expect(listIn(wtB, '--mine').map((e) => e.port)).toEqual([b!.port]);
+
+    // --stop from wtA on B's port refuses and leaves B running
+    const refusedStop = runIn(wtA, '--stop', String(b!.port));
+    expect(refusedStop.exit).toBe(1);
+    expect(refusedStop.err).toContain(`port ${b!.port} is the scratch Obeya of ${realB}`);
+    expect(refusedStop.err).toContain(realpathSync(stageB));
+    expect(refusedStop.err).toContain('not stopped');
+    expect(alive(b!.pid)).toBe(true);
+
+    // --restart from wtA on B's port refuses and leaves B untouched
+    const refusedRestart = runIn(wtA, '--restart', String(b!.port));
+    expect(refusedRestart.exit).toBe(1);
+    expect(refusedRestart.err).toContain(`port ${b!.port} is the scratch Obeya of ${realB}`);
+    expect(refusedRestart.err).toContain('not restarted');
+    expect(alive(b!.pid)).toBe(true);
+
+    // --stop on A's own port stops A
+    const stoppedA = runIn(wtA, '--stop', String(a!.port));
+    expect(stoppedA.exit).toBe(0);
+    expect(stoppedA.err).toBe('');
+    expect(alive(a!.pid)).toBe(false);
+    expect(listIn(wtA, '--mine')).toEqual([]);
+
+    // --restart --force from wtA restarts B and keeps B's checkout
+    const forcedRestart = runIn(wtA, '--restart', String(b!.port), '--force');
+    expect(forcedRestart.exit).toBe(0);
+    expect(forcedRestart.err).toBe('');
+    const restartedB = JSON.parse(forcedRestart.out) as { pid: number; checkout: string };
+    expect(restartedB.pid).not.toBe(b!.pid);
+    expect(restartedB.checkout).toBe(realB);
+    b!.pid = restartedB.pid;
+
+    // --stop --force from wtA stops B
+    const forcedStop = runIn(wtA, '--stop', String(b!.port), '--force');
+    expect(forcedStop.exit).toBe(0);
+    expect(forcedStop.err).toBe('');
+    expect(alive(b!.pid)).toBe(false);
+    expect(listIn(wtB, '--mine')).toEqual([]);
+  } finally {
+    if (a) runIn(wtA, '--stop', String(a.port), '--force');
+    if (b) runIn(wtB, '--stop', String(b.port), '--force');
+    if (bShared) runIn(wtB, '--stop', String(bShared.port), '--force');
+    for (const d of [a?.dir, b?.dir, bShared?.dir, deadDir, corruptDir]) if (d) await removeDir(d);
+  }
+}, 60_000 * PATIENCE);
+
+test('staging with --code still records the checkout that ran the script', async () => {
+  const stage = join(tmp, 'code-stage.json');
+  const codeDir = join(tmp, 'code-scratch');
+  writeFileSync(stage, JSON.stringify({ dir: codeDir, cards: [{ key: 'A', title: 'From commit' }] }));
+  const r = Bun.spawnSync([process.execPath, script, stage, '--code', 'HEAD'], { env: process.env });
+  expect(r.exitCode).toBe(0);
+  expect(r.stderr.toString()).toBe('');
+  const staged = JSON.parse(r.stdout.toString()) as { port: number; pid: number; checkout: string; from: { stage: string; code?: string } };
+  try {
+    expect(staged.checkout).toBe(realpathSync(ROOT));
+    expect(staged.from).toEqual({ stage: realpathSync(stage), code: 'HEAD' });
+    const listed = Bun.spawnSync([process.execPath, script, '--list', '--dir', codeDir], { env: process.env });
+    expect(listed.exitCode).toBe(0);
+    const entry = JSON.parse(listed.stdout.toString().trim()) as { checkout: string; mine: boolean; from: { stage: string; code?: string } };
+    expect(entry).toMatchObject({ checkout: realpathSync(ROOT), mine: true, from: { stage: realpathSync(stage), code: 'HEAD' } });
+  } finally {
+    Bun.spawnSync([process.execPath, script, '--stop', String(staged.port), '--dir', codeDir], { env: process.env });
+  }
+}, 60_000 * PATIENCE);

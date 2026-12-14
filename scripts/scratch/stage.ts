@@ -18,7 +18,7 @@ import { loginLink, ownerApi, ownerHeaders } from '../../src/server/owner';
 import { mayRecordInto } from '../../src/server/replay';
 import { ROOT, scratchDir, script, writeFiles } from '../common';
 import { waitUp } from '../wait-up';
-import { freed, pickPort, serverIn, type Staged, stop } from './process';
+import { currentCheckout, foreignOwnerMessage, freed, ownerOf, pickPort, serverIn, type Staged, stop } from './process';
 
 const { fail, run } = script('scratch-obeya');
 
@@ -268,6 +268,7 @@ export type Staging = {
   record?: string;
   replay?: string;
   restarts?: boolean;
+  force?: boolean;
 };
 
 /** Where the card of `key` keeps its HTML artifact in the scratch Obeya of `d`. */
@@ -280,6 +281,7 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   const stage = JSON.parse(readFileSync(o.file, 'utf8')) as Stage;
   for (const k of ['language', 'conversation'] as const) if (stage[k] && !LANGUAGES.includes(stage[k])) fail(`"${k}" is ${LANGUAGES.join(' or ')}, not ${stage[k]}`);
   // what a scratch Obeya was staged from: staging afresh from it replaces that one
+  const checkout = currentCheckout();
   const from = { stage: realpathSync(o.file), ...(o.code || o.binary ? { code: o.code ?? o.binary } : {}) };
   // scratch Obeyas from code that does not end them by itself, which this one does not wait for
   spawn(process.execPath, [join(ROOT, 'scripts', 'scratch-obeya.ts'), '--sweep'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -287,6 +289,10 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   const port = given !== undefined ? Number(given) : await pickPort(o.dir ?? stage.dir, from);
   const dir = resolve(o.dir ?? stage.dir ?? scratchDir(port));
   const base = `http://127.0.0.1:${port}`;
+  if (serverIn(dir)) {
+    const refusal = foreignOwnerMessage(dir, port, 'stopped', o.force);
+    if (refusal) fail(refusal);
+  }
   stop(dir);
   // whatever answers there, with Obeya's key or without
   if (await fetch(base, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)) fail(`port ${port} is taken by another process (lsof -i :${port})`);
@@ -299,7 +305,7 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   const server = await startServer(stage, { dir, home, port, repos, code, supervised: !!o.restarts });
   const done = ({ url, cards, ...rest }: Pick<Staged, 'url' | 'cards'> & Partial<Staged>): Staged => {
     const { canvas: on, repo, ...more } = rest;
-    const all = { url, port, dir, ...(on ? { canvas: on } : {}), ...(repo ? { repo } : {}), pid: server.pid, log: server.log, from, endsItself: server.endsItself, cards, ...more };
+    const all = { url, port, dir, ...(on ? { canvas: on } : {}), ...(repo ? { repo } : {}), pid: server.pid, log: server.log, checkout, from, endsItself: server.endsItself, cards, ...more };
     writeFileSync(join(dir, 'staged.json'), JSON.stringify(all, null, 2));
     return all;
   };
@@ -599,7 +605,7 @@ async function startServer(
     // what the one staging sets for it (OBEYA_SCRATCH_IDLE, say), which a restart keeps
     ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[0].startsWith('OBEYA_') && e[0] !== 'OBEYA_SUPERVISED' && e[1] !== undefined)),
     OBEYA_HOME: s.home,
-    OBEYA_SCRATCH: ROOT,
+    OBEYA_SCRATCH: currentCheckout(),
     ...((stage.upstream || stage.branches?.length) && !stage.pulls?.length ? { OBEYA_FORGE_FILE: join(s.dir, 'forge.json'), OBEYA_PR_POLL: String(stage.prPoll ?? 10) } : {}),
     ...(stage.pulls?.length
       ? {
@@ -692,7 +698,8 @@ export async function restartObeya(dir: string, staged: Staged): Promise<Staged>
   if (!launch.canvases.includes('--config') && existsSync(saved)) launch.canvases = ['--config', saved];
   const pid = await bringUp(dir, port, launch);
   const path = staged.canvas ? `/c/${staged.canvas}` : '/';
-  const now: Staged = { ...staged, url: (await loginLink(base, home, path)) ?? `${base}${path}`, pid };
+  const checkout = ownerOf(dir, staged);
+  const now: Staged = { ...staged, ...(checkout ? { checkout } : {}), url: (await loginLink(base, home, path)) ?? `${base}${path}`, pid };
   writeFileSync(join(dir, 'staged.json'), JSON.stringify(now, null, 2));
   return now;
 }

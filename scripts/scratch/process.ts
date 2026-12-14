@@ -3,10 +3,10 @@
 // whose code does not end them by itself.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
-import { alive, scratchBase, scratchDir, scratchPortIn, script } from '../common';
+import { alive, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
 
 const { fail } = script('scratch-obeya');
 
@@ -17,7 +17,15 @@ const { fail } = script('scratch-obeya');
  * server holds and that no other staging has claimed meanwhile (its server does not listen yet).
  */
 export async function pickPort(givenDir: string | undefined, from: unknown): Promise<number> {
-  const earlier = givenDir ? resolve(givenDir) : scratchDirs().find((d) => JSON.stringify(stagedIn(d)?.from) === JSON.stringify(from));
+  const me = currentCheckout();
+  const earlier = givenDir
+    ? resolve(givenDir)
+    : scratchDirs().find((d) => {
+        const s = stagedIn(d);
+        if (JSON.stringify(s?.from) !== JSON.stringify(from)) return false;
+        const owner = ownerOf(d, s);
+        return !owner || sameCheckout(owner, me);
+      });
   const was = earlier ? stagedIn(earlier)?.port : undefined;
   if (earlier && !stop(earlier)) console.error(`scratch-obeya: the server of ${earlier} (process ${pidIn(earlier)}) still runs after the stop`);
   for (const p of [...(was ? [was] : []), ...Array.from({ length: 500 }, (_, i) => 4480 + i)]) {
@@ -32,11 +40,38 @@ export async function pickPort(givenDir: string | undefined, from: unknown): Pro
   return fail('no free port from 4480 to 4979');
 }
 
-/** The scratch dirs there are, by their names. */
-function scratchDirs() {
-  return readdirSync(scratchBase())
-    .map((n) => join(scratchBase(), n))
-    .filter((d) => scratchPortIn(d) !== undefined && d === scratchDir(scratchPortIn(d)!));
+/** The scratch dirs there are, by their names, ordered by port. */
+export function scratchDirs() {
+  try {
+    return readdirSync(scratchBase())
+      .map((n) => join(scratchBase(), n))
+      .filter((d) => scratchPortIn(d) !== undefined && d === scratchDir(scratchPortIn(d)!))
+      .sort((a, b) => scratchPortIn(a)! - scratchPortIn(b)!);
+  } catch {
+    return [];
+  }
+}
+
+/** `path` with symlinks resolved where it still exists, else resolved lexically. */
+export function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The canonical path of the checkout this script runs from. */
+export function currentCheckout(): string {
+  return canonicalPath(ROOT);
+}
+
+/** Whether two checkout paths name the same worktree. */
+export function sameCheckout(a: string | undefined, b: string): boolean {
+  if (!a) return false;
+  const ca = canonicalPath(a);
+  const cb = canonicalPath(b);
+  return process.platform === 'win32' ? ca.toLowerCase() === cb.toLowerCase() : ca === cb;
 }
 
 /** What a staging prints, also kept in <dir>/staged.json. */
@@ -48,12 +83,24 @@ export type Staged = {
   repo?: string;
   pid: number;
   log: string;
+  checkout?: string;
   from: { stage: string; code?: string };
   endsItself: boolean;
   cards: Record<string, string>;
   canvasOf?: Record<string, string>;
   record?: string;
   replay?: string;
+};
+
+/** One entry printed by `--list` for a running scratch Obeya. */
+export type Listed = {
+  port: number;
+  pid: number;
+  stage: string | null;
+  checkout: string | null;
+  mine: boolean;
+  from: Staged['from'] | null;
+  url: string;
 };
 
 /** The staged.json of the scratch dir `d`, if there is one. */
@@ -63,6 +110,58 @@ export function stagedIn(d: string): Staged | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The checkout that staged the scratch Obeya in `d`, from staged.json or launch.json's OBEYA_SCRATCH. */
+export function ownerOf(d: string, staged: Staged | undefined = stagedIn(d)): string | undefined {
+  if (staged?.checkout) return staged.checkout;
+  try {
+    const launch = JSON.parse(readFileSync(join(d, 'launch.json'), 'utf8')) as { env?: { OBEYA_SCRATCH?: string } };
+    return typeof launch?.env?.OBEYA_SCRATCH === 'string' ? launch.env.OBEYA_SCRATCH : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Refusal message when `d` belongs to another checkout than this one and `force` is not set;
+ * undefined when this checkout owns `d`, `d` has no recorded owner, or `force` overrides it.
+ */
+export function foreignOwnerMessage(d: string, port: number, action: 'stopped' | 'restarted', force = false): string | undefined {
+  if (force) return undefined;
+  const staged = stagedIn(d);
+  const owner = ownerOf(d, staged);
+  if (!owner || sameCheckout(owner, currentCheckout())) return undefined;
+  const stage = staged?.from?.stage;
+  return `port ${port} is the scratch Obeya of ${owner}${stage ? ` (stage ${stage})` : ''}; not ${action} (pass --force to override)`;
+}
+
+/** Running scratch Obeyas (skipping stale or unreadable dirs), optionally limited to this checkout. */
+export function listRunning(options: { mine?: boolean; dir?: string } = {}): Listed[] {
+  const me = currentCheckout();
+  const dirs = options.dir ? [resolve(options.dir)] : scratchDirs();
+  const running: Listed[] = [];
+  for (const d of dirs) {
+    const pid = serverIn(d);
+    if (!pid) continue;
+    const staged = stagedIn(d);
+    if (!staged) continue;
+    const owner = ownerOf(d, staged);
+    const mine = sameCheckout(owner, me);
+    if (options.mine && !mine) continue;
+    const port = typeof staged.port === 'number' ? staged.port : scratchPortIn(d);
+    if (port === undefined) continue;
+    running.push({
+      port,
+      pid,
+      stage: staged.from?.stage ?? null,
+      checkout: owner ?? null,
+      mine,
+      from: staged.from ?? null,
+      url: staged.url,
+    });
+  }
+  return running;
 }
 
 export function pidIn(d: string) {
@@ -88,8 +187,12 @@ export function serverIn(d: string) {
   const pid = pidOf(file);
   if (!pid || !alive(pid)) return undefined;
   const started = startOf(pid!);
-  // a second for the start's precision, one for the file time's
-  return started !== undefined && started <= statSync(file).mtimeMs + 2000 ? pid : undefined;
+  try {
+    // a second for the start's precision, one for the file time's
+    return started !== undefined && started <= statSync(file).mtimeMs + 2000 ? pid : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** When process `pid` started (ms since the epoch, to the second), unless it is gone or not ours to look at. */

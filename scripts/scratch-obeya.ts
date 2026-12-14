@@ -4,9 +4,10 @@
 // calls it before every take.
 //
 //   bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts]
-//   bun scripts/scratch-obeya.ts --stop <port>
+//   bun scripts/scratch-obeya.ts --list [--mine]
+//   bun scripts/scratch-obeya.ts --stop <port> [--force]
 //   bun scripts/scratch-obeya.ts --login <port>
-//   bun scripts/scratch-obeya.ts --restart <port>
+//   bun scripts/scratch-obeya.ts --restart <port> [--force]
 //   bun scripts/scratch-obeya.ts --act <port> <card key> <action> [<text>]
 //   bun scripts/scratch-obeya.ts --wait <port> <card key> [--timeout <s>]
 //   bun scripts/scratch-obeya.ts --say <port> <card key> <say|report|talk|question|review|to_obeya|tool|end|limit|background> <text>
@@ -15,7 +16,9 @@
 //   bun scripts/scratch-obeya.ts --sweep
 //
 // Prints one JSON line, also kept in <dir>/staged.json:
-//   { "url", "port", "dir", "canvas", "pid", "log", "from", "endsItself", "cards": { "<key>": "<card id>" }, "canvasOf": { "<key>": "<canvas id>" }, "record"?, "replay"? }
+//   { "url", "port", "dir", "canvas", "pid", "log", "checkout", "from", "endsItself", "cards": { "<key>": "<card id>" }, "canvasOf": { "<key>": "<canvas id>" }, "record"?, "replay"? }
+// `checkout` is the worktree path the script ran from (also when staging with --code or --binary),
+// and `from.stage` is the absolute path of the stage file.
 // `canvas` is the canvas the url opens, the first; `canvasOf` the one each card is on.
 // The port is --port, else the stage file's `port`; without either the script picks one: the
 // first from 4480 up that nothing listens on and no other scratch Obeya holds (a running one, or
@@ -33,8 +36,13 @@
 // scratch Obeyas whose code does not end them so: those whose working directory is gone, and those
 // running for more than 12 hours (noted in obeya-scratch-sweep.log beside the scratch dirs).
 // `url` signs browsers in (design: Who may talk to it), until the scratch Obeya stops; --login
-// prints it again. --stop ends only the server it staged, never another program that has its
-// process number by now, and fails if the server still runs after it. The script itself talks to the API with the owner's key of the scratch home.
+// prints it again. --list prints one JSON line per running scratch Obeya (`{ "port", "pid",
+// "stage", "checkout", "mine", "from", "url" }`), skipping dirs whose server is gone and never
+// failing on stale or empty ones; --list --mine limits the list to this checkout. --stop and
+// --restart refuse a scratch Obeya staged from another checkout (exiting non-zero) unless --force
+// is given. --stop ends only the server it staged, never another program that has its process
+// number by now, and fails if the server still runs after it. The script itself talks to the API
+// with the owner's key of the scratch home.
 //
 // With real workers (--real-workers, --record, --replay), three commands stand for the owner:
 // --act does what a button of the card does (by its key in staged.json or its id): `start`,
@@ -142,7 +150,7 @@ import { basename, join } from 'node:path';
 import type { CanvasSnapshot, CardEvent, Item } from '../src/core/types';
 import { loginLink, ownerHeaders } from '../src/server/owner';
 import { scratchDir, script } from './common';
-import { pidIn, serverIn, stagedIn, stop, sweep } from './scratch/process';
+import { foreignOwnerMessage, listRunning, pidIn, serverIn, stagedIn, stop, sweep } from './scratch/process';
 import { artifactDir, restartObeya, stageObeya } from './scratch/stage';
 import { outcomeOf, type Outcome } from './scratch/wait';
 
@@ -154,6 +162,9 @@ const command = argv.findIndex((a) => a === '--say' || a === '--artifact' || a =
 const words = command < 0 ? [] : argv.slice(command + 2).filter((a, i, all) => a !== '--dir' && all[i - 1] !== '--dir');
 const { values: options, positionals } = args(
   {
+    list: { type: 'boolean' },
+    mine: { type: 'boolean' },
+    force: { type: 'boolean' },
     stop: { type: 'string' },
     login: { type: 'string' },
     say: { type: 'string' },
@@ -192,8 +203,13 @@ const SAYS = {
   background: (description: string) => ({ background: description }),
 };
 
-if (options.stop) {
-  const d = dirOf(Number(options.stop));
+if (options.list) {
+  for (const entry of listRunning({ mine: options.mine, dir: options.dir })) console.log(JSON.stringify(entry));
+} else if (options.stop) {
+  const port = Number(options.stop);
+  const d = dirOf(port);
+  const refusal = foreignOwnerMessage(d, port, 'stopped', options.force);
+  if (refusal) fail(refusal);
   if (!stop(d)) fail(`the server of ${d} (process ${pidIn(d)}) still runs after the stop`);
 } else if (options.login) {
   const port = Number(options.login);
@@ -227,13 +243,16 @@ if (options.stop) {
   process.exit(what === 'timeout' ? 2 : what === 'error' ? 1 : 0);
 } else if (options.restart) {
   const port = Number(options.restart);
-  const staged = stagedIn(dirOf(port));
-  if (!staged || !serverIn(dirOf(port))) fail(silent(port));
-  console.log(JSON.stringify(await restartObeya(dirOf(port), staged!)));
+  const d = dirOf(port);
+  const staged = stagedIn(d);
+  if (!staged || !serverIn(d)) fail(silent(port));
+  const refusal = foreignOwnerMessage(d, port, 'restarted', options.force);
+  if (refusal) fail(refusal);
+  console.log(JSON.stringify(await restartObeya(d, staged!)));
 } else if (options.sweep) await sweep();
 else {
-  if (positionals.length !== 1)
-    fail('usage: bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts] | --stop <port> | --login <port> | --restart <port> | --act <port> … | --wait <port> … | --say <port> … | --artifact <port> …');
+  if (options.mine || positionals.length !== 1)
+    fail('usage: bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts] | --list [--mine] | --stop <port> [--force] | --login <port> | --restart <port> [--force] | --act <port> … | --wait <port> … | --say <port> … | --artifact <port> …');
   const staged = await stageObeya({ ...options, file: positionals[0]!, realWorkers: options['real-workers'] });
   console.log(JSON.stringify(staged));
 }
