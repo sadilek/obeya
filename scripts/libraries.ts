@@ -122,9 +122,15 @@ function complain(run: Run, title: string, body: string) {
   if (openIssue(run, title) === undefined) must(run, ['gh', 'issue', 'create', '--title', title, '--body', body]);
 }
 
+/** The run of the Libraries workflow this is, on GitHub: what closes an issue links it. */
+const thisRun = (env = process.env) =>
+  env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : undefined;
+
 function settle(run: Run, title: string) {
   const n = openIssue(run, title);
-  if (n !== undefined) must(run, ['gh', 'issue', 'close', String(n), '--comment', 'The nightly run of the Libraries workflow went through.']);
+  const url = thisRun();
+  // the weekly run settles issues too, and so does one started by hand: the comment names no schedule
+  if (n !== undefined) must(run, ['gh', 'issue', 'close', String(n), '--comment', `The Libraries workflow went through${url ? `: ${url}` : '.'}`]);
 }
 
 export type Landed = 'unchanged' | 'landed' | 'failed' | 'main moved';

@@ -26,7 +26,7 @@ function github(name: string, builds: ('success' | 'failure' | 'in_progress')[] 
   const run: Run = (cmd) => {
     if (cmd[0] !== 'gh') return real(cmd);
     const call = cmd.slice(1, 3).join(' ');
-    calls.push(call === 'issue create' ? `${call} ${cmd[4]}` : call === 'issue close' ? `${call} ${cmd[3]}` : call === 'workflow run' ? `${call} ${cmd[3]}` : call);
+    calls.push(call === 'issue create' ? `${call} ${cmd[4]}` : call === 'issue close' ? `${call} ${cmd[3]} ${cmd[5]}` : call === 'workflow run' ? `${call} ${cmd[3]}` : call);
     if (call === 'issue list') return { code: 0, out: JSON.stringify(issues) };
     if (call === 'run rerun') attempt++;
     if (call !== 'run list') return { code: 0, out: '' };
@@ -51,11 +51,20 @@ test('an update the build passes goes to main, only with the files an update cha
   expect(g.calls).toContain('workflow run build.yml');
 });
 
-test('nothing to update: no build, and an issue of a run before is closed', async () => {
+test('nothing to update: no build, and an issue of a run before is closed, linking the run that went through', async () => {
   const g = github('unchanged', [], [{ number: 4, title: 'The weekly update of the libraries fails the build' }, { number: 5, title: 'Something else' }]);
-  expect(await land('all', null, g.run, none)).toBe('unchanged');
+  const env = { GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '42' };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    expect(await land('all', null, g.run, none)).toBe('unchanged');
+  } finally {
+    for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
   expect(g.calls).not.toContain('workflow run build.yml');
-  expect(g.calls.filter((c) => c.startsWith('issue close'))).toEqual(['issue close 4']);
+  expect(g.calls.filter((c) => c.startsWith('issue close'))).toEqual([
+    'issue close 4 The Libraries workflow went through: https://github.com/owner/repo/actions/runs/42',
+  ]);
 });
 
 test('a build that fails once runs its failed jobs again', async () => {
