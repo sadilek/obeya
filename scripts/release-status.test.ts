@@ -43,7 +43,7 @@ function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywh
     if (call.startsWith('secret list --env signing')) return secrets.join('\n');
     if (call.startsWith('secret list')) return everywhere.join('\n');
     if (call.startsWith('api repos/{owner}/{repo}/environments/signing')) return rules;
-    if (call.startsWith('api repos/{owner}/{repo}/rulesets?targets=tag')) return '7';
+    if (call.startsWith('api --paginate repos/{owner}/{repo}/rulesets?targets=tag')) return '7';
     if (call.startsWith('api repos/{owner}/{repo}/rulesets/7')) return ruleset;
     if (args[1] === 'download') return files[args[args.indexOf('--pattern') + 1]!] ?? null;
     return null;

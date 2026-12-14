@@ -65,8 +65,9 @@ test('the jobs that sign or publish build nothing and run no action but GitHub\'
 
 test('only a pushed tag signs a release; a run by hand signs to try the keys and releases nothing', () => {
   const tag = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')";
-  expect(build.jobs['sign-mac']!.if).toBe(`${tag} || inputs.sign`);
-  expect(build.jobs.sign!.if).toBe(`${tag} || inputs.sign`);
+  const tried = "github.event_name == 'workflow_dispatch' && inputs.sign && startsWith(github.ref, 'refs/tags/v') && endsWith(github.ref, '-try')";
+  expect(build.jobs['sign-mac']!.if).toBe(`${tag} || ${tried}`);
+  expect(build.jobs.sign!.if).toBe(`${tag} || ${tried}`);
   expect(build.jobs.release!.if).toBe(tag);
   // a try's tag opens the keys, but pushing it starts nothing
   expect((build.on as { push: { tags: string[] } }).push.tags).toEqual(['v*', '!v*-try']);

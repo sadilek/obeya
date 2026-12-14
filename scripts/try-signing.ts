@@ -7,34 +7,50 @@
 // v<version>-try, which starts no run by itself (build.yml leaves those tags out), runs the build
 // workflow on that tag with "sign", follows the run until it ends and deletes the tag again. The
 // run signs and notarises everything as a release would and makes none. Exits with 1 when the run
-// failed; its address is printed at the start. Takes about half an hour.
+// failed; its address is printed at the start. Takes about half an hour. The tag is made through
+// GitHub's API, which refuses one that is there already (a try still running), and only the tag this
+// run made is deleted.
 
 import { spawnSync } from 'node:child_process';
 import pkg from '../package.json';
 import { CHECKOUT, ghEnv } from './gh';
-import { script } from './common';
 
-const { fail, run } = script('try-signing');
-const { env } = ghEnv(CHECKOUT);
-const gh = (...args: string[]) => run(['gh', ...args], { env, quiet: true }).trim();
 const TAG = `v${pkg.version}-try`;
+const { env } = ghEnv(CHECKOUT);
 
-const main = run(['git', 'ls-remote', 'origin', 'refs/heads/main'], { quiet: true }).split('\t')[0];
-if (!main) fail("GitHub's main could not be read");
-run(['git', 'push', '--quiet', 'origin', `${main}:refs/tags/${TAG}`]);
-let failed = true;
-try {
-  gh('workflow', 'run', 'build.yml', '--ref', TAG, '-f', 'sign=true');
-  let id = '';
-  for (let i = 0; i < 30 && !id; i++) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
-    id = gh('run', 'list', '--workflow', 'build.yml', '--branch', TAG, '--event', 'workflow_dispatch', '--limit', '1', '--json', 'databaseId', '--jq', '.[0].databaseId // ""');
-  }
-  if (!id) fail(`no run of build.yml for ${TAG} started`);
-  console.log(gh('run', 'view', id, '--json', 'url', '--jq', '.url'));
-  failed = spawnSync('gh', ['run', 'watch', id, '--exit-status', '--interval', '30'], { env, stdio: 'inherit' }).status !== 0;
-  console.log(failed ? `try-signing: the run failed: bun scripts/gh.ts run view ${id} --log-failed` : 'try-signing: everything signed, notarised and checked');
-} finally {
-  run(['git', 'push', '--quiet', 'origin', '--delete', `refs/tags/${TAG}`]);
+/** What `gh` prints; throws with what it said when it fails. */
+function gh(...args: string[]): string {
+  const r = spawnSync('gh', args, { env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${r.error?.message ?? `${r.stdout}${r.stderr}`.trim()}`);
+  return r.stdout.trim();
 }
-process.exit(failed ? 1 : 0);
+
+let made = '';
+let ok = false;
+try {
+  const main = gh('api', 'repos/{owner}/{repo}/git/ref/heads/main', '--jq', '.object.sha');
+  gh('api', '-X', 'POST', 'repos/{owner}/{repo}/git/refs', '-f', `ref=refs/tags/${TAG}`, '-f', `sha=${main}`);
+  made = main;
+  console.log(`try-signing: ${TAG} on ${main.slice(0, 8)} (GitHub's main)`);
+  // gh prints the run it started
+  const started = gh('workflow', 'run', 'build.yml', '--ref', TAG, '-f', 'sign=true');
+  const id = /\/actions\/runs\/(\d+)/.exec(started)?.[1];
+  if (!id) throw new Error(`gh named no run it started: ${started}`);
+  console.log(`try-signing: ${started.match(/https:\S+\/actions\/runs\/\d+/)?.[0]}`);
+  ok = spawnSync('gh', ['run', 'watch', id, '--exit-status', '--interval', '30'], { env, stdio: 'inherit' }).status === 0;
+  console.log(ok ? 'try-signing: everything signed, notarised and checked' : `try-signing: the run failed: bun scripts/gh.ts run view ${id} --log-failed`);
+} catch (e) {
+  console.error(`try-signing: ${(e as Error).message}`);
+} finally {
+  // only the tag this run made, and only while it is where this run put it
+  if (made) {
+    try {
+      if (gh('api', `repos/{owner}/{repo}/git/ref/tags/${TAG}`, '--jq', '.object.sha') === made) gh('api', '-X', 'DELETE', `repos/{owner}/{repo}/git/refs/tags/${TAG}`);
+      else console.error(`try-signing: ${TAG} moved meanwhile and stays`);
+    } catch (e) {
+      console.error(`try-signing: ${TAG} stays: ${(e as Error).message}`);
+      ok = false;
+    }
+  }
+}
+process.exit(ok ? 0 : 1);

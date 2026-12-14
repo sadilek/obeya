@@ -192,7 +192,8 @@ now and then, and a release fails the same way until it is accepted again.
 `bun scripts/try-signing.ts` tags GitHub's `main` as `v<version>-try`, runs the build workflow on that
 tag with "sign" (such a tag starts no run by itself), follows the run and deletes the tag. Everything
 is signed as on a tag, without a release, and the jobs `sign-mac` end with Gatekeeper's verdict,
-`source=Notarized Developer ID`. A run takes about half an hour. On a Mac, with the certificate in the keychain:
+`source=Notarized Developer ID`. A run takes about half an hour. What it signs is GitHub's `main`, the
+Libraries workflow's updates included, as a release does. On a Mac, with the certificate in the keychain:
 
 ```sh
 bun run build:app && bun scripts/release.ts collect darwin-arm64 built

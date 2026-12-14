@@ -32,6 +32,14 @@ const OPTIONAL = ['APPLE_NOTARY_ISSUER', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
 /** The GitHub environment that holds them, and what alone may use it. */
 export const SIGNING = 'signing';
 const MAY_SIGN = ['tag v*'];
+/** A tag ruleset that keeps every tag v* from all but the admins: no tag left out, and the bypass
+ * list readable (GitHub omits it for whoever may not edit the ruleset) and naming the admins alone. */
+const GUARDS = [
+  '.target == "tag" and .enforcement == "active"',
+  '(.conditions.ref_name.include | index("refs/tags/v*") != null) and (.conditions.ref_name.exclude | length == 0)',
+  '([.rules[].type] | contains(["creation", "update", "deletion"]))',
+  '.bypass_actors == [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]',
+].join(' and ');
 const UI = 'src/ui';
 
 /** A gh call: its output, or null when it failed. */
@@ -145,11 +153,8 @@ export function status(cwd: string, gh: Gh): Status {
   const rules = gh(['api', `repos/{owner}/{repo}/environments/${SIGNING}/deployment-branch-policies`, '--jq', '.branch_policies[] | .type + " " + .name']);
   if (rules?.split('\n').sort().join() !== MAY_SIGN.join()) problems.push(`The environment ${SIGNING} is not limited to the tags v* (docs/release.md, The keys).`);
   // only the owner sets a tag that opens the keys
-  const guarding = (gh(['api', 'repos/{owner}/{repo}/rulesets?targets=tag', '--jq', '.[] | select(.enforcement == "active") | .id']) ?? '').split('\n').filter(Boolean);
-  const guarded = guarding.some(
-    (id) =>
-      gh(['api', `repos/{owner}/{repo}/rulesets/${id}`, '--jq', '(.conditions.ref_name.include | index("refs/tags/v*") != null) and ([.rules[].type] | contains(["creation", "update", "deletion"])) and ((.bypass_actors // []) | all(.actor_type == "RepositoryRole" and .actor_id == 5))']) === 'true',
-  );
+  const guarding = (gh(['api', '--paginate', 'repos/{owner}/{repo}/rulesets?targets=tag', '--jq', '.[] | select(.enforcement == "active") | .id']) ?? '').split('\n').filter(Boolean);
+  const guarded = guarding.some((id) => gh(['api', `repos/{owner}/{repo}/rulesets/${id}`, '--jq', GUARDS]) === 'true');
   if (!guarded) problems.push('No active tag ruleset keeps everyone but the admins from setting, moving or deleting tags v* (docs/release.md, The keys).');
   const tries = git(cwd, 'ls-remote', '--tags', 'origin', 'refs/tags/v*-try');
   if (tries) problems.push(`Tags of a signing try are left: ${tries.split('\n').map((l) => l.split('refs/tags/')[1]).join(', ')} (scripts/try-signing.ts deletes them).`);
