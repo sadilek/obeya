@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { dimensions } from '../core/page-tags';
 import type { PageTags } from '../core/types';
 import type { DemoSite } from '../core/config';
-import { ARTIFACT_DIR, artifactPageHtml, credit, day, demoPageHtml, esc, OBEYA_URL, pageHead, type PageCommit, paragraphs, PAGE_WORDS, type PageLanguage, type StackedDemo, stackedPageHtml } from './demo-page';
+import { ARTIFACT_DIR, ARTIFACT_ZIP, artifactPageHtml, credit, day, demoPageHtml, esc, OBEYA_URL, pageHead, type PageCommit, paragraphs, PAGE_WORDS, type PageLanguage, type StackedDemo, stackedPageHtml } from './demo-page';
 import { jsonInScript, sealed, withHeightReport } from '../core/frame';
 import { type CaptionTrack } from './demo-files';
 import { sealedHeaders } from './serve-files';
@@ -26,6 +26,8 @@ export const pageUrl = (site: DemoSite, slug: string) => `${siteRoot(site)}${slu
  * canonical name it, so search engines list it once.
  */
 export const artifactPath = (sub: string) => `${sub ? `${sub}/` : ''}${ARTIFACT_DIR}/`;
+/** The page with its artifact alone in its window (`sub`: the directory of a later version, '' for the first): where an artifact opened at its own address goes. */
+export const aloneUrl = (site: DemoSite, slug: string, sub: string) => `${pageUrl(site, slug)}?alone${sub ? `=${sub}` : ''}`;
 
 /** What a page's directory on the site keeps besides its files, for the overview. */
 export interface Meta {
@@ -49,6 +51,8 @@ export interface Meta {
   more?: MoreMeta[];
   /** The page's tags from the site's vocabulary (`demo.site.tags`), by dimension; absent on pages without. */
   tags?: PageTags;
+  /** Its artifacts' files run no script in the site's origin (artifact-copy.ts); absent on a page with an artifact from before (until 2026-12-11), until the next deploy, and on pages without one. */
+  isolated?: true;
   /** The repository it was published from (`repoMark`); absent on pages from before (until 2026-11-03). */
   repo?: string;
 }
@@ -122,9 +126,11 @@ export const unlistedHeaders = () => `/*
 
 /**
  * The headers of an artifact's files on the site, for a host that sends them: its policy again, now
- * with the sandbox, so a file opened directly does not run in the site's origin, and what no CSP
- * reaches, a connection opened ahead (`preconnect`) or WebRTC, kept to the site
- * (`Connection-Allowlist`, Chrome 152 on).
+ * with the sandbox, in which the artifact runs at its own address too (`sandboxedOnly` in
+ * src/core/frame.ts), and what no CSP reaches, a connection opened ahead (`preconnect`) or WebRTC, kept
+ * to the site (`Connection-Allowlist`, Chrome 152 on). No host is relied on for the sandbox:
+ * Cloudflare Pages sends a file without its headers where its address is written another way
+ * (`…/%61rtifact/`).
  */
 export function artifactHeaders(site: DemoSite, unlisted = false): string {
   const u = new URL(site.url);
@@ -136,11 +142,12 @@ export function artifactHeaders(site: DemoSite, unlisted = false): string {
     .join('');
 }
 
-/** What a video version's directory on the site holds beside its video: a poster, its caption tracks, and whether the video is silent. */
+/** What a version's directory on the site holds beside its video (a poster, its caption tracks, and whether the video is silent) or its artifact (`zip`: `ARTIFACT_ZIP`). */
 export interface VersionFiles {
   poster: boolean;
   tracks: CaptionTrack[];
   silent?: boolean;
+  zip?: boolean;
 }
 
 /**
@@ -174,13 +181,13 @@ export function pageHtml(site: DemoSite, slug: string, m: Meta, files: (dir: str
   const tracks = (f: VersionFiles) => f.tracks.map((t) => ({ file: t.file, language: t.language ?? language }));
   if (m.more?.length) {
     const demo = (d: { kind?: 'html'; title: string; text: string; chapters: [number, string][] }, dir: string): StackedDemo => {
-      if (d.kind === 'html') return { kind: 'html', title: d.title, text: d.text, base: dir ? `${dir}/` : '' };
+      if (d.kind === 'html') return { kind: 'html', title: d.title, text: d.text, base: dir ? `${dir}/` : '', ...(files(dir).zip ? { zip: true } : {}) };
       const f = files(dir);
       return { kind: 'video', title: d.title, text: d.text, base: dir ? `${dir}/` : '', chapters: d.chapters, poster: f.poster, tracks: tracks(f), ...(f.silent ? { silent: true } : {}) };
     };
     return stackedPageHtml({ ...parts, demos: [demo(m, ''), ...m.more.map((x) => ({ ...demo(x, x.dir), at: x.handed }))], ...(timeZone ? { timeZone } : {}) });
   }
-  if (m.kind === 'html') return artifactPageHtml({ ...parts, artifact: { src: artifactPath('') } });
+  if (m.kind === 'html') return artifactPageHtml({ ...parts, artifact: { src: artifactPath(''), ...(files('').zip ? { zip: ARTIFACT_ZIP } : {}) } });
   const own = files('');
   return demoPageHtml({
     ...parts,

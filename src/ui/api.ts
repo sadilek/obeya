@@ -8,6 +8,7 @@ import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigCheck
 import { setCostsShown } from './costs';
 import type { Wish } from '../core/wish';
 import { INPUT, noteMessage, watchPageStalls } from './stalls';
+import { linked, ownFetch, ownProtocols, toSignIn } from './session';
 import { signal } from './signal';
 import { errorText, t } from './strings';
 
@@ -45,7 +46,7 @@ const send = (method: string, path: string, body?: unknown, keepalive?: boolean)
 
 /** The request as it is; throws the server's refusal. */
 async function raw(path: string, init?: RequestInit) {
-  const res = await fetch(path, init);
+  const res = await ownFetch(path, init);
   await refused(res);
   return res;
 }
@@ -59,6 +60,7 @@ async function refused(res: Response) {
   try {
     ({ code, error: detail = body } = JSON.parse(body));
   } catch {}
+  if (code === 'notOwner') toSignIn();
   throw new ApiError(code, detail || `HTTP ${res.status}`);
 }
 
@@ -90,7 +92,7 @@ const canvasApi = (canvas: string, path = '') => `/api/c/${encodeURIComponent(ca
 /** A path in the shown canvas's API. */
 export const at = (path: string) => canvasApi(canvasId, path);
 /** Where a file Obeya keeps for a message on `canvas` opens (`storedFiles.ts`): a whole address, as a link in markdown needs. */
-export const storedFile = (canvas: string, id: string, name: string) => new URL(canvasApi(canvas, `/files/stored/${id}/${encodeURIComponent(name)}`), location.href).href;
+export const storedFile = (canvas: string, id: string, name: string) => new URL(linked(canvasApi(canvas, `/files/stored/${id}/${encodeURIComponent(name)}`)), location.href).href;
 /**
  * The canvas each card is on, where the page shows the cards of several (the phone view). A call
  * about a card goes to its canvas even once another is in view: the card closing puts Obeya's in
@@ -109,14 +111,14 @@ const whereAt = (where: Where, path: string) => {
   const id = where && ('card' in where ? where.card : where.project);
   return canvasApi(id ? canvasOf(id) : canvasId, path);
 };
-/** The address of a served file below its owner's, by its path; `download` to save it. */
-const filePath = (path: string, download: boolean) => `/files/${path.split('/').map(encodeURIComponent).join('/')}${download ? '?download' : ''}`;
+/** The address of a served file below its owner's, by its path; `query`: what it says beside that (`download`: to save it). */
+const filePath = (path: string, query?: string) => `/files/${path.split('/').map(encodeURIComponent).join('/')}${query ? `?${query}` : ''}`;
 
 /** Where a looked-up answer's file is served; `download` to save it. */
-export const answerFile = (thread: number, name: string, download = false) => at(`/threads/${thread}${filePath(name, download)}`);
+export const answerFile = (thread: number, name: string, download = false) => linked(at(`/threads/${thread}${filePath(name, download ? 'download' : '')}`));
 
-/** Where a file of a card's work is served (its left column's tabs); `download` to save it. */
-export const cardFile = (id: string, path: string, download = false) => cardAt(id, filePath(path, download));
+/** Where a file of a card's work is served (its left column's tabs): `download` to save it, else a mark of how new it is. */
+export const cardFile = (id: string, path: string, how: 'download' | { rev: string }) => linked(cardAt(id, filePath(path, how === 'download' ? how : `v=${how.rev}`)));
 
 /** What a command is said about: the open card, the open project, or neither. */
 export type Where = { card: string } | { project: string } | null;
@@ -188,6 +190,8 @@ export const api = {
   access: () => call<AccessView | { local: false; tailnet: boolean }>('GET', '/api/access'),
   saveAccess: (remote: RemoteSetting | null) => call<AccessView>('PUT', '/api/access', { remote }),
   pair: () => call<Pairing>('POST', '/api/access/pair'),
+  /** Signs a browser on this machine out. */
+  signOut: (id: string) => call<unknown>('DELETE', `/api/access/browsers/${encodeURIComponent(id)}`),
   removeDevice: (id: string) => call<{ removed: boolean }>('DELETE', `/api/access/devices/${encodeURIComponent(id)}`),
   /** Obeya's key for pushes, and whether this device gets them. */
   push: () => call<{ key: string; on: boolean }>('GET', '/api/push'),
@@ -280,7 +284,7 @@ export const api = {
   exportDemo: (id: string, as: 'zip' | 'html', demo?: number) => download(cardAt(id, `/export?as=${as}${demo === undefined ? '' : `&demo=${demo}`}`), `demo.${as}`),
   /** The size of a card's demo video in bytes, the latest one or earlier one `n`; null when unknown. */
   demoSize: async (id: string, n?: number) => {
-    const res = await fetch(cardAt(id, n === undefined ? '/demo/demo.mp4' : `/demos/${n}/demo.mp4`), { headers: { range: 'bytes=0-0' } });
+    const res = await ownFetch(cardAt(id, n === undefined ? '/demo/demo.mp4' : `/demos/${n}/demo.mp4`), { headers: { range: 'bytes=0-0' } });
     await res.body?.cancel();
     const total = Number(/\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1]);
     return res.ok && total > 0 ? total : null;
@@ -351,7 +355,7 @@ export const api = {
   /** Whether the app in the card's workspace answers now. */
   appUp: async (id: string) => (await call<{ up: boolean }>('GET', cardAt(id, '/app'))).up,
   /** Where the owner's browser opens the card's app: through Obeya, which keeps it running a while after. */
-  appOpen: (id: string) => cardAt(id, '/app/open'),
+  appOpen: (id: string) => linked(cardAt(id, '/app/open')),
   /** What the card's work changes (null: nothing to read, no workspace and not landed); `full`: with the diff itself. */
   diff: async (id: string, full = false) => (await call<CardDiff | undefined>('GET', cardAt(id, `/diff${full ? '?full' : ''}`))) ?? null,
   /** A project's plan doc as written. */
@@ -391,7 +395,7 @@ export const api = {
   /** Whether the recording `voice` sent as `sent` arrived whole. */
   voiceArrived: async (sent: string) => (await call<{ arrived: boolean }>('GET', at(`/voice/arrived/${encodeURIComponent(sent)}`))).arrived,
   /** The owner started speaking, or with `ahead` may speak or type a command soon: Obeya gets ready to read it. */
-  warmVoice: (ahead = false) => fetch(at(`/voice/warm${ahead ? '?ahead=1' : ''}`), { method: 'POST' }).catch(() => {}),
+  warmVoice: (ahead = false) => ownFetch(at(`/voice/warm${ahead ? '?ahead=1' : ''}`), { method: 'POST' }).catch(() => {}),
   /** The same, typed; `field`: the field of the open card it was typed into. */
   /** `spoken`: the words were dictated into the field they come from (`Draft.dictated`), so they count as spoken rather than typed. */
   command: (text: string, where: Where, { images, field, replyTo, spot, place, spoken }: { images?: string[]; field?: Field; replyTo?: number | TalkRef; spot?: SpotInput; place?: Place; spoken?: boolean } = {}) =>
@@ -619,7 +623,7 @@ function keepOpen(key: string, link: Link): () => void {
   let opened = false;
   const connect = () => {
     // the app on the home screen says so: Obeya notes the address it keeps, to tell when Obeya's has moved
-    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${link.path}${standalone() ? '?app' : ''}`);
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${link.path}${standalone() ? '?app' : ''}`, ownProtocols());
     sockets.set(key, ws);
     // a sleeping machine answers nothing, not even a refusal: the page says so meanwhile, and tries anew
     const since = Date.now();
@@ -692,12 +696,12 @@ function keepOpen(key: string, link: Link): () => void {
 }
 
 /**
- * After a lost connection: a device removed from Obeya's devices, or a browser whose cookie no
- * longer names the owner's key, gets the page that says how to connect or sign in again; `listed`
- * sees the canvases there are.
+ * After a lost connection: a device removed from Obeya's devices gets the page that says how to
+ * connect, as a browser signed out gets the one that says how to sign in (`refused`); `listed` sees
+ * the canvases there are.
  */
 const checkAccess = (listed: (canvases: CanvasInfo[]) => unknown = () => {}) =>
-  void api.canvases().then(listed, (e) => e instanceof ApiError && (e.code === 'notPaired' || e.code === 'notOwner') && location.reload());
+  void api.canvases().then(listed, (e) => e instanceof ApiError && e.code === 'notPaired' && location.reload());
 
 /** Since when the server does not answer, null while it does: a page that loaded while it answered nothing says so at once. */
 function useQuiet() {

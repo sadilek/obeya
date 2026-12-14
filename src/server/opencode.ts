@@ -16,13 +16,14 @@
 // the places workers write to on the other harnesses too (the git directory a worktree commits into,
 // the temporary directory, the demo directory); a file tool that writes elsewhere is refused, as is
 // a command that waits long in the foreground; one the settings ask before waits for the owner.
-// OpenCode has no sandbox: this machine's keeps what commands write within the same places
-// (sandbox.ts), where it has one.
+// OpenCode has no sandbox: that of the machine it runs on keeps what commands write within the same
+// places (sandbox.ts), where it has one.
 //
 // On another machine (a host) the session runs there over SSH, on that host's own OpenCode, its
 // logins and providers, with Obeya's configuration directory there (`opencode` in Obeya's directory
-// there, written over the connection), its plugin and Obeya's tools reaching their servers here
-// through ports forwarded from there; the menus list the host's models beside this machine's.
+// there, written over the connection) and in that machine's sandbox, its plugin and Obeya's tools
+// reaching their servers here through ports forwarded from there; the menus list the host's models
+// beside this machine's.
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -37,10 +38,10 @@ import { messageOf } from '../core/text';
 import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpProcess, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
 import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
-import { accepts, freePort, HOST_DIR, HostError, LOST, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, type PermissionAnswer, stderrTail, withStderr } from './runtime';
-import { cachesIn, osSandbox, readyToSign, type Sandbox } from './sandbox';
+import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, OWN_GROUP, spawnOutput } from './spawn';
 
@@ -322,22 +323,25 @@ function serveHere(argv: string[], env: Env): Serve {
 /**
  * OpenCode's server on a host, on a port there that a free one here is forwarded to (`-L`), on a
  * connection of its own that ends with it; `forwards`: ports there forwarded to servers here (the
- * hook of the session it is for). The password travels on stdin.
+ * hook of the session it is for); `argv`: OpenCode's server as it starts there on the port given
+ * (in that machine's sandbox, say). The password travels on stdin.
  */
-function serveThere(host: SshHost, env: Env, forwards: string[] = []): Serve {
+function serveThere(host: SshHost, env: Env, forwards: string[] = [], argv: (port: number) => string[] | Promise<string[]> = serveArgvThere): Serve {
   return (password) => {
     const there = portThere(forwards);
     const proc = new PassThroughProcess();
-    void freePort(0).then((here) => {
-      if (!here) return proc.fail(new Error('no port here to reach it through'));
+    const begin = async () => {
+      const [here, [command, ...args]] = await Promise.all([freePort(0), argv(there)]);
+      if (!here) throw new Error('no port here to reach it through');
       const started = host.session({ login: false, local: `localhost:${here}:127.0.0.1:${there}`, forwards })({
-        command: 'opencode',
-        args: ['serve', '--stdio', '--hostname', '127.0.0.1', '--port', String(there)],
+        command,
+        args,
         env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password },
         signal: new AbortController().signal,
       } as never);
       proc.attach(started as unknown as AcpProcess, here);
-    });
+    };
+    void begin().catch((e) => proc.fail(e));
     // the port forwarded to the one it listens on there, whatever address it printed; it takes
     // connections once ssh listens on it, which may come after the server there printed its address
     const reach = async () => {
@@ -348,13 +352,8 @@ function serveThere(host: SshHost, env: Env, forwards: string[] = []): Serve {
   };
 }
 
-/** A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s (forwards given as `<bind>:<port>:…`). */
-const portThere = (taken: string[] = []) => {
-  const used = new Set(taken.map((f) => Number(f.split(':')[1])));
-  let port = 0;
-  while (!port || used.has(port)) port = 30_000 + Math.floor(Math.random() * 30_000);
-  return port;
-};
+/** OpenCode's server on a host, on the port given there, as it starts. */
+const serveArgvThere = (port: number) => ['opencode', 'serve', '--stdio', '--hostname', '127.0.0.1', '--port', String(port)];
 
 /** A process over `ssh` that starts once a port here is found for it: its stdout and end as they come. */
 class PassThroughProcess {
@@ -957,13 +956,14 @@ async function moveSession(serve: Serve, real: (paths: string[]) => Promise<stri
   sessionDirs.set(`${key}\0${id}`, cwd);
 }
 
-/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, and `sandbox`, this machine's unless given, are for tests. */
+/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, and the sandboxes, this machine's (`sandbox`) and a host's (`hostSandbox`), are for tests. */
 interface RuntimeOptions {
   dir: string;
   writable?: () => string[];
   localContext?: LocalContext;
   pluginWaitMs?: number;
   sandbox?: Sandbox;
+  hostSandbox?: (host: SshHost) => Sandbox;
 }
 
 /** Where OpenCode keeps what is its own on this machine: its sessions and logins, its state, its cache. */
@@ -991,6 +991,8 @@ interface HostSurvey {
   home: string;
   /** The git directory a worktree commits into, outside it. */
   common?: string;
+  /** Where OpenCode keeps what is its own there (`ownDirs`). */
+  own: string[];
 }
 
 /** Asks the host in one command what `HostSurvey` holds, for a session in `cwd` there. */
@@ -1001,9 +1003,12 @@ async function survey(host: SshHost, cwd: string): Promise<HostSurvey> {
     section('version'),
     'opencode --version 2>/dev/null',
     section('tmp'),
-    'printf \'%s\\n\' "${TMPDIR:-/tmp}"',
+    // what programs on a Mac use where the environment names none, as over SSH
+    'printf \'%s\\n\' "${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo /tmp)}"',
     section('home'),
     'printf \'%s\\n\' "$HOME"',
+    section('own'),
+    'for d in "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_STATE_HOME:-$HOME/.local/state}" "${XDG_CACHE_HOME:-$HOME/.cache}"; do printf \'%s/opencode\\n\' "$d"; done',
     section('common'),
     'git rev-parse --path-format=absolute --git-common-dir 2>/dev/null',
     'true',
@@ -1019,6 +1024,7 @@ async function survey(host: SshHost, cwd: string): Promise<HostSurvey> {
     ...(version ? { version } : {}),
     tmp: line('tmp') || '/tmp',
     home: line('home') ?? '',
+    own: (sections.get('own') ?? []).filter(Boolean),
     ...(common && common !== cwd && !common.startsWith(`${cwd}/`) ? { common } : {}),
   };
 }
@@ -1275,24 +1281,46 @@ class OpencodeSession implements AgentSession {
     const tools = this.tools ? new URL(this.tools.url) : undefined;
     const toolPort = portThere([`127.0.0.1:${hookPort}`]);
     if (tools) tools.port = String(toolPort);
-    const env = hostEnv(config);
+    const { env: boxed, start: started } = await this.boxThere(host, cwd, config, found.own);
+    const { argv: [command, ...args] } = await started(['opencode', 'acp']);
+    if (this.closed) return undefined;
+    const env = { ...boxed, ...hostEnv(config) };
     const start = host.session({
       cwd,
       files,
       login: false,
+      called: 'opencode',
       forwards: [`127.0.0.1:${hookPort}:127.0.0.1:${hooks.port}`, ...(this.tools ? [`127.0.0.1:${toolPort}:127.0.0.1:${new URL(this.tools.url).port}`] : [])],
       onExit: (code) => (this.lost = code === LOST && !this.closed),
       onStderr: (text) => this.acp && (this.acp.stderr = stderrTail(this.acp.stderr, text)),
     });
-    const proc = start({ command: 'opencode', args: ['acp'], cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal } as never);
+    const proc = start({ command, args, cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal } as never);
     const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
-    // its server there, its hook reaching Obeya through a port of its own
+    // its server there, its hook reaching Obeya through a port of its own; what it runs for the session meanwhile stays inside as well
+    const inside = async (port: number) => (await started(serveArgvThere(port))).argv;
     const move = (id: string) =>
       this.moving((own) => {
         const port = portThere();
-        return moveSession(serveThere(host, { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: own.url(port) }, [`127.0.0.1:${port}:127.0.0.1:${own.port}`]), this.realPaths, host.name, id, cwd);
+        return moveSession(serveThere(host, { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: own.url(port) }, [`127.0.0.1:${port}:127.0.0.1:${own.port}`], inside), this.realPaths, host.name, id, cwd);
       });
     return { acp, cwd, move };
+  }
+
+  /**
+   * How OpenCode starts on a host, with what is set for it there beside the rest (`box` there): in
+   * that machine's sandbox, package managers' caches in Obeya's configuration directory there
+   * (`config`); `own`: where OpenCode keeps what is its own there.
+   */
+  private async boxThere(host: SshHost, cwd: string, config: string, own: string[]): Promise<{ env: Env; start: (argv: string[]) => Promise<{ argv: string[] }> }> {
+    const sandbox = (this.o.hostSandbox ?? hostSandbox)(host);
+    if (this.spec.readOnly || !(await sandbox.available())) return { env: {}, start: async (argv) => ({ argv }) };
+    const caches = `${config}/cache`;
+    const r = await host.run(`mkdir -p ${[...own, caches].map(sh).join(' ')} 2>/dev/null\n${READY_TO_SIGN}\ntrue`, { cwd, timeout: 30_000 });
+    if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
+    // each where it really is, which is what the sandboxes go by
+    const write = [...new Set((await this.realPaths([...this.writable, ...own, caches])).filter(Boolean))];
+    const env = cachesIn(caches);
+    return { env, start: (argv) => sandbox.start({ argv, write, cwd, env }) };
   }
 
   /**

@@ -23,7 +23,7 @@ import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex'
 import { geminiExecutable, geminiLogin, geminiModels, geminiVersion, geminiOn } from './gemini';
 import type { SshHost } from './hosts';
 import { idleClaude } from './claude';
-import { osSandbox } from './sandbox';
+import { hostSandbox, osSandbox } from './sandbox';
 import { opencodeModels, opencodeModelsOn, opencodeOn, opencodeSupported, opencodeVersion, withHostModels } from './opencode';
 import { messageOf } from '../core/text';
 
@@ -60,9 +60,10 @@ export interface HostHarness {
   reachable(): boolean;
   /**
    * Its version, for Claude Code the channel it updates from, for Gemini whether it is logged in
-   * there; null: not installed there. Fails where the host does not answer.
+   * there, for OpenCode whether it runs in a sandbox there; null: not installed there. Fails where
+   * the host does not answer.
    */
-  look(): Promise<{ version: string; channel?: ClaudeChannel; loggedIn?: boolean } | null>;
+  look(): Promise<{ version: string; channel?: ClaudeChannel; loggedIn?: boolean; sandboxed?: boolean } | null>;
   /** The models Claude Code lists there; none for Codex and Gemini, whose models the menus take from this machine's. */
   models?(): Promise<ClaudeListed[]>;
   /** The models OpenCode lists there, which the menus offer beside this machine's. */
@@ -226,7 +227,7 @@ export class Harnesses extends Listeners {
    * Each harness on the hosts, by harness and host name: when it was last looked at there, whether
    * it is installed there.
    */
-  private there = new Map<string, { host: HostHarness; install: Install; at: number; looking?: boolean; installed?: boolean; loggedIn?: boolean }>();
+  private there = new Map<string, { host: HostHarness; install: Install; at: number; looking?: boolean; installed?: boolean; loggedIn?: boolean; sandboxed?: boolean }>();
 
   constructor(
     private o: {
@@ -353,6 +354,7 @@ export class Harnesses extends Listeners {
           if (at?.host !== host) return;
           at.installed = !!found;
           at.loggedIn = found?.loggedIn;
+          at.sandboxed = found?.sandboxed;
           at.install.found(found?.version, found?.channel);
         };
         // agy updates itself: npm has no newest version of it to offer
@@ -379,9 +381,9 @@ export class Harnesses extends Listeners {
       void (async () => {
         try {
           const { version } = it.install;
-          const { loggedIn } = it;
+          const { loggedIn, sandboxed } = it;
           await it.install.look();
-          if (it.install.version !== version || it.loggedIn !== loggedIn) this.emit();
+          if (it.install.version !== version || it.loggedIn !== loggedIn || it.sandboxed !== sandboxed) this.emit();
         } catch {
           // asked again once it answers
           it.at = 0;
@@ -436,7 +438,7 @@ export class Harnesses extends Listeners {
     return v ? { version: v } : {};
   }
 
-  /** A harness's update here, and its version and update on each host that has it (and whether it is logged in there, where the look says). */
+  /** A harness's update here, and its version and update on each host that has it (and whether it is logged in and sandboxed there, where the look says). */
   private updates(h: Harness): Pick<HarnessView, 'update' | 'hosts'> {
     const update = this.here[h].offer();
     const hosts: HarnessHost[] = [];
@@ -444,7 +446,7 @@ export class Harnesses extends Listeners {
       const version = on.install.version;
       if (on.host.harness !== h || !version) continue;
       const offer = on.install.offer();
-      hosts.push({ name: on.host.name, version, ...(offer ? { update: offer } : {}), ...(on.loggedIn === false ? { loggedIn: false as const } : {}) });
+      hosts.push({ name: on.host.name, version, ...(offer ? { update: offer } : {}), ...(on.loggedIn === false ? { loggedIn: false as const } : {}), ...(on.sandboxed === undefined ? {} : { sandboxed: on.sandboxed }) });
     }
     return { ...(update ? { update } : {}), ...(hosts.length ? { hosts } : {}) };
   }
@@ -583,11 +585,17 @@ function onHost(host: SshHost): Record<Harness, HostHarness> {
       claude: { name: host.name, harness: 'claude', reachable, look: () => host.claude(), models: () => claudeModels('/', host), update: () => host.updateClaude() },
       codex: { name: host.name, harness: 'codex', reachable, look: () => host.codex(), update: () => host.updateCodex() },
       gemini: { name: host.name, harness: 'gemini', reachable, look: () => geminiOn(host) },
-      opencode: { name: host.name, harness: 'opencode', reachable, look: () => opencodeOn(host), catalog: () => opencodeModelsOn(host) },
+      opencode: { name: host.name, harness: 'opencode', reachable, look: () => opencodeThere(host), catalog: () => opencodeModelsOn(host) },
     };
     onHosts.set(host, them);
   }
   return them;
+}
+
+/** A look at OpenCode on a host: whether it is there, and whether in a sandbox. */
+async function opencodeThere(host: SshHost) {
+  const found = await opencodeOn(host);
+  return found && { ...found, sandboxed: await hostSandbox(host).available() };
 }
 
 /** Claude Code on a host, asked over its connection. */

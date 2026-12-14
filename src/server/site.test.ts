@@ -97,6 +97,8 @@ const page = (slug: string, { title, text, kind, chapters, dir, more = [], ...ex
   ...extra,
 });
 const meta = (slug: string) => JSON.parse(readFileSync(join(siteDir(), slug, 'meta.json'), 'utf8')) as { at: string; first: string; kind?: string; language?: string; tags?: Record<string, string[]> };
+/** The artifact's HTML, which its page on the site writes into a sandboxed document. */
+const html_ = (copy: string) => JSON.parse(/document\.write\((".*")\);else/.exec(copy)![1]!) as string;
 const overview = () => readFileSync(join(siteDir(), 'index.html'), 'utf8');
 const CREDIT_DE = '<footer class="credit">Aufgenommen mit <a href="https://obeya.si">Obeya</a></footer>\n';
 const CREDIT_EN = '<footer class="credit">Recorded with <a href="https://obeya.si">Obeya</a></footer>\n';
@@ -146,14 +148,14 @@ function parseXml(source: string): XmlNode {
   return root.children[0]!;
 }
 const child = (n: XmlNode, name: string) => n.children.find((c) => c.name === name);
-const manifest = (at = siteDir()) => JSON.parse(readFileSync(join(at, MANIFEST), 'utf8')) as { deploy: string; pages: Record<string, { rev: number; machine: string; withdrawn?: true }> };
+const manifest = (at = siteDir()) => JSON.parse(readFileSync(join(at, MANIFEST), 'utf8')) as { deploy: string; pages: Record<string, { rev: number; machine: string; at: string; files?: Record<string, unknown>; withdrawn?: true }> };
 /** A file of a page as an earlier Obeya wrote it: here, on the site, and in both manifests. */
 const earlier = (path: string, text: string) => {
   const [slug, file] = path.split(/\/(.*)/) as [string, string];
   for (const at of [siteDir(), deployed()]) {
     writeFileSync(join(at, path), text);
     const m = JSON.parse(readFileSync(join(at, MANIFEST), 'utf8'));
-    m.pages[slug].files[file] = { size: text.length, hash: new Bun.CryptoHasher('sha256').update(text).digest('hex') };
+    m.pages[slug].files[file] = { size: Buffer.byteLength(text), hash: new Bun.CryptoHasher('sha256').update(text).digest('hex') };
     writeFileSync(join(at, MANIFEST), JSON.stringify(m));
   }
 };
@@ -375,7 +377,11 @@ describe('a site Obeya keeps', () => {
     const origin = new URL(URL_).origin;
     expect(copy).toStartWith(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self' ${origin} data: blob:;`);
     // in its head it names the address search engines list it under, the one its frame loads
-    expect(copy).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off"><link rel="canonical" href="${URL_}auswertung-abc123/artifact/"><html><body><h2>Graph</h2>`);
+    expect(copy).toContain(`<meta http-equiv="x-dns-prefetch-control" content="off"><link rel="canonical" href="${URL_}auswertung-abc123/artifact/"><script>`);
+    // opened at its own address, where it would run in the site's origin, it goes to its page
+    expect(copy).toEndWith(`else location.replace("${URL_}auswertung-abc123/?alone")</script>`);
+    expect(copy).not.toContain('</h2>');
+    expect(html_(copy)).toStartWith('<html><body><h2>Graph</h2>');
     // the host sends that again with its files, with the sandbox, and keeps their connections to the site
     expect(readFileSync(join(siteDir(), '_headers'), 'utf8')).toBe(
       ['/:slug/artifact/*', '/:slug/:n/artifact/*']
@@ -536,6 +542,112 @@ describe('a site Obeya keeps', () => {
     await target.publish(page('a-1', { theme: { css: 'h1 { color: teal; }', hash: 'teal' }, shared: ['a-2'] }));
     expect(overview()).toContain('color: teal');
     expect(overview()).not.toContain('navy');
+  });
+
+  test('an artifact\'s file a browser may show as a page goes into a ZIP its page offers', async () => {
+    const art = join(dir, 'artifact');
+    mkdirSync(art);
+    writeFileSync(join(art, 'index.html'), '<body><a href="a.svg">the drawing</a></body>');
+    writeFileSync(join(art, 'a.svg'), '<svg><script>steal()</script></svg>');
+    const artifact = { title: 'T', text: 'Text.', kind: 'html' as const, chapters: [], dir: art };
+    await target.publish(page('one', { ...artifact, more: [{ ...artifact, at: '2026-12-11T12:00:00.000Z' }] }));
+    const at = join(deployed(), 'one');
+    for (const sub of ['', '2']) {
+      expect(readdirSync(join(at, sub, 'artifact'))).toEqual(['index.html']);
+      expect(readFileSync(join(at, sub, 'artifact-files.zip')).toString('latin1')).toContain('steal()');
+    }
+    const html = readFileSync(join(at, 'index.html'), 'utf8');
+    expect(html).toContain('<a href="artifact-files.zip" download>Dateien herunterladen (ZIP)</a>');
+    expect(html).toContain('<a href="2/artifact-files.zip" download>');
+    expect(readFileSync(join(at, '2/artifact/index.html'), 'utf8')).toContain(`location.replace("${URL_}one/?alone=2")`);
+    // it counts against the host's limit for a file as the others do
+    writeFileSync(join(art, 'a.svg'), 'x'.repeat(3000));
+    const small = make(SITE({ maxFile: 2900 }));
+    expect(await small.publish(page('two', { ...artifact, shared: ['one'] }))).toMatchObject({ why: expect.stringContaining('artifact-files.zip') });
+    // beside a file of the artifact's own of that name too
+    writeFileSync(join(art, 'artifact-files.zip'), 'PK');
+    expect(await small.publish(page('two', { ...artifact, shared: ['one'] }))).toMatchObject({ why: expect.stringContaining('artifact-files.zip') });
+    rmSync(join(art, 'artifact-files.zip'));
+    // without such files it offers none
+    rmSync(join(art, 'a.svg'));
+    await target.publish(page('one', artifact));
+    expect(existsSync(join(deployed(), 'one/artifact-files.zip'))).toBe(false);
+    expect(readFileSync(join(deployed(), 'one/index.html'), 'utf8')).not.toContain('artifact-files.zip');
+  });
+
+  test('the next deploy secures the artifacts of pages from before they ran in a sandbox alone', async () => {
+    const art = join(dir, 'artifact');
+    mkdirSync(join(art, 'more'), { recursive: true });
+    writeFileSync(join(art, 'index.html'), '<body>index</body>');
+    writeFileSync(join(art, 'more/second.html'), '<body>second</body>');
+    const artifact = { title: 'T', text: 'Text.', kind: 'html' as const, chapters: [], dir: art };
+    await target.publish(page('old', { more: [artifact] }));
+    await target.publish(page('video', { shared: ['old'] }));
+    // both as an earlier Obeya left them, on the site too
+    const before = manifest().pages.old!;
+    const { isolated, ...was } = meta('old') as ReturnType<typeof meta> & { isolated?: true };
+    expect(isolated).toBe(true);
+    expect(meta('video')).not.toHaveProperty('isolated');
+    earlier('old/meta.json', JSON.stringify(was));
+    for (const f of ['index.html', 'more/second.html']) earlier(`old/2/artifact/${f}`, `<body>${f} as it was</body>`);
+    const drawing = (url: string) => `<link rel="canonical" href="https://elsewhere.example/"><a href="${url}">the drawing</a>`;
+    earlier('old/2/artifact/index.html', drawing('a.svg'));
+    earlier('old/2/artifact/a.svg', '<svg/>');
+    // (another Obeya's: this one has read the directory already)
+    rmSync(art, { recursive: true });
+    const there = join(dir, 'there');
+    cpSync(home, there, { recursive: true });
+    const other = make(SITE(), there);
+    const said: string[] = [];
+    writeFileSync(join(dir, 'fail'), '');
+    expect(await other.publish(page('video', { shared: ['old'] }), (x) => said.push(x))).toMatchObject({ why: expect.stringContaining('deploy failed') });
+    // undone with the deploy that failed: its revision must not count up unseen
+    const kept = join(siteDir(there), 'old');
+    expect(JSON.parse(readFileSync(join(siteDir(there), 'obeya-site.json'), 'utf8')).pages.old.rev).toBe(before.rev);
+    expect(JSON.parse(readFileSync(join(kept, 'meta.json'), 'utf8'))).toEqual(was);
+    expect(readFileSync(join(kept, '2/artifact/index.html'), 'utf8')).toBe(drawing('a.svg'));
+    expect(readFileSync(join(kept, '2/artifact/a.svg'), 'utf8')).toBe('<svg/>');
+    expect(existsSync(join(kept, '2/artifact-files.zip'))).toBe(false);
+    rmSync(join(dir, 'fail'));
+    expect(await other.publish(page('video', { shared: ['old'] }), (x) => said.push(x))).toMatchObject({ url: `${URL_}video/` });
+    expect(said).toEqual([MESSAGES.en.share.isolated(1), MESSAGES.en.share.isolated(1)]);
+    // nothing set aside is left over
+    expect(readdirSync(join(siteDir(there), '../backup'))).toEqual([]);
+    const at = join(deployed(), 'old');
+    for (const f of ['index.html', 'more/second.html']) {
+      const copy = readFileSync(join(at, '2/artifact', f), 'utf8');
+      // the link to a file that went into the ZIP leads to it inside the page
+      expect(html_(copy)).toBe(f === 'index.html' ? drawing(`data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`).replace(/<link.*?>/, '') : `<body>${f} as it was</body>`);
+      expect(copy).toContain(`location.replace("${URL_}old/?alone=2")`);
+      expect(copy.includes('rel="canonical"')).toBe(f === 'index.html');
+    }
+    expect(existsSync(join(at, '2/artifact/a.svg'))).toBe(false);
+    expect(readFileSync(join(at, '2/artifact-files.zip')).toString('latin1')).toContain('a.svg');
+    expect(readFileSync(join(at, 'index.html'), 'utf8')).toContain('<a href="2/artifact-files.zip" download>');
+    // a new revision of the page, dated as it was, with its files as they are now
+    expect(JSON.parse(readFileSync(join(at, 'meta.json'), 'utf8'))).toEqual({ ...was, isolated: true });
+    const entry = manifest(deployed()).pages.old!;
+    expect(entry).toMatchObject({ rev: before.rev + 1, at: before.at });
+    expect(Object.keys(entry.files!)).toContain('2/artifact-files.zip');
+    expect(Object.keys(entry.files!)).not.toContain('2/artifact/a.svg');
+  });
+
+  test('an older page too large for the site once secured goes into its ZIP, so the deploys go on', async () => {
+    const art = join(dir, 'artifact');
+    mkdirSync(art);
+    writeFileSync(join(art, 'index.html'), '<body>index</body>');
+    await target.publish(page('old', { title: 'T', text: 'Text.', kind: 'html', chapters: [], dir: art }));
+    const { isolated: _, ...was } = meta('old') as ReturnType<typeof meta> & { isolated?: true };
+    earlier('old/meta.json', JSON.stringify(was));
+    // two bytes of UTF-8 each, six as its code
+    const large = `<body>${'ü'.repeat(6000)}</body>`;
+    earlier('old/artifact/index.html', large);
+    const there = join(dir, 'there');
+    cpSync(home, there, { recursive: true });
+    const other = make(SITE({ maxFile: 30_000 }), there);
+    expect(await other.publish(page('video', { shared: ['old'] }))).toMatchObject({ url: `${URL_}video/` });
+    expect(existsSync(join(deployed(), 'old/artifact/index.html'))).toBe(false);
+    expect(readFileSync(join(deployed(), 'old/artifact-files.zip')).toString('utf8')).toContain(large);
   });
 
   test('a page names its repository the same from every clone of it, by a hash', async () => {

@@ -4,6 +4,7 @@
 // slow network gets the newest snapshot once it caught up rather than every one before it.
 
 import type { ServerWebSocket } from 'bun';
+import { WS_PROTOCOL } from '../core/browser-session';
 import { parsePlace } from '../core/layout';
 import type { CanvasInfo, ClientMessage, Item, PendingRestart, ServerMessage } from '../core/types';
 import { needsYou, type Waiting, waitingIn, waitingOn } from '../core/card';
@@ -26,6 +27,8 @@ export interface Socket {
   canvas: string;
   page: string;
   device?: string;
+  /** The browser on this machine it is open in, where one is signed in. */
+  browser?: string;
   owed?: Set<string>;
 }
 
@@ -76,6 +79,10 @@ export class Pages {
     // a device removed loses its open pages at once
     o.access.onRemoved((device) => {
       for (const set of this.sockets.values()) for (const ws of set) if (ws.data.device === device) ws.close(4401, 'device removed');
+    });
+    // as does a browser signed out
+    o.access.browsers.onRemoved((browser) => {
+      for (const set of this.sockets.values()) for (const ws of set) if (ws.data.browser === browser) ws.close(4401, 'browser signed out');
     });
     o.restarter?.onChange(() => {
       for (const id of this.byId.keys()) this.sendTo(id, { type: 'restart', restart: this.pending(id) });
@@ -134,7 +141,10 @@ export class Pages {
   /** Opens a page's WebSocket: on canvas `canvas`, or without one the phone view's connection to every canvas. */
   upgrade(req: Request, server: Bun.Server<Socket>, canvas?: string): Response | undefined {
     if (canvas !== undefined && !this.byId.has(canvas)) return new Response('WebSocket expected', { status: 400 });
-    return server.upgrade(req, { data: { canvas: canvas ?? EVERY, page: crypto.randomUUID(), device: this.o.access.deviceOf(req) } }) ? undefined : new Response('WebSocket expected', { status: 400 });
+    const data: Socket = { canvas: canvas ?? EVERY, page: crypto.randomUUID(), device: this.o.access.deviceOf(req), browser: this.o.access.browserOf(req) };
+    // a browser that names its session offers Obeya's protocol beside it, and wants one of the two picked
+    const headers = req.headers.get('sec-websocket-protocol') ? { 'sec-websocket-protocol': WS_PROTOCOL } : undefined;
+    return server.upgrade(req, { data, headers }) ? undefined : new Response('WebSocket expected', { status: 400 });
   }
 
   /** What the bar shows, as each page gets it on connecting and whenever it changes. */

@@ -275,7 +275,7 @@ const MAC_CARDS = String.raw`for my $p (@ARGV) { my $b = "\0" x 1048576; my $n =
  * and the cards they run for from `/proc` or the kernel (`MAC_CARDS`; `ps` on a Mac without Perl), in one call each rather than one per process. `lsof` asks only for the user's own processes where
  * Obeya does not run as root: it could end no others, and it answers in half the time.
  */
-const POSIX_LIST = [
+export const POSIX_LIST = [
   'ps axww -o pid=,ppid=,args=',
   "echo '--- dirs'",
   'if [ -d /proc/self ]; then ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe 2>/dev/null',

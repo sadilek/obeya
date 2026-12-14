@@ -1,13 +1,14 @@
 // The OS sandbox an agent runs in whose harness has none of its own (OpenCode): Anthropic's sandbox
 // runtime (`@anthropic-ai/sandbox-runtime`), Seatbelt on macOS and bubblewrap on Linux. What runs in
 // it, and everything that starts, writes only where it may; it reads anything and the network is
-// open. The operating system refuses the rest, whatever command tries.
+// open. The operating system refuses the rest, whatever command tries. On a host it is that machine's
+// (`hostSandbox`), the same two, started by a command line written here: the runtime writes one only
+// for the machine it runs on, and a host need have neither Bun nor Node.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { join } from 'node:path';
 import { SandboxManager, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
 import { messageOf } from '../core/text';
-import { sh } from './hosts';
+import { HostError, LOST, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { failureText, spawnOutput } from './spawn';
 
@@ -23,7 +24,7 @@ export interface Sandboxed {
 
 /** Runs programs so that they write only where they may. */
 export interface Sandbox {
-  /** Whether this machine has one; where not, the agent runs without. */
+  /** Whether the machine has one; where not, the agent runs without. */
   available(): Promise<boolean>;
   /** What starts `what` in it, and what is called once that has ended; fails where the sandbox does not start. */
   start(what: Sandboxed): Promise<{ argv: string[]; ended: () => void }>;
@@ -35,7 +36,7 @@ export interface Sandbox {
  * What a command put into the owner's caches would end up in all of the owner's projects.
  */
 export function cachesIn(dir: string): Env {
-  const at = (name: string) => join(dir, name);
+  const at = (name: string) => `${dir}/${name}`;
   return {
     BUN_INSTALL_CACHE_DIR: at('bun'),
     npm_config_cache: at('npm'),
@@ -53,6 +54,9 @@ export function cachesIn(dir: string): Env {
     GRADLE_USER_HOME: at('gradle'),
   };
 }
+
+/** What a start fails with where the sandbox does not start; `on`: the host it is on. */
+const notStarted = (why: string, on?: string) => new Error(`The sandbox${on ? ` on ${on}` : ''} did not start, so the agent did not start: without it, nothing would keep what the agent runs inside its workspace (${why})`);
 
 /** How long the sandbox may take to run nothing before it counts as not starting. */
 const TRY_MS = 15_000;
@@ -135,6 +139,13 @@ export async function readyToSign(cwd: string, env: Env) {
   await spawnOutput(['gpgconf', '--launch', 'gpg-agent'], { env, timeout: 10_000 }).catch(() => {});
 }
 
+/** `readyToSign` as shell lines for a host, run in the workspace there; what it starts keeps no hold of the connection. */
+export const READY_TO_SIGN = [
+  'if [ "$(git config --bool commit.gpgsign 2>/dev/null)" = true ]; then',
+  '  f=$(git config gpg.format 2>/dev/null); [ "${f:-openpgp}" = openpgp ] && gpgconf --launch gpg-agent </dev/null >/dev/null 2>&1',
+  'fi',
+].join('\n');
+
 /** Once a sandbox started on this machine, it counts as having one. */
 let found: boolean | undefined;
 
@@ -160,7 +171,121 @@ export const osSandbox: Sandbox = {
       const line = await wrapped(`${tmp}; exec ${argv.map(sh).join(' ')}`, write);
       return { argv: ['bash', '-c', line], ended: () => SandboxManager.cleanupAfterCommand() };
     } catch (e) {
-      throw new Error(`The sandbox did not start, so the agent did not start: without it, nothing would keep what the agent runs inside its workspace (${messageOf(e)})`);
+      throw notStarted(messageOf(e));
     }
   },
 };
+
+/**
+ * The Seatbelt profile for a Mac reached as a host, under which a program writes to `write` only:
+ * the rules of the sandbox runtime's own for `BASE` (sandbox.test.ts holds them against it) with
+ * `RULES`, but not its tags for a log of violations, the places it adds for itself, and what it
+ * protects below its process's directory.
+ */
+export function seatbeltProfile(write: string[]): string {
+  const list = (kind: string, names: string[]) => names.map((n) => `(${kind} ${JSON.stringify(n)})`).join(' ');
+  const services = [
+    'com.apple.audio.systemsoundserver',
+    'com.apple.distributed_notifications@Uv3',
+    'com.apple.FontObjectsServer',
+    'com.apple.fonts',
+    'com.apple.logd',
+    'com.apple.lsd.mapdb',
+    'com.apple.PowerManagement.control',
+    'com.apple.system.logger',
+    'com.apple.system.notification_center',
+    'com.apple.system.opendirectoryd.libinfo',
+    'com.apple.system.opendirectoryd.membership',
+    'com.apple.bsd.dirhelper',
+    'com.apple.securityd.xpc',
+    'com.apple.coreservices.launchservicesd',
+    'com.apple.trustd.agent',
+    'com.apple.windowserver.active',
+    'com.apple.FSEvents',
+    'com.apple.SystemConfiguration.configd',
+    'com.apple.SecurityServer',
+  ];
+  return `(version 1)
+(deny default)
+(allow process-exec)
+${RULES}
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(allow user-preference-read)
+(allow mach-lookup ${list('global-name', services)} ${list('global-name-prefix', BROWSERS)})
+(allow ipc-posix-shm)
+(allow ipc-posix-sem)
+(allow iokit-open (iokit-registry-entry-class "IOSurfaceRootUserClient") (iokit-registry-entry-class "RootDomainUserClient") (iokit-user-client-class "IOSurfaceSendRight"))
+(allow iokit-get-properties)
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow sysctl-write (sysctl-name "kern.tcsm_enable"))
+(allow distributed-notification-post)
+(allow file-ioctl ${list('literal', ['/dev/null', '/dev/zero', '/dev/random', '/dev/urandom', '/dev/dtracehelper', '/dev/tty'])})
+(allow file-ioctl file-read-data file-write-data (require-all (literal "/dev/null") (vnode-type CHARACTER-DEVICE)))
+(allow network*)
+(allow file-read*)
+(allow file-write* ${list('subpath', ['/dev/stdout', '/dev/stderr', '/dev/null', '/dev/tty', '/dev/dtracehelper', '/dev/autofs_nowait', ...write])})
+(allow pseudo-tty)
+(allow file-ioctl (literal "/dev/ptmx") (regex #"^/dev/ttys"))
+(allow file-read* file-write* (literal "/dev/ptmx") (regex #"^/dev/ttys"))
+`;
+}
+
+/** A graphics card's devices on Linux, which a host is often there for: bubblewrap's own `/dev` has none. */
+const GPU_DEVICES = ['dri', 'kfd', 'dxg', 'nvidiactl', 'nvidia-modeset', 'nvidia-uvm', 'nvidia-uvm-tools', 'nvidia-caps', ...Array.from({ length: 16 }, (_, i) => `nvidia${i}`)].map((d) => `/dev/${d}`);
+
+/** What starts a program under bubblewrap that writes to `write` only (a place not there is left out), as the sandbox runtime has it for `BASE`, but with the machine's graphics cards. */
+const bubblewrap = (write: string[]) => [
+  ...['bwrap', '--new-session', '--die-with-parent', '--ro-bind', '/', '/'],
+  ...write.flatMap((path) => ['--bind-try', path, path]),
+  ...['--dev', '/dev', ...GPU_DEVICES.flatMap((d) => ['--dev-bind-try', d, d])],
+  ...['--unshare-pid', '--unshare-user', '--cap-drop', 'ALL', '--proc', '/proc'],
+];
+
+/** Says which sandbox a host has: Seatbelt on a Mac, bubblewrap where it runs a program there; with what keeps a program from user namespaces of its own (it might undo the mounts in one) where bubblewrap takes that. */
+const WHICH = [
+  'case $(uname -s) in',
+  'Darwin) echo seatbelt ;;',
+  `Linux) for u in --disable-userns ''; do ${bubblewrap([]).join(' ')} $u -- true </dev/null >/dev/null 2>&1 && { echo "bubblewrap $u"; break; }; done ;;`,
+  'esac',
+  'true',
+].join('\n');
+
+/** A host's sandbox. */
+class HostSandbox implements Sandbox {
+  /** Which it has, as `WHICH` says; once found, the host counts as having it. */
+  private which = '';
+
+  constructor(private host: SshHost) {}
+
+  async available() {
+    // a line of its own: what the shell's start-up files there print may come first
+    const found = this.which || /^(?:seatbelt|bubblewrap.*)$/m.exec((await this.ask(WHICH)).stdout)?.[0].trim();
+    // one found meanwhile stays, for a session starting beside a look at the host
+    if (found) this.which = found;
+    return !!this.which;
+  }
+
+  async start({ argv, write, cwd }: Pick<Sandboxed, 'argv' | 'write' | 'cwd'>) {
+    if (!(await this.available())) throw notStarted('there is none', this.host.name);
+    const [kind, ...more] = this.which.split(' ');
+    const inside = kind === 'seatbelt' ? ['/usr/bin/sandbox-exec', '-p', seatbeltProfile(write)] : [...bubblewrap(write), ...more, '--'];
+    const r = await this.ask([...inside, 'true'], cwd);
+    if (r.code !== 0) throw notStarted(failureText(r), this.host.name);
+    return { argv: [...inside, ...argv], ended: () => {} };
+  }
+
+  private async ask(command: string[] | string, cwd?: string) {
+    const r = await this.host.run(command, { timeout: 30_000, ...(cwd ? { cwd } : {}) });
+    if (r.code === LOST) throw new HostError(`${this.host.name} does not answer`);
+    return r;
+  }
+}
+
+/** Each host's sandbox. */
+const hostSandboxes = new WeakMap<SshHost, HostSandbox>();
+
+/** The sandbox of a host: what it starts is a command line for that machine. Fails where the host does not answer. */
+export const hostSandbox = (host: SshHost): Sandbox => hostSandboxes.get(host) ?? (hostSandboxes.set(host, new HostSandbox(host)), hostSandboxes.get(host)!);

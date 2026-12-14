@@ -13,6 +13,7 @@ import { Harnesses, hostOpencode } from './harnesses';
 import { onHost, registerHost, type SshHost } from './hosts';
 import { opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
 import type { AgentEvent, AgentSpec } from './runtime';
+import type { Sandbox } from './sandbox';
 import { fakeSsh, gitRepo, removeDir, until } from './testing';
 import { git } from './git';
 
@@ -39,6 +40,9 @@ function install(env = '') {
   writeFileSync(join(bin, 'opencode'), `#!/bin/sh\n${env}exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`, { mode: 0o755 });
 }
 
+/** A host without a sandbox: what most of these tests run on. */
+const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
+
 beforeEach(() => {
   // as `pwd -P` there names it
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'obeya-opencode-hosts-')));
@@ -64,15 +68,22 @@ afterEach(() => {
 });
 
 /** A session on OpenCode there, in the workspace `ws` there (`cwd`: another), with what it reports. */
-function start(first: string, o: Partial<AgentSpec> & { cwd?: string } = {}) {
+function start(first: string, o: Partial<AgentSpec> & { cwd?: string; sandbox?: Sandbox } = {}) {
   const events: AgentEvent[] = [];
-  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000 });
+  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, hostSandbox: () => o.sandbox ?? NO_SANDBOX });
   const tools = [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }];
   const spec: AgentSpec = { system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], onEvent: (e) => events.push(e), ...o, cwd: onHost(name, o.cwd ?? join(dir, 'ws')), env: { FAKE_OPENCODE_LOG: requests, ...o.env } };
   const session = runtime.start(spec, first);
   const idles = () => events.filter((e) => e.type === 'idle').length;
   const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
-  return { session, events, idles, texts };
+  let over = false;
+  void session.done.then(() => (over = true));
+  /** Waits for the end of its turn `n`: getting the host ready takes some twenty commands there, ten seconds and more on a loaded machine. A session that ended or hangs fails with what it reported and what OpenCode there was asked. */
+  const turns = async (n: number) => {
+    await until(() => idles() >= n || over, 30_000).catch(() => {});
+    if (idles() !== n) throw new Error(`${idles()} of ${n} turns ended${over ? ', the session too' : ''}: ${JSON.stringify(events)}; OpenCode there was asked ${JSON.stringify(asked().map((r) => r.method))}`);
+  };
+  return { session, events, turns, texts };
 }
 
 /** Obeya's OpenCode configuration directory there. */
@@ -86,7 +97,7 @@ describe('an OpenCode session on a host', () => {
     // a file without a line break at its end, before the next one
     writeFileSync(join(home, '.config', 'opencode', 'config.json'), '{ "disabled_providers": ["groq"] }');
     const s = start('tool report {"status":"on the host"}', { model: 'ollama/qwen3-coder:30b' });
-    await until(() => s.idles() === 1, 15_000);
+    await s.turns(1);
     expect(s.texts()).toEqual(['tool said: shown: on the host']);
     expect(s.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'ollama/qwen3-coder:30b' });
     expect(asked().find((r) => r.method === 'session/new')!.params.cwd).toBe(join(dir, 'ws'));
@@ -111,12 +122,12 @@ describe('an OpenCode session on a host', () => {
     expect(readFileSync(join(there(), 'plugins', 'obeya.js'), 'utf8')).toBe(PLUGIN);
     // the plugin there asked Obeya here: a long wait is refused there as here
     s.session.send('run sleep 600');
-    await until(() => s.idles() === 2, 15_000);
+    await s.turns(2);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
     // a screenshot goes there with the message, named by its path there
     writeFileSync(join(dir, 'shot.png'), 'png');
     s.session.send(`look at ${join(dir, 'shot.png')}`, [join(dir, 'shot.png')]);
-    await until(() => s.idles() === 3, 15_000);
+    await s.turns(3);
     const images = join(home, '.obeya', 'remote', 'images');
     expect(s.texts()[2]).toBe(`echo: look at ${images}/shot.png`);
     expect(readFileSync(join(images, 'shot.png'), 'utf8')).toBe('png');
@@ -124,7 +135,7 @@ describe('an OpenCode session on a host', () => {
     s.session.close();
     await s.session.done;
     await until(() => !existsSync(instructions!), 10_000);
-  }, 40_000);
+  }, 120_000);
 
   overSsh('writes inside the workspace and the places there agents write to; the file tool outside them is refused, a link there included', async () => {
     // outside the temporary directory, which agents write to as they do to the workspace
@@ -133,42 +144,42 @@ describe('an OpenCode session on a host', () => {
     afterThis(away);
     symlinkSync(away, join(dir, 'ws', 'out'));
     const s = start('write notes.txt one');
-    await until(() => s.idles() === 1, 15_000);
+    await s.turns(1);
     expect(readFileSync(join(dir, 'ws', 'notes.txt'), 'utf8')).toBe('one');
     s.session.send('write out/x.txt sneaked');
-    await until(() => s.idles() === 2, 15_000);
+    await s.turns(2);
     expect(s.texts()[1]).toStartWith('denied: Obeya refuses writing outside your workspace');
     expect(existsSync(join(away, 'x.txt'))).toBe(false);
     s.session.send(`write ${join(away, 'y.txt')} sneaked`);
-    await until(() => s.idles() === 3, 15_000);
+    await s.turns(3);
     expect(s.texts()[2]).toStartWith(`denied: Obeya refuses writing outside your workspace (${away}/*). Write inside ${join(dir, 'ws')} instead.`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Write', input: { file_path: join(away, 'y.txt') }, by: 'workspace' });
     // the demo directory there, `~/demos`
     s.session.send(`write ${join(home, 'demos', 'take.txt')} take`);
-    await until(() => s.idles() === 4, 15_000);
+    await s.turns(4);
     expect(readFileSync(join(home, 'demos', 'take.txt'), 'utf8')).toBe('take');
     s.session.close();
     await s.session.done;
-  }, 40_000);
+  }, 120_000);
 
   overSsh("a worktree's git directory there is written to as the workspace is", async () => {
     const repo = gitRepo(join(dir, 'repo'));
     git(repo, 'worktree', 'add', '-q', '-b', 'card', join(dir, 'wt'));
     const s = start(`write ${join(repo, '.git', 'obeya-probe')} x`, { cwd: join(dir, 'wt') });
-    await until(() => s.idles() === 1, 15_000);
+    await s.turns(1);
     expect(s.texts()[0]).toStartWith('wrote ');
     s.session.close();
     await s.session.done;
-  }, 30_000);
+  }, 60_000);
 
   overSsh('a resumed session there is moved to the workspace it resumes in through OpenCode’s server there', async () => {
     const s = start('hello', { resume: 'opencode:ses_7' });
-    await until(() => s.idles() === 1, 15_000);
+    await s.turns(1);
     expect(asked().filter((r) => r.method === 'move')).toEqual([{ method: 'move', params: { sessionID: 'ses_7', directory: join(dir, 'ws') } }]);
     expect(asked().find((r) => r.method === 'session/resume')!.params.sessionId).toBe('ses_7');
     s.session.close();
     await s.session.done;
-  }, 30_000);
+  }, 60_000);
 
   overSsh("a local model's context nearly full is measured against the host's own server", async () => {
     // the host's Ollama, which says what context it gives the model it has loaded
@@ -178,7 +189,7 @@ describe('an OpenCode session on a host', () => {
     process.env.OLLAMA_HOST = `127.0.0.1:${ollama.port}`;
     try {
       const s = start('big 108000', { model: 'ollama/qwen3-coder:30b' });
-      await until(() => s.idles() === 1, 15_000);
+      await s.turns(1);
       expect(s.events.filter((e) => e.type === 'context')).toEqual([{ type: 'context', used: 27000, size: 32768, model: 'ollama/qwen3-coder:30b' }]);
       s.session.close();
       await s.session.done;
@@ -187,7 +198,7 @@ describe('an OpenCode session on a host', () => {
       else process.env.OLLAMA_HOST = before;
       void ollama.stop(true);
     }
-  }, 30_000);
+  }, 60_000);
 
   overSsh('a host unreachable before OpenCode starts there loses the connection rather than failing the session', async () => {
     writeFileSync(join(dir, 'net', 'down'), '');
@@ -195,6 +206,43 @@ describe('an OpenCode session on a host', () => {
     await s.session.done;
     expect(s.events).toEqual([{ type: 'lost', message: `the connection to ${name} was lost` }]);
   });
+
+  overSsh("in the host's sandbox, its command line starts OpenCode there and OpenCode's server for a move, with the places there to write to", async () => {
+    const asked_: { argv: string[]; write: string[]; cwd: string }[] = [];
+    // a stand-in that starts what it is given after saying so
+    const sandbox: Sandbox = {
+      available: async () => true,
+      start: async (what) => (asked_.push(what), { argv: ['env', 'IN_SANDBOX=1', ...what.argv], ended: () => {} }),
+    };
+    const s = start('run echo "$IN_SANDBOX $BUN_INSTALL_CACHE_DIR"', { sandbox, resume: 'opencode:ses_7' });
+    await s.turns(1);
+    expect(s.texts()).toEqual([`ran: 1 ${there()}/cache/bun`]);
+    expect(asked().filter((r) => r.method === 'move')).toHaveLength(1);
+    expect(asked_.map((a) => a.argv.slice(0, 2))).toEqual([['opencode', 'acp'], ['opencode', 'serve']]);
+    for (const { write, cwd } of asked_) {
+      expect(cwd).toBe(join(dir, 'ws'));
+      const data = process.env.XDG_DATA_HOME ?? join(home, '.local', 'share');
+      for (const place of [join(dir, 'ws'), join(home, 'demos'), join(data, 'opencode'), join(there(), 'cache'), realpathSync('/tmp')]) expect(write).toContain(place);
+      // a plugin put there would run outside it
+      expect(write).not.toContain(there());
+    }
+    expect(existsSync(join(there(), 'cache'))).toBe(true);
+    s.session.close();
+    await s.session.done;
+  }, 60_000);
+
+  overSsh('where its sandbox does not start, neither does the agent, and the card says why; a read-only agent runs without', async () => {
+    const sandbox: Sandbox = { available: async () => true, start: () => Promise.reject(new Error('The sandbox did not start')) };
+    const s = start('hello', { sandbox });
+    await s.session.done;
+    expect(s.events).toEqual([{ type: 'error', message: 'The sandbox did not start' }]);
+    expect(asked()).toEqual([]);
+    const t = start('hello', { sandbox, readOnly: true });
+    await t.turns(1);
+    expect(t.texts()).toEqual(['echo: hello']);
+    t.session.close();
+    await t.session.done;
+  }, 60_000);
 
   overSsh('a host without OpenCode, or with one too old, says so', async () => {
     // the stand-in's host is this machine: an opencode on its PATH would be found
@@ -207,7 +255,7 @@ describe('an OpenCode session on a host', () => {
     await t.session.done;
     expect(t.events.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('OpenCode 1.19.6 is too old') });
     expect(asked()).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe('OpenCode on a host for the menus', () => {
@@ -219,7 +267,7 @@ describe('OpenCode on a host for the menus', () => {
     expect(await opencodeOn(host)).toBeNull();
     writeFileSync(join(dir, 'net', 'down'), '');
     await expect(opencodeOn(host)).rejects.toThrow('Connection refused');
-  }, 30_000);
+  }, 60_000);
 
   overSsh("lists the host's models, a local server there under the host's name, through OpenCode's server there", async () => {
     const models = await opencodeModelsOn(host);
@@ -228,9 +276,11 @@ describe('OpenCode on a host for the menus', () => {
     expect(models).toHaveLength(5);
     // the server there ended with the listing
     expect(readdirSync(join(dir, 'net')).includes('forwards')).toBe(true);
-  }, 30_000);
+  }, 60_000);
 
-  overSsh('the Configuration offers them beside this machine’s once the host was looked at', async () => {
+  overSsh('the Configuration offers them beside this machine’s once the host was looked at, and says whether it has a sandbox', async () => {
+    // a system without one
+    writeFileSync(join(home, '.local', 'bin', 'uname'), '#!/bin/sh\necho FreeBSD\n', { mode: 0o755 });
     const harnesses = new Harnesses({
       cwd: '/tmp',
       claude: async () => null,
@@ -251,8 +301,8 @@ describe('OpenCode on a host for the menus', () => {
       ['', 'OpenCode Zen', ['opencode/big-pickle']],
       ['', 'OpenRouter', ['openrouter/nvidia/nemotron-3-ultra:free', 'openrouter/openrouter/auto', 'openrouter/deepseek/deepseek-v4.1-flash']],
     ]);
-    expect(view.hosts).toEqual([{ name, version: '2.4.4' }]);
-  }, 30_000);
+    expect(view.hosts).toEqual([{ name, version: '2.4.4', sandboxed: false }]);
+  }, 60_000);
 });
 
 test("a host's models join this machine's: its local servers under the host, its cloud models once, this machine's default alone", () => {

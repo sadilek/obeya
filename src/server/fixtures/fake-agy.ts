@@ -5,7 +5,12 @@
 // tool refused where one answers anything but nothing at all, `{}` included). Every request it gets
 // goes to the file `FAKE_AGY_LOG` names, a JSON line each.
 //
-// - `tool <name> <json>`: calls Obeya's tool through the session's MCP server and says what it returned.
+// - `tool <name> <json>`: calls Obeya's tool through the session's MCP server and says what it returned,
+//   as agy 1.5.13 called it (`mcp_obeya_<name>`).
+// - `mcp <server> <name> <json>`: calls an MCP server's tool as agy 1.5.29 does, through its tool
+//   `call_mcp_tool`, its arguments a JSON text; it asks for the permission first unless a hook allowed
+//   the call (even then where `FAKE_AGY_ASK` is `always`). Allowed, it calls Obeya's tool as `tool`
+//   does, another server's says `ran <server> <name>`; refused, the turn ends without a word.
 // - `run <cmd>`: runs a shell command, the hooks around it, and says what came of it.
 // - `write <path> <text>`: writes a file with agy's file tool, the hooks around it.
 // - `bypass <cmd>`: asks for the permission to run a command outside the sandbox; allowed, it says
@@ -145,6 +150,25 @@ async function turn(id: number, sessionId: string, text: string) {
       const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       log({ method: 'tools/list answered', params: { tools: listed.result.tools.map((t: { name: string }) => t.name) } });
       const r = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: input } });
+      say(sessionId, `tool said: ${r.result.content[0].text}`);
+      return end();
+    }
+    case 'mcp': {
+      const [server, name, ...json] = rest;
+      const toolArgs = { ServerName: server, ToolName: name, Arguments: json.join(' ') || '{}', toolSummary: `call ${name}` };
+      const toolCall = { toolCallId: call, name: 'call_mcp_tool', args: toolArgs, status: 'pending', kind: 'other', title: `call_mcp_tool ${name}` };
+      update(sessionId, { sessionUpdate: 'tool_call', ...toolCall });
+      const decision = hook('PreToolUse', 'call_mcp_tool', toolArgs);
+      if (decision.decision === 'deny') return say(sessionId, `denied: ${decision.reason}`), end();
+      if (decision.decision !== 'allow' || process.env.FAKE_AGY_ASK === 'always') {
+        const answer = await ask('session/request_permission', { sessionId, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+        if (answer.outcome?.optionId !== 'allow') return end();
+      }
+      if (server !== 'obeya') return say(sessionId, `ran ${server} ${name}`), end();
+      const url = servers.get(sessionId)!;
+      const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
+      await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+      const r = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: JSON.parse(toolArgs.Arguments) } });
       say(sessionId, `tool said: ${r.result.content[0].text}`);
       return end();
     }

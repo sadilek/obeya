@@ -14,15 +14,23 @@
 // copy load anything from elsewhere or send anything there: it starts with the policy of a shared
 // artifact (`sealed` in src/core/frame.ts).
 //
+// On a site each file has an address of its own, outside that frame, where a script in it would run
+// in the site's origin: with the rights of every page there, and behind a login with the viewer's.
+// Whether a host's `sandbox` header stops that is the host's affair (GitHub Pages sends none,
+// Cloudflare Pages none where the address is written `…/%61rtifact/`), so nothing depends on it: the
+// copy's pages run in a sandbox alone (`sandboxedOnly`), and the files a browser might show as a
+// page otherwise (an SVG) do not go on the site, but into a ZIP beside the artifact (`withheld`).
+//
 // What goes into the copy comes from the artifact's directory only: a file there that is a link to
 // elsewhere, or a module import that leads out of it, would publish a file of this machine.
 
 import { readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
-import { inScript, jsonInScript, sealed, withHeightReport } from '../core/frame';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { inScript, jsonInScript, sandboxedOnly, sealed, withHeightReport } from '../core/frame';
 import { demoFile } from './demo-files';
 import { esc } from './demo-page';
 import { DATA_BUDGET, dataUrl, type Inlining, inside, withStyleData } from './css-references';
+import { zip } from './zip';
 
 /** What a page names in its markup or its styles, which the copy inlines there, so it stays out of the table of files to fetch. */
 const LOADED = /\.(?:[cm]?js|css|woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|bmp|ico|mp4|webm|mov|m4v|mp3|wav|ogg|oga|m4a|flac)$/i;
@@ -33,28 +41,89 @@ function read(dir: string, f: string): Buffer | null {
   return path ? readFileSync(path) : null;
 }
 
+/** An artifact's page, which the copy makes run in a sandbox alone. */
+export const isPageFile = (f: string) => /\.html?$/i.test(f);
+
+/** Types no browser runs on their own, and that every host names: media, fonts, scripts and styles (which a page must load), data, text. */
+const INERT = /\.(?:m?js|css|json|txt|csv|png|jpe?g|gif|webp|avif|bmp|ico|mp4|m4v|mov|webm|ogv|mp3|m4a|wav|ogg|oga|flac|aac|woff2?|ttf|otf|eot|pdf|zip)$/i;
+/**
+ * Types no browser runs either, but that a host may not know. Sent without one, Safari takes any file
+ * for HTML, wherever in it the first tag stands (with `X-Content-Type-Options: nosniff` even a text).
+ */
+const UNNAMED = /\.(?:c[jt]s|mts|[jt]sx|ts|sql|ya?ml|toml|log|diff|patch|map|md|tsv|vtt|srt|apng|wasm|glb)$/i;
+/** A type a browser or a server runs, anywhere in a file's name: a host may go by it where it does not know the last one (Apache takes `a.html.toml` for HTML). */
+const ACTIVE = /\.(?:[xs]?html?|xht|svgz?|xml|xslt?|xul|rdf|rss|atom|mml|mathml|wml|smil?|mht|mhtml|php\d?|phps|pht|phtml?|phar|[sf]?cgi|stm|pl|py|rb|sh|as[phm]x?|asmx|cfml?|jspx?)(?:\.|$)/i;
+
+/** How much of a file a browser or a host reads to guess the type of one it has none for (1445 bytes, WHATWG MIME Sniffing). */
+const SNIFFED = 1500;
+
+/**
+ * The files of an artifact's directory that stay off a site, where a browser may show them as a page
+ * of the site's origin, or a host run them: all but the artifact's pages that are of no inert type
+ * (an SVG, XML), name an active one before it, or could be called HTML by their content (they start
+ * with a tag, or hold one and are of a type a host may not know).
+ */
+export async function withheld(dir: string, files: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const f of files) if (!isPageFile(f) && (ACTIVE.test(basename(f)) || !(INERT.test(f) ? !(await startsWithTag(join(dir, f))) : UNNAMED.test(f) && !(await holdsTag(join(dir, f)))))) out.push(f);
+  return out;
+}
+
+/** Whether a file starts with a tag, after the bytes a browser looks past: white space, byte order marks, control characters. */
+const startsWithTag = async (path: string) => /^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff|[\x00-\x20])*</.test(Buffer.from(await Bun.file(path).slice(0, SNIFFED).arrayBuffer()).toString('latin1'));
+
+/** Whether a file holds a tag anywhere (in UTF-16 too). */
+const holdsTag = async (path: string) => /<\0?[a-z!?/]/i.test(Buffer.from(await Bun.file(path).arrayBuffer()).toString('latin1'));
+
+/** The withheld files of an artifact's directory as a ZIP to save, dated `at` (now without it); null without any. */
+export function withheldZip(dir: string, held: string[], at?: Date): Uint8Array<ArrayBuffer> | null {
+  const entries = held.flatMap((name) => {
+    const data = read(dir, name);
+    return data ? [{ name, data: new Uint8Array(data) }] : [];
+  });
+  return entries.length ? zip(entries, at) : null;
+}
+
+/** An artifact's copy on a site, besides the files' address. */
+export interface OnSite {
+  /** The address of the page that shows the artifact in its frame, for one opened at its own. */
+  page: string;
+  /** The address search engines are to list its `index.html` under (a listed site's `…/artifact/`, which its host also answers `…/artifact/index.html` at). */
+  canonical?: string;
+  /** Its files that stay off the site (`withheld`): a link to one goes to the file inside the page. */
+  held?: string[];
+}
+
+/** An artifact's page on a site; `canonical` for its `index.html`, in place of one the page names itself. */
+export const sitePage = (html: string, own: string, page: string, canonical?: string) =>
+  canonical
+    ? sandboxedOnly(html.replace(/<link\b[^>]*\brel\s*=\s*["']?canonical\b[^>]*>/gi, ''), own, page, `<link rel="canonical" href="${esc(canonical)}">`)
+    : sandboxedOnly(html, own, page);
+
 /**
  * The artifact's files whose copy differs from the artifact's own: its `index.html` (with the height
  * report, see `withHeightReport`, and the policy that lets it load its own files alone, those at
  * `own`) and its other pages (with that policy too: the artifact may open one in its frame), each
- * with the files it names inside it. `canonical`: the address search engines are to list its
- * `index.html` under (a listed site's `…/artifact/`, which its host also answers `…/artifact/index.html`
- * at), in place of one the artifact names itself.
+ * with the files it names inside it. `site`: on a site its pages run in a sandbox alone, and its
+ * `index.html` names the address it is to be listed under, in place of one the artifact names itself.
  */
-export async function artifactCopy(dir: string, files: string[], own: string, canonical?: string): Promise<Map<string, string>> {
+export async function artifactCopy(dir: string, files: string[], own: string, site?: OnSite): Promise<Map<string, string>> {
   const copy = new Map<string, string>();
-  for (const f of files) if (f !== 'index.html' && /\.html?$/i.test(f)) {
-    const page = read(dir, f);
-    if (page) copy.set(f, sealed(withData(page.toString('utf8'), dir, dirname(f)), own));
+  const canonical = site?.canonical;
+  const held = new Set(site?.held);
+  for (const f of files) if (f !== 'index.html' && isPageFile(f)) {
+    const data = read(dir, f);
+    if (!data) continue;
+    const page = withData(data.toString('utf8'), dir, dirname(f), held);
+    copy.set(f, site ? sitePage(page, own, site.page) : sealed(page, own));
   }
-  const embedded = files.filter((f) => f !== 'index.html' && !LOADED.test(f));
+  const embedded = files.filter((f) => f !== 'index.html' && (!LOADED.test(f) || held.has(f)));
   const index = read(dir, 'index.html');
   if (!index) throw new Error(`${join(dir, 'index.html')} is no file of the artifact`);
-  let html = withData(await withModules(index.toString('utf8'), dir), dir, '.');
+  let html = withData(await withModules(index.toString('utf8'), dir), dir, '.', held);
   if (embedded.length) html = withFiles(html, dir, embedded);
-  // in the head `sealed` opens, whatever the artifact's own markup starts with
-  if (canonical) html = `<link rel="canonical" href="${esc(canonical)}">${html.replace(/<link\b[^>]*\brel\s*=\s*["']?canonical\b[^>]*>/gi, '')}`;
-  copy.set('index.html', sealed(withHeightReport(html), own));
+  html = withHeightReport(html);
+  copy.set('index.html', site ? sitePage(html, own, site.page, canonical) : sealed(html, own));
   return copy;
 }
 
@@ -111,9 +180,9 @@ const LINKED = /^(?:stylesheet|icon|apple-touch-icon|preload|prefetch)$/i;
  * classic script, a stylesheet, media), in its styles (a `<style>`, a `style` attribute) and in its
  * scripts' text where it reads as a CSS `url()`. `from` is where the page sits; a `<base>` of the
  * page moves it, and one that leads out of the directory or to another server leaves the page as
- * it is.
+ * it is. A link to a file of `held`, and a frame showing one, has it as a `data:` URL too.
  */
-function withData(html: string, dir: string, from: string): string {
+export function withData(html: string, dir: string, from: string, held = new Set<string>()): string {
   const base = /<base\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
   if (base) {
     const folder = (base[1] ?? base[2] ?? base[3] ?? '').replace(/[^/]*$/, '');
@@ -133,6 +202,14 @@ function withData(html: string, dir: string, from: string): string {
         const value = el.getAttribute(attribute)!;
         const url = attribute === 'srcset' ? srcsetData(value, at, from) : dataUrl(at, from, value);
         if (url && url !== value) el.setAttribute(attribute, url);
+      },
+    });
+  for (const [element, attribute] of [['a', 'href'], ['iframe', 'src']] as const)
+    rewriter.on(`${element}[${attribute}]`, {
+      element(el) {
+        const value = el.getAttribute(attribute)!;
+        const url = held.has(inside(dir, from, value) ?? '') ? dataUrl(at, from, value) : null;
+        if (url) el.setAttribute(attribute, url);
       },
     });
   return rewriter.transform(withStyleData(html, at, from));

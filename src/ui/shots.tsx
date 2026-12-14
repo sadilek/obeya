@@ -7,6 +7,7 @@ import { type ClipboardEvent, type DragEvent, type MouseEvent, type PointerEvent
 import { createPortal } from 'react-dom';
 import { IMAGE_TYPES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES } from '../core/types';
 import { api, ApiError, at, failText } from './api';
+import { linked } from './session';
 import { droppedPath, withBytes } from './appDrop';
 import { draftOf, type DraftsHome, draftsHome, dropDraft, insertAt, insertFilesAfter, insertFilesAt, insertPastedAt, markupOf, pathWord, setMarkup, updateDraft, updateDraftAt, useDraft } from './draft';
 import { useKnown } from './stored';
@@ -40,7 +41,7 @@ export async function prepareImage(file: Blob): Promise<Blob> {
   return blob;
 }
 
-export const imageUrl = (id: string) => at(`/images/${encodeURIComponent(id)}`);
+export const imageUrl = (id: string) => linked(at(`/images/${encodeURIComponent(id)}`));
 
 /** The screenshot at `src` with the marks drawn into it, as the agent gets it. */
 async function markedImage(src: string, marks: Mark[]): Promise<Blob> {

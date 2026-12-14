@@ -2066,6 +2066,15 @@ export interface DeviceView {
   app?: string;
 }
 
+/** A browser on the machine Obeya runs on that is signed in. */
+export interface BrowserView {
+  id: string;
+  /** From its user agent: "Mac · Chrome"; the app's window: "Mac · Obeya". */
+  name: string;
+  signedInAt: string;
+  lastSeen: string;
+}
+
 /** A one-time code that pairs a device: in the QR code with the address, and to type in. */
 export interface Pairing {
   code: string;
@@ -2092,6 +2101,10 @@ export interface AccessView {
   /** This machine's addresses beyond loopback, to pick one for another VPN. */
   addresses: string[];
   devices: DeviceView[];
+  /** The browsers on this machine that are signed in. */
+  browsers: BrowserView[];
+  /** The one of `browsers` that asks. */
+  browser?: string;
   pairing: Pairing | null;
   /** The server's platform: what to install or run differs by it. */
   platform: string;

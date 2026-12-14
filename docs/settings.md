@@ -186,7 +186,12 @@ them itself; how the app starts and where it is, the workers find from the recip
   app", offered while it runs) is stopped no sooner than 30 minutes after. Before a
   workspace's folder is deleted, Obeya runs `stop` there too, and then ends whatever still runs
   from the folder. A `stop` or `keep` whose script the workspace lacks (a branch older than the
-  script, as in `node .obeya/app.mjs stop`) does not run: nothing of it runs there.
+  script, as in `node .obeya/app.mjs stop`) does not run: nothing of it runs there. Nor does one
+  whose script the card's task changed: it may be anything, and nobody has looked at it yet.
+  On macOS, and on Linux with bubblewrap, `stop` and `keep` run in a sandbox that lets them write
+  only in the workspace and the temporary directory. They may end processes outside it; on Linux
+  they cannot see which process holds a port (`lsof -i`, `fuser`), so stop the app by its process ID
+  or name. Neither gets Obeya's environment: a variable the command needs goes into a file it reads.
 - `keep`: run before `stop`; exiting 0 means the app holds what must not be lost (a restored
   database, say), and Obeya leaves it running and says so on the card. The owner who wants it
   stopped anyway tells the worker.
@@ -354,7 +359,9 @@ the default branch, or changed there, until you trust it:
 
 "Configuration" shows them as a problem at the repository, counted on its button in the bar: what
 each does, a diff against what you trusted last, and "Trust these commands",
-which lets them run from then on, as long as the default branch has them so. What you set for this
+which lets them run from then on, as long as the default branch has them so. For `stop` and `keep`
+that includes the scripts they run: the diff shows them, and a change to one of them on the default
+branch holds the command again. What you set for this
 machine needs no trust, and neither do values you take into the file with "Take over into the
 repository for everyone".
 

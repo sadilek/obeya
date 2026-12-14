@@ -25,7 +25,7 @@ import { mediaType } from './images';
 import { COMPILED } from './resources';
 import { OWN_GROUP } from './spawn';
 import { askedBefore, BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
-import { type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, ownersWord, startHere, stderrTail, type TurnLimit, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSpec, carryTo, claudeUnreachable, cleanEnv, type DeniedBy, lostEvent, outageRetry, ownersWord, startHere, stderrTail, type TurnLimit, withStderr } from './runtime';
 import type { ToolCall } from './folder';
 import { messageOf } from '../core/text';
 import { within } from '../core/late';
@@ -143,6 +143,14 @@ export const sdkRuntime: AgentRuntime = {
         ...(spec.model ? { model: spec.model } : {}),
         // on another machine only what the session itself needs: that machine has its own PATH and home
         env: there ? { ...spec.env } : { ...cleanEnv(), ...spec.env },
+        // once the model's safeguards flagged the conversation, Claude Code asks whether to go on with another model
+        supportedDialogKinds: [MODEL_DIALOG],
+        onUserDialog: async (request) => {
+          const flagged = modelDialog(request);
+          if (flagged) spec.onEvent(flagged);
+          // the owner may answer days later, after a restart, and this question lapses within minutes: the turn ends, and their answer switches the model
+          return { behavior: 'cancelled' };
+        },
         ...(spec.askOwner ? { canUseTool: (name: string, input: Record<string, unknown>, o: { signal: AbortSignal; decisionReason?: string }) => askOwner(spec.askOwner!, name, input, { ...o, before: askedCommand(spec, name, input) }) } : {}),
         hooks: {
           PreToolUse: [
@@ -194,6 +202,11 @@ export const sdkRuntime: AgentRuntime = {
             if (JSON.stringify(running) !== JSON.stringify(background)) spec.onEvent({ type: 'background', tasks: running });
             background = running;
           }
+          // Claude Code has no model to offer, or (as its settings have it) switched without asking; a subagent's answer from another model leaves the session's as it is
+          else if (m.type === 'system' && m.subtype === 'model_refusal_no_fallback') spec.onEvent({ type: 'flagged', from: m.original_model });
+          else if (m.type === 'system' && m.subtype === 'model_refusal_fallback') {
+            if (m.scope !== 'local') spec.onEvent({ type: 'switched', from: m.original_model, to: m.fallback_model });
+          }
           else if (m.type === 'rate_limit_event') limits = m.rate_limit_info;
           else if (m.type === 'system' && m.subtype === 'permission_denied') {
             if (!m.agent_id) spec.onEvent({ type: 'denied', name: m.tool_name, input: inputs.get(m.tool_use_id) ?? {}, by: deniedBy(m.decision_reason_type), ...(m.decision_reason?.trim() ? { reason: m.decision_reason.trim() } : {}) });
@@ -228,6 +241,8 @@ export const sdkRuntime: AgentRuntime = {
     })();
     return {
       send: (text, images) => inbox.push(text, images),
+      // a switch that fails (a model the account lacks) leaves the model it has
+      switchModel: (model) => inbox.hold(q.setModel(model).catch((e: unknown) => console.error(`switching the session to ${model}:`, messageOf(e)))),
       close: () => {
         inbox.end();
         abort.abort();
@@ -236,6 +251,16 @@ export const sdkRuntime: AgentRuntime = {
     };
   },
 };
+
+/** The question Claude Code asks once the safeguards of the session's model flagged the conversation: whether to go on with another. */
+const MODEL_DIALOG = 'refusal_fallback_prompt';
+
+/** What Claude Code asks with a dialog, where it is that question. */
+export function modelDialog(request: { dialogKind: string; payload: Record<string, unknown> }): Extract<AgentEvent, { type: 'flagged' }> | undefined {
+  const { originalModel: from, fallbackModel: to } = request.payload;
+  if (request.dialogKind !== MODEL_DIALOG || typeof from !== 'string') return undefined;
+  return { type: 'flagged', from, ...(typeof to === 'string' ? { to } : {}) };
+}
 
 /** How long a resumed session's first message waits at most for its MCP servers to connect. */
 const MCP_WAIT_MS = 15_000;
@@ -481,10 +506,15 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   private untaken = new Set<string>();
   private wake: (() => void) | null = null;
   private ended = false;
-  /** What the first message waits for: a resumed session's MCP servers connecting (`mcpSettled`). */
+  /** What the next message waits for: a resumed session's MCP servers connecting (`mcpSettled`), the session's model being switched. */
   held: Promise<void> = Promise.resolve();
   /** For a session on another machine: copies the images and the files the text names there and returns the text with their paths there. */
   carry?: (text: string, images: string[]) => Promise<string>;
+
+  /** Has the messages from here on wait for `until`. */
+  hold(until: Promise<void>) {
+    this.held = Promise.all([this.held, until]).then(() => {});
+  }
 
   push(text: string, images: string[] = []) {
     // read now: the files may be gone by the time the session takes the message
@@ -517,6 +547,7 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
     await this.held;
     while (true) {
       while (this.queue.length) {
+        await this.held;
         const { uuid, content } = this.queue.shift()!;
         // the CLI names the messages a turn took by their uuid (`taken`); the SDK's type leaves the field out
         yield { type: 'user', message: { role: 'user', content: await content }, parent_tool_use_id: null, uuid } as SDKUserMessage;

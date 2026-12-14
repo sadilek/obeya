@@ -31,8 +31,8 @@ visible on a card.
   `pull_requests` names those the work went onto instead of the branch (see Live and done). The demo's `question`
   (text, options, multiple, pick, pick_why) is asked and answered as with `ask`, while the card goes
   on waiting for approval (see Waiting for approval in Card lifecycle).
-- `app_running(url)`: where the app in its workspace opens, for the owner to try by hand (see Trying
-  the app by hand); for a workspace on another machine Obeya forwards the port.
+- `app_running(url)`: where the app in its workspace opens, for the owner to try by hand, refused
+  where no program of the card's listens there (see Trying the app by hand); for a workspace on another machine Obeya forwards the port.
 - `snooze(until, why, card, state)` (see Snoozing a card).
 - `to_obeya(request)`: what the owner's words ask of Obeya rather than of the worker (see Passing a
   request on to Obeya).
@@ -143,6 +143,20 @@ say the same where they say "Usage limit · …" ("Claude not reachable · looks
 stopped because the API could not be reached, and goes on where it stopped. An agent that does not
 wait (a demo page shared without the worker's text) shows the same explanation in place of "The
 agent's session failed with an error".
+
+#### A model's safeguards
+
+A model's safeguards can stop an agent in the middle of harmless work (Opus 5.5 does so on security
+reviews), and whatever it then does on that model is refused again. Claude Code offers another model
+for it, which the SDK passes on only to a client that says it can ask (the dialog
+`refusal_fallback_prompt`); without it the turn just fails. Obeya puts that on the card as a question:
+"Opus 5.5's safeguards stopped the agent's work. This also happens with harmless tasks.", with the
+one option "Switch to Opus 4.8". Picked, the same session goes on with that model where it stopped,
+its conversation kept, and so does the card from then on, after a restart and in new sessions too:
+the model becomes the card's own choice (see At the limit in Agents and workspaces). Words of the
+owner instead start another try on the model it has. Where Claude Code offers no model, the question
+has no option. Where Claude Code's own settings have it switch without asking (`switchModelsOnFlag`,
+its default), it does, and the conversation says so in a line. An idea's agent asks the same way.
 
 ### Pausing an agent
 
@@ -396,6 +410,11 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   again now (rare, and a working turn of any agent says it as well); trying on every working turn
   regardless of the gap, which with a limit of one model only sends the waiting agents into it again
   with every turn of the others.
+- **The question about another model is asked on the card, and Claude Code's own closed at once**
+  (2026-12-11): Claude Code's question lapses after five minutes and with the process, so after a
+  restart too, while the owner may answer hours later. So Obeya declines it, lets the turn fail, and
+  changes the session's model when the owner picks it. Rejected: holding Claude Code's question open;
+  switching without asking, against what the owner set in Claude Code.
 - **The pause sits on the bubble of the running turn** (2026-10-15), not in the action row: the row
   holds decisions about the card, pausing is about the turn now running, and the pause exists
   exactly when a turn runs (also while a worker takes in the owner's words on a waiting card, before

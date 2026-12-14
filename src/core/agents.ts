@@ -135,9 +135,12 @@ export function replacement(group: AgentSetting, on: Harness, effort: AgentEffor
 /** The harnesses by their names, the same in every language. */
 export const HARNESS_NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
+/** A Claude Code model by its name: an alias with a capital, a model id (a card switched to one) by family and version. */
+export const claudeName = (model: string): string => (modelName(model) !== model ? modelName(model) : `${model[0]!.toUpperCase()}${model.slice(1)}`);
+
 /** An agent's harness and model as the card's conversation names them: Codex · Sol, Gemini · Neon, Claude Code · Opus. */
 export function agentName(s: { harness: Harness; model: string }): string {
-  const model = s.harness === 'opencode' ? s.model : byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : `${s.model[0]!.toUpperCase()}${s.model.slice(1)}`;
+  const model = s.harness === 'opencode' ? s.model : byFamily(s.harness) ? familyName(storedModel(s.harness, s.model)) : claudeName(s.model);
   return `${HARNESS_NAMES[s.harness]} · ${model}`;
 }
 
@@ -321,18 +324,23 @@ export interface HarnessUpdate {
   error?: string;
 }
 
-/** A harness on a host: the version it is at there, its update, and `loggedIn: false` where it is not logged in there (Gemini, whose login there Obeya looks at). */
+/**
+ * A harness on a host: the version it is at there, its update, `loggedIn: false` where it is not
+ * logged in there (Gemini, whose login there Obeya looks at), and whether its agents run in that
+ * machine's sandbox (OpenCode, which has none of its own).
+ */
 export interface HarnessHost {
   name: string;
   version: string;
   update?: HarnessUpdate;
   loggedIn?: false;
+  sandboxed?: boolean;
 }
 
-/** The machines whose OpenCode agents run without a sandbox: this one (null) where it has none, and every host with OpenCode. */
+/** The machines whose OpenCode agents run without a sandbox, which have none: this one (null), and hosts by name. */
 export function unsandboxed(harnesses: HarnessView[]): (string | null)[] {
   const opencode = harnesses.find((h) => h.id === 'opencode');
-  return opencode ? [...(opencode.ready && !opencode.sandboxed ? [null] : []), ...(opencode.hosts ?? []).map((on) => on.name)] : [];
+  return opencode ? [...(opencode.ready && !opencode.sandboxed ? [null] : []), ...(opencode.hosts ?? []).filter((on) => !on.sandboxed).map((on) => on.name)] : [];
 }
 
 /** The harness, model and effort of each group of agents, as they apply (`settings.json` over `AGENT_DEFAULTS`). */

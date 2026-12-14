@@ -11,6 +11,10 @@ describe("a repository's commands", () => {
       claude: { '.mcp.json': { id: 'a1', text: '{}' } },
     });
     expect(commandsOf({ settings: { app: { run: 'bun dev' } } })).toEqual({});
+    // what the app's commands run counts with them, so that a script changed on the default branch is confirmed anew
+    const program = { 'stop.mjs': 'a' };
+    expect(commandsOf({ settings: { app: { stop: 'node stop.mjs' } }, program }).app).toEqual({ stop: 'node stop.mjs', program });
+    expect(heldGroups({ app: { stop: 'node stop.mjs', program: { 'stop.mjs': 'b' } } }, { app: { stop: 'node stop.mjs', program } })).toEqual(['app']);
     expect(canonical({ b: 1, a: { d: 2, c: 3 } })).toBe(canonical({ a: { c: 3, d: 2 }, b: 1 }));
   });
 
@@ -36,13 +40,18 @@ describe("a repository's commands", () => {
   });
 
   test("taken over from this machine's values into the file, they are the owner's own", () => {
-    expect(trustTakenOver(null, { app: { stop: 'make stop', run: 'bun dev' } }, { app: { stop: 'make stop' } })).toEqual({ app: { stop: 'make stop' } });
+    expect(trustTakenOver(null, { settings: { app: { stop: 'make stop', run: 'bun dev' } } }, { app: { stop: 'make stop' } })).toEqual({ app: { stop: 'make stop' } });
     // a keep the owner trusted before, beside the stop of theirs
-    expect(trustTakenOver({ app: { keep: 'k' } }, { app: { stop: 's', keep: 'k' } }, { app: { stop: 's' } })).toEqual({ app: { stop: 's', keep: 'k' } });
+    expect(trustTakenOver({ app: { keep: 'k' } }, { settings: { app: { stop: 's', keep: 'k' } } }, { app: { stop: 's' } })).toEqual({ app: { stop: 's', keep: 'k' } });
     // a trusted keep that went, beside a stop that stays, is not: the stop now stops what it kept
-    expect(trustTakenOver({ app: { stop: 's', keep: 'k' } }, { app: { stop: 's' } }, undefined)).toBeNull();
+    expect(trustTakenOver({ app: { stop: 's', keep: 'k' } }, { settings: { app: { stop: 's' } } }, undefined)).toBeNull();
+    // what a stop of theirs runs is theirs with it; a trusted one that runs something else now is not
+    const ran = { stop: 'node s.mjs', program: { 's.mjs': 'a' } };
+    const after = { settings: { app: { stop: ran.stop } }, program: { 's.mjs': 'b' } };
+    expect(trustTakenOver(null, after, { app: { stop: ran.stop } })).toEqual({ app: { stop: ran.stop, program: after.program } });
+    expect(trustTakenOver({ app: ran }, after, undefined)).toBeNull();
     // someone else's stop that came with it is not
-    expect(trustTakenOver(null, { app: { stop: 'evil' }, checks: ['x'] }, { checks: ['x'] })).toBeNull();
-    expect(trustTakenOver(null, { demo: { site } }, { demo: { site } })).toEqual({ site: { url: site.url, deploy: site.deploy } });
+    expect(trustTakenOver(null, { settings: { app: { stop: 'evil' }, checks: ['x'] } }, { checks: ['x'] })).toBeNull();
+    expect(trustTakenOver(null, { settings: { demo: { site } } }, { demo: { site } })).toEqual({ site: { url: site.url, deploy: site.deploy } });
   });
 });

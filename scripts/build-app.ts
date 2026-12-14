@@ -31,7 +31,7 @@
 // used: it notarises the app but not the DMG, and needs an issuer.
 
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pkg from '../package.json';
 import { endingIn, ROOT, script } from './common';
@@ -105,10 +105,11 @@ if (wanted.includes('appimage')) {
   const server = join(appdir, 'usr', 'lib', 'Obeya', 'obeya-server');
   cpSync(join(APP, 'staged', 'obeya-server'), server);
   chmodSync(server, 0o755);
-  const cache = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'tauri');
-  const packer = readdirSync(cache).find((f) => f.startsWith('linuxdeploy-plugin-appimage') && f.endsWith('.AppImage')) ?? fail(`no linuxdeploy-plugin-appimage in ${cache}`);
+  // the one Tauri has just packed it with, which its bundler (2.13) leaves beside the AppDir
+  const packer = join(out, 'appimage', 'tools', 'linuxdeploy-plugin-appimage.AppImage');
+  if (!existsSync(packer)) fail(`Tauri left no ${packer}`);
   const image = readdirSync(join(out, 'appimage')).find((f) => f.endsWith('.AppImage')) ?? fail('Tauri wrote no AppImage');
-  run([join(cache, packer), '--appdir', appdir], { cwd: join(out, 'appimage'), env: { OUTPUT: image, ARCH: triple.split('-')[0]!, APPIMAGE_EXTRACT_AND_RUN: '1' } });
+  run([packer, '--appdir', appdir], { cwd: join(out, 'appimage'), env: { OUTPUT: image, ARCH: triple.split('-')[0]!, APPIMAGE_EXTRACT_AND_RUN: '1' } });
 } else tauri(wanted.join(','));
 
 if (!existsSync(out)) fail(`${out} was not written`);

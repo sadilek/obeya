@@ -6,6 +6,7 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { basename } from 'node:path';
 import { pagePolicy, withHeightReport, withMarkReport } from '../core/frame';
 import type { DemoKind } from '../core/types';
+import { LINK_PARAM } from '../core/browser-session';
 import { filesKey, ownOrigin } from './access';
 import { ARTIFACT_PAGE } from './demo';
 import { demoFile, isDemoFile } from './demo-files';
@@ -77,8 +78,9 @@ function readAt(fd: number, length: number, position: number): Uint8Array<ArrayB
  * `Access-Control-Allow-Origin: null`, which any sandboxed page on any site matches; a request from
  * that frame carries neither a referrer nor anything else of its own. Its address does: the page is
  * sent on to `<directory>/~<key>/index.html`, so whatever it loads relative to itself carries the
- * key, which nobody can know without Obeya's API; the server lets a request with it in without the
- * owner's cookie (access.ts). Only an address with the key gets the header.
+ * key, which nobody can know without Obeya's API; the server lets a request with it in without a
+ * session (access.ts). Only an address with the key gets the header. The browser's link key
+ * (browsers.ts) stays out of it, since the page reads its own address.
  *
  * `route`: where the route's file path begins (`/demo/`, `/demos/2/` for an earlier demo); `name`: the file path after it, decoded.
  * Returns the file path without the key, or the redirect to the address with it.
@@ -92,6 +94,7 @@ function keyed(req: Request, route: string, name: string): string | Response {
   const given = /^~([0-9a-f]{32})\/(.*)$/s.exec(name);
   if (given?.[1] === key) return given[2]!;
   const file = (given ? given[2]! : name).split('/').map(encodeURIComponent).join('/');
+  url.searchParams.delete(LINK_PARAM);
   return new Response(null, { status: 302, headers: { location: `${base}~${key}/${file}${url.search}`, 'cache-control': 'no-store' } });
 }
 

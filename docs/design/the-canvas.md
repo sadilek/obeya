@@ -59,7 +59,8 @@ anew; no tick where the length or the reset is unknown): green while the usage i
 the time, so a glance tells whether the limit lasts until it starts anew. The bar shows
 every plan with a login, whether agents run on it or not, each beside its name ("Claude", "Codex",
 "Gemini") when it shows more than one, without one when it shows one. A click lists every limit of
-every plan (the session, the week for all models, the week for a single model) with its meter and
+every plan (the session, the week for all models, the week for a single model; the session always
+first, whichever order the harness reports: agy gives the week first) with its meter and
 percentage, when it starts anew and how long until then ("in 3 h 12 min", counting down while the
 list is open; for a window nothing has been used of yet, that it starts with the first use), and where the numbers come from and as of when; a line under it says what the tick
 means, for whoever sees it the first time, until they put it away with "Got it" (kept in the

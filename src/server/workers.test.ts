@@ -12,7 +12,7 @@ import { artifact, commit, heard, until } from './testing';
 import { describeTool } from './agent-lines';
 import { board, dir, eachTest, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
 import { git } from './git';
-import { OUTAGE_OVER } from './runtime';
+import { type AgentEvent, OUTAGE_OVER } from './runtime';
 import { HarnessLimits } from './limits';
 
 eachTest();
@@ -1722,6 +1722,108 @@ describe('tool calls the settings refuse or want confirmed', () => {
     void runtime.last.permission('Bash', { command: 'bun run migrate' });
     await heard();
     expect(state(c.id)).toBe('waiting:question');
+  });
+});
+
+describe("the safeguards of the worker's model stop it", () => {
+  const FLAGGED = { type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' } as const;
+  const ERROR = { type: 'error', message: "API Error: Opus 5.5's safeguards flagged this session." } as const;
+  /** A card at work in session `s1`, whose turn the safeguards then stop. */
+  const stopped = async (flagged: Extract<AgentEvent, { type: 'flagged' }> = FLAGGED) => {
+    const c = manual();
+    await workers.start(c.id);
+    const s = runtime.last;
+    s.emit({ type: 'session', id: 's1', model: 'claude-opus-5-5' });
+    s.emit({ type: 'tool', name: 'Bash', input: { command: 'rg token' } });
+    s.emit(flagged);
+    s.emit(ERROR);
+    s.emit({ type: 'idle' });
+    return { id: c.id, s };
+  };
+
+  test('the owner is asked at once whether it goes on with the model offered, and it does in the same session', async () => {
+    const { id, s } = await stopped();
+    expect(state(id)).toBe('waiting:question');
+    const q = board.item(id)!.question!;
+    expect(q).toMatchObject({ options: ['Zu Opus 4.8 wechseln'], stuck: true });
+    expect(q.text).toStartWith('Die Sicherheitsprüfung von Opus 5.5 hat die Arbeit des Agenten gestoppt.');
+    // no nudge into the same refusal, and the question instead of the error
+    expect(s.inbox).toHaveLength(1);
+    expect(board.events(id).some((e) => e.kind === 'error')).toBe(false);
+    expect(board.events(id).at(-1)!.kind).toBe('question');
+    expect(workers.busyCards()).toEqual([]);
+    workers.answer(id, '', [], false, undefined, ['Zu Opus 4.8 wechseln']);
+    expect(state(id)).toBe('working');
+    expect(runtime.last).toBe(s);
+    expect(s.models).toEqual(['claude-opus-4-8']);
+    expect(s.inbox.at(-1)).toContain('go on with Opus 4.8');
+    expect(board.item(id)).toMatchObject({ runsOn: { model: 'claude-opus-4-8' }, agent: { harness: 'claude', model: 'claude-opus-4-8' } });
+    expect(board.decisionsOn(id)).toEqual([]);
+  });
+
+  test('switched after a restart, the session resumes on the other model, with the words of the owner', async () => {
+    const { id } = await stopped();
+    workers.shutdown();
+    workers.resumeAll();
+    expect(state(id)).toBe('waiting:question');
+    workers.answer(id, 'Lass die Exploits weg.', [], false, undefined, ['Zu Opus 4.8 wechseln']);
+    expect(runtime.last.spec).toMatchObject({ resume: 's1', agent: { harness: 'claude', model: 'claude-opus-4-8' } });
+    expect(runtime.last.inbox.at(-1)).toContain('go on with Opus 4.8');
+    expect(runtime.last.inbox.at(-1)).toContain('Lass die Exploits weg.');
+  });
+
+  test('other words go to the worker on the model it has, and stopped again it asks again', async () => {
+    const { id, s } = await stopped();
+    workers.answer(id, 'Schau nur nach veralteten Paketen.');
+    expect(state(id)).toBe('working');
+    expect(s.models).toEqual([]);
+    expect(s.inbox.at(-1)).toContain('Schau nur nach veralteten Paketen.');
+    s.emit(FLAGGED);
+    s.emit(ERROR);
+    s.emit({ type: 'idle' });
+    expect(state(id)).toBe('waiting:question');
+    expect(s.inbox).toHaveLength(2);
+  });
+
+  test('asked while its background work runs, the question goes once that wakes it to a turn that works', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const s = runtime.last;
+    s.emit({ type: 'session', id: 's1' });
+    s.emit({ type: 'background', tasks: [{ id: 't1', description: 'bun test' }] });
+    s.emit(FLAGGED);
+    s.emit(ERROR);
+    s.emit({ type: 'idle', background: 1 });
+    expect(state(c.id)).toBe('waiting:question');
+    s.emit({ type: 'text', text: 'The tests pass.' });
+    expect(state(c.id)).toBe('working');
+  });
+
+  test('a question of its own stands', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const s = runtime.last;
+    s.call('ask', { question: 'CSV oder PDF?', options: ['CSV', 'PDF'] });
+    s.emit({ type: 'idle' });
+    s.emit(FLAGGED);
+    s.emit(ERROR);
+    s.emit({ type: 'idle' });
+    expect(board.item(c.id)!.question!.options).toEqual(['CSV', 'PDF']);
+  });
+
+  test('without a model offered, the owner says what it does differently', async () => {
+    const { id } = await stopped({ type: 'flagged', from: 'claude-opus-4-8' });
+    expect(board.item(id)!.question).toMatchObject({ text: expect.stringContaining('Ein anderes Modell bietet Claude Code dafür nicht an.'), options: [] });
+  });
+
+  test('where Claude Code switches by itself, the conversation says so and the worker goes on', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    runtime.last.emit({ type: 'session', id: 's1', model: 'claude-opus-5-5' });
+    runtime.last.emit({ type: 'switched', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
+    expect(state(c.id)).toBe('working');
+    expect(board.item(c.id)!.runsOn!.model).toBe('claude-opus-4-8');
+    expect(board.events(c.id).at(-1)!.text).toContain('Er macht mit Opus 4.8 weiter');
   });
 });
 
