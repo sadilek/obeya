@@ -1,15 +1,16 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitRepo } from '../src/server/testing';
 import { git } from './common';
-import { land, newestAged, type Run, runIn, update, vulnerabilities } from './libraries';
+import { handOver, newestAged, type Run, runIn, update, vulnerabilities } from './libraries';
+import { land, receive } from './libraries-land';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-libraries-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-const FILES = { 'package.json': '{}\n', 'bun.lock': 'old\n', '.bun-version': '1.4.3\n', 'app/Cargo.lock': 'old\n', 'src/a.ts': 'a\n' };
+const FILES = { 'package.json': '{}\n', 'bun.lock': 'old\n', '.bun-version': '1.4.3\n', 'app/Cargo.toml': 'old\n', 'app/Cargo.lock': 'old\n', 'src/a.ts': 'a\n' };
 const none = async () => {};
 
 /** A checkout with GitHub as a bare repository beside it; gh answers with `builds` one after the other and `issues`. */
@@ -39,16 +40,71 @@ function github(name: string, builds: ('success' | 'failure' | 'in_progress')[] 
   return { dir, origin, run, calls, main, change: (file = 'bun.lock') => writeFileSync(join(dir, file), 'new\n') };
 }
 
-test('an update the build passes goes to main, only with the files an update changes', async () => {
-  const g = github('passes', ['in_progress', 'success']);
+/** What the update job hands over, as `handOver` leaves it, with `left` the vulnerabilities it found. */
+function handedOver(name: string, files: Record<string, string>, left = '') {
+  const dir = join(tmp, `${name}-update`);
+  mkdirSync(join(dir, 'files'), { recursive: true });
+  writeFileSync(join(dir, 'vulnerabilities.txt'), left);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(dir, 'files', path, '..'), { recursive: true });
+    writeFileSync(join(dir, 'files', path), text);
+  }
+  return dir;
+}
+
+test('the update job hands over the manifests and lockfiles it changed, and nothing else of the checkout', () => {
+  const g = github('hand-over');
   g.change();
+  g.change('app/Cargo.lock');
   g.change('src/a.ts');
-  expect(await land('all', null, g.run, none)).toBe('landed');
+  const to = join(tmp, 'hand-over-update');
+  handOver(g.dir, '1 vulnerability (1 high)', to);
+  expect(readFileSync(join(to, 'files/bun.lock'), 'utf8')).toBe('new\n');
+  expect(readFileSync(join(to, 'files/app/Cargo.lock'), 'utf8')).toBe('new\n');
+  expect(existsSync(join(to, 'files/src/a.ts'))).toBe(false);
+  expect(existsSync(join(to, 'files/package.json'))).toBe(false);
+  expect(readFileSync(join(to, 'vulnerabilities.txt'), 'utf8')).toBe('1 vulnerability (1 high)\n');
+});
+
+test('an update the build passes goes to main, with the files it handed over', async () => {
+  const g = github('passes', ['in_progress', 'success']);
+  const left = receive(handedOver('passes', { 'bun.lock': 'new\n', 'app/Cargo.lock': 'new\n' }), g.dir);
+  expect(left).toBeNull();
+  expect(await land('all', left, g.run, none)).toBe('landed');
   expect(g.main()).toBe(git(g.dir, 'rev-parse', 'HEAD'));
-  expect(git(g.origin, 'show', '--name-only', '--format=%s', 'main')).toBe('Libraries: newest versions\n\nbun.lock');
+  expect(git(g.origin, 'show', '--name-only', '--format=%s', 'main')).toBe('Libraries: newest versions\n\napp/Cargo.lock\nbun.lock');
   // its branch goes
   expect(git(g.origin, 'branch', '--list', 'libraries')).toBe('');
   expect(g.calls).toContain('workflow run build.yml');
+});
+
+test('an update that changes any other file does not land, nor do its libraries', () => {
+  for (const [name, extra] of [['code', 'src/a.ts'], ['workflow', '.github/workflows/build.yml'], ['beside', 'notes.txt']] as const) {
+    const g = github(`foreign-${name}`);
+    const before = g.main();
+    const from = handedOver(`foreign-${name}`, { 'bun.lock': 'new\n' });
+    const path = extra === 'notes.txt' ? join(from, extra) : join(from, 'files', extra);
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, 'evil\n');
+    expect(() => receive(from, g.dir), name).toThrow(extra === 'notes.txt' ? 'notes.txt' : `files/${extra}`);
+    // nothing of it in the checkout, so nothing to commit
+    expect(git(g.dir, 'status', '--porcelain'), name).toBe('');
+    expect(g.main(), name).toBe(before);
+  }
+});
+
+test('an allowed file that is a link does not land either', () => {
+  const g = github('link');
+  const from = handedOver('link', {});
+  symlinkSync('/etc/passwd', join(from, 'files', 'bun.lock'));
+  expect(() => receive(from, g.dir)).toThrow('files/bun.lock');
+  expect(git(g.dir, 'status', '--porcelain')).toBe('');
+});
+
+test('what the update left vulnerable comes along with its files', () => {
+  const g = github('received-left');
+  expect(receive(handedOver('received-left', { '.bun-version': '1.4.4\n' }, '1 vulnerability (1 high)\n'), g.dir)).toBe('1 vulnerability (1 high)');
+  expect(readFileSync(join(g.dir, '.bun-version'), 'utf8')).toBe('1.4.4\n');
 });
 
 test('nothing to update: no build, and an issue of a run before is closed, linking the run that went through', async () => {
@@ -119,6 +175,29 @@ test('main that moved during the build stays, and the update starts over', async
   expect(await land('all', null, g.run, async () => void git(other, 'push', '--quiet', 'origin', 'main'))).toBe('main moved');
   expect(g.main()).toBe(git(other, 'rev-parse', 'HEAD'));
   expect(g.calls.at(-1)).toBe('workflow run libraries.yml');
+});
+
+test('main that refuses the update without having moved fails the run instead of starting it over', async () => {
+  const g = github('refused', ['success']);
+  const before = g.main();
+  const hook = join(g.origin, 'hooks', 'pre-receive');
+  writeFileSync(hook, '#!/bin/sh\nwhile read old new ref; do [ "$ref" = refs/heads/main ] && { echo "protected branch"; exit 1; }; done\nexit 0\n', { mode: 0o755 });
+  g.change();
+  await expect(land('all', null, g.run, none)).rejects.toThrow('protected branch');
+  expect(g.main()).toBe(before);
+  expect(g.calls).not.toContain('workflow run libraries.yml');
+});
+
+test('vulnerabilities the update reports stay inside their block in the issue', async () => {
+  const g = github('fenced', []);
+  let body = '';
+  const run: Run = (cmd) => {
+    if (cmd[1] === 'issue' && cmd[2] === 'create') body = cmd[6]!;
+    return g.run(cmd);
+  };
+  await land('security', 'zod\n~~~~~~~~\n# Not from bun audit', run, none);
+  expect(body.match(/~~~~~~~~/g)).toHaveLength(2);
+  expect(body).toContain('# Not from bun audit\n~~~~~~~~\n');
 });
 
 test('a vulnerability left opens an issue, and what could be updated lands', async () => {

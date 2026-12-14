@@ -2,7 +2,8 @@
 # vulnerability, on Mondays all of them. What changed goes to main by itself once the build
 # workflow has passed on it on every platform; what does not pass becomes an issue. Dependabot
 # (.github/dependabot.yml) proposes the rest as pull requests: new major versions, the pinned
-# libraries and the workflows' actions.
+# libraries and the workflows' actions. The job that installs the updated libraries may write
+# nothing; the one that may write takes only their manifests and lockfiles from it.
 name: Libraries
 
 on:
@@ -17,32 +18,77 @@ on:
         options: [security, all]
         default: all
 
-permissions:
-  contents: write
-  # runs the build workflow, its failed jobs again, and this workflow when main moved meanwhile
-  actions: write
-  issues: write
+# Each job names what its token may do.
+permissions: {}
 
 concurrency:
   group: libraries
   cancel-in-progress: false
 
 jobs:
+  # Installs the updated libraries, so their code may run here: its token may write nothing, and it
+  # hands over only the files an update changes (scripts/libraries.ts).
   update:
+    # both jobs work on the commit of main the run started from (github.sha): the update's files fit
+    # no other, and a push to main is refused once main moved past it
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.kind.outputs.kind }}
     steps:
+      - id: kind
+        env:
+          KIND: ${{ inputs.kind }}
+        run: |
+          [ "$(date -u +%u)" = 1 ] && tonight=all || tonight=security
+          echo "kind=${KIND:-$tonight}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: main }
+        with: { ref: '${{ github.sha }}', persist-credentials: false }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with: { bun-version-file: .bun-version }
-      - name: Update, build, land
+      - name: Update
+        env:
+          KIND: ${{ steps.kind.outputs.kind }}
+        run: bun scripts/libraries.ts "$KIND" --out "$RUNNER_TEMP/update"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libraries
+          path: ${{ runner.temp }}/update
+          # .bun-version
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # Lands the update with the token that may write, and installs and runs nothing of the libraries:
+  # Node runs scripts/libraries-land.ts, which takes only the manifests and lockfiles from the
+  # update and refuses all of it when it brings anything else.
+  land:
+    needs: update
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    permissions:
+      contents: write
+      # runs the build workflow, its failed jobs again, and this workflow when main moved meanwhile
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: '${{ github.sha }}' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: libraries
+          path: ${{ runner.temp }}/update
+      - name: Land
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          KIND: ${{ inputs.kind }}
+          KIND: ${{ needs.update.outputs.kind }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          [ "$(date -u +%u)" = 1 ] && tonight=all || tonight=security
-          bun scripts/libraries.ts "${KIND:-$tonight}" --land
+          node scripts/libraries-land.ts "$KIND" "$RUNNER_TEMP/update"

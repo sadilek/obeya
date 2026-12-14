@@ -251,11 +251,15 @@ packages with a known vulnerability, up to the first version without it; on Mond
 packages they bring along, the Rust crates and Bun too) to the newest version the declared ranges
 allow. The update
 goes to `main` only as the very commit the build has passed on, on every platform; where `main`
-moved meanwhile, it starts over. A build that fails twice leaves `main` as it is and opens an issue,
+moved meanwhile, it starts over; a push to `main` refused for any other reason fails the run. A build that fails twice leaves `main` as it is and opens an issue,
 as does a vulnerability that no update removes; the next run that goes well closes it. Monday's
 update takes an npm release or a Bun only once it has been out for three days, since a hijacked
-release is usually found within hours; a security fix is taken at once. No code of an updated library
-runs where the workflow's token may write.
+release is usually found within hours; a security fix is taken at once. The updated libraries are
+installed, and their code may run, only in a job whose token may write nothing; it hands over the
+files it changed. A second job holds the token that may push to `main`, start builds and open issues;
+it installs and runs nothing of the libraries (Node alone, with GitHub's own actions), takes only the
+manifests, lockfiles and `.bun-version` from the first job, and lands nothing of an update that
+brings any other file, so the run fails instead.
 
 What that leaves comes from Dependabot as pull requests, which nobody merges by themselves: new
 major versions and pinned libraries, which may need changes to the code, the workflows' actions,
@@ -490,6 +494,14 @@ no list.
   has Anthropic's proprietary Agent SDK compiled in, which SignPath's terms exclude. Rejected:
   dropping the SDK to qualify, which would leave Obeya tracking Claude Code's undocumented control
   protocol itself for no gain to users. Fallback: a certificate in the owner's name.
+- **The updated libraries run in a job that may write nothing; the job that lands them installs
+  nothing** (2026-12-14). With lifecycle scripts turned off, the job that installed them still held the
+  token that may push to `main`, one tool bug or forgotten flag away from a bad package's code, and
+  `main` is what the running Obeya pulls and a release builds. The landing job takes files, not
+  code, and refuses an update that brings files beyond the manifests and lockfiles; it uses Node and
+  GitHub's own actions only, since anything restored from the shared cache (Bun's, say) the first
+  job could have filled. What an update chooses still reaches the build, whose token only reads,
+  and `main` once that passes, as before. Rejected: one job with the scripts turned off, as before.
 - **Libraries update themselves once the build passes; Dependabot only proposes the rest**
   (2026-12-11). Dependabot alone leaves the gap that matters: for Bun's lockfile it offers no
   security updates, and it never updates the libraries our libraries bring along, where 21 of the 22

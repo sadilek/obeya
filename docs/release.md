@@ -95,9 +95,12 @@ Environments), not of the repository: every job can read a repository's secrets,
 only the jobs that name the environment, which build nothing. The environment's "Deployment branches
 and tags" are limited to the tags `v*`, and a tag ruleset (Settings → Rules → Rulesets, "Tag
 ruleset") restricts creating, updating and deleting `refs/tags/v*` to the repository's admins as the
-only bypass, so only the owner and what acts with the owner's login set such a tag. Not `main`: the
-Libraries workflow installs fresh packages and may push to `main` and start the build workflow, so
-code on `main` is not the owner's alone. `bun scripts/release-status.ts` says when the environment
+only bypass, so only the owner and what acts with the owner's login set such a tag. Not `main`: what
+the Libraries workflow puts there are versions of packages nobody has read, so code on `main` is not
+the owner's alone. That workflow installs the fresh packages in a job whose token may write nothing;
+the job that pushes to `main` and starts the build workflow installs and runs nothing of them and
+takes only the manifests and lockfiles, refusing an update that brings any other file
+(`scripts/libraries-land.ts`). `bun scripts/release-status.ts` says when the environment
 or the ruleset is missing or open, or when a key is among the repository's secrets as well.
 
 The same goes for a job that comes to the workflow later: one that needs a key names the environment,

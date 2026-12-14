@@ -26,7 +26,7 @@
 # open. Run by hand with "sign" on a tag v<version>-try, the workflow does that without a release, to
 # try the keys (scripts/try-signing.ts); such a tag starts no run by itself.
 # The Libraries workflow runs it on an update of the libraries before that reaches main
-# (scripts/libraries.ts).
+# (scripts/libraries-land.ts).
 name: Build
 
 on:

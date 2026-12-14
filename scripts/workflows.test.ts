@@ -72,3 +72,26 @@ test('only a pushed tag signs a release; a run by hand signs to try the keys and
   // a try's tag opens the keys, but pushing it starts nothing
   expect((build.on as { push: { tags: string[] } }).push.tags).toEqual(['v*', '!v*-try']);
 });
+
+test('the Libraries workflow runs the updated libraries only where its token may write nothing, and lands without them', () => {
+  const libraries = workflow('workflows/libraries.yml');
+  expect(libraries.permissions).toEqual({});
+  const { update, land } = libraries.jobs as Record<string, Job & { permissions: Record<string, string> }>;
+  expect(update!.permissions).toEqual({ contents: 'read' });
+  // nor does the checkout leave a token behind for them
+  for (const step of update!.steps.filter((s) => s.uses?.startsWith('actions/checkout@'))) {
+    expect((step as { with?: Record<string, unknown> }).with?.['persist-credentials']).toBe(false);
+  }
+  expect(land!.needs as unknown).toBe('update');
+  expect(Object.values(land!.permissions)).toContain('write');
+  for (const step of land!.steps) {
+    // GitHub's own actions only: setup-bun's cache, say, the update job could have filled
+    if (step.uses) expect(step.uses).toStartWith('actions/');
+    expect(step.run ?? '').not.toMatch(/\b(bun|bunx|npm|npx|cargo|rustup|pip|curl|brew)\b/);
+  }
+  expect(land!.steps.map((s) => s.run ?? '').join('\n')).toContain('node scripts/libraries-land.ts');
+  // both on the commit the run started from, so the update's files land on the main they were made for
+  expect(update!.if).toBe("github.ref == 'refs/heads/main'");
+  const checkouts = [...update!.steps, ...land!.steps].filter((s) => s.uses?.startsWith('actions/checkout@'));
+  expect(checkouts.map((s) => (s as { with?: Record<string, unknown> }).with?.ref)).toEqual(['${{ github.sha }}', '${{ github.sha }}']);
+});
