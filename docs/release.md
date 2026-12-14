@@ -99,9 +99,8 @@ repository's secrets as well.
 
 The same goes for a job that comes to the workflow later: one that needs a key names the environment,
 gives the secret to the one step that uses it, takes finished files, and installs or builds nothing
-from outside. Actions are named by their full commit with the version behind it as a comment. For a
-newer one: `git ls-remote https://github.com/<owner>/<action> 'refs/tags/<version>*'`, the commit of
-the `^{}` line where there is one.
+from outside. Actions are named by their full commit with the version behind it as a comment;
+Dependabot proposes newer ones in that form (`.github/dependabot.yml`).
 
 ### The updater's key
 
