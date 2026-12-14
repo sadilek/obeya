@@ -31,6 +31,8 @@ let watcher: PrWatcher;
 let status: PrStatus;
 /** The head the watcher last asked the forge about as the one it saw open (`Forge.status`'s `known`). */
 let known: (string | undefined)[];
+/** What the forge says of a pull request other than `status`, by its URL: an error where it cannot read it. */
+let statusOf: Record<string, PrStatus | Error>;
 let merges: string[];
 /** The repositories the owner's account may merge in, as the forge says. */
 let mayMergeIn: string[];
@@ -43,9 +45,11 @@ const OWN = 'https://github.com/owner/bridge/pull/7';
 const forgeFake = (): Forge => ({
   ...noContributions,
   open: async () => '',
-  status: async (_cwd, _url, k) => {
+  status: async (_cwd, url, k) => {
     known.push(k);
-    return status;
+    const s = statusOf[url];
+    if (s instanceof Error) throw s;
+    return s ?? status;
   },
   body: async () => '',
   setBody: async () => {},
@@ -66,6 +70,7 @@ beforeEach(() => {
   status = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: 'abc1234', author: 'owner', checks: [], comments: [] };
   merges = [];
   known = [];
+  statusOf = {};
   mayMergeIn = ['owner/bridge'];
   const workspaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'ws') });
   workers = new Workers({ board, runtime, workspaces, adapter: settings, forge: forgeFake(), repoPath: main, remote: 'https://github.com/owner/bridge.git' });
@@ -338,6 +343,38 @@ describe('a pull request in another repository, reported after the work landed o
     workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
     session.emit({ type: 'idle' });
     status.onBase = true;
+    await watcher.poll();
+    expect(state(id)).toBe('live');
+    // merged now, it is no longer one closed without a merge: the worker hears which one was merged
+    expect(session.inbox.at(-1)).toContain('Your pull request in owner/docs#3 was merged');
+  });
+
+  test('two closed after the landing, one the forge cannot read: the owner is not asked again while it may come back, and the other is read all the same', async () => {
+    const WIKI = 'https://github.com/owner/wiki/pull/9';
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    await session.call('pr_opened', { url: WIKI });
+    session.emit({ type: 'idle' });
+    status.state = 'CLOSED';
+    // each closed, the owner asked about it, reopening came to nothing
+    for (let i = 0; i < 3 && !(pr(id).closed && pr(id).more?.[0]?.closed); i++) {
+      await watcher.poll();
+      if (board.item(id)!.state !== 'waiting') continue;
+      workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
+      session.emit({ type: 'idle' });
+    }
+    expect(pr(id)).toMatchObject({ closed: true, more: [{ url: WIKI, closed: true }] });
+    expect(state(id)).toBe('inPr');
+    // the first unreadable, the second still closed: nobody is asked while the first may yet come back
+    statusOf[DOCS] = new Error('HTTP 403');
+    const before = board.events(id).length;
+    await watcher.poll();
+    await watcher.poll();
+    expect(state(id)).toBe('inPr');
+    expect(pr(id).readError).toBeDefined();
+    expect(board.events(id).slice(before).some((e) => e.text === board.t.worker.prStillClosed)).toBe(false);
+    // the second merged meanwhile: it is read all the same, and one merged is enough after the landing
+    statusOf[WIKI] = { ...status, state: 'MERGED', mergeCommit: 'm9' };
     await watcher.poll();
     expect(state(id)).toBe('live');
   });

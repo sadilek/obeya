@@ -118,21 +118,25 @@ export class PrWatcher {
     const now = this.current(cardId, url);
     if (!now) return;
     const { state, pr } = now;
-    if (!status) {
-      // failing for a while (a login missing, say, not the network gone for a moment), the card
-      // says why once: otherwise it would wait for a merge it never sees
-      const reason = messageOf(error);
-      console.error(`PR ${url}:`, reason);
-      const failing = pr.readError ?? { since: Date.now() };
-      if (!failing.shown && Date.now() - failing.since >= READ_ERROR_AFTER_MS) {
-        this.board.log(cardId, 'error', 'obeya', this.board.t.pr.unreadable(reason));
-        failing.shown = true;
-      }
-      this.save(cardId, { ...pr, readError: failing });
-      return;
-    }
+    if (!status) return this.unreadable(cardId, pr, error);
     if (pr.readError) delete pr.readError;
     await this.react(cardId, state, pr, status);
+  }
+
+  /**
+   * The forge could not read the pull request: failing for a while (a login missing, say, not the
+   * network gone for a moment), the card says why once, since it would otherwise wait for a merge it
+   * never sees.
+   */
+  private unreadable(cardId: string, pr: PrState, error: unknown) {
+    const reason = messageOf(error);
+    console.error(`PR ${pr.url}:`, reason);
+    const failing = pr.readError ?? { since: Date.now() };
+    if (!failing.shown && Date.now() - failing.since >= READ_ERROR_AFTER_MS) {
+      this.board.log(cardId, 'error', 'obeya', this.board.t.pr.unreadable(reason));
+      failing.shown = true;
+    }
+    this.save(cardId, { ...pr, readError: failing });
   }
 
   /**
@@ -206,30 +210,39 @@ export class PrWatcher {
    * A card in its pull requests with none open any more, each closed without a merge, after the
    * owner's answer to that (opening one again, say) came to nothing: each closed one is read again.
    * One whose changes are on its base counts as merged, one open on the forge again is watched again;
-   * where none is merged or open after that, the owner is asked again what happens.
+   * where none is merged or open after that, the owner is asked again what happens. One the forge
+   * cannot read holds up none of the others; it is read again next round, and the owner is asked
+   * again only once each was read.
    */
   private async allClosed(cardId: string) {
     const notes: string[] = [];
+    let unread = false;
     for (const p of this.prsOf(cardId).filter((x) => x.closed)) {
-      let s: PrStatus;
+      let s: PrStatus | undefined;
+      let error: unknown;
       try {
         s = await this.forge.status(this.cwd(cardId), p.url!, p.openHead);
       } catch (e) {
-        // tried again next round
-        return console.error(`PR ${p.url}:`, messageOf(e));
+        error = e;
       }
       const now = this.prsOf(cardId).find((x) => x.url === p.url);
       // moved on meanwhile
       if (this.stopped || !this.idle(cardId) || !now?.closed) return;
+      if (!s) {
+        unread = true;
+        this.unreadable(cardId, now, error);
+        continue;
+      }
+      const { readError: _r, closed: _c, ...read } = now;
       if (s.state === 'OPEN') {
-        const { closed: _, ...open } = now;
-        this.save(cardId, open);
+        this.save(cardId, read);
         continue;
       }
       if (s.state === 'MERGED' || s.onBase) {
         if (s.state === 'CLOSED') notes.push(this.board.t.pr.closedOnBase(prLabel(now)));
-        this.save(cardId, { ...now, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.state === 'CLOSED' ? (now.openHead ?? s.head) : s.head } : {}) });
-      }
+        // merged now, it is no longer one closed without a merge
+        this.save(cardId, { ...read, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.state === 'CLOSED' ? (now.openHead ?? s.head) : s.head } : {}) });
+      } else if (now.readError) this.save(cardId, { ...read, closed: true });
     }
     const going = !this.stopped && this.idle(cardId) && !this.openPrs(cardId).length;
     // the one that makes the card live is said as its landing
@@ -237,7 +250,7 @@ export class PrWatcher {
     for (const n of notes) this.board.log(cardId, 'state', 'obeya', n);
     if (!going) return;
     if (this.allMerged(cardId)) return this.allMergedDone(cardId, last);
-    this.workers.prClosed(cardId, true);
+    if (!unread) this.workers.prClosed(cardId, true);
   }
 
   /**

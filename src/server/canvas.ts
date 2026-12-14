@@ -20,7 +20,7 @@ import type { CardDiff } from '../core/diff';
 import type { Language } from '../core/locale';
 import type { Awaited, CardAction, CardPatch, Item, PendingRestart, RepoRef, ProposedSetting, Skill, SpotInput } from '../core/types';
 import { pickedAlong } from '../core/answer';
-import { agentListens, awaited, awaitsContributorNext, deletable, untouched, finished, nameless, needsYou, pausable, pausableNow, halted, snoozable, laterTime, plannedToStart } from '../core/card';
+import { agentListens, awaited, awaitsContributorNext, deletable, untouched, finished, nameless, needsYou, pausable, pausableNow, halted, snoozable, laterTime, plannedToStart, stoppable } from '../core/card';
 import { AGENT_DEFAULTS, agentDefault, type AgentRole, type AgentSetting, type Harness, HARNESSES, replacement } from '../core/agents';
 import { type CanvasConfig, type CanvasDeletion, layerSettings, type RepoConfig, repoShape, type RepoSettings, type SettingsShared, SHARED_FIELDS, type DemoSite } from '../core/config';
 import { holdsNotes } from '../core/queue';
@@ -2085,7 +2085,7 @@ export class CanvasRuntime {
       this.board.work(card.id, finishedRow(this.board.row(card.id)));
       return this.board.workDone(card.id);
     }
-    if (card.state !== 'working' && card.state !== 'waiting') throw new BadRequest('noAgent', 'no agent works on this card');
+    if (!stoppable(card)) throw new BadRequest('noAgent', 'no agent works on this card');
     // its work is on main since its landing: live with that landing, as `Workers.stop` makes it
     if (card.onMain) {
       this.board.log(card.id, 'state', 'owner', t.stopped);

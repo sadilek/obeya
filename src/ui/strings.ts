@@ -332,6 +332,7 @@ const de = {
   },
   stop: 'Stoppen',
   stopHint: 'Beendet den Agenten: die Aufgabe ist wieder geplant, ein neuer Start beginnt mit einer neuen Sitzung. Committete Arbeit bleibt auf dem Branch.',
+  stopOnMainHint: 'Beendet den Agenten und verfolgt den Pull Request nicht weiter: Die Arbeit ist schon auf main, die Karte ist damit live.',
   pause: {
     button: 'Pausieren',
     /** The stop mark on the bubble of the running turn, which halts the agent at once, mid-step if need be. */
@@ -2863,6 +2864,7 @@ const en: Strings = {
   },
   stop: 'Stop',
   stopHint: 'Ends the agent: the task is planned again, and starting it again begins a new session. Committed work stays on the branch.',
+  stopOnMainHint: 'Ends the agent and stops following the pull request: the work is on main already, so the card is live.',
   pause: {
     button: 'Pause',
     halt: 'Halt now',

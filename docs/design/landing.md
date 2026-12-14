@@ -152,7 +152,11 @@ in its PR loop with every PR closed (none open, none merged that would make it l
 not at it, never hangs there: once the owner's answer came to nothing (GitHub refuses to reopen a
 PR without changes of its own, say), each round reads its closed PRs again, one found merged or on
 its base counts as merged, one open again is watched again, and otherwise the owner is asked the
-closed-PR question again ("The pull request is still closed and not merged."). Decided 2026-12-12,
+closed-PR question again ("The pull request is still closed and not merged."). One the forge cannot
+read holds up none of the others: it is read again next round (and says so on the card after ten
+minutes, as an open one does), and the owner is asked again only once each was read. The card's
+conversation shows why it went on: the line that a closed PR counts as merged, or that it is still
+closed, stands as a line of its own, not folded into an agent's steps. Decided 2026-12-12,
 after a card stayed in its PR with no way to finish, stop, archive or delete it; rejected: a
 separate "close as done" action for such cards, since the question already offers the way out and
 the forge usually knows the answer.
@@ -192,8 +196,8 @@ its log. One closed without a merge asks the owner as the card's own does, and h
 unless it is reported again. After a landing on `main`, none of them is the card's own: one merged
 is enough, each closed one holds up nothing, and the owner is asked about a closed one with "Reopen
 it" or "Keep it on main only" instead of discarding the work, which is on `main`. Such a card may
-also be stopped while in its PR loop: it is live with its landing, and nothing follows the PRs any
-more.
+also be stopped while in its PR loop, with its Stop button (whose hint says so), also where its
+repository does not run: it is live with its landing, and nothing follows the PRs any more.
 
 #### The PR on the card
 
