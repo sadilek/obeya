@@ -227,6 +227,9 @@ const TAG_ARCHIVE_PAGE = 100;
 /** What waits while a card's new repository is about to be made (`NewRepo.due`): every other way on. */
 const DUE_REFUSES: CardAction['action'][] = ['start', 'force', 'build', 'planDoc', 'splitOff', 'prototype', 'snooze', 'startAt', 'accept'];
 
+/** The options picked for a demo report's question, its only one, as a click that approves takes them along (`useOpenQuestions(...).along`). */
+const demoPicks = (picks: unknown): string[] => (Array.isArray(picks) && Array.isArray(picks[0]) ? picks[0].filter((o): o is string => typeof o === 'string') : []);
+
 /** The owner's actions on a card that change only the board: they go also while its repository does not run on the canvas. */
 const BOARD_ONLY: CardAction['action'][] = ['agent', 'name', 'dequeue', 'reorder', 'startAt', 'dismiss', 'keep', 'park', 'drop'];
 
@@ -1905,7 +1908,7 @@ export class CanvasRuntime {
       case 'answer':
         return this.repoOf(cardId).workers.answer(cardId, text.trim(), images, !!a.spoken, replyTo, picks, this.spot(a.spot));
       case 'approve':
-        return this.repoOf(cardId).workers.approve(cardId, { direct: !!a.direct, findings: this.decisions(a.findings), comments: this.comments(a.comments), ...(typeof a.upstream === 'boolean' ? { upstream: a.upstream } : {}) });
+        return this.repoOf(cardId).workers.approve(cardId, { direct: !!a.direct, findings: this.decisions(a.findings), comments: this.comments(a.comments), ...(typeof a.upstream === 'boolean' ? { upstream: a.upstream } : {}), picks: demoPicks(a.picks) });
       case 'undo':
         return this.repoOf(cardId).workers.undo(cardId);
       case 'pushMain':
@@ -1919,7 +1922,7 @@ export class CanvasRuntime {
       case 'unapprove':
         return this.repoOf(cardId).workers.unapprove(cardId);
       case 'pushChanges':
-        return this.repoOf(cardId).workers.pushContribution(cardId);
+        return this.repoOf(cardId).workers.pushContribution(cardId, demoPicks(a.picks));
       case 'editHeld':
         return this.repoOf(cardId).workers.editHeld(cardId, a.body);
       case 'accept':

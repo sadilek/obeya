@@ -90,19 +90,23 @@ export function Detail(p: Props) {
       if (!done.close && done.rejects && e instanceof ApiError && e.code) throw e;
     }
   };
+  // the options picked for the demo report's question and not sent: every way of approving takes them along, to the agent first
+  const open = useOpenQuestions(item);
   // an approval that posts the text for the PR takes the owner's edit of it as it stands, saved or not
   const act: Act = (a, done) => {
     const approves = a.action === 'approve' || a.action === 'pushChanges';
+    const along = approves && open.picked;
     return run(
       async () => {
         if (approves) await saveHeld(item.id);
-        const r = await api.act<ApproveResult | void>(item.id, a);
-        // the decisions on findings that went with the approval are no longer the field's to send
+        const r = await api.act<ApproveResult | void>(item.id, along ? { ...a, ...open.along } : a);
+        // the decisions on findings that went with the approval are no longer the field's to send, nor the answer that went first
         if (a.action === 'approve' && (a.findings || a.comments)) updateDraft(cardDraft(item.id), { findings: undefined, comments: undefined });
+        if (along) open.clear();
         return r;
       },
-      // while the agent is at work on the owner's words, the approval waits for its reply in view, as "Build it like this" does on an idea
-      approves && answering(item) ? { close: false } : approves && done.close ? { ...done, ackFor: (r) => (r && typeof r === 'object' && 'afterReply' in r ? t.approvesAfterReplyAck : done.ackFor?.(r)) } : done,
+      // while the agent is at work on the owner's words, or on the answer that goes with the approval, it waits for its reply in view, as "Build it like this" does on an idea
+      approves && (answering(item) || along) ? { close: false } : approves && done.close ? { ...done, ackFor: (r) => (r && typeof r === 'object' && 'afterReply' in r ? t.approvesAfterReplyAck : done.ackFor?.(r)) } : done,
     );
   };
   const choice = useRepoChoice(item, p.onEdit);

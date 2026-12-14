@@ -146,6 +146,10 @@ export type Delivery = { owner?: boolean; said?: number[]; woke?: Woken };
 /** What holds of the owner's words on a handover. */
 const STILL_AWAITS_APPROVAL = 'The card still waits for their approval of what you handed over; a change their words call for goes into a new handover';
 
+/** The same, where the owner approved with the answer (`answerFirst`); `approvalNote` tells a worker already at work on their words. */
+const approvedWithAnswer = (how: 'approve' | 'direct' | 'push') =>
+  `${how === 'push' ? 'With it, they had Obeya push your changes to the pull request' : how === 'direct' ? 'With it, they approved your work to go directly onto main' : 'With it, they approved your work'}: once you have taken in their answer and replied (a change it calls for goes into a new handover), and your turn is over, Obeya carries that out with your work as it stands then, without asking them again. Should you ask them something instead, it lapses, and the card waits for them. Their answer`;
+
 /** What `f` returns; a workspace it cannot have is the request's error. */
 function asBadRequest<T>(f: () => T): T {
   try {
@@ -809,10 +813,11 @@ export class Workers {
 
   /**
    * The question in a demo report, answered: the worker hears it, and the demo still waits for
-   * approval. While the worker takes in the answer (it may rework the demo), the card is not the
+   * approval, or, answered with the approval (`approved`, `answerFirst`), the approval waits for its
+   * reply. While the worker takes in the answer (it may rework the demo), the card is not the
    * owner's; once its turn ends without a new handover, the demo is theirs again.
    */
-  private answerDemo(card: Item, w: OwnerWords, picks: string[]) {
+  private answerDemo(card: Item, w: OwnerWords, picks: string[], approved?: 'approve' | 'direct' | 'push') {
     const q = card.question!.text;
     const held = this.takeHeld(card.id);
     const demo = fromJson(this.o.board.row(card.id).demo!);
@@ -820,7 +825,8 @@ export class Workers {
     this.takingIn(card.id);
     this.recordAnswer(card, q, w, picks);
     const m = heldFirst(held, this.words(card.id, w, answerNote(picks, w.text)), w.images, 'answered');
-    this.deliver(card.id, `The owner answered the question in your demo report (“${q}”)${w.spoken ? ` (${SPOKEN})` : ''}. ${STILL_AWAITS_APPROVAL}:\n\n${m.text}`, m.images, { owner: true });
+    const then = approved ? approvedWithAnswer(approved) : STILL_AWAITS_APPROVAL;
+    this.deliver(card.id, `The owner answered the question in your demo report (“${q}”)${w.spoken ? ` (${SPOKEN})` : ''}. ${then}:\n\n${m.text}`, m.images, { owner: true });
   }
 
   /**
@@ -981,10 +987,14 @@ export class Workers {
    * `direct`: the work goes onto the default branch at once instead of into a pull request, where
    * the repository's settings allow it. `findings`: on a review card, what the owner decided for its
    * findings and had not sent yet, which goes with the approval (`mergeContribution`), with
-   * `comments`, what they wrote on those. Clicked while
+   * `comments`, what they wrote on those. `picks`: the options they picked for the question of the
+   * demo report and had not sent, which go to the worker first (`answerFirst`). Clicked while
    * the worker is still at work on the owner's words, the approval waits for its reply (`approveAfterReply`).
    */
-  async approve(cardId: string, { direct = false, findings, comments: remarks, upstream }: { direct?: boolean; findings?: Record<number, ChangeRoute> | undefined; comments?: Record<number, string> | undefined; upstream?: boolean } = {}): Promise<ApproveResult | void> {
+  async approve(
+    cardId: string,
+    { direct = false, findings, comments: remarks, upstream, picks = [] }: { direct?: boolean; findings?: Record<number, ChangeRoute> | undefined; comments?: Record<number, string> | undefined; upstream?: boolean; picks?: string[] } = {},
+  ): Promise<ApproveResult | void> {
     const card = this.card(cardId);
     if (!handedOver(card) || this.landing.has(cardId) || this.approving.has(cardId)) throw new BadRequest('notReady', 'the card is not ready for review');
     const decided = findings && Object.keys(findings).length ? findings : undefined;
@@ -996,7 +1006,9 @@ export class Workers {
       if (direct && card.prototypeOf) throw new BadRequest('noDirect', 'a prototype never lands');
       if (direct && card.adopted?.pr) throw new BadRequest('branchPr', `the branch ${card.adopted.branch} has an open pull request, which the work goes onto`);
     }
-    if (this.atWorkOn(cardId, card)) return this.approveAfterReply(cardId, card, { ...(direct ? { direct } : {}), ...(decided ? { findings: decided } : {}), ...(said ? { comments: said } : {}), ...(upstream !== undefined ? { upstream } : {}) });
+    const how: ApproveAfter = { ...(direct ? { direct } : {}), ...(decided ? { findings: decided } : {}), ...(said ? { comments: said } : {}), ...(upstream !== undefined ? { upstream } : {}) };
+    if (this.answerFirst(card, picks, approvalHow(how))) return this.approveAfterReply(cardId, this.card(cardId), how, true);
+    if (this.atWorkOn(cardId, card)) return this.approveAfterReply(cardId, card, how);
     if (card.contribution) return this.reviews.mergeContribution(cardId, { ...(decided ? { findings: decided } : {}), ...(said ? { comments: said } : {}) });
     // a prototype never lands: approving it is having seen enough
     if (card.prototypeOf) {
@@ -1794,10 +1806,25 @@ export class Workers {
   }
 
   /** "Push only" on a review card (`ReviewCards.pushContribution`); clicked while its worker is still at work on the owner's words, it waits for the reply. */
-  pushContribution(cardId: string): Promise<ApproveResult | void> {
+  pushContribution(cardId: string, picks: string[] = []): Promise<ApproveResult | void> {
     const card = this.card(cardId);
+    if (card.contribution && handedOver(card) && !this.approving.has(cardId) && !this.landing.has(cardId) && this.answerFirst(card, picks, 'push')) return this.approveAfterReply(cardId, this.card(cardId), { push: true }, true);
     if (card.contribution && handedOver(card) && !this.approving.has(cardId) && this.atWorkOn(cardId, card)) return this.approveAfterReply(cardId, card, { push: true });
     return this.reviews.pushContribution(cardId);
+  }
+
+  /**
+   * Options the owner picked for the question of the demo report, not sent, as they approve (or push
+   * a review card's changes): the worker hears them as their answer, which stands checked at the
+   * question, and the approval waits for its reply, as one clicked while it is at work does. Returns
+   * whether there was such an answer (options not among the question's are dropped).
+   */
+  private answerFirst(card: Item, picks: string[], how: 'approve' | 'direct' | 'push'): boolean {
+    if (!(card.state === 'waiting' && card.need === 'demo' && card.question)) return false;
+    const picked = card.question.options.filter((o) => picks.includes(o));
+    if (!picked.length) return false;
+    this.answerDemo(card, { text: pickedAnswer(picked, ''), images: [], spoken: false }, picked, how);
+    return true;
   }
 
   /**
@@ -1815,9 +1842,10 @@ export class Workers {
    * "Build it like this" waits for an idea's. The worker hears of it with its next step. A second
    * click while it waits says how instead of the first. A review card's approval goes out with the
    * PR's head its worker handed over, so it notes the handover it saw and the workspace's head then:
-   * work changed since without a new handover would not go out with it.
+   * work changed since without a new handover would not go out with it. `told`: the worker heard of
+   * the approval with the owner's answer it went with (`answerFirst`).
    */
-  private async approveAfterReply(cardId: string, card: Item, how: ApproveAfter): Promise<ApproveResult> {
+  private async approveAfterReply(cardId: string, card: Item, how: ApproveAfter, told = false): Promise<ApproveResult> {
     const row = this.o.board.row(cardId);
     const handover = this.o.board.events(cardId).findLast((e) => e.kind === 'review' && e.author === 'worker')?.id;
     const head = card.contribution && row.workspace && !hostName(row.workspace) ? await gitAsync(row.workspace, 'rev-parse', 'HEAD').catch(() => undefined) : undefined;
@@ -1826,7 +1854,7 @@ export class Workers {
     if (!before) {
       this.o.board.log(cardId, 'state', 'owner', this.o.board.t.worker.approveAfterReply(approvalHow(how)));
       const live = this.live.get(cardId);
-      if (live) live.toldApproval = false;
+      if (live) live.toldApproval = told;
     }
     // the turn may have ended while git read the head
     this.afterReply(cardId, true);

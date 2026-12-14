@@ -755,6 +755,40 @@ describe('a review card', () => {
     expect(runtime.last.inbox.at(-1)).toContain('Obeya merged the pull request');
   });
 
+  test('an answer picked for the question in the demo report goes to the worker first; the merge follows its reply', async () => {
+    const id = await reviewCard();
+    runtime.last.call('findings', { findings: FINDINGS });
+    await runtime.last.call('ready_for_review', { summary: 'S', demo: { ...artifact(), question: { text: 'Ask for a test?', options: ['Yes', 'No'] } }, review: results });
+    runtime.last.emit({ type: 'idle' });
+    expect(await workers.approve(id, { picks: ['No'] })).toEqual({ afterReply: true });
+    expect(fake.said.merges).toEqual([]);
+    expect(board.events(id).at(-2)).toMatchObject({ kind: 'answer', picks: ['No'] });
+    expect(runtime.last.inbox.at(-1)).toContain('They picked “No”.');
+    runtime.last.emit({ type: 'tool', name: 'Read', input: {} });
+    runtime.last.call('reply', { text: 'No test then.' });
+    runtime.last.emit({ type: 'idle' });
+    await until(() => board.item(id)!.state === 'live');
+    expect(fake.said.merges).toEqual([prHead]);
+  });
+
+  test('"Push and comment only" with an answer picked for the demo report’s question pushes after the worker’s reply', async () => {
+    const id = await reviewCard();
+    await handOver();
+    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
+    runtime.last.emit({ type: 'idle' });
+    const head = commitOwn(id, 'shortcut.ts');
+    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: { ...artifact(), question: { text: 'Also a menu entry?', options: ['Yes', 'No'] } }, review: results, pr_draft: 'I added the shortcut.' });
+    runtime.last.emit({ type: 'idle' });
+    expect(await workers.pushContribution(id, ['No'])).toEqual({ afterReply: true });
+    expect(git(origin, 'rev-parse', 'contrib').trim()).toBe(prHead);
+    expect(runtime.last.inbox.at(-1)).toContain('With it, they had Obeya push your changes to the pull request');
+    runtime.last.emit({ type: 'tool', name: 'Read', input: {} });
+    runtime.last.call('reply', { text: 'No menu entry.' });
+    runtime.last.emit({ type: 'idle' });
+    await until(() => git(origin, 'rev-parse', 'contrib').trim() === head);
+    expect(fake.said.merges).toEqual([]);
+  });
+
   test('while the forge merges, the card is under way on every page and a restart waits for it; merged, the approval is done', async () => {
     const id = await reviewCard();
     await handOver();
