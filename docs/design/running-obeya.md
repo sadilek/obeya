@@ -1152,7 +1152,12 @@ beside the scratch dirs.
   runner in the environment the test processes start with: what a test or the preload sets in Bun's
   `process.env` reaches no process it starts. On Windows,
   where the suite is bound by process starts, a test, a hook and a wait for an event get five times
-  the time: with Bun's 5 s, half the suite timed out there. The checks' runner sets that timeout, so a
+  the time: with Bun's 5 s, half the suite timed out there. On macOS in CI (where `CI` is set) twice
+  the time (2026-12-14): GitHub's macOS runner, mostly a virtual M1 with three cores, ran the suite
+  at a load of 20 to 35 with memory four-fifths free, and in about one run in four another test missed
+  its deadline, each passing on its own. Rejected: fewer test files at a time, which left the load
+  nearly as high (it comes from the processes the tests start) and made the run longer. The checks'
+  runner sets that timeout, so a
   `--timeout` given to it still holds. A repository's main branch and its commit are read with
   one `for-each-ref` (2026-10-15), not four to seven calls each time.
 - **Tests run a file per process** (`bun test --parallel`, Bun 1.4+, 2026-10-15): one after the other
