@@ -447,7 +447,6 @@ test('a plain reply to a reviewer who asked for changes waits for the reviewer, 
   };
   expect(lastAsked(s)).toBe('2026-11-02T12:30:00Z');
   expect(waitsOf(s)).toEqual(['answer']);
-  expect(waitsOf(s)).toEqual(['answer']);
   // the reviewer answers: through
   s.comments.push({ id: 'cOK', author: 'lead', body: 'Fine, thanks.', at: '2026-11-02T12:40:00Z' });
   expect(waitsOf(s)).toEqual([]);
@@ -528,7 +527,6 @@ test('what a pull request waits for, in the order it is in the way', () => {
     f(c);
     return waitsOf(c);
   };
-  expect(waitsOf(s)).toEqual([]);
   expect(waitsOf(s)).toEqual([]);
   expect(waits((c) => (c.mergeable = 'CONFLICTING'))).toEqual(['conflict']);
   expect(waits((c) => (c.mergeState = 'BEHIND'))).toEqual(['behind']);

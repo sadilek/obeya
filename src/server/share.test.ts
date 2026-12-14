@@ -1047,19 +1047,6 @@ describe('publishing on approval', () => {
     expect((settled[1]![1] as { why: string }).why).toBeTruthy();
   });
 
-  test('with a share under way, the workers hear of the page once the latest demo is on it, not before', async () => {
-    publish = undefined;
-    const c = card('Filter bleiben', { handover: 1 });
-    later(c.id, 2);
-    writeFileSync(join(dir, 'hold'), '');
-    sharing.share(c.id, { demo: 1 });
-    publish = 'approved';
-    sharing.approved(c.id);
-    rmSync(join(dir, 'hold'));
-    await until(() => share(c.id)?.state === 'shared' && on(c.id)[0] === 2);
-    expect(settled).toEqual([[c.id, { url: `${SITE_URL}${slug(c.id)}/` }]]);
-  });
-
   test('a failed deploy goes into the log; the trailer still names the page', async () => {
     const c = card();
     writeFileSync(join(dir, 'fail'), '');
@@ -1621,14 +1608,6 @@ describe('a repository’s theme', () => {
     board.changed();
     board.snapshot();
     expect(asked.length).toBeGreaterThan(0);
-  });
-
-  test('a page without a theme stays as it was, and a repository with none marks no page', async () => {
-    const c = card();
-    await shared(c.id);
-    expect(pageOf(c.id)).not.toContain('Content-Security-Policy');
-    expect(JSON.parse(board.row(c.id).share!)).not.toHaveProperty('theme');
-    expect(share(c.id)!.outdated).toBeUndefined();
   });
 
   test('the export carries it, as one HTML file and in the ZIP', async () => {

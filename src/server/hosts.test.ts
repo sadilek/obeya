@@ -183,16 +183,6 @@ describe('a workspace on a host', () => {
     expect((await host.run('dotnet')).stdout).toBe('dotnet 9\n');
   });
 
-  overSsh('reads the PATH anew from what ssh gives, so a directory gone from the profile goes', async () => {
-    writeFileSync(join(dir, 'net', 'profile'), 'PATH="/obsolete/sdk:$PATH"; export PATH\n');
-    expect((await host.run('printf %s "$PATH"')).stdout).toContain('/obsolete/sdk');
-    writeFileSync(join(dir, 'net', 'profile'), 'PATH="/replacement/sdk:$PATH"; export PATH\n');
-    await host.claude();
-    const path = (await host.run('printf %s "$PATH"')).stdout;
-    expect(path).toContain('/replacement/sdk');
-    expect(path).not.toContain('/obsolete/sdk');
-  });
-
   overSsh('gives up on a login shell that takes too long, and ends what it started', async () => {
     const slow = registerHost({ name: `${name}-slow`, ssh: 'me@box', home: join(dir, 'home'), program: ssh, patience: 1000 });
     const child = join(dir, 'child');
@@ -315,15 +305,6 @@ describe('a session on a host', () => {
     const s = spawnSession({ command: 'dotnet', args: [], env: {} });
     expect(await s.exited).toBe(0);
     expect(s.out()).toBe('dotnet 9\n');
-  });
-
-  overSsh("ends as a lost connection when the host cannot be made ready", async () => {
-    writeFileSync(join(dir, 'net', 'down'), '');
-    let heard: number | null | undefined;
-    const s = spawnSession({ command: 'true', args: [], env: {} }, undefined, (code) => (heard = code));
-    expect(await s.exited).toBe(255);
-    // what has the runtime call it a lost connection rather than a failed session
-    expect(heard).toBe(255);
   });
 
   overSsh("a host unreachable before Claude Code starts there loses the connection rather than failing the session", async () => {

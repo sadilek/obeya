@@ -1621,14 +1621,10 @@ test('clones of the repository count as its own whether their origin is over htt
   expect(canvas.repos[0]!.workspaces.list()).toHaveLength(3);
 });
 
-test('canvas ids read well', async () => {
-  const c = await start({ name: 'Grüße & Maße', repos: [{ path: repo('g', 'G') }] }, { store: new Store(':memory:'), home: dir, runtime: new FakeRuntime(), forge: noForge });
-  expect(c.id).toBe('grusse-masse');
-});
-
-test('a single repository keeps its canvas id and bare plan references', async () => {
-  const only = repo('solo', 'Solo');
-  const c = await start({ repos: [{ path: only }] }, { store: new Store(':memory:'), home: dir, runtime: new FakeRuntime(), forge: noForge });
+test('canvas ids read well; a single repository keeps its canvas id and bare plan references', async () => {
+  const named = await start({ name: 'Grüße & Maße', repos: [{ path: repo('g', 'G') }] }, { store: new Store(':memory:'), home: dir, runtime: new FakeRuntime(), forge: noForge });
+  expect(named.id).toBe('grusse-masse');
+  const c = await start({ repos: [{ path: repo('solo', 'Solo') }] }, { store: new Store(':memory:'), home: dir, runtime: new FakeRuntime(), forge: noForge });
   expect(c.board.canvas.id).toBe('solo');
   expect(c.board.snapshot().items.find((i) => i.kind === 'project')!.plan!.file).toBe('docs/plan/plan.md');
 });

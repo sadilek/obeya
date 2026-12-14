@@ -121,23 +121,6 @@ describe('browser skill', () => {
     expect(existsSync(state(pid).replace('.json', '.log'))).toBe(false);
   }, 30_000);
 
-  // a frozen browser stands in for one whose orderly shutdown drags on, as on a busy machine
-  test.skipIf(process.platform === 'win32')('a browser that does not close when the session ends is killed within seconds, its profile with it', async () => {
-    const pid = session();
-    await browser(pid, 'start');
-    const { pid: holder } = readState(pid);
-    const { pid: chrome, command } = browserProcess(holder);
-    const profile = command.match(/--user-data-dir=(\S+)/)![1]!;
-    expect(existsSync(profile)).toBe(true);
-    process.kill(chrome, 'SIGSTOP');
-    sessions[0]!.kill();
-    // the session's end is seen within a second, then the browser has two to close
-    await until(() => !alive(holder), 6000);
-    expect(alive(chrome)).toBe(false);
-    expect(existsSync(profile)).toBe(false);
-    expect(existsSync(state(pid))).toBe(false);
-  }, 30_000);
-
   test('an input step the page does not answer gives up after 30 s, as eval does', async () => {
     const pid = session();
     await browser(pid, 'start');

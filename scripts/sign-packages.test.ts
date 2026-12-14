@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { type Minisign, publicKey, sign, toSign } from './sign-packages';
+import { TARGETS } from './targets';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-sign-test-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -37,21 +38,13 @@ function fake(verify = true) {
 }
 
 test('what people install by hand on Windows and Linux gets a signature to check, every update one for the updater', () => {
-  const files = toSign();
-  expect(files.filter((f) => f.minisig).map((f) => f.name).sort()).toEqual([
-    'Obeya-Linux-aarch64.AppImage',
-    'Obeya-Linux-x86_64.AppImage',
-    'Obeya-Windows-x64-setup.exe',
-    'obeya_amd64.deb',
-    'obeya_arm64.deb',
-  ]);
-  expect(files.filter((f) => f.sig).map((f) => f.name).sort()).toEqual([
-    'Obeya-Linux-aarch64.AppImage',
-    'Obeya-Linux-x86_64.AppImage',
-    'Obeya-Windows-x64-setup.exe',
-    'Obeya-macOS-arm64.app.tar.gz',
-    'Obeya-macOS-x64.app.tar.gz',
-  ]);
+  const files = new Map(toSign().map((f) => [f.name, f]));
+  for (const [target, { installers, update }] of Object.entries(TARGETS)) {
+    // Apple's signature is on the Mac installers
+    for (const { name } of installers) expect([name, !!files.get(name)?.minisig]).toEqual([name, !target.startsWith('darwin')]);
+    expect([update.name, files.get(update.name)?.sig]).toEqual([update.name, true]);
+  }
+  expect(toSign().filter((f) => f.sig)).toHaveLength(new Set(Object.values(TARGETS).map((t) => t.update.name)).size);
 });
 
 test('writes both kinds from one signature, naming the file and the version, and leaves no key behind', () => {

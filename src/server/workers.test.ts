@@ -109,11 +109,9 @@ describe('workers', () => {
   test('a worker is busy from a message to the end of the turn it starts', async () => {
     const c = manual();
     await workers.start(c.id);
-    expect(workers.busyCards().length).toBeGreaterThan(0);
     expect(workers.busyCards()).toEqual([c.id]);
     runtime.last.call('ask', { question: 'CSV oder Excel?' });
     runtime.last.emit({ type: 'idle' });
-    expect(workers.busyCards()).toEqual([]);
     expect(workers.busyCards()).toEqual([]);
     workers.answer(c.id, 'CSV');
     expect(workers.busyCards().length).toBeGreaterThan(0);
@@ -372,7 +370,7 @@ describe('workers', () => {
     expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'report', text: 'Tests grün' });
   });
 
-  test('a standalone card asks the owner; the answer goes back to the worker', async () => {
+  test('a standalone card asks the owner, its question and options whole however long; the answer goes back to the worker', async () => {
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.inbox[0]).not.toContain('Decisions taken');
@@ -382,23 +380,12 @@ describe('workers', () => {
     workers.answer(c.id, 'CSV');
     expect(state(c.id)).toBe('working');
     expect(runtime.last.inbox.at(-1)).toContain('CSV');
-  });
-
-  test('a long option reaches the owner whole', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const long = 'Die Prototypen bleiben stehen, „Diesen Prototyp bauen“ gibt es nach der Umwandlung aber nicht mehr. Sie lassen sich nur noch ansehen und verwerfen.';
-    runtime.last.call('ask', { question: 'Was passiert mit den Prototypen?', options: [long, 'Verwerfen'] });
-    expect(board.item(c.id)!.question!.options).toEqual([long, 'Verwerfen']);
-  });
-
-  test('a long question reaches the owner whole', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    // a long question and a long option reach the owner whole
     const script = Array.from({ length: 40 }, (_, i) => `${i + 1} Szene: „Ein Satz für den Sprecher, lang genug zum Gegenlesen.“`).join('\n\n');
     expect(script.length).toBeGreaterThan(2000);
-    runtime.last.call('ask', { question: `Hier das Sprechskript:\n\n${script}`, options: ['Passt'] });
-    expect(board.item(c.id)!.question!.text).toBe(`Hier das Sprechskript:\n\n${script}`);
+    const long = 'Die Prototypen bleiben stehen, „Diesen Prototyp bauen“ gibt es nach der Umwandlung aber nicht mehr. Sie lassen sich nur noch ansehen und verwerfen.';
+    runtime.last.call('ask', { question: `Hier das Sprechskript:\n\n${script}`, options: [long, 'Verwerfen'] });
+    expect(board.item(c.id)!.question).toEqual({ text: `Hier das Sprechskript:\n\n${script}`, options: [long, 'Verwerfen'] });
     expect(board.events(c.id).at(-1)!.text).toContain('40 Szene');
   });
 

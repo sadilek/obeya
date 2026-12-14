@@ -42,7 +42,7 @@ test('a request failing at once got no answer from Obeya; one hanging went where
   expect(why({ probe: { slow: true } })).toBe('noAnswer');
 });
 
-test('through Tailscale the line names it; Android, its app and how to keep it on come only on Android', () => {
+test('through Tailscale the line names it, elsewhere not; Android, its app and how to keep it on come only on Android', () => {
   setLanguage('en', []);
   const w = t.phone.whyQuiet;
   const android = { tailnet: true, android: true, pushedAt: '14:07' };
@@ -53,18 +53,12 @@ test('through Tailscale the line names it; Android, its app and how to keep it o
   expect(quietText('noAnswer', iphone)).toEqual({ line: w.noAnswerTailscale, more: [w.moved], open: false });
   expect(quietText('noObeya', android)).toEqual({ line: w.noObeya, more: [], open: false });
   expect(quietText('answers', android)).toEqual({ line: w.answers, more: [], open: false });
-  // no text says Android outside the part only Android gets
-  for (const s of [w.tailnet, w.unreachableTailscale, w.noAnswerTailscale, w.pushedTailscale('14:07'), w.pushesStill, w.moved]) expect(s).not.toContain('Android');
-});
-
-test('elsewhere the line names no Tailscale, and a quick failure may be Obeya stopped', () => {
-  setLanguage('en', []);
-  const w = t.phone.whyQuiet;
+  // elsewhere the line names no Tailscale
   const lan = { tailnet: false, android: true, pushedAt: '14:07' };
   expect(quietText(null, lan)).toEqual({ line: t.phone.notAnsweringWhy, more: [], open: false });
   expect(quietText('unreachable', lan)).toEqual({ line: w.unreachable, more: [w.moved], open: false });
   expect(quietText('pushed', lan)).toEqual({ line: w.pushed('14:07'), more: [w.moved], open: false });
+  // no text says Android outside the part only Android gets, nor Tailscale outside a tailnet
+  for (const s of [w.tailnet, w.unreachableTailscale, w.noAnswerTailscale, w.pushedTailscale('14:07'), w.pushesStill, w.moved]) expect(s).not.toContain('Android');
   for (const s of [w.unreachable, w.pushed('14:07'), w.noAnswer, t.phone.notAnsweringWhy]) expect(s).not.toContain('Tailscale');
-  expect(w.unreachable).toContain('Obeya is not running');
-  expect(w.unreachableTailscale).toContain('Obeya is not running');
 });

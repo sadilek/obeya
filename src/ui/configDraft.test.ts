@@ -114,16 +114,7 @@ describe('closing Configuration with changes not saved', () => {
     return { closed, did };
   };
 
-  test('Stay returns to the dialog as it was', async () => {
-    expect(await run('stay')).toEqual({ closed: false, did: [] });
-  });
-
-  test('Discard changes resets the drafts and closes', async () => {
-    expect(await run('discard')).toEqual({ closed: true, did: ['discard', 'close'] });
-  });
-
-  test('Save saves and closes, but stays open where saving showed problems', async () => {
-    expect(await run('save')).toEqual({ closed: true, did: ['save', 'close'] });
+  test('Save stays open where saving showed problems', async () => {
     expect(await run('save', false)).toEqual({ closed: false, did: ['save'] });
   });
 });

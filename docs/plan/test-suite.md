@@ -75,8 +75,6 @@ regardless of core count.
      pushes it to `1.0 s`.
    - `src/ui/strings.test.ts:111-118`: `now.getDate() - 1` crosses into the previous year on 1
      January and fails every New Year's Day.
-   - `src/server/config.test.ts:669-673`: `expands ~ in paths` returns early and asserts nothing
-     whenever `tmpdir()` is outside `$HOME` (true on macOS, Linux and Windows CI).
    - `src/server/hosts.ts:68`: `terminalPath` kills only the wrapper subshell, leaking an orphaned
      `sleep 15` process on every `readPath()` (~60+ leaked `sleep` processes per run).
    - `src/server/folder-processes.ts:203`: remote `endProcessesIn` executes an unconditional
@@ -92,8 +90,7 @@ regardless of core count.
      `listeners.test.ts:101-106`, `remote.test.ts:143,392`, `sandbox.test.ts:63`,
      `workers-demo.test.ts:215`).
    - Temp files created inside the repo root (`app-command.test.ts:52`) and real `$HOME`
-     (`opencode.test.ts:187,201,217,254`, `opencode-hosts.test.ts:142`), and `scripts/hero-video/tipjar/calc.test.js`
-     (a demo-app fixture, not an Obeya test) executed as its own test worker on every run.
+     (`opencode.test.ts:187,201,217,254`, `opencode-hosts.test.ts:142`).
 
 ### What is already good and stays untouched
 
@@ -127,7 +124,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
 
 ## Workstreams
 
-- [ ] **W1:** Delete useless, vacuous, duplicate and overly brittle tests. Exclude
+- [x] **W1:** Delete useless, vacuous, duplicate and overly brittle tests. Exclude
   `scripts/hero-video/tipjar/` from `bun run test` so the hero-video fixture `calc.test.js` no
   longer runs as a test worker. Delete tautological and trivial micro-files (`src/ui/barFit.test.ts`,
   `src/ui/pasteHint.test.ts`, `src/ui/aside.test.ts`, `src/ui/selection.test.ts`,
@@ -151,6 +148,15 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   asset-count checks, `src/server/workers.test.ts:367-413`, `src/server/canvas.test.ts:1624-1634`).
   Expected win: ~15–20 fewer Bun worker processes, ~50+ useless/duplicate tests gone, ~15–20 s
   summed saved.
+  Done (measured 2026-12-15, same machine, per-file times from Bun's JUnit report): 205 → 195
+  test files, 2,948 → 2,900 tests, summed file time 765.4 s → 749.3 s (−16.1 s); wall-clock
+  71.9 s → 70.3 s, still bound by `browser.test.ts` (W2). Kept rather than deleted, as each guards
+  an invariant nothing else tests: `scripts/release.test.ts`'s check that the Mac update is named
+  after its DMG (as `sign-mac.ts` names it), the save-with-problems case of
+  `src/ui/configDraft.test.ts`, and the overlapping `site.test.ts` / `share.test.ts` tests whose
+  plan line numbers fell mid-test (only the duplicated whole tests went). The `~` test in
+  `config.test.ts` now stubs `homedir()` and runs everywhere.
+  Line numbers in the later workstreams refer to `d527effe`; W1 shifted some by a few lines.
 - [ ] **W2:** Cut the 55.8 s browser and Playwright critical path. Touches `plugin/skills/browser/`,
   `plugin/lib/` and `plugin/skills/demo/lib/overlay.test.ts`; after W1. Add an optional
   `OBEYA_BROWSER_TIMEOUT_MS` override (default 30 s) in `plugin/skills/browser/lib/browser.ts` so

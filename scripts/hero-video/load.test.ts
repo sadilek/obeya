@@ -46,7 +46,8 @@ test('the warning names why, what uses the memory or the cores, and how to go on
 });
 
 test('a quiet machine is said to be one, with what it swaps', () => {
-  expect(quiet(quietMachine)).toBe('The machine is quiet enough: 20% of its 14 cores in use, nothing swapped.');
+  expect(quiet(quietMachine)).toContain('20% of its 14 cores in use, nothing swapped');
   expect(quiet({ ...quietMachine, swap: 50_000 })).toContain('under 1 MB a second swapped');
-  expect(quiet({ cpu: 0.2, cores: 8 })).toBe('The machine is quiet enough: 20% of its 8 cores in use.');
+  // without a swap reading it says nothing of swapping
+  expect(quiet({ cpu: 0.2, cores: 8 })).not.toContain('swapped');
 });

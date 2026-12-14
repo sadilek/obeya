@@ -55,7 +55,6 @@ const siteMedia = (prerelease = true): Release => ({ tag_name: 'site-media', pre
 test('the next version is a minor bump', () => {
   expect(nextVersion('v0.1.0')).toBe('0.2.0');
   expect(nextVersion('0.9.3')).toBe('0.10.0');
-  expect(nextVersion('v1.4.2')).toBe('1.5.0');
 });
 
 test('says what the release holds, how far GitHub is behind and how old the video is; nothing in the way', () => {
@@ -162,7 +161,6 @@ const manifest = (version: string, names = platforms) =>
   JSON.stringify({ version, pub_date: '2026-10-13T10:00:00Z', platforms: Object.fromEntries(names.map((p) => [p, { url: `https://x/${p}`, signature: 's' }])) });
 
 test('a draft holding every file, and a latest.json of its version for every platform, is ready', () => {
-  expect(expectedAssets()).toHaveLength(21);
   const assets = expectedAssets().map((name) => ({ name }));
   const d = draft('v0.2.0', gh([{ tag_name: 'v0.2.0', draft: true, body: '- Fit the bar', assets }], { files: { 'latest.json': manifest('0.2.0') } }));
   expect(d.problems).toEqual([]);

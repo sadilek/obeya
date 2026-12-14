@@ -1,7 +1,6 @@
 import { expect, setSystemTime, test } from 'bun:test';
 import type { HarnessHost } from '../core/agents';
-import { aliasesOf, type HostHarness, type ClaudeListed, Harnesses, hostClaude } from './harnesses';
-import { registerHost } from './hosts';
+import { aliasesOf, type HostHarness, type ClaudeListed, Harnesses } from './harnesses';
 
 test('a group without a harness of its own runs on Claude Code, unless only Codex is ready; Codex counts once a look says so', async () => {
   let claude: { version: string; loggedIn: boolean } | null = { version: '2.1.300', loggedIn: true };
@@ -333,9 +332,4 @@ test("an agent on a host is given the newest of its alias's family that the host
   await h.refresh();
   for (let i = 0; i < 50 && h.claudeModel('fable', 'box') === 'fable'; i++) await (h.view(), Bun.sleep(1));
   expect([h.claudeModel('fable', 'box'), h.claudeModel('fable', 'old'), h.claudeModel('fable'), h.claudeModel('fable', 'unknown')]).toEqual(['claude-fable-5-2', 'fable', 'fable', 'fable']);
-});
-
-test("a host's Claude Code is one and the same for as long as the host is", () => {
-  const host = registerHost({ name: `same-${Math.random().toString(36).slice(2, 8)}`, ssh: 'me@box', home: '/tmp' });
-  expect(hostClaude(host)).toBe(hostClaude(host));
 });

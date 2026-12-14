@@ -1,2 +1,4 @@
 [test]
 preload = ["./src/server/test-setup.ts"]
+# the hero video's example app brings a test of its own: the app's, not Obeya's
+pathIgnorePatterns = ["scripts/hero-video/tipjar/**"]

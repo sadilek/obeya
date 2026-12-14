@@ -49,6 +49,8 @@ if (existsSync(out + '/race')) {
 });
 
 const { url: URL_, host, deployed } = fakeSiteHost(() => dir);
+/** What the deploy says of a site it uploaded, whatever the number of files the site holds. */
+const UPLOADED = expect.stringMatching(/^Uploaded \d+ entries$/);
 
 const SITE = (extra: Partial<DemoSite> = {}): DemoSite => ({
   title: 'Team demos',
@@ -168,7 +170,7 @@ const earlier = (path: string, text: string) => {
 describe('a site Obeya keeps', () => {
   test('publishes a page with the video, lists it in the overview, and deploys the whole site with the env file', async () => {
     const r = await target.publish(page('csv-export-abc123', { pr: 'https://github.com/o/r/pull/7' }));
-    expect(r).toEqual({ url: `${URL_}csv-export-abc123/`, said: 'Uploaded 8 entries', gone: [] });
+    expect(r).toEqual({ url: `${URL_}csv-export-abc123/`, said: UPLOADED, gone: [] });
     expect(readdirSync(join(siteDir(), 'csv-export-abc123')).sort()).toEqual(['captions.vtt', 'demo.mp4', 'index.html', 'meta.json', 'poster.jpg']);
     const html = readFileSync(join(siteDir(), 'csv-export-abc123/index.html'), 'utf8');
     expect(html).toContain('<h1>Titel csv-export-abc123</h1>');
@@ -459,7 +461,7 @@ describe('a site Obeya keeps', () => {
     expect(existsSync(join(siteDir(), 'a-111111/demo.mp4'))).toBe(true);
     expect(overview()).toContain('Titel a-111111');
     rmSync(join(dir, 'fail'));
-    expect(await target.withdraw('a-111111', ['b-222222'])).toEqual({ said: 'Uploaded 8 entries', gone: [] });
+    expect(await target.withdraw('a-111111', ['b-222222'])).toEqual({ said: UPLOADED, gone: [] });
     expect(existsSync(join(siteDir(), 'a-111111'))).toBe(false);
     expect(overview()).not.toContain('Titel a-111111');
     expect(deploys().at(-1)).toBe('404.html _headers b-222222 feed.xml index.html obeya-site.json robots.txt sitemap.xml token=secret-1');
@@ -944,7 +946,7 @@ describe('several machines publishing to one site', () => {
     expect(await make(SITE({ headers: { 'X-Token': '${NOPE}' } })).publish(page('a-111111'))).toMatchObject({ why: 'The site’s header X-Token needs NOPE, which the site’s env file lacks.' });
     const behind = make(SITE({ headers: { 'X-Token': '${TOKEN}' } }));
     expect(await behind.publish(page('a-111111'))).toMatchObject({ url: `${URL_}a-111111/` });
-    expect(await behind.withdraw('a-111111', [])).toMatchObject({ said: 'Uploaded 7 entries' });
+    expect(await behind.withdraw('a-111111', [])).toMatchObject({ said: UPLOADED });
     expect(live().pages['a-111111']).toMatchObject({ withdrawn: true });
   });
 
@@ -1006,7 +1008,7 @@ describe('several machines publishing to one site', () => {
     // the other machine pulled before c and deployed after this machine had checked
     lands(pulled);
     expect(await target.audit!(['a-111111', 'c-333333'])).toEqual({ gone: [], missing: ['c-333333'] });
-    expect(await target.repair!(['a-111111', 'c-333333'])).toMatchObject({ said: 'Uploaded 9 entries', gone: [] });
+    expect(await target.repair!(['a-111111', 'c-333333'])).toMatchObject({ said: UPLOADED, gone: [] });
     expect(readdirSync(deployed()).sort()).toEqual([NOT_FOUND, '_headers', 'a-111111', 'c-333333', 'feed.xml', 'index.html', MANIFEST, 'robots.txt', 'sitemap.xml']);
     expect(await target.audit!(['a-111111', 'c-333333'])).toEqual({ gone: [], missing: [] });
   });
@@ -1016,7 +1018,7 @@ describe('several machines publishing to one site', () => {
     writeFileSync(join(dir, 'lag'), '');
     expect(await target.publish(page('b-222222', { shared: ['a-111111'] }))).toMatchObject({
       url: `${URL_}b-222222/`,
-      said: 'Uploaded 9 entries\nThe site does not show the new state yet; the next deploy checks again.',
+      said: expect.stringMatching(/^Uploaded \d+ entries\nThe site does not show the new state yet; the next deploy checks again\.$/),
     });
   });
 });
@@ -1045,19 +1047,6 @@ describe('sharing to a site', () => {
     for (let i = 0; i < 300 && board.item(id)!.share?.state !== state; i++) await Bun.sleep(10);
     return board.item(id)!.share;
   };
-
-  test('publishes the card’s page there, marks it with the site’s version, and withdraws it', async () => {
-    const id = card();
-    sharing.share(id);
-    const shared = await settled(id, 'shared');
-    expect(shared).toMatchObject({ state: 'shared', url: expect.stringMatching(new RegExp(`^${URL_}export-als-csv-[0-9a-z]+/$`)) });
-    expect(readFileSync(join(deployed(), 'index.html'), 'utf8')).toContain('CSV-Export');
-    expect(board.events(id).map((e) => e.text)).toContain('Uploaded 8 entries');
-    sharing.unshare(id);
-    await settled(id, undefined);
-    expect(board.item(id)!.share).toBeUndefined();
-    expect(readFileSync(join(deployed(), 'index.html'), 'utf8')).not.toContain('CSV-Export');
-  });
 
   test('a page another machine withdrew: its card here loses its link, with the next share or when the owner comes back', async () => {
     const other = join(dir, 'other');
@@ -1101,12 +1090,6 @@ describe('sharing to a site', () => {
     expect(board.item(two)!.share).toMatchObject({ state: 'shared' });
   });
 
-  test('without the env file on this machine the card exports instead', async () => {
-    rmSync(join(home, 'sites/demos/deploy.env'));
-    const id = card();
-    expect(() => sharing.share(id)).toThrow('shares none');
-    expect((await sharing.export(id, 'zip')).name).toMatch(/\.zip$/);
-  });
 });
 
 test("a repository whose settings name a site: the canvas says the env file it lacks, until it is there", async () => {

@@ -78,27 +78,32 @@ test("a task's conversation: the owner's words, the worker's replies and handove
   expect(pending).toEqual([]);
 });
 
-test("Obeya's lines that the plan doc ticked a workstream off stand as lines: they say why the card is done", () => {
-  const stopped = ev('state', 'owner', 'Gestoppt.');
-  const freed = ev('state', 'obeya', MESSAGES.de.worker.tickedFreed);
-  const merged = ev('state', 'obeya', MESSAGES.en.worker.mergedTicked);
-  expect(talkTurns([stopped, freed, merged]).shown).toEqual([
-    { e: stopped, steps: [], line: true },
-    { e: freed, steps: [], line: true },
-    { e: merged, steps: [], line: true },
-  ]);
-});
-
-test("Obeya's lines on a pull request closed without a merge stand as lines after the agent's reply: why the card is live, or asked again", () => {
-  const reply = ev('talk', 'worker', 'GitHub refuses to reopen docs #3.');
-  const onBase = ev('state', 'obeya', MESSAGES.en.pr.closedOnBase('docs #3'));
-  const still = ev('state', 'obeya', MESSAGES.de.worker.prStillClosed);
-  const { shown, pending } = talkTurns([reply, onBase, still], { over: true });
-  expect(shown.slice(1)).toEqual([
-    { e: onBase, steps: [], line: true },
-    { e: still, steps: [], line: true },
-  ]);
-  expect(pending).toEqual([]);
+test("Obeya's lines that say why a card is where it is stand as lines after the agent's words, in either language", () => {
+  for (const l of ['de', 'en'] as const) {
+    const m = MESSAGES[l];
+    const lines = [
+      // the plan doc ticked a workstream off: why the card is done
+      m.worker.tickedFreed,
+      m.worker.mergedTicked,
+      // a pull request closed without a merge: why the card is live, or asked again
+      m.pr.closedOnBase('docs #3'),
+      m.worker.prStillClosed,
+      // the agent stopped without answering
+      m.worker.unanswered,
+      // a card waits for others before it starts
+      m.coordinator.waitsFor('“Export”', m.coordinator.drawn),
+      m.coordinator.waitsFor('“Export”', m.coordinator.likelyConflict),
+      // a review card's merge, also one Obeya makes on an approval kept through a conflict
+      m.worker.mergingResolved(12),
+      m.worker.mergedContribution(12),
+    ];
+    for (const text of lines) {
+      const reply = ev('talk', 'worker', 'Done.');
+      const line = ev('state', 'obeya', text);
+      const { shown, pending } = talkTurns([reply, line], { over: true });
+      expect([text, shown, pending]).toEqual([text, [{ e: reply, steps: [] }, { e: line, steps: [], line: true }], []]);
+    }
+  }
 });
 
 test("Obeya's line that it linked the demo on the pull request stands, with the link, so the owner sees it without opening the steps", () => {
@@ -873,16 +878,6 @@ test("Obeya's conversation shows it at work while it reads the owner's words or 
   expect(obeyaWorks([{ ...inSheet, answer: 'Erledigt.' }])).toBe(false);
 });
 
-test('the line that the agent stopped without answering stands, not as a step of an agent at work', () => {
-  const asked = ev('hint', 'owner', 'Und im Westen?');
-  const failed = ev('error', 'obeya', 'No conversation found');
-  const unanswered = ev('state', 'obeya', MESSAGES.de.worker.unanswered);
-  const t = talkTurns([asked, failed, unanswered], { over: true });
-  expect(t.shown.map((x) => x.e)).toEqual([asked, failed, unanswered]);
-  expect(t.shown[2]).toMatchObject({ line: true });
-  expect(t.pending).toEqual([]);
-});
-
 test('a question nobody waits on shows how it ended, the same on every kind of card', () => {
   const format = { text: 'Welches Format?', options: ['CSV', 'Excel'] };
   const whom = { text: 'Für wen?', options: ['Vermieter', 'Verwalter'] };
@@ -951,29 +946,6 @@ test('a question nobody waits on shows how it ended, the same on every kind of c
   expect(coordinatorReads([p1, p2, along])).toBe(false);
   // an archived card's question nobody answered was left open too
   expect(cardTalk(idea, [reply, q1], true).shown[1]).toEqual({ e: q1, steps: [], end: 'left' });
-});
-
-test("Obeya's line that a card waits for others before it starts stands, in either language", () => {
-  const k = MESSAGES.en.coordinator;
-  const drawn = ev('state', 'obeya', k.waitsFor('“Export”', k.drawn));
-  const inferred = ev('state', 'obeya', MESSAGES.de.coordinator.waitsFor('„Export“', MESSAGES.de.coordinator.likelyConflict));
-  const t = talkTurns([drawn, inferred], { over: false });
-  expect(t.shown.map((x) => x.e)).toEqual([drawn, inferred]);
-  expect(t.shown.every((x) => x.line)).toBe(true);
-});
-
-test("a review card's merge, also one Obeya makes on an approval kept through a conflict, stands as a line", () => {
-  for (const l of ['de', 'en'] as const) {
-    const w = MESSAGES[l].worker;
-    const handover = ev('review', 'worker', 'Resolved.');
-    const merging = ev('state', 'obeya', w.mergingResolved(12));
-    const merged = ev('state', 'obeya', w.mergedContribution(12));
-    expect(talkTurns([handover, merging, merged]).shown).toEqual([
-      { e: handover, steps: [] },
-      { e: merging, steps: [], line: true },
-      { e: merged, steps: [], line: true },
-    ]);
-  }
 });
 
 test("Obeya's reply on a card that created new cards stays visible with its links instead of folding away", () => {

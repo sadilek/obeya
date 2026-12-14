@@ -21,7 +21,9 @@ describe('the language of a text', () => {
 });
 
 test("the owner's language names that of the task outright where Obeya can tell it", () => {
-  expect(ownersLanguage('de', "the card's task", 'en')).toContain("until they have said anything, English, the language the card's task is written in.");
-  expect(ownersLanguage('en', "the card's task")).toContain("until they have said anything, the language the card's task is written in (where it tells none, English).");
-  expect(ownersLanguage('de')).toContain('until they have said anything, German.');
+  // told by the task: that language, whatever the conversation's
+  expect(ownersLanguage('de', "the card's task", 'en')).toMatch(/until they have said anything, English\b/);
+  // the task's own, with the conversation's where the task tells none
+  expect(ownersLanguage('en', "the card's task")).toMatch(/until they have said anything, the language the card's task is written in \(where it tells none, English\)/);
+  expect(ownersLanguage('de')).toMatch(/until they have said anything, German\b/);
 });

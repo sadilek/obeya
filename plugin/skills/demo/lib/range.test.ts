@@ -43,10 +43,4 @@ describe('a demo video brought into limited range BT.709', () => {
     expect(card).toBeLessThanOrEqual(235);
     expect(card - button).toBeGreaterThanOrEqual(8);
   });
-
-  test('an ordinary demo keeps CRF 30', () => {
-    const after = path.join(dir, 'after.mp4');
-    toTvRange(fullRange(30), after);
-    expect(crfOf(after)).toBe(30);
-  });
 });

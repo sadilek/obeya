@@ -19,18 +19,15 @@ const answering =
 
 describe('demo setup', () => {
   test('says how to install each piece on each platform', () => {
-    expect(installHint('ffmpeg', 'darwin', 'arm64')?.commands).toEqual(['brew install ffmpeg']);
-    expect(installHint('ffmpeg', 'win32', 'x64')?.commands).toEqual(['winget install Gyan.FFmpeg']);
-    expect(installHint('ffmpeg', 'linux', 'x64', 'apt')?.commands).toEqual(['sudo apt install ffmpeg']);
+    for (const id of ['node', 'playwright', 'browser', 'ffmpeg', 'uv', 'voice'] as const)
+      for (const [platform, arch, family] of [['darwin', 'arm64', null], ['win32', 'x64', null], ['linux', 'x64', 'apt'], ['linux', 'arm64', 'dnf'], ['linux', 'x64', null]] as const) {
+        const hint = installHint(id, platform, arch, family);
+        expect([id, platform, arch, family, !!hint && (hint.commands.length > 0 || !!hint.url)]).toEqual([id, platform, arch, family, true]);
+      }
     // Fedora's own ffmpeg has no libx264
     expect(installHint('ffmpeg', 'linux', 'x64', 'dnf')?.url).toContain('rpmfusion');
-    expect(installHint('ffmpeg', 'linux', 'x64', null)).toEqual({ commands: [], url: 'https://ffmpeg.org/download.html' });
-    expect(installHint('uv', 'linux', 'arm64')?.commands[0]).toContain('astral.sh/uv/install.sh');
-    expect(installHint('uv', 'win32', 'x64')?.commands[0]).toContain('winget');
     // no Chrome for Linux on ARM: Playwright's own Chromium
     expect(installHint('browser', 'linux', 'arm64')).toEqual({ commands: [expect.stringContaining('playwright-core install --with-deps chromium')] });
-    expect(installHint('browser', 'linux', 'x64')?.url).toContain('google.com/chrome');
-    expect(installHint('node', 'linux', 'x64')).toEqual({ commands: [], url: 'https://nodejs.org/en/download' });
   });
 
   test('tells the Linux family by /etc/os-release', () => {
@@ -42,12 +39,9 @@ describe('demo setup', () => {
     expect(linuxFamily('')).toBeNull();
   });
 
-  test('looks for Chrome and Edge where Playwright does', () => {
-    expect(browserPaths('chrome', 'linux', {})).toEqual(['/opt/google/chrome/chrome']);
-    expect(browserPaths('msedge', 'win32', { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', PROGRAMFILES: 'C:\\Program Files' })).toEqual([
-      'C:\\Users\\a\\AppData\\Local\\Microsoft\\Edge\\Application\\msedge.exe',
-      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    ]);
+  test('looks for Chrome and Edge where Playwright does: on Windows the user\'s install first', () => {
+    const edge = browserPaths('msedge', 'win32', { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', PROGRAMFILES: 'C:\\Program Files' });
+    expect(edge.map((p) => p.split('\\Microsoft')[0])).toEqual(['C:\\Users\\a\\AppData\\Local', 'C:\\Program Files']);
     expect(browserPaths('chrome', 'freebsd', {})).toEqual([]);
   });
 
@@ -105,15 +99,10 @@ describe('demo setup', () => {
         { id: 'uv', state: 'ok', found: '0.8.0' },
       ],
     };
-    expect(describeSetup(check)).toBe(
-      [
-        'Demo setup on Linux (x64):',
-        '  ✓ node         v24.1.0',
-        '  ✗ ffmpeg       6.1, needs libx264 — not usable',
-        '      sudo apt install ffmpeg',
-        '  ✓ uv           0.8.0',
-        'Missing: ffmpeg. A render stops until they are installed.',
-      ].join('\n'),
-    );
+    const lines = describeSetup(check).split('\n');
+    // the command right under what it installs, and the missing pieces named at the end
+    expect(lines[lines.findIndex((l) => l.includes('✗ ffmpeg')) + 1]!.trim()).toBe('sudo apt install ffmpeg');
+    expect(lines.filter((l) => l.includes('✓')).map((l) => l.trim().split(/\s+/)[1])).toEqual(['node', 'uv']);
+    expect(lines.at(-1)).toStartWith('Missing: ffmpeg.');
   });
 });

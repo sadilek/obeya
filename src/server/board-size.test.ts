@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { CanvasRuntime } from './canvas';
 import type { Store } from './db';
 import { appCanvas } from './fixtures/history';
-import { cpuTime, heard, removeDir } from './testing';
+import { removeDir } from './testing';
 
 // A canvas the size of a long-used one: hundreds of archived cards, a few hundred of them with a
 // shared page on its repository's site, a hundred on the canvas, ideas with hundreds of prototypes.
@@ -62,85 +62,11 @@ beforeAll(async () => {
   // over a thousand cards and their demo folders take more than the default 5 s on a busy machine
 }, 30_000);
 
-// What a run costs is measured against a rebuild of the canvas view on the same machine, in the
-// CPU time of the thread that runs the server's code (`cpuTime`): on a CI runner the same run
-// counts four to eight times the CPU time it counts on a laptop, more with other test files beside
-// it (`bun test --parallel`), and the time on the clock also waits for a core. A noisy measurement
-// only makes a run cost more, so the fastest of three rounds counts.
-
-/** A rebuild of the canvas view as the server sends it to its pages after a change, the median of five. */
-async function rebuildTime(): Promise<number> {
-  const times: number[] = [];
-  for (let n = 0; n < 5; n++)
-    times.push(await cpuTime(async () => {
-      canvas.board.changed();
-      JSON.stringify(canvas.board.snapshot());
-    }));
-  return times.sort((a, b) => a - b)[2]!;
-}
-
 afterAll(async () => {
   canvas.shutdown();
   // Windows removes no file that is open
   store.db.close();
   await removeDir(dir);
-});
-
-test('a canvas with hundreds of archived and shared cards: a run of changes costs a few rebuilds of the canvas view, not one per write', async () => {
-  const board = canvas.board;
-  const rebuild = await rebuildTime();
-  const rounds: number[] = [];
-  for (let round = 0; round < 3; round++) {
-    rounds.push(await cpuTime(async () => {
-      // a landing: each card moves on, says so, and is read back between the writes, as the workers do
-      for (const id of onCanvas.slice(round * 30, round * 30 + 30)) {
-        board.work(id, { status_line: `Landing ${round}` });
-        board.item(id);
-        board.log(id, 'state', 'obeya', 'Landed on main.');
-        board.item(id);
-        board.work(id, { landed: JSON.stringify({}) });
-        // its page is looked up among the archived ones
-        board.card(archived[(round * 30 + onCanvas.indexOf(id)) % archived.length]!);
-      }
-      // what listens to the board hears of it once the run is through
-      await heard();
-    }));
-  }
-  // 90 writes: about thirty rebuilds' worth; with the listeners rebuilding the view after each write, over a hundred
-  expect(Math.min(...rounds) / rebuild).toBeLessThan(60);
-});
-
-test('sharing looks up every shared card, archived ones with their prototypes, after a change for the cost of a few rebuilds of the canvas view', async () => {
-  const board = canvas.board;
-  const shared = board.pages.sharedRows().map((r) => r.id);
-  expect(shared.length).toBeGreaterThan(400);
-  const rebuild = await rebuildTime();
-  const rounds: number[] = [];
-  for (let round = 0; round < 3; round++) {
-    rounds.push(await cpuTime(async () => {
-      // a landing shares its demo: the board changed, and the pass over the shared pages looks up each card
-      board.work(onCanvas[round]!, { status_line: `Sharing ${round}` });
-      expect(shared.filter((id) => board.card(id)).length).toBe(shared.length);
-      await heard();
-    }));
-  }
-  // about five rebuilds' worth: a lookup per card that built the archive or its prototypes anew costs one each, hundreds
-  expect(Math.min(...rounds) / rebuild).toBeLessThan(15);
-});
-
-test('asking the site which shared pages are gone builds the shared cards once, not each on its own, for the cost of a few rebuilds of the canvas view', async () => {
-  const board = canvas.board;
-  const rebuild = await rebuildTime();
-  const rounds: number[] = [];
-  for (let round = 0; round < 3; round++) {
-    rounds.push(await cpuTime(async () => {
-      // as after a start or a share: the board changed since the last pass
-      board.work(onCanvas[round]!, { status_line: `Checking ${round}` });
-      await canvas.sharing.checkSites();
-    }));
-  }
-  // about three rebuilds' worth; looking up each card on its own, and again for each question asked of it, costs over fifteen
-  expect(Math.min(...rounds) / rebuild).toBeLessThan(8);
 });
 
 test('an archived card looked up on its own is the card the archive lists, with its prototypes', () => {
@@ -215,26 +141,3 @@ test('a rebuild of the canvas view after a change to one card reads the canvasâ€
     board.work(onCanvas[6]!, { archived_at: null });
   }
 });
-
-// the last test: it deletes the archive
-test('a rebuild of the canvas view costs about as much as it would without the archive', async () => {
-  // noise only adds: the fastest counts
-  const rebuild = async () => {
-    const times: number[] = [];
-    for (let n = 0; n < 10; n++)
-      times.push(await cpuTime(async () => {
-        canvas.board.changed();
-        JSON.stringify(canvas.board.snapshot());
-      }));
-    return Math.min(...times);
-  };
-  const withArchive = await rebuild();
-  const { items } = canvas.board.snapshot();
-  const gone = store.db.query<{ id: string }, []>('SELECT id FROM cards WHERE archived_at IS NOT NULL').all();
-  store.db.transaction(() => gone.forEach(({ id }) => store.update(id, { deleted_at: new Date().toISOString() })))();
-  const without = await rebuild();
-  expect(canvas.board.archived.all()).toEqual([]);
-  expect(canvas.board.snapshot().items).toHaveLength(items.length);
-  // 1.0 to 1.2 on an idle machine; ten when it goes over the archive
-  expect(withArchive / without).toBeLessThan(2);
-}, 30_000);

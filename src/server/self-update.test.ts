@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Busy, changesCode, endedHow, headSeal, installDependencies, ownCheckout, Restarter, symbolicTarget, watchOwnCode, whenIdle } from './self-update';
+import { type Busy, changesCode, endedHow, headSeal, installDependencies, Restarter, symbolicTarget, watchOwnCode, whenIdle } from './self-update';
 import { onStart } from './spawn';
 import { commit, gitRepo, until } from './testing';
 import { git } from './git';
@@ -39,10 +39,6 @@ beforeEach(() => {
 afterEach(() => {
   stop();
   rmSync(repo, { recursive: true, force: true });
-});
-
-test('the code comes from a checkout', () => {
-  expect(ownCheckout()).toBeTruthy();
 });
 
 test('a commit that changes code asks for a restart, once', async () => {

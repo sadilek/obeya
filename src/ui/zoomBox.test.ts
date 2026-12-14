@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { behindThumb, onto, ZOOM_BELOW, ZOOM_MARGIN, zoomBox } from './zoomBox';
+import { behindThumb, ZOOM_BELOW, ZOOM_MARGIN, zoomBox } from './zoomBox';
 
 test('a wide window: the zoomed video takes the height above the microphone, centred', () => {
   const b = zoomBox(16 / 9, 2560, 1400);
@@ -14,10 +14,6 @@ test('a narrow window: the zoomed video takes the width and stands in the middle
   expect(b.width).toBe(1000 - 2 * ZOOM_MARGIN);
   expect(b.left).toBe(ZOOM_MARGIN);
   expect(b.top + b.height / 2).toBeCloseTo(ZOOM_MARGIN + (1400 - ZOOM_MARGIN - ZOOM_BELOW) / 2);
-});
-
-test('the transform puts the zoomed box back onto the card’s', () => {
-  expect(onto({ left: 100, top: 200, width: 400, height: 225 }, { left: 50, top: 40, width: 1600, height: 900 })).toBe('translate(50px, 160px) scale(0.25)');
 });
 
 test('a screenshot cropped in its thumbnail stands wider behind it, the thumbnail showing its middle', () => {

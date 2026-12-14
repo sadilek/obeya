@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import os, { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { DemoSettingsView, LanguageView } from '../core/types';
 import { blocksSaving, type CanvasConfig, type ConfigView } from '../core/config';
@@ -667,9 +667,14 @@ describe("Obeya's configuration", () => {
   });
 
   test('expands ~ in paths', async () => {
-    const home = process.env.HOME!;
-    if (!web.startsWith(`${home}/`)) return;
-    expect((await config('file', []).check([{ repos: [{ path: `~${web.slice(home.length)}` }] }])).problems).toEqual([]);
+    // the folder the repository lies in stands in for the home
+    const home = spyOn(os, 'homedir').mockReturnValue(dirname(web));
+    try {
+      expect((await config('file', []).check([{ repos: [{ path: `~/${basename(web)}` }] }])).problems).toEqual([]);
+      expect((await config('file', []).check([{ repos: [{ path: '~/no-such-repo' }] }])).problems).toMatchObject([{ code: 'notRepo' }]);
+    } finally {
+      home.mockRestore();
+    }
   });
 });
 

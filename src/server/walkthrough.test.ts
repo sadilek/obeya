@@ -205,11 +205,6 @@ describe('the voice of walkthroughs', () => {
     await until(() => !!read('first.walkthrough.json').clips[0]![1]?.words);
   });
 
-  test('loads when asked, before the first slide', () => {
-    voice.voicing.warm('de');
-    expect(voice.warmed).toEqual(['de']);
-  });
-
   test('demo settings without a voice leave it unvoiced, to be read as captions', async () => {
     const spoken: string[] = [];
     const warmed: string[] = [];

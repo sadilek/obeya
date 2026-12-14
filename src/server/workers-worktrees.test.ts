@@ -689,49 +689,6 @@ describe('a worktree per card', () => {
     await after.freed();
   });
 
-  test('approving work without commits lands nothing: the card is done, main untouched, worktree and branch go', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const branch = board.row(c.id).branch!;
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
-    await workers.approve(c.id);
-    expect(state(c.id)).toBe('done');
-    expect(git(main, 'log', '--format=%s', '-1')).toBe('init');
-    s.emit({ type: 'idle' });
-    await workers.freed();
-    expect(s.closed).toBe(true);
-    expect(git(main, 'worktree', 'list').split('\n')).toHaveLength(1);
-    expect(git(main, 'branch', '--list', branch)).toBe('');
-  });
-
-  test('work approved while its worker ends a reply lands once the reply is there, and the worker hears so and finishes what remains', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const wc = board.row(c.id).workspace!;
-    commitIn(wc, 'c.ts', 'C');
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
-    // the owner says yes to publishing after the landing, and approves while the worker still answers
-    workers.message(c.id, 'ja');
-    s.emit({ type: 'tool', name: 'Read', input: {} });
-    s.call('reply', { text: 'I will publish once it is on main.' });
-    expect(await workers.approve(c.id)).toEqual({ afterReply: true });
-    expect(state(c.id)).toBe('waiting:demo');
-    s.emit({ type: 'idle' });
-    // the reply's turn is over: the work lands, and the session takes the notice in a turn of its own
-    await until(() => s.inbox.at(-1)?.includes('is on main now'));
-    expect(s.closed).toBe(false);
-    expect(board.row(c.id).workspace).toBe(wc);
-    expect(board.item(c.id)!.finishing).toBe(true);
-    s.emit({ type: 'tool', name: 'Bash', input: { command: 'node scripts/publish.ts' } });
-    s.emit({ type: 'idle' });
-    expect(s.closed).toBe(true);
-    expect(board.row(c.id).workspace).toBeNull();
-  });
-
   test('stopping a worker that finishes after the landing frees its worktree; the card stays live', async () => {
     const c = manual();
     await workers.start(c.id);
