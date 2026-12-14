@@ -621,7 +621,6 @@ async function listTabs(port: number) {
   for (const tab of await pageTabs(port)) console.log(`${tab.id}  ${tab.url}  ${JSON.stringify(tab.title)}`);
 }
 
-/** Sends `tab` to `url` and prints its id, once the page has loaded unless `noWait`. */
 /** How long a new tab may take to get the init script that silences its `speechSynthesis`; milliseconds where it works. */
 const SILENCE_WAIT_MS = 10_000;
 
@@ -629,8 +628,8 @@ const SILENCE_WAIT_MS = 10_000;
  * Waits until the new tab `tab` has the init script that silences its `speechSynthesis`
  * (`silenceSpeech`), which its blank page shows. Navigated before then, the page's first scripts
  * ran without it: a navigation this command asks for goes ahead while the tab still waits for the
- * browser's own connection, which then added the script only once the page had loaded (Linux,
- * Playwright 1.66, 2026-12-14).
+ * browser's own connection, which then added the script only once the page had loaded (Linux and
+ * macOS, Playwright 1.66, 2026-12-14).
  */
 async function silenced(tab: Tab) {
   const deadline = Date.now() + SILENCE_WAIT_MS;
@@ -640,6 +639,7 @@ async function silenced(tab: Tab) {
   }
 }
 
+/** Sends `tab` to `url` and prints its id, once the page has loaded unless `noWait`. */
 async function navigate(port: number, tab: Tab, url: string, noWait: boolean) {
   await cdp(tab.webSocketDebuggerUrl, 'Page.navigate', { url });
   if (!noWait) await waitForLoad(port, tab.id);
