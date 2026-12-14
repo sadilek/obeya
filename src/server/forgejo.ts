@@ -2,7 +2,7 @@
 // the login git has for the host. Tests use canned answers.
 
 import { messageOf } from '../core/text';
-import { editedAt, type Forge, type PrStatus, parsePrUrl, reviewComment, withBodyFile } from './forge';
+import { editedAt, type Forge, type PrStatus, parsePrUrl, refInPath, reviewComment, withBodyFile } from './forge';
 import { spawnOutput } from './spawn';
 import { gitCredential, gitTry, LOGIN_TTL } from './git';
 
@@ -146,7 +146,7 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
     return at;
   };
   return {
-    async status(cwd, url) {
+    async status(cwd, url, known) {
       const { base, repo, pull, number } = where(url);
       // side by side where one call does not need another's answer: each is a round trip to the server
       const [pr, allReviews, conversation, commits, viewer] = await Promise.all([
@@ -181,10 +181,10 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
       const conflict = !pr.mergeable && !pr.draft && unmergeable.get(url) === pr.head.sha;
       if (pr.mergeable || pr.draft) unmergeable.delete(url);
       else unmergeable.set(url, pr.head.sha);
-      // closed unmerged: no commit of its head missing from the base means its changes are there already
+      // closed unmerged: no commit of its head (as last seen open, where known) missing from the base means its changes are there already
       const onBase =
         stateOf(pr) === 'CLOSED' && pr.base?.ref
-          ? await (api(cwd, base, 'GET', `${repo}/compare/${pr.base.ref}...${pr.head.sha}`) as Promise<{ total_commits?: number } | undefined>).then(
+          ? await (api(cwd, base, 'GET', `${repo}/compare/${refInPath(pr.base.ref)}...${known ?? pr.head.sha}`) as Promise<{ total_commits?: number } | undefined>).then(
               (c) => (typeof c?.total_commits === 'number' ? c.total_commits === 0 : undefined),
               () => undefined,
             )

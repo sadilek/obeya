@@ -107,6 +107,11 @@ export interface PrState {
   /** Its head when the forge reported it merged. */
   mergedHead?: string;
   /**
+   * Its head as Obeya last saw it open: closed later without a merge, it counts as merged only where
+   * this head is on its base branch (a branch reset to its base before the close does not).
+   */
+  openHead?: string;
+  /**
    * On the card's first pull request: the further ones the worker opened for the same work (in
    * other repositories, or a second in its own), each watched as the first; the card is live once
    * all are merged. The first is the one in the card's repository, which the landing is about.

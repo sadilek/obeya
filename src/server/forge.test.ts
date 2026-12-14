@@ -277,6 +277,20 @@ test('a PR closed unmerged says whether its head is on its base already', async 
   expect((await of(new Error('HTTP 502')).status()).onBase).toBeUndefined();
 });
 
+test('a PR closed unmerged is compared by the head it was last seen open with, its base branch encoded in the path', async () => {
+  const calls: string[][] = [];
+  const forge = makeGhForge((_cwd, ...args) => {
+    calls.push(args);
+    if (args[0] === 'pr') return JSON.stringify({ state: 'CLOSED', mergeable: 'UNKNOWN', headRefOid: 'reset', baseRefName: 'release/2.0#{a,b}', author: { login: 'owner' }, statusCheckRollup: [], comments: [], reviews: [] });
+    if (args[1] === 'graphql') return JSON.stringify({ data: {} });
+    if (args[1]?.includes('/compare/')) return 'diverged\n';
+    return '[]';
+  });
+  // its branch reset to the base before the close: the work it was seen with is not there
+  expect((await forge.status('/repo', 'https://github.com/acme/app/pull/42', 'work')).onBase).toBe(false);
+  expect(calls.at(-1)).toEqual(['api', 'repos/acme/app/compare/release/2.0%23%7Ba%2Cb%7D...work', '--jq', '.status']);
+});
+
 test('the review: rounds of threads with their replies, and the conversation between them', () => {
   const c = (id: string, author: string, at: string, more: Partial<PrStatus['comments'][number]> = {}) => ({ id, author, body: `${id} text`, at: `2026-10-02T08:${at}:00Z`, ...more });
   const s: PrStatus = {

@@ -29,6 +29,8 @@ let runtime: FakeRuntime;
 let workers: Workers;
 let watcher: PrWatcher;
 let status: PrStatus;
+/** The head the watcher last asked the forge about as the one it saw open (`Forge.status`'s `known`). */
+let known: (string | undefined)[];
 let merges: string[];
 /** The repositories the owner's account may merge in, as the forge says. */
 let mayMergeIn: string[];
@@ -41,7 +43,10 @@ const OWN = 'https://github.com/owner/bridge/pull/7';
 const forgeFake = (): Forge => ({
   ...noContributions,
   open: async () => '',
-  status: async () => status,
+  status: async (_cwd, _url, k) => {
+    known.push(k);
+    return status;
+  },
   body: async () => '',
   setBody: async () => {},
   merge: async (_cwd, _url, head) => void merges.push(head),
@@ -60,6 +65,7 @@ beforeEach(() => {
   settings = { ...generic, land: 'main', workspaces: 'worktrees' };
   status = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: 'abc1234', author: 'owner', checks: [], comments: [] };
   merges = [];
+  known = [];
   mayMergeIn = ['owner/bridge'];
   const workspaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'ws') });
   workers = new Workers({ board, runtime, workspaces, adapter: settings, forge: forgeFake(), repoPath: main, remote: 'https://github.com/owner/bridge.git' });
@@ -290,6 +296,22 @@ describe('a pull request in another repository, reported after the work landed o
     await watcher.poll();
     expect(state(id)).toBe('live');
     expect(board.events(id).some((e) => e.text === board.t.pr.closedOnBase('docs #3'))).toBe(true);
+  });
+
+  test('closed, its changes looked for by the head it was last seen open with, not by one its branch was reset to', async () => {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    session.emit({ type: 'idle' });
+    // seen open, and left to the people on the forge to merge
+    settings = { ...settings, autoMerge: false };
+    await watcher.poll();
+    expect(known.at(-1)).toBeUndefined();
+    expect(state(id)).toBe('inPr');
+    // reset to its base and closed: the forge says its head now is on the base, but asked about the work's head it is not
+    status = { ...status, state: 'CLOSED', head: 'base000' };
+    await watcher.poll();
+    expect(known.at(-1)).toBe('abc1234');
+    expect(board.item(id)).toMatchObject({ state: 'waiting', need: 'question' });
   });
 
   test('reopening it came to nothing: the owner is asked again, and its changes found on the base later make it live', async () => {

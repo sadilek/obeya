@@ -142,9 +142,12 @@ waits.
 
 A PR closed without a merge whose head commit is on its base branch already counts as merged: its
 changes landed another way (merged by hand, a forge error that merged but left the PR open, the
-branch brought up to a base that has them, after which the forge closes it as empty). The forge
-tells by comparing the head with the base (GitHub's compare status "identical" or "behind",
-Forgejo's comparison with no commits); where it cannot tell, the PR is treated as closed. A card
+branch brought up to a base that has them, after which the forge closes it as empty). The head
+compared is the one Obeya last saw the PR open with, not the one it was closed with: a branch reset
+to its base (the work discarded) and then closed would otherwise count as landed. Only a PR Obeya
+never saw open is compared by its head as closed. The forge tells by comparing that head with the
+base (GitHub's compare status "identical" or "behind", Forgejo's comparison with no commits); where
+it cannot tell (the commit gone from the forge, say), the PR is treated as closed. A card
 in its PR loop with every PR closed (none open, none merged that would make it live), its worker
 not at it, never hangs there: once the owner's answer came to nothing (GitHub refuses to reopen a
 PR without changes of its own, say), each round reads its closed PRs again, one found merged or on

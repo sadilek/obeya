@@ -111,7 +111,7 @@ export class PrWatcher {
     let status: PrStatus | undefined;
     let error: unknown;
     try {
-      status = await this.forge.status(this.cwd(cardId), url);
+      status = await this.forge.status(this.cwd(cardId), url, this.prsOf(cardId).find((p) => p.url === url)?.openHead);
     } catch (e) {
       error = e;
     }
@@ -213,7 +213,7 @@ export class PrWatcher {
     for (const p of this.prsOf(cardId).filter((x) => x.closed)) {
       let s: PrStatus;
       try {
-        s = await this.forge.status(this.cwd(cardId), p.url!);
+        s = await this.forge.status(this.cwd(cardId), p.url!, p.openHead);
       } catch (e) {
         // tried again next round
         return console.error(`PR ${p.url}:`, messageOf(e));
@@ -228,7 +228,7 @@ export class PrWatcher {
       }
       if (s.state === 'MERGED' || s.onBase) {
         if (s.state === 'CLOSED') notes.push(this.board.t.pr.closedOnBase(prLabel(now)));
-        this.save(cardId, { ...now, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.head } : {}) });
+        this.save(cardId, { ...now, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.state === 'CLOSED' ? (now.openHead ?? s.head) : s.head } : {}) });
       }
     }
     const going = !this.stopped && this.idle(cardId) && !this.openPrs(cardId).length;
@@ -257,6 +257,8 @@ export class PrWatcher {
 
   private async react(cardId: string, state: string, pr: PrState, s: PrStatus) {
     const contribution = fromJson(this.board.row(cardId).contribution);
+    // its head while open: closed later, that one tells whether its changes landed
+    if (s.state === 'OPEN' && pr.openHead !== s.head) this.save(cardId, (pr = { ...pr, openHead: s.head }));
     // a fork's pull request to the original: what is pushed onto it goes onto the fork's main branch as well, the last of it before the card is live
     if (pr.upstream && !contribution && (state === 'inPr' || s.state === 'MERGED')) {
       const next = await this.intoMain(cardId, pr, s);
@@ -266,7 +268,7 @@ export class PrWatcher {
     }
     if (s.state === 'MERGED') return contribution ? this.workers.merged(cardId, s.mergeCommit) : this.mergedPr(cardId, pr, s.mergeCommit, s.head);
     // closed, but its changes are on its base already (merged by hand, say): as good as merged
-    if (s.state === 'CLOSED' && s.onBase && !contribution && !pr.upstream) return this.closedOnBase(cardId, pr, s.head);
+    if (s.state === 'CLOSED' && s.onBase && !contribution && !pr.upstream) return this.closedOnBase(cardId, pr, pr.openHead ?? s.head);
     const settings = this.settings();
     const noise = settings.prNoise ?? [];
     if (contribution) return this.reactToContributor(cardId, state, pr, s, contribution, noise);
