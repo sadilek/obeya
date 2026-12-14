@@ -99,8 +99,10 @@ describe('on this machine', () => {
     if (l.state === 'other') expect(notOwn(l, other)).toContain(`what listens on port ${other}`);
     // the server of this very test: what runs the check is Obeya
     const own = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
-    expect((await listenerOf(process.cwd(), 'card', own.port!)).state).toBe('other');
+    // Bun reports port 0 once the server is stopped
+    const port = own.port!;
+    expect((await listenerOf(process.cwd(), 'card', port)).state).toBe('other');
     await own.stop(true);
-    expect(await listenerOf(ws, 'card', own.port!)).toEqual({ state: 'none' });
+    expect(await listenerOf(ws, 'card', port)).toEqual({ state: 'none' });
   }, 60_000);
 });
