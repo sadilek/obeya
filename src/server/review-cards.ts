@@ -744,8 +744,9 @@ export class ReviewCards {
    * Why the worker may not send a change request for findings `ids` now, as it reads it; nothing
    * where it may. Only the owner puts something before the contributor in their name: they decided
    * each finding named for the contributor, or their words reached the worker since its latest
-   * handover or request (read by it, not only held for its next step), or Obeya itself asked for
-   * the request (`obeyaAsks`). A worker the contributor's code misled can so publish nothing.
+   * handover or request (read by it, not only held for its next step), their words when they made
+   * the card before its first one (`ownerTask`), or Obeya itself asked for the request
+   * (`obeyaAsks`). A worker the contributor's code misled can so publish nothing.
    */
   private unasked(cardId: string, c: StoredContribution, ids: number[]): string | undefined {
     if (c.obeyaAsks) return undefined;
@@ -753,6 +754,7 @@ export class ReviewCards {
     if (ids.length && !undecided.length) return undefined;
     // the latest handover counts as well where the card has no mark of its own (made before Obeya kept one)
     const after = Math.max(c.wordsAfter ?? 0, this.o.board.lastHandover(cardId) ?? 0);
+    if (c.ownerTask && !after) return undefined;
     if (this.o.board.ownerWordsAfter(cardId, after).some((id) => !c.decisionsOnly?.includes(id))) return undefined;
     const named = undecided.length ? `${undecided.length === 1 ? 'finding' : 'findings'} ${undecided.map((id) => `#${id}`).join(', ')}` : 'any finding';
     return `Not sent: the owner has not decided ${named} for ${c.author}, nor written to you on the card since your ${after ? 'latest handover or request to them' : 'review began'}. What goes to ${c.author} in the owner's name is the owner's decision: record what you would ask of them as findings and hand over (ready_for_review); the owner decides on each.`;

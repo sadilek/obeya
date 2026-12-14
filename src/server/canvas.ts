@@ -2423,6 +2423,8 @@ export class CanvasRuntime {
       canModify: info.canModify,
       ...(info.headRepo ? { headRepo: info.headRepo } : {}),
       ...(info.headRef ? { headRef: info.headRef } : {}),
+      // the owner's own words with it, which the bare "Review PR #5" leaves empty
+      ...(c.text.trim() ? { ownerTask: true as const } : {}),
     };
     this.board.work(card.id, { contribution: toJson(stored) });
     this.madeBy(card.id, c);

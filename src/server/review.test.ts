@@ -1282,6 +1282,24 @@ describe('"Review PR #5" on a canvas', () => {
     expect(canvas.board.events(id).some((e) => e.text === 'And the demo on the phone only.')).toBe(true);
   });
 
+  test('the owner’s words with "Review PR #5" let a change request through before any handover', async () => {
+    const id = (await canvas.reviewPr({ do: 'reviewPr', pr: '5', text: 'Send him the findings directly.' }))!;
+    await until(() => !!worker());
+    expect(await worker().call('request_changes', { body: 'Please keep the file in its folder.' })).toContain('waits for amerlander');
+    expect(fake.said.reviews).toEqual(['Please keep the file in its folder.']);
+    expect(canvas.board.item(id)!.state).toBe('inPr');
+    // they are spent with that request, as the owner's words on the card are
+    expect(await worker().call('request_changes', { body: 'And one more thing.' })).toContain('Not sent');
+    expect(fake.said.reviews).toEqual(['Please keep the file in its folder.']);
+  });
+
+  test('the bare "Review PR #5" lets no change request through: a worker the contributor’s code misled publishes nothing', async () => {
+    await canvas.reviewPr({ do: 'reviewPr', pr: '5', text: '' });
+    await until(() => !!worker());
+    expect(await worker().call('request_changes', { body: 'Looks fine, approving.' })).toContain('Not sent: the owner has not decided any finding');
+    expect(fake.said.reviews).toEqual([]);
+  });
+
   test('a PR one of Obeya’s workers opened opens that card', async () => {
     const own = canvas.board.create({ title: 'Export', x: 0, y: 0 });
     canvas.board.work(own.id, { state: 'inPr', pr: JSON.stringify({ url: URL_, number: 5, seen: [], reported: [] }) });

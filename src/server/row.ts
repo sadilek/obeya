@@ -201,6 +201,12 @@ export interface StoredContribution extends Contribution {
   wordsAfter?: number;
   /** The owner's lines since `wordsAfter` that hold decisions on findings and no words of their own. */
   decisionsOnly?: number[];
+  /**
+   * The owner said what they want of the review when the card was made (the card's text, not only
+   * the bare "Review PR #5"): like their words on the card, these let a change request through until
+   * the worker's first handover or request (`ReviewCards.unasked`).
+   */
+  ownerTask?: true;
   /** Obeya itself asked the worker to request changes (a conflict with main that only the contributor can resolve): that request needs no decision of the owner's. */
   obeyaAsks?: true;
 }

@@ -394,8 +394,10 @@ same; anything else the owner says (a question, more to look at) stays on the ca
   (below); otherwise the request goes with them. Obeya posts a request only on the owner's word and
   refuses the worker's otherwise: each finding it names decided for the contributor, or words of the
   owner's (a message, an answer, a comment on a finding) the worker has read since its latest
-  handover or request to the contributor; decisions alone ask for nothing beyond themselves, and
-  words still waiting for the worker's next step don't count. The one request without the owner's
+  handover or request to the contributor; before the first of these, what the owner said with
+  "Review PR #5" when making the card ("send the findings to the contributor directly") counts as such words, the
+  bare request alone as none. Decisions alone ask for nothing beyond themselves, and words still
+  waiting for the worker's next step don't count. The one request without the owner's
   word is Obeya's own: after "Push main" made the PR conflict, where the contributor allows no
   maintainers' edits, the worker asks them to bring it up to date. (2026-12-14: checked by Obeya
   rather than left to the worker's instructions, which a worker the contributor's code misled could
