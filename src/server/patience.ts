@@ -1,9 +1,15 @@
 // Imported by the tests (`testing.ts`) and by `scripts/test.ts`, which runs them: nothing else.
 
 /**
- * How many times as long as elsewhere a test may take on Windows, where starting a process (git,
- * above all) costs ten times as much and more: a virus scanner looks at each. Tests that pass in a
- * second elsewhere took over five there with the other test files running beside them.
+ * How many times as long as elsewhere a test may take on a machine that runs the test files side by
+ * side slower than they are written for. On Windows (five) starting a process (git, above all) costs
+ * ten times as much and more: a virus scanner looks at each. Tests that pass in a second elsewhere
+ * took over five there with the other test files running beside them. On macOS in CI (two, where
+ * `CI` is set, as GitHub's runners set it) the runner is mostly a virtual M1 with three cores, and
+ * the processes the tests start keep its load at 20 to 35 through the run (memory stays four-fifths
+ * free): a test that takes half a second on a developer's Mac took up to three and a half there,
+ * and a different one failed a deadline in about one run in four (2026-12-14). Fewer test files
+ * at a time did not help: the load is the tests' own processes, and the run took longer.
  * `OBEYA_TEST_PATIENCE` sets it; `bun run test` gives Bun's timeout by it (`scripts/test.ts`).
  */
-export const PATIENCE = Number(process.env.OBEYA_TEST_PATIENCE) || (process.platform === 'win32' ? 5 : 1);
+export const PATIENCE = Number(process.env.OBEYA_TEST_PATIENCE) || (process.platform === 'win32' ? 5 : process.platform === 'darwin' && !/^(|0|false)$/i.test(process.env.CI ?? '') ? 2 : 1);

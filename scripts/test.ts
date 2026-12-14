@@ -10,7 +10,7 @@
 // cores: eleven of the slowest test files took 40 minutes in a process each on a 16-core laptop,
 // half their tests timing out, and 14 minutes in 4 processes. So on Windows it is a quarter of the
 // cores (at least 2); elsewhere one per core, as Bun picks. A test and its hooks get Bun's 5 s
-// times `PATIENCE` (five on Windows), unless the args give a `--timeout` of their own. git runs
+// times `PATIENCE` (five on Windows, two on macOS in CI), unless the args give a `--timeout` of their own. git runs
 // without its automatic maintenance (a git process more after each commit and fetch): set here, in
 // the environment the test processes start with, since what a test or the preload sets in
 // `process.env` reaches no process they start. Nor does git read the machine's system-wide
