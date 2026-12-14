@@ -2304,8 +2304,9 @@ export class Workers {
     // as the SDK checks a call against the tool's schema
     const args = z.object(tool.schema).safeParse(act.args ?? {});
     if (!args.success) throw new BadRequest('invalid', `${act.tool}: ${args.error.message}`);
-    // a tool call is a step of the turn, as the agent's own calls are
+    // a tool call is a step of the turn, as the agent's own calls are: it takes in the owner's words that waited for it
     if (live) live.turn.acted = true;
+    this.takeUnheard(cardId);
     return await tool.run(args.data);
   }
 

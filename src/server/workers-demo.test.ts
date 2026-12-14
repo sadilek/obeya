@@ -375,6 +375,16 @@ describe('handing over with a demo', () => {
     expect(board.item(c.id)!.answered).toBe(true);
   });
 
+  test('a stand-in’s tool call takes in the owner’s words that waited for its next step, as a step of the agent’s own does', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    workers.message(c.id, 'Bitte auch Excel.');
+    const said = board.events(c.id).find((e) => e.text === 'Bitte auch Excel.')!;
+    expect(said.unread).toBe(true);
+    await workers.standIn(c.id, { tool: 'report', args: { status: 'Excel kommt dazu' } });
+    expect(board.events(c.id).find((e) => e.id === said.id)!.unread).toBeUndefined();
+  });
+
   test('a stand-in starts background work beside what already runs, which the card shows while its agent works', async () => {
     const c = manual();
     await workers.start(c.id);
