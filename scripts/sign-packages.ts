@@ -12,7 +12,8 @@
 // one) and signs with `minisign`, which is to be installed (Debian and Ubuntu have the package).
 // Every signature is checked against the public key in app/tauri.conf.json, the one installed apps
 // carry: one made with another key would cut them off from updates. The signed comment names the
-// file and the version, so an older package passed off as the new one shows. Plain Node.
+// file and the version, so an older package passed off as the new one shows; the updater turns down
+// one that names no version, so each is read back before it goes out. Plain Node.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -63,6 +64,9 @@ export function sign(dir: string, out: string, version: string, secret: { key: s
       minisign(['-S', '-s', key, '-m', file, '-x', signature, '-c', 'Obeya release signature', '-t', comment], `${secret.password ?? ''}\n`);
       minisign(['-V', '-q', '-P', pubkey, '-m', file, '-x', signature]);
       const text = readFileSync(signature, 'utf8');
+      // the updater turns down a signature that does not name the version (requireSignedVersion)
+      const trusted = /^trusted comment: (.*)$/m.exec(text)?.[1]?.split('\t') ?? [];
+      if (!trusted.includes(`version:${version}`)) throw new Error(`the signature of ${f.name} does not name version ${version}: ${trusted.join(' ')}`);
       const put = (name: string, content: string) => {
         writeFileSync(join(out, name), content);
         written.push(name);
