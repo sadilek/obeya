@@ -588,6 +588,56 @@ describe('Coordinator', () => {
     await until(() => estimates().length === 3);
   });
 
+  test('a card without a title whose naming waits for the usage limit starts anyway at once, without the wait', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const a = card('A');
+    k.request(a.id);
+    await scope(['src/a.ts']);
+    const b = board.create({ title: '', body: 'Den Preis erhöhen\nim Winter', x: 0, y: 0 });
+    k.request(b.id);
+    await until(() => runtime.withTool('title').length === 1);
+    const naming = runtime.withTool('title')[0]!;
+    naming.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    naming.emit({ type: 'idle' });
+    await until(() => item(b.id).limitedUntil !== undefined);
+    k.force(b.id);
+    await settle();
+    expect(item(b.id).state).toBe('working');
+    expect(item(b.id).title).toBe('Den Preis erhöhen');
+    // the naming ended with it: the card waits for no limit
+    await until(() => naming.closed);
+    expect(item(b.id).limitedUntil).toBeUndefined();
+  });
+
+  test('a card without a title taken out of the queue while its naming waits for the usage limit is named afresh when started again', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const a = card('A');
+    k.request(a.id);
+    await scope(['src/a.ts']);
+    const b = board.create({ title: '', body: 'Alter Text', x: 0, y: 0 });
+    k.request(b.id);
+    await until(() => runtime.withTool('title').length === 1);
+    const first = runtime.withTool('title')[0]!;
+    first.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    first.emit({ type: 'idle' });
+    await until(() => item(b.id).limitedUntil !== undefined);
+    k.dequeue(b.id);
+    // the naming begun for the check ends with it, and names nothing
+    await until(() => first.closed);
+    expect(item(b.id).limitedUntil).toBeUndefined();
+    expect(item(b.id).title).toBe('');
+    board.patch(b.id, { body: 'Neuer Text' });
+    k.request(b.id);
+    await until(() => runtime.withTool('title').length === 2);
+    const second = runtime.withTool('title')[1]!;
+    expect(second.inbox[0]).toContain('Neuer Text');
+    second.call('title', { title: 'Neuer Titel' });
+    second.emit({ type: 'idle' });
+    // its check goes on: not held by the first naming
+    await until(() => estimates().length === 2);
+    expect(item(b.id).title).toBe('Neuer Titel');
+  });
+
   test('without an estimate the card still starts, and says why', async () => {
     const a = card('A');
     k.request(a.id);
@@ -718,6 +768,24 @@ describe('Coordinator names a card the owner left without a title', () => {
     s.call('title', { title: 'Zeilen zählen' });
     await naming;
     expect(item(a.id).title).toBe('Zeilen zählen');
+  });
+
+  test('a naming waiting for the usage limit ends once the owner gives the card a title, and leaves the wait of another agent of the card shown', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const a = task('Erste Zeile\nmehr');
+    const naming = k.name(a.id);
+    const s = namings()[0]!;
+    s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    s.emit({ type: 'idle' });
+    await until(() => item(a.id).limitedUntil !== undefined);
+    // the idea's agent waits too
+    const other = Date.now() + 7_200_000;
+    board.waitsForLimit({ card: a.id }, other);
+    board.patch(a.id, { title: 'Meiner' });
+    await naming;
+    expect(s.closed).toBe(true);
+    expect(item(a.id).title).toBe('Meiner');
+    expect(item(a.id).limitedUntil).toBe(new Date(other).toISOString());
   });
 
   test('an empty card or one with a title is not named', async () => {
@@ -1024,6 +1092,24 @@ describe('Coordinator starts all workstreams of a project', () => {
     const [p, , w2, w3, w4] = board.snapshot().items;
     return { p: p!, w2: w2!, w3: w3!, w4: w4! };
   }
+
+  test('a workstream started anyway while their joint turn waits for the usage limit waits for it no longer; the others do', async () => {
+    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
+    const { p, w2, w3, w4 } = project();
+    k.request(p.id);
+    await settle();
+    const s = schedules().at(-1)!;
+    s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
+    s.emit({ type: 'idle' });
+    await until(() => [w2, w3, w4].every((w) => item(w.id).limitedUntil !== undefined));
+    k.force(w2.id);
+    await settle();
+    expect(item(w2.id).state).toBe('working');
+    expect(item(w2.id).limitedUntil).toBeUndefined();
+    // the turn goes on for the others, which still wait with it
+    expect(s.closed).toBe(false);
+    expect([w3, w4].map((w) => item(w.id).limitedUntil)).toEqual([expect.any(String), expect.any(String)]);
+  });
 
   test('one turn sees them all with the plan doc and decides which start and which wait for what', async () => {
     const a = card('A');

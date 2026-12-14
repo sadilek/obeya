@@ -117,9 +117,12 @@ Confirmation and undo.
 A limit can lift before its time (the owner reset it, or bought more): once a turn of any agent on
 that harness works again (one the owner wrote to, say), every agent waiting for it goes on at once,
 workers, the other agents and the words Obeya's chat held alike, on whichever canvas; a host's
-harness only for the agents on that host. Where the limit was of one model only and still holds for
-them, they run into it again and wait anew; so that the turns of the others do not send them into it
-again and again, they hear of such a lift at most every five minutes.
+harness only for the agents on that host; the words Obeya's chat held only for the harness its
+Coordinator runs on. Where the limit was of one model only and still holds for them, they run into it
+again and wait on quietly: the card's line and status, and the wait under a question, stand as they
+were, with no new line, until the agent works again. So that the turns of the others do not send
+them into it again and again, they hear of such a lift at most every five minutes, and not at all
+once the limit has held again since.
 
 #### Claude not reachable
 

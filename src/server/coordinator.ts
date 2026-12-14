@@ -102,9 +102,10 @@ export class Coordinator {
   /**
    * The sessions reading for a check, each with what keeps its answer wanted: one whose check the
    * owner took back (out of the queue, started anyway, deleted) ends at once, a wait for the usage
-   * limit included, so the decisions after it need not wait for it.
+   * limit included, so the decisions after it need not wait for it. `tend` runs with each change of
+   * the board while it is still wanted.
    */
-  private reads = new Set<{ ctrl: AbortController; wanted: () => boolean }>();
+  private reads = new Set<{ ctrl: AbortController; wanted: () => boolean; tend?: (() => void) | undefined }>();
 
   constructor(private o: CoordinatorOptions) {
     this.unwatch = o.board.onChange(() => {
@@ -115,18 +116,22 @@ export class Coordinator {
   }
 
   /** A reading for a check, ended once `wanted` no longer holds; `done` once it is over. */
-  private reading(wanted: () => boolean): { signal: AbortSignal; done: () => void } {
-    const read = { ctrl: new AbortController(), wanted };
+  private reading(wanted: () => boolean, tend?: () => void): { signal: AbortSignal; done: () => void } {
+    const read = { ctrl: new AbortController(), wanted, tend };
     this.reads.add(read);
     return { signal: read.ctrl.signal, done: () => this.reads.delete(read) };
   }
 
   private dropUnwanted() {
-    for (const r of [...this.reads])
-      if (!r.wanted()) {
-        this.reads.delete(r);
-        r.ctrl.abort();
+    for (const r of [...this.reads]) {
+      if (!this.reads.has(r)) continue;
+      if (r.wanted()) {
+        r.tend?.();
+        continue;
       }
+      this.reads.delete(r);
+      r.ctrl.abort();
+    }
   }
 
   /** After a restart: decide again on cards the Coordinator was checking, and start what is free. */
@@ -469,7 +474,7 @@ export class Coordinator {
   /** Decides on the card for its check `check`; what it reads ends once `signal` says the check was taken back. */
   private async decideOn(cardId: string, check: number | undefined, signal: AbortSignal) {
     // a card started without a title gets one first: its worker, branch and the owner know it by it
-    await Promise.race([this.name(cardId), dropped(signal)]);
+    await Promise.race([this.name(cardId, signal), dropped(signal)]);
     const card = this.o.board.item(cardId);
     // taken out of the queue, started anyway or deleted while it was named
     if (signal.aborted || !card || card.state !== 'planned' || !card.queue || !('checking' in card.queue)) return;
@@ -581,10 +586,30 @@ export class Coordinator {
       .filter((i) => i.repo === repo && !ids.has(i.id) && inQueue(i) && (project || i.queue!.since < last) && !batch.some((w) => waitsOn(i, w.id, items)))
       .sort((a, b) => a.queue!.since.localeCompare(b.queue!.since));
     let plan: Planned[];
-    // the turn ends once none of them waits for it any more
-    const read = this.reading(() => this.unplanned(key).some((w) => ours(w.id)));
+    // still waiting for this turn: not taken out of the queue, started anyway or deleted meanwhile
+    const still = (id: string) => {
+      const q = this.o.board.item(id)?.queue;
+      return !!q && 'checking' in q && q.together === key && ours(id);
+    };
+    // the cards the owner started wait with it for the usage limit, those still waiting for it only
+    const limited = new Set<string>();
+    const unlimit = (id: string) => limited.delete(id) && this.o.board.waitsForLimit({ card: id }, undefined);
+    const onLimit: OnLimit = (until, outage) => {
+      for (const w of batch) {
+        if (until === undefined || !still(w.id)) unlimit(w.id);
+        else {
+          limited.add(w.id);
+          this.o.board.waitsForLimit({ card: w.id }, until, outage);
+        }
+      }
+    };
+    // the turn ends once none of them waits for it any more; one that leaves it no longer waits with it
+    const read = this.reading(
+      () => this.unplanned(key).some((w) => ours(w.id)),
+      () => [...limited].filter((id) => !still(id)).forEach(unlimit),
+    );
     try {
-      plan = await this.schedule(project, batch, active, ahead, read.signal);
+      plan = await this.schedule(project, batch, active, ahead, onLimit, read.signal);
     } catch (e) {
       if (read.signal.aborted) return;
       // judged one by one instead, each seeing the others it may build on
@@ -601,11 +626,6 @@ export class Coordinator {
       read.done();
     }
     if (this.o.board.item(batch[0]!.id)?.repoDown) return this.unplanned(key).forEach((w) => this.repoGone(w));
-    // taken out of the queue or started anyway meanwhile
-    const still = (id: string) => {
-      const q = this.o.board.item(id)?.queue;
-      return !!q && 'checking' in q && q.together === key && ours(id);
-    };
     // the turn's order becomes the queue's: a card waits only for what comes before it, so none
     // wait for each other
     const times = batch.map((w) => w.queue!.since!);
@@ -802,32 +822,44 @@ export class Coordinator {
   /**
    * A card the owner left without a title (`nameless`) gets one from its text and screenshots, by a
    * short session; a title the owner types meanwhile stands. Without an answer the text's start
-   * stands in.
+   * stands in. The session ends where it is, a wait for the usage limit included, once the card has
+   * a title or is gone, and one begun for a check (`signal`) once the owner takes the check back.
    */
-  name(cardId: string): Promise<void> {
+  name(cardId: string, signal?: AbortSignal): Promise<void> {
     const card = this.o.board.item(cardId);
     if (!card || !nameless(card)) return Promise.resolve();
     let naming = this.naming.get(cardId);
     if (!naming) {
-      naming = this.writeTitle(card)
+      const read = this.reading(() => {
+        const now = this.o.board.item(cardId);
+        return !signal?.aborted && !!now && nameless(now);
+      });
+      signal?.addEventListener('abort', () => this.dropUnwanted(), { once: true });
+      naming = this.writeTitle(card, read.signal)
         .then((title) => {
           const now = this.o.board.item(cardId);
           if (now && nameless(now) && title) this.o.board.patch(cardId, { title });
         })
         .catch((e) => console.error(`naming ${cardId} failed:`, e))
-        .finally(() => this.naming.delete(cardId));
+        .finally(() => {
+          read.done();
+          this.naming.delete(cardId);
+        });
       this.naming.set(cardId, naming);
     }
     return naming;
   }
 
-  private async writeTitle(card: Item): Promise<string> {
+  /** The card's title; none where `signal` ended the session. */
+  private async writeTitle(card: Item, signal: AbortSignal): Promise<string> {
     let title: string | null = null;
     await readSession(this.o.runtime, {
       // a title reads as well from the home repository while the card's does not run
       cwd: card.repoDown ? this.o.home() : this.o.repoFor(card).path,
       role: 'chores',
-      onLimit: (until, outage) => this.o.board.waitsForLimit({ card: card.id }, until, outage),
+      // an idea's agent may wait beside it
+      onLimit: (until, outage) => this.o.board.waitsForLimit({ card: card.id, by: 'naming' }, until, outage),
+      signal,
       system: NAME_SYSTEM(this.language),
       tools: (finish) => [
         {
@@ -844,6 +876,7 @@ export class Coordinator {
       brief: card.body.trim() ? `The task:\n${card.body.trim()}` : 'The task is in the screenshots alone (shown below).',
       images: this.o.imageFiles?.(card.images) ?? [],
     });
+    if (signal.aborted) return '';
     return title || titleFrom(card.body);
   }
 
@@ -891,7 +924,7 @@ export class Coordinator {
    * One turn over all the cards of a batch, a project's workstreams (`project`) or cards freed at
    * once: in which order they go, and which wait for what.
    */
-  private async schedule(project: Item | undefined, batch: Item[], active: Item[], ahead: Item[], signal?: AbortSignal): Promise<Planned[]> {
+  private async schedule(project: Item | undefined, batch: Item[], active: Item[], ahead: Item[], onLimit: OnLimit, signal?: AbortSignal): Promise<Planned[]> {
     let plan: Planned[] | undefined;
     const tags = new Map([...active, ...ahead, ...batch].map((a) => [cardTag(a.number), a.id]));
     const hands = this.o.repoFor(batch[0]!);
@@ -899,10 +932,7 @@ export class Coordinator {
     const error = await readSession(this.o.runtime, {
       cwd: hands.path,
       role: 'coordinator',
-      // the cards the owner started wait with it
-      onLimit: (until, outage) => {
-        for (const w of batch) this.o.board.waitsForLimit({ card: w.id }, until, outage);
-      },
+      onLimit,
       ...(signal ? { signal } : {}),
       system: (hands.folder ? FOLDER_SCHEDULE_SYSTEM : SCHEDULE_SYSTEM)(this.language, !project),
       tools: (finish) => [

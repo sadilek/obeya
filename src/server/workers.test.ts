@@ -880,6 +880,36 @@ describe('workers', () => {
     await workers.stop(c.id);
   });
 
+  test('a worker that tries again after a lift and meets the same limit adds no line; one that works again does', async () => {
+    const limits = new HarnessLimits(0);
+    rebuild({ limits });
+    const c = manual();
+    await workers.start(c.id);
+    const resetsAt = Date.now() + 3_600_000;
+    const weekly = () => {
+      runtime.last.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt } });
+      runtime.last.emit({ type: 'idle' });
+      limits.hit('claude', resetsAt);
+    };
+    const lines = () => board.events(c.id).filter((e) => e.text.includes('weekly limit')).length;
+    runtime.last.emit({ type: 'session', id: 'run-1' });
+    weekly();
+    expect(lines()).toBe(1);
+    // an agent on another model works: the lift was not this one's, and its try meets the limit again
+    const sent = runtime.last.inbox.length;
+    limits.lifted('claude');
+    expect(runtime.last.inbox.length).toBe(sent + 1);
+    weekly();
+    expect(lines()).toBe(1);
+    // the next lift is its own: it works, and a limit it meets after that says so again
+    limits.lifted('claude');
+    expect(runtime.last.inbox.length).toBe(sent + 2);
+    runtime.last.emit({ type: 'text', text: 'Weiter mit den Tests.' });
+    weekly();
+    expect(lines()).toBe(2);
+    await workers.stop(c.id);
+  });
+
   test('a worker an outage stopped says why in one line, and tries again by itself until Claude answers', async () => {
     rebuild({ limitMargin: 30 });
     const c = manual();

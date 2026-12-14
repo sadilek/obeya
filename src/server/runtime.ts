@@ -401,7 +401,7 @@ export function withFallback(runtime: AgentRuntime, setting: (role: AgentRole) =
             ...(agent ? { agent } : {}),
             ...(spec.onLimit
               ? {
-                  onLimit: (until: number | undefined, outage?: boolean) => {
+                  onLimit: (until: number | undefined, outage?: boolean, again?: boolean) => {
                     if (mine !== generation) return;
                     if (until !== undefined && move({ until, ...(outage ? { outage: true as const } : {}) })) return;
                     waiting = until !== undefined;
@@ -409,7 +409,7 @@ export function withFallback(runtime: AgentRuntime, setting: (role: AgentRole) =
                       off = changes.onChange(() => {
                         if (mine === generation && waiting) move(avail.limit(on) ?? { until: until! });
                       });
-                    spec.onLimit!(until, outage);
+                    spec.onLimit!(until, outage, again);
                   },
                 }
               : {}),
@@ -591,19 +591,26 @@ export function limitedRuntime(resetsAt: number, lifted?: { at: number; runtime:
       const id = `${spec.harness === 'codex' ? CODEX_SESSION : spec.harness === 'gemini' ? GEMINI_SESSION : spec.harness === 'opencode' ? OPENCODE_SESSION : ''}${crypto.randomUUID()}`;
       const turn = () =>
         setTimeout(() => {
-          if (closed) return;
+          // gone on in a real session meanwhile: its limit is over
+          if (closed || real) return;
           spec.onEvent({ type: 'session', id });
           spec.onEvent({ type: 'error', message: `You've hit your session limit · resets ${new Date(resetsAt).toISOString()}`, limit: { resetsAt } });
           spec.onEvent({ type: 'idle' });
         }, 200);
+      // what it was sent while the limit held, which the session it goes on in hears in order, as a real harness's would
+      const sent: { text: string; images?: string[] | undefined }[] = firstMessage !== undefined ? [{ text: firstMessage, images }] : [];
       if (firstMessage !== undefined) turn();
       return {
         send: (text, more) => {
           if (real) return real.send(text, more);
+          sent.push({ text, images: more });
           if (!lifted || Date.now() < lifted.at) return void turn();
-          real = lifted.runtime.start(spec, firstMessage ?? text, firstMessage === undefined ? more : images);
+          const [first, ...rest] = sent;
+          real = lifted.runtime.start(spec, first!.text, first!.images);
+          for (const m of rest) real.send(m.text, m.images);
           void real.done.then(ended);
         },
+        switchModel: (model) => real?.switchModel?.(model),
         close: () => {
           closed = true;
           real?.close();
@@ -683,9 +690,11 @@ export function startingLater(starting: Promise<() => AgentSession>, spec: Agent
 
 /**
  * Hears that an agent waits until `until` for the usage limit (or, with `outage`, for the model's
- * service to be reachable again), and `undefined` once it goes on or its session ends.
+ * service to be reachable again), and `undefined` once it goes on or its session ends. `again`: it
+ * tried before its time (its harness's limit lifted, perhaps another model's) and met the limit
+ * again, with nothing done since: the same wait, nothing new to tell the owner.
  */
-export type OnLimit = (until: number | undefined, outage?: boolean) => void;
+export type OnLimit = (until: number | undefined, outage?: boolean, again?: boolean) => void;
 
 /** What an agent the usage limit stopped is told once it lifts. */
 export const LIMIT_LIFTED = 'The usage limit that stopped your last turn has reset. Go on where you stopped.';
@@ -717,15 +726,19 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN, lift
       // the harness it runs on, once its session said: until then a lift of any counts
       let on: Harness | undefined;
       const host = hostName(spec.cwd) ?? null;
+      // it tries again before the wait it said (`onLimit`) is over: the lift it heard of may be another
+      // model's, so that wait stands until it works again
+      let trying = false;
       const unwait = () => {
         clearTimeout(timer);
         timer = undefined;
         off?.();
         off = undefined;
       };
-      const goOnNow = (limit: TurnLimit) => {
+      const goOnNow = (limit: TurnLimit, early = false) => {
         unwait();
-        onLimit(undefined);
+        if (early) trying = true;
+        else onLimit(undefined);
         session.send(goOn(limit));
       };
       const session: AgentSession = runtime.start(
@@ -741,11 +754,21 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN, lift
               unwait();
               timer = atTime(until, () => goOnNow(limit));
               off = lifts?.onLift((harness, at) => {
-                if (at === host && (!on || harness === on)) goOnNow(limit);
+                if (at === host && (!on || harness === on)) goOnNow(limit, true);
               });
-              onLimit(until, !!limit.outage);
+              // a try after a lift that runs into the limit again waits on quietly: nothing new to say
+              const again = trying && !limit.outage;
+              trying = false;
+              onLimit(until, !!limit.outage, again);
             } else if (e.type === 'idle' && stopped) stopped = false;
-            else spec.onEvent(e);
+            else {
+              // it works again: the wait it said is over
+              if (trying && (e.type === 'text' || e.type === 'tool' || e.type === 'idle')) {
+                trying = false;
+                onLimit(undefined);
+              }
+              spec.onEvent(e);
+            }
           },
         },
         firstMessage,
@@ -756,7 +779,8 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN, lift
         switchModel: (model) => session.switchModel?.(model),
         close: () => {
           closed = true;
-          if (timer) onLimit(undefined);
+          if (timer || trying) onLimit(undefined);
+          trying = false;
           unwait();
           session.close();
         },

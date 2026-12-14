@@ -207,10 +207,10 @@ export class Answers {
         },
         ...(prepared ? { prepared } : {}),
         // under the question in the sheet, and in the conversation of the card it was asked on
-        onLimit: (until, outage) => {
+        onLimit: (until, outage, again) => {
           this.o.board.waitsForLimit({ talk: last() }, until, outage);
           const t = this.o.board.t;
-          if (reading && until !== undefined) this.o.board.log(reading, 'state', 'obeya', outage ? t.answer.unreachable(t.when(until)) : t.answer.limited(t.when(until)));
+          if (reading && until !== undefined && !again) this.o.board.log(reading, 'state', 'obeya', outage ? t.answer.unreachable(t.when(until)) : t.answer.limited(t.when(until)));
         },
         signal: run.end.signal,
         ...(again

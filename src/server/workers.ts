@@ -3308,11 +3308,14 @@ export class Workers {
           // a try during an outage that failed again, with nothing of the agent's since: the card's line stands, its status line moves on
           const again = !!e.limit.outage && live.outage && live.limited !== undefined;
           live.limited = limitLifts(e.limit, this.o.limitMargin ?? LIMIT_MARGIN);
+          // a try after a lift before its time that met the limit again: the card's line stands too
+          const sameAgain = !e.limit.outage && live.tryingEarly !== undefined;
+          live.tryingEarly = undefined;
           live.outage = !!e.limit.outage;
           const t = this.o.board.t;
           if (e.limit.outage) {
             if (!again) this.o.board.log(cardId, 'state', 'obeya', `${t.failure.unreachable(e.message)} ${t.worker.outageRetries(t.when(live.limited))}`);
-          } else this.o.board.log(cardId, 'state', 'obeya', `${e.message}. ${e.limit.resetsAt ? t.worker.limitResumes(t.when(live.limited)) : t.worker.limitRetries(t.when(live.limited))}`);
+          } else if (!sameAgain) this.o.board.log(cardId, 'state', 'obeya', `${e.message}. ${e.limit.resetsAt ? t.worker.limitResumes(t.when(live.limited)) : t.worker.limitRetries(t.when(live.limited))}`);
           break;
         }
         // a failure that is no wait ends the one before: the worker does not go on by itself
@@ -3693,7 +3696,9 @@ export class Workers {
   /** The limit of `harness` (on `host`, else here) lifted before its time: the workers waiting for it go on now. */
   private limitLifted(harness: Harness, host: string | null) {
     for (const [cardId, live] of [...this.live]) {
-      if (live.lifts && live.host === host && (!live.on || live.on.harness === harness)) this.limitOver(cardId, live);
+      if (!live.lifts || live.host !== host || (live.on && live.on.harness !== harness)) continue;
+      if (!live.outage) live.tryingEarly = live.limited;
+      this.limitOver(cardId, live);
     }
   }
 
@@ -3709,6 +3714,7 @@ export class Workers {
   private unlimited(cardId: string, live: Live) {
     live.limited = undefined;
     live.outage = undefined;
+    live.tryingEarly = undefined;
     const before = live.statusBefore;
     live.statusBefore = undefined;
     if (before !== undefined) this.o.board.work(cardId, { status_line: before });

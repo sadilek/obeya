@@ -46,6 +46,9 @@ export class HarnessLimits extends Listeners implements LiftNews {
     const key = keyOf(harness, host);
     const before = this.held.get(key);
     this.held.set(key, { until, ...(outage ? { outage: true as const } : {}) });
+    // news of a lift held back for the gap is stale now: the limit holds again
+    clearTimeout(this.later.get(key));
+    this.later.delete(key);
     clearTimeout(this.timers.get(key));
     // a timer runs at most about 24 days
     const timer = setTimeout(() => this.drop(key), Math.min(Math.max(0, until - Date.now()), 2 ** 31 - 1));

@@ -525,7 +525,7 @@ export class CanvasRuntime {
     // what the limit holds is read at once once a fallback is to be had
     this.offLimits = this.limits.onChange(() => this.commander.fallbackReady());
     // and so it is once the limit lifts before its time
-    this.offLifts = this.limits.onLift(() => this.commander.limitLifted());
+    this.offLifts = this.limits.onLift((harness, host) => this.commander.limitLifted(harness, host));
     this.answers.resumeAll();
     this.revisions = new Revisions({
       board,

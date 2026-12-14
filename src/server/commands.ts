@@ -4,7 +4,8 @@
 import { z } from 'zod';
 import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
 import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime } from '../core/card';
-import type { AgentSetting } from '../core/agents';
+import type { AgentSetting, Harness } from '../core/agents';
+import { hostName } from './hosts';
 import { blocksSaving, type CanvasConfig } from '../core/config';
 import { holdsNotes, notStarted, startable } from '../core/queue';
 import { answerTag, fromAnswerTag } from './answers';
@@ -520,8 +521,12 @@ export class Commander {
     if (this.held.size && !this.stopped && this.o.fallsBack?.()) void this.drain();
   }
 
-  /** A harness's limit lifted before its time (an agent works there again): what the limit holds is read now. */
-  limitLifted() {
+  /**
+   * The limit of `harness` (on `host`, else here) lifted before its time (an agent works there again):
+   * what the limit holds is read now, where it waits for that harness, the Coordinator's.
+   */
+  limitLifted(harness: Harness, host: string | null) {
+    if (harness !== (this.o.agentSetting?.().harness ?? 'claude') || host !== hostName(this.o.cwd)) return;
     if (this.held.size && !this.stopped) void this.drain();
   }
 

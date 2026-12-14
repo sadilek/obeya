@@ -28,9 +28,11 @@ Obeya for it (2026-11-21). "Start anyway" after the check's text, and the card's
 hover, start it without waiting for the judgement, as for a card waiting in the queue; a card not
 named yet starts with its text's start as its title. What was read for a check taken back (out of
 the queue, started anyway, deleted) is dropped for that card, and its reading ends where it is, a
-wait for the usage limit included: the decisions after it, a start of the same card made after it
-(judged afresh), do not wait for it. A turn judging several cards together ends once none of them
-waits for it any more. The cards judged together with it keep their judgement, and one that builds
+wait for the usage limit included, the naming of a card without a title begun for the check too:
+the decisions after it, a start of the same card made after it (judged and named afresh), do not
+wait for it, and the card no longer shows the limit. A turn judging several cards together ends
+once none of them waits for it any more; until then, only those still waiting for it show the limit
+it waits for. The cards judged together with it keep their judgement, and one that builds
 on a workstream taken back still waits for it until it has landed, as in the queue. A card deleted
 while in the queue is out of it: brought back (the undo), it is planned and waits for the owner's
 start.

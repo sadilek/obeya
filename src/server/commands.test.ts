@@ -779,6 +779,24 @@ describe('the usage limit', () => {
     expect(executed).toEqual([{ do: 'start', card: board.snapshot().items[0]!.id }]);
   });
 
+  test('held words are read at once when the limit of the Coordinator’s harness here lifts early, not that of another harness or machine', async () => {
+    board.create({ title: 'Export', x: 0, y: 0 });
+    const k = limited();
+    const heard = k.hear('starte Export', {});
+    await settle();
+    lifts(3_600_000);
+    await heard;
+    expect(runtime.sessions).toHaveLength(1);
+    k.limitLifted('codex', null);
+    k.limitLifted('claude', 'Workhorse');
+    await settle();
+    expect(runtime.sessions).toHaveLength(1);
+    k.limitLifted('claude', null);
+    await until(() => runtime.sessions.length === 2);
+    expect(runtime.last.inbox.at(-1)).toContain("the account's usage limit kept you from reading it until now");
+    k.shutdown();
+  });
+
   test('later words try the held ones first and, while the limit holds, wait behind them; on a card the wait is said once', async () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const k = limited();
