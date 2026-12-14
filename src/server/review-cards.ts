@@ -36,6 +36,18 @@ const heldEdited = (body: string) =>
 /** How the worker hears that the owner ignored findings of its review, and nothing else; until it has, its list keeps them dropped. */
 const FINDINGS_IGNORED = 'The owner ignored findings of your review, on the card:';
 
+/**
+ * A review card's contribution once a handover or a request to the contributor went out (log line
+ * `eventId`): the owner's words before it, and Obeya's own request, let no further request through.
+ */
+const asked = (c: StoredContribution, eventId: number): StoredContribution => {
+  const { decisionsOnly: _, obeyaAsks: __, ...rest } = c;
+  return { ...rest, wordsAfter: eventId };
+};
+
+/** Whether the owner wrote anything on single findings. */
+export const hasComments = (comments: Record<number, string> | undefined) => Object.values(comments ?? {}).some((s) => s.trim());
+
 /** How gh words a merge GitHub refused for a conflict with the base branch. */
 const CONFLICT = /cannot be cleanly created|merge conflict/i;
 
@@ -359,7 +371,8 @@ export class ReviewCards {
     const decide = (): Comments | undefined => {
       if (!findings) return undefined;
       const decided = this.decide(cardId, findings, comments);
-      this.o.board.log(cardId, 'hint', 'owner', decided.log);
+      const e = this.o.board.log(cardId, 'hint', 'owner', decided.log);
+      if (!hasComments(comments)) this.decisionsOnly(cardId, e.id);
       return { text: decided.note, images: [] };
     };
     const along = (a: Comments | undefined, b: Comments | undefined): Comments | undefined => (a && b ? { text: `${a.text}\n\n${b.text}`, images: [...a.images, ...b.images] } : (a ?? b));
@@ -619,7 +632,8 @@ export class ReviewCards {
       this.o.board.log(cardId, 'error', 'obeya', t.postFailed(failed));
       throw new BadRequest('mergeRefused', `pushed, but the forge refused the text that goes with it (${failed})`);
     }
-    this.o.board.log(cardId, 'state', 'owner', `${t.pushedHeld(c.number, held.commits, asks ? c.author : undefined, !held.body)}${url ? ` ${url}` : ''}`);
+    const e = this.o.board.log(cardId, 'state', 'owner', `${t.pushedHeld(c.number, held.commits, asks ? c.author : undefined, !held.body)}${url ? ` ${url}` : ''}`);
+    if (sent) this.wordsSpent(cardId, e.id);
   }
 
   /**
@@ -674,6 +688,8 @@ export class ReviewCards {
     const c = fromJson(this.o.board.row(cardId).contribution);
     if (!this.o.forge || !c) return 'Not sent: this card reviews no pull request.';
     if (!body.trim()) return 'Not sent: the review has no text.';
+    const refused = this.unasked(cardId, c, ids);
+    if (refused) return refused;
     const still = this.w.sameRun(cardId);
     // the head the request is about, where no handover named one yet: a push after it is news for the worker
     const ws = this.o.board.row(cardId).workspace;
@@ -685,13 +701,15 @@ export class ReviewCards {
       return `Not sent: the forge refused it (${messageOf(e)}). Tell the owner with reply if it keeps failing.`;
     }
     const t = this.o.board.t.worker;
+    const e = this.o.board.log(cardId, 'state', 'worker', `${t.changesRequested(c.number, c.author)}${url ? ` ${url}` : ''}`);
     // the owner stopped the card meanwhile: the review is out, but the card does not wait for anyone
     const row = this.o.board.row(cardId);
     if (!still() || !(row.state === 'working' || row.state === 'waiting')) {
-      this.o.board.log(cardId, 'state', 'worker', `${t.changesRequested(c.number, c.author)}${url ? ` ${url}` : ''}`);
+      const now = fromJson(row.contribution);
+      if (now) this.o.board.work(cardId, { contribution: toJson(asked(now, e.id)) });
       return 'Sent, but the card was stopped meanwhile. End your turn.';
     }
-    const now = fromJson(row.contribution) ?? c;
+    const now = asked(fromJson(row.contribution) ?? c, e.id);
     this.o.board.work(cardId, {
       state: 'inPr',
       need: null,
@@ -706,8 +724,39 @@ export class ReviewCards {
         requested: { ...(url ? { url } : {}), at: new Date().toISOString() },
       }),
     });
-    this.o.board.log(cardId, 'state', 'worker', `${t.changesRequested(c.number, c.author)}${url ? ` ${url}` : ''}`);
     return undefined;
+  }
+
+  /**
+   * Why the worker may not send a change request for findings `ids` now, as it reads it; nothing
+   * where it may. Only the owner puts something before the contributor in their name: they decided
+   * each finding named for the contributor, or their words reached the worker since its latest
+   * handover or request (read by it, not only held for its next step), or Obeya itself asked for
+   * the request (`obeyaAsks`). A worker the contributor's code misled can so publish nothing.
+   */
+  private unasked(cardId: string, c: StoredContribution, ids: number[]): string | undefined {
+    if (c.obeyaAsks) return undefined;
+    const undecided = ids.filter((id) => !c.findings?.some((f) => f.id === id && f.status === 'open' && f.decided === 'contributor'));
+    if (ids.length && !undecided.length) return undefined;
+    const after = c.wordsAfter ?? 0;
+    const spoke = this.o.board
+      .events(cardId)
+      .some((e) => e.id > after && e.author === 'owner' && (e.kind === 'hint' || e.kind === 'answer') && !e.unread && !c.decisionsOnly?.includes(e.id));
+    if (spoke) return undefined;
+    const named = undecided.length ? `${undecided.length === 1 ? 'finding' : 'findings'} ${undecided.map((id) => `#${id}`).join(', ')}` : 'any finding';
+    return `Not sent: the owner has not decided ${named} for ${c.author}, nor written to you on the card since your ${c.wordsAfter === undefined ? 'review began' : 'latest handover or request to them'}. What goes to ${c.author} in the owner's name is the owner's decision: record what you would ask of them as findings and hand over (ready_for_review); the owner decides on each.`;
+  }
+
+  /** The owner's line `eventId` holds decisions on findings and no words of their own: it lets no change request through beyond those decisions (`unasked`). */
+  decisionsOnly(cardId: string, eventId: number) {
+    const c = fromJson(this.o.board.row(cardId).contribution);
+    if (c) this.o.board.work(cardId, { contribution: toJson({ ...c, decisionsOnly: [...(c.decisionsOnly ?? []), eventId] }) });
+  }
+
+  /** A handover or a request to the contributor went out (the log line `eventId`): only the owner's words after it let a change request through (`unasked`). */
+  wordsSpent(cardId: string, eventId: number) {
+    const c = fromJson(this.o.board.row(cardId).contribution);
+    if (c) this.o.board.work(cardId, { contribution: toJson(asked(c, eventId)) });
   }
 
   /**
@@ -879,7 +928,8 @@ export class ReviewCards {
     if (!c) return;
     const files = c.clash?.files ?? [];
     const { clash: _, ...rest } = c;
-    this.o.board.work(cardId, { contribution: toJson({ ...rest, ...(c.canModify ? { changing: true as const } : {}) }), state: 'working', need: null, detail: null, status_line: null });
+    // only the contributor can resolve it where they allow no maintainers' edits: Obeya asks the worker to request it of them
+    this.o.board.work(cardId, { contribution: toJson({ ...rest, ...(c.canModify ? { changing: true as const } : { obeyaAsks: true as const }) }), state: 'working', need: null, detail: null, status_line: null });
     this.o.board.log(cardId, 'state', 'owner', t.pushedMain(r.to.slice(0, 7), c.number));
     this.w.deliver(
       cardId,

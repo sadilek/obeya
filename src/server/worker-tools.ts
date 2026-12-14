@@ -1001,6 +1001,8 @@ export class WorkerTools {
     const s = String(a.summary);
     const report = this.report(cardId, s);
     const e = this.o.board.log(cardId, 'review', 'worker', s);
+    // the owner's words before the handover asked for what it brings: a change request needs their words on it, or their decisions
+    if (review) this.w.reviews.wordsSpent(cardId, e.id);
     // the demo report's question goes with the handover it came with, also once a later one keeps the demo
     const newDemo = demo && { ...demo, handover: e.id, at: e.at };
     // the demo it replaces stays with the card, for the owner to go back to; so do a question's drafts, which are no handover's result

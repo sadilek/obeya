@@ -193,6 +193,16 @@ export interface StoredContribution extends Contribution {
   closed?: true;
   /** The PR's head at which the owner's approval last met a conflict with main, which went to the worker to resolve. */
   conflict?: string;
+  /**
+   * The log line of the worker's latest handover or request to the contributor: only the owner's
+   * words after it let the worker send a change request beyond the findings they decided for the
+   * contributor (`ReviewCards.unasked`). None: their words since the card began count.
+   */
+  wordsAfter?: number;
+  /** The owner's lines since `wordsAfter` that hold decisions on findings and no words of their own. */
+  decisionsOnly?: number[];
+  /** Obeya itself asked the worker to request changes (a conflict with main that only the contributor can resolve): that request needs no decision of the owner's. */
+  obeyaAsks?: true;
 }
 
 /** What a card's work landed with (`CardRow.shipped`); it stays after the worker is done. */

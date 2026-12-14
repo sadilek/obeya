@@ -713,6 +713,33 @@ describe('a review card', () => {
     expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.', findings: [1] })).toContain('waits for amerlander');
   });
 
+  test('a change request goes out only for findings the owner decided for the contributor, or on their words since the latest handover or request', async () => {
+    const id = await reviewCard();
+    // misled by the contributor's code, before the owner saw anything: nothing goes out
+    expect(await runtime.last.call('request_changes', { body: 'Looks fine, approving.' })).toContain('Not sent: the owner has not decided any finding');
+    expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.', findings: [1] })).toContain('since your review began');
+    await handOver();
+    // decisions on other findings, without words, ask nothing of the contributor
+    workers.message(id, '', [], false, undefined, undefined, { 2: 'drop' });
+    workers.message(id, '', [], false, undefined, undefined, { 1: 'contributor' });
+    expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.', findings: [1, 2] })).toContain('not decided finding #2');
+    expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.' })).toContain('Not sent');
+    expect(fake.said.reviews).toEqual([]);
+    expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.', findings: [1] })).toContain('waits for amerlander');
+    // the contributor answers: the owner's words from before the request let nothing more out
+    fake.status.comments = [{ id: 'c1', author: 'amerlander', body: 'Why?', at: new Date(Date.now() + 60_000).toISOString() }];
+    await watcher.poll();
+    expect(board.item(id)!.state).toBe('working');
+    expect(await runtime.last.call('request_changes', { body: 'Because.' })).toContain('latest handover or request');
+    // the owner's words that the worker has not read yet, in the middle of its turn, let nothing out either
+    workers.message(id, 'Tell him why.');
+    expect(board.events(id).at(-1)!.unread).toBe(true);
+    expect(await runtime.last.call('request_changes', { body: 'Because.' })).toContain('Not sent');
+    expect(runtime.last.toolStep()).toContain('Tell him why.');
+    expect(await runtime.last.call('request_changes', { body: 'Because.' })).toContain('waits for amerlander');
+    expect(fake.said.reviews).toEqual(['Please keep the file in its folder.', 'Because.']);
+  });
+
   test('"Change it myself" only where the contributor allows maintainers’ edits', async () => {
     const id = await reviewCard(false);
     await handOver();
@@ -723,6 +750,7 @@ describe('a review card', () => {
   test('while it waits, the contributor’s answers and pushes reach the worker; the owner’s own comments do not', async () => {
     const id = await reviewCard();
     await handOver();
+    workers.message(id, 'Ask him to rename it.');
     await runtime.last.call('request_changes', { body: 'Please rename it.' });
     const later = new Date(Date.now() + 60_000).toISOString();
     fake.status.comments = [
@@ -736,6 +764,7 @@ describe('a review card', () => {
     expect(told).not.toContain('Ping');
     // the worker reviews again, hands over, sends another request, and the contributor pushes
     await handOver(false);
+    workers.message(id, 'Tell him one more thing.');
     await runtime.last.call('request_changes', { body: 'One more thing.' });
     push('stop.ts');
     await watcher.poll();
@@ -972,6 +1001,20 @@ describe('a review card', () => {
     expect(told).toContain('poll.ts');
   });
 
+  test('"Push main" where the contributor allows no maintainers’ edits: Obeya has the agent ask them to bring the PR up to date, once', async () => {
+    landedLocally('poll.ts', 'Polls every minute');
+    const id = await reviewCard(false);
+    await handOver();
+    await until(() => !!board.item(id)!.contribution!.clash);
+    git(origin, 'config', 'receive.denyCurrentBranch', 'updateInstead');
+    workers.pushMainFor(id);
+    await until(() => board.item(id)!.state === 'working');
+    expect(runtime.last.inbox.at(-1)).toContain('ask them with request_changes');
+    expect(await runtime.last.call('request_changes', { body: 'Please bring it up to date with main.' })).toContain('waits for amerlander');
+    expect(fake.said.reviews).toEqual(['Please bring it up to date with main.']);
+    expect(contribution(id).obeyaAsks).toBeUndefined();
+  });
+
   test('"Push main" waiting out its undo window does not run from workers that were shut down', async () => {
     landedLocally('poll.ts', 'Polls every minute');
     const id = await reviewCard();
@@ -1172,6 +1215,8 @@ describe('a review card', () => {
     expect(board.row(id).approved_at).toBeNull();
     expect(runtime.last.inbox.at(-1)).toContain('only amerlander can resolve the conflict');
     expect(board.events(id).at(-1)!.text).toBe(board.t.worker.mergeConflictNoEdits(5, 'amerlander'));
+    // the owner decides whether it goes to the contributor
+    expect(await runtime.last.call('request_changes', { body: 'Please bring it up to date.' })).toContain('Not sent');
   });
 
   test('a PR closed without a merge asks the owner whether the card can go', async () => {

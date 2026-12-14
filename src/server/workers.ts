@@ -34,7 +34,7 @@ import { holdsNotes } from '../core/queue';
 import { awaitsClone, goesOnElsewhere } from './items';
 import { CardApps } from './card-app';
 import { CardTimers } from './card-timers';
-import { ReviewCards } from './review-cards';
+import { hasComments, ReviewCards } from './review-cards';
 import { Revocations } from './revoke';
 import { WorkerBriefing } from './worker-briefing';
 import { appRunning, type Live, newLive, onlyApp } from './worker-live';
@@ -506,9 +506,15 @@ export class Workers {
     if (place && handover && !findings && !comments) return this.hold(card, { ...w, place });
     // on a review card, what the owner decided for its findings and wrote on them goes with the words, above them
     const decided = findings || comments ? this.reviews.decide(cardId, findings ?? {}, comments) : undefined;
+    // decisions on findings without words of the owner's own let the worker ask the contributor for nothing else
+    const bare = !!decided && !text && !images.length && !hasComments(comments);
+    const logged = (id: number) => {
+      if (bare) this.reviews.decisionsOnly(cardId, id);
+      return id;
+    };
     // findings ignored, and nothing else: done as they stand, the worker hears it with its next message or step
     if (decided?.quiet && !text && !images.length) {
-      this.o.board.log(cardId, 'hint', 'owner', decided.log, { replyTo });
+      logged(this.o.board.log(cardId, 'hint', 'owner', decided.log, { replyTo }).id);
       this.tellLater(cardId, decided.note);
       return;
     }
@@ -516,7 +522,7 @@ export class Workers {
     // the worker sees the frame the words are about; the log shows the owner's screenshots alone
     const seen = [...this.stills(place), ...images];
     // words that reach the worker in the middle of a turn wait for its next step, unread until then
-    const log = (later = false) => [this.o.board.log(cardId, 'hint', 'owner', [decided?.log, text].filter(Boolean).join('\n\n'), { images, replyTo, spot: place, unread: later && this.takesLater(cardId) }).id];
+    const log = (later = false) => [logged(this.o.board.log(cardId, 'hint', 'owner', [decided?.log, text].filter(Boolean).join('\n\n'), { images, replyTo, spot: place, unread: later && this.takesLater(cardId) }).id)];
     // comments on the demo video still held back go first, and stand above the words; on a handover (`ends`)
     // the words end the watching, and go at once with the comments held back where there are any
     const send = (header: string, kind: 'feedback' | 'note', ends = false) => {
@@ -531,7 +537,10 @@ export class Workers {
     const how = spoken ? ` (${SPOKEN})` : '';
     if (handover) {
       // under a demo whose report asks a question, the words answer it, whatever else they say
-      if (card.question) return this.answerDemo(card, { ...w, text: decided ? `${decided.note}\n\n${text}` : text, images: seen, place: undefined }, []);
+      if (card.question) {
+        logged(this.answerDemo(card, { ...w, text: decided ? `${decided.note}\n\n${text}` : text, images: seen, place: undefined }, []));
+        return;
+      }
       // the work still waits for approval while the worker takes the words in; a change they call for comes as a new handover
       this.takingIn(cardId);
       send(`The owner wrote on your handover${how}. ${STILL_AWAITS_APPROVAL}:`, 'feedback', true);
@@ -820,16 +829,17 @@ export class Workers {
    * reply. While the worker takes in the answer (it may rework the demo), the card is not the
    * owner's; once its turn ends without a new handover, the demo is theirs again.
    */
-  private answerDemo(card: Item, w: OwnerWords, picks: string[], approved?: 'approve' | 'direct' | 'push') {
+  private answerDemo(card: Item, w: OwnerWords, picks: string[], approved?: 'approve' | 'direct' | 'push'): number {
     const q = card.question!.text;
     const held = this.takeHeld(card.id);
     const demo = fromJson(this.o.board.row(card.id).demo!);
     this.o.board.work(card.id, { demo: toJson({ ...demo, answer: w.text || '(Screenshot)' }) });
     this.takingIn(card.id);
-    this.recordAnswer(card, q, w, picks);
+    const answer = this.recordAnswer(card, q, w, picks);
     const m = heldFirst(held, this.words(card.id, w, answerNote(picks, w.text)), w.images, 'answered');
     const then = approved ? approvedWithAnswer(approved) : STILL_AWAITS_APPROVAL;
     this.deliver(card.id, `The owner answered the question in your demo report (“${q}”)${w.spoken ? ` (${SPOKEN})` : ''}. ${then}:\n\n${m.text}`, m.images, { owner: true });
+    return answer;
   }
 
   /**
@@ -3835,11 +3845,12 @@ export class Workers {
   }
 
   /** The owner's answer to the question `q`: in the card's log, as a decision, and for whoever learns from it. */
-  private recordAnswer(card: Item, q: string, { text, images, replyTo, place }: OwnerWords, picks: string[]) {
-    this.o.board.log(card.id, 'answer', 'owner', text, { images, replyTo, picks, ...(place ? { spot: place } : {}) });
+  private recordAnswer(card: Item, q: string, { text, images, replyTo, place }: OwnerWords, picks: string[]): number {
+    const e = this.o.board.log(card.id, 'answer', 'owner', text, { images, replyTo, picks, ...(place ? { spot: place } : {}) });
     this.o.board.decide({ project_id: card.parent ?? null, card_id: card.id, question: q, answer: text || '(Screenshot)', by: 'owner' });
     if (text) this.o.onOwnerInput?.(card, 'answer', text, { question: q });
     if (card.prototypeOf) this.o.onPrototypeAnswer?.(card, q, text || '(Screenshot)');
+    return e.id;
   }
 
   /** The card's question is settled: it goes back to its work, in its pull request, or finished (`done` when nothing landed, else `live`). */

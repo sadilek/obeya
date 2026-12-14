@@ -391,7 +391,15 @@ same; anything else the owner says (a question, more to look at) stays on the ca
   PR`, "Waiting for the contributor"), its log linking the review. Their comments since then and a new
   head (once per commit) go to the worker, which reviews again, updates the findings and hands over
   anew. This goes out at once only while none of the worker's own changes are under way or held
-  (below); otherwise the request goes with them.
+  (below); otherwise the request goes with them. Obeya posts a request only on the owner's word and
+  refuses the worker's otherwise: each finding it names decided for the contributor, or words of the
+  owner's (a message, an answer, a comment on a finding) the worker has read since its latest
+  handover or request to the contributor; decisions alone ask for nothing beyond themselves, and
+  words still waiting for the worker's next step don't count. The one request without the owner's
+  word is Obeya's own: after "Push main" made the PR conflict, where the contributor allows no
+  maintainers' edits, the worker asks them to bring it up to date. (2026-12-14: checked by Obeya
+  rather than left to the worker's instructions, which a worker the contributor's code misled could
+  disregard and post in the owner's name before they had seen anything.)
 - Itself: only where the PR allows edits by maintainers (GitHub's "Allow edits by maintainers";
   otherwise the choice is greyed with the reason). The worker commits the change on the card's
   branch, which stands on the PR's head, marks the finding fixed and hands over with a new demo and
