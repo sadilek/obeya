@@ -268,6 +268,7 @@ const de = {
     workspaceGone: (path: string, then: 'planned' | 'start' | 'agent') =>
       `Den Workspace ${path} gibt es nicht mehr: freigegeben${then === 'planned' ? ', die Karte ist wieder geplant' : ''}. ${then === 'agent' ? 'Ihr Agent nimmt einen neuen auf ihrem Branch, sobald etwas für ihn kommt.' : 'Der nächste Start nimmt einen anderen.'}`,
     prClosed: 'Pull Request ohne Merge geschlossen.',
+    prStillClosed: 'Der Pull Request ist weiter geschlossen und nicht gemergt.',
     /** Taking back the owner's approval (design: Taking back an approval). */
     revoking: 'Nimmt die Freigabe zurück …',
     revokedApproval: 'Freigabe zurückgenommen: Die nächste Übergabe wartet wieder auf dich, statt von selbst zu landen.',
@@ -438,6 +439,7 @@ const de = {
     mergeFailed: (reason: string) => `Obeya konnte nicht mergen: ${reason}`,
     unreadable: (reason: string) => `Obeya kann den Pull Request nicht lesen: ${reason}`,
     behind: 'Der Branch ist hinter dem Zielbranch, und das Repository mergt nur einen aktuellen. Der Agent bringt ihn auf Stand.',
+    closedOnBase: (pr: string) => `Pull Request ${pr} wurde ohne Merge geschlossen, seine Änderungen sind aber schon im Zielbranch: Er gilt als gemergt.`,
     mergedOne: (pr: string, left: (string | null)[]) =>
       `Pull Request ${pr} gemergt. Live, sobald auch ${left.map((l) => (l ? `Pull Request ${l}` : 'der Pull Request dieses Repositorys')).join(' und ')} gemergt ist.`,
     intoMain: (into: string, commit: string) => `Neuer Stand des Pull Requests in ${into} gemergt (${commit}).`,
@@ -914,6 +916,7 @@ const en: Messages = {
     workspaceGone: (path: string, then: 'planned' | 'start' | 'agent') =>
       `The workspace ${path} no longer exists: freed${then === 'planned' ? ', the card is planned again' : ''}. ${then === 'agent' ? 'Its agent takes a fresh one on its branch as soon as something comes for it.' : 'The next start takes another.'}`,
     prClosed: 'Pull request closed without a merge.',
+    prStillClosed: 'The pull request is still closed and not merged.',
     revoking: 'Taking back the approval …',
     revokedApproval: 'Approval taken back: the next handover waits for you again instead of landing by itself.',
     revokedPr: (prs: string[]) =>
@@ -1058,6 +1061,7 @@ const en: Messages = {
     mergeFailed: (reason: string) => `Obeya could not merge: ${reason}`,
     unreadable: (reason: string) => `Obeya cannot read the pull request: ${reason}`,
     behind: 'The branch is behind the base branch, and the repository merges only an up-to-date one. The agent brings it up to date.',
+    closedOnBase: (pr: string) => `Pull request ${pr} was closed without a merge, but its changes are on the base branch already: it counts as merged.`,
     mergedOne: (pr: string, left: (string | null)[]) =>
       `Pull request ${pr} merged. Live once ${left.map((l) => (l ? `pull request ${l}` : 'the pull request of this repository')).join(' and ')} ${left.length > 1 ? 'are' : 'is'} merged too.`,
     intoMain: (into: string, commit: string) => `Merged the pull request's new commits into ${into} (${commit}).`,

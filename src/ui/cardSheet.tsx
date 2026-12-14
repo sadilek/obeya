@@ -3,7 +3,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { CardAction, CardPatch, Item } from '../core/types';
-import { archiveRefusal, finishingUp, snoozable } from '../core/card';
+import { archiveRefusal, finishingUp, snoozable, stoppable } from '../core/card';
 import { api, type Field } from './api';
 import { Naming } from './cardLink';
 import { CardIdRoom } from './cardNumber';
@@ -92,12 +92,12 @@ export function SupersededBox({ item, all, act, onDelete }: { item: Item; all: I
 export function RepoDownBox({ item }: { item: Item }) {
   if (!item.repoDown) return null;
   // Stop, then Archive or Delete: on the owner's own tasks, not on a workstream or a prototype, which neither takes
-  const stoppable = (item.state === 'working' || item.state === 'waiting' || !!item.finishing) && item.kind === 'task' && item.source === 'manual' && !item.prototypeOf;
+  const stops = stoppable(item) && item.kind === 'task' && item.source === 'manual' && !item.prototypeOf;
   return (
     <div className="question repo-down">
       <div className="q-text">
         {t.repoDown.long(item.repo)}
-        {stoppable && ` ${t.repoDown.stopHint}`}
+        {stops && ` ${t.repoDown.stopHint}`}
       </div>
     </div>
   );

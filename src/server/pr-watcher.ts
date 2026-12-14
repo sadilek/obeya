@@ -91,7 +91,15 @@ export class PrWatcher {
         if (!this.allMerged(i.id) || this.workers.busyCards().includes(i.id)) continue;
         this.allMergedDone(i.id);
       }
-      await Promise.all(open.map(({ id, url }) => this.check(id, url).catch((e) => console.error(`PR ${url}:`, messageOf(e)))));
+      // a card whose pull requests are all closed unmerged, the owner's answer to that come to nothing: read again, else asked again
+      const stuck = this.board
+        .snapshot()
+        .items.filter((i) => (!this.repo || i.repo === this.repo) && this.stuck(i.id))
+        .map((i) => i.id);
+      await Promise.all([
+        ...open.map(({ id, url }) => this.check(id, url).catch((e) => console.error(`PR ${url}:`, messageOf(e)))),
+        ...stuck.map((id) => this.allClosed(id).catch((e) => console.error(`PRs of ${id}:`, messageOf(e)))),
+      ]);
     } finally {
       this.polling = false;
     }
@@ -103,28 +111,32 @@ export class PrWatcher {
     let status: PrStatus | undefined;
     let error: unknown;
     try {
-      status = await this.forge.status(this.cwd(cardId), url);
+      status = await this.forge.status(this.cwd(cardId), url, this.prsOf(cardId).find((p) => p.url === url)?.openHead);
     } catch (e) {
       error = e;
     }
     const now = this.current(cardId, url);
     if (!now) return;
     const { state, pr } = now;
-    if (!status) {
-      // failing for a while (a login missing, say, not the network gone for a moment), the card
-      // says why once: otherwise it would wait for a merge it never sees
-      const reason = messageOf(error);
-      console.error(`PR ${url}:`, reason);
-      const failing = pr.readError ?? { since: Date.now() };
-      if (!failing.shown && Date.now() - failing.since >= READ_ERROR_AFTER_MS) {
-        this.board.log(cardId, 'error', 'obeya', this.board.t.pr.unreadable(reason));
-        failing.shown = true;
-      }
-      this.save(cardId, { ...pr, readError: failing });
-      return;
-    }
+    if (!status) return this.unreadable(cardId, pr, error);
     if (pr.readError) delete pr.readError;
     await this.react(cardId, state, pr, status);
+  }
+
+  /**
+   * The forge could not read the pull request: failing for a while (a login missing, say, not the
+   * network gone for a moment), the card says why once, since it would otherwise wait for a merge it
+   * never sees.
+   */
+  private unreadable(cardId: string, pr: PrState, error: unknown) {
+    const reason = messageOf(error);
+    console.error(`PR ${pr.url}:`, reason);
+    const failing = pr.readError ?? { since: Date.now() };
+    if (!failing.shown && Date.now() - failing.since >= READ_ERROR_AFTER_MS) {
+      this.board.log(cardId, 'error', 'obeya', this.board.t.pr.unreadable(reason));
+      failing.shown = true;
+    }
+    this.save(cardId, { ...pr, readError: failing });
   }
 
   /**
@@ -166,29 +178,100 @@ export class PrWatcher {
     return !!first?.url && !!first.merged && more.every((m) => m.merged || m.closed);
   }
 
-  /** The card's pull requests are all merged: it is live, with the first one's merge as its landing. */
-  private allMergedDone(cardId: string) {
+  /** The card's pull requests are all merged: it is live, with the first one's merge as its landing; its log says so with `note` where given. */
+  private allMergedDone(cardId: string, note?: string) {
     const first = this.prsOf(cardId)[0]!;
-    return this.workers.merged(cardId, typeof first.merged === 'string' ? first.merged : undefined);
+    return this.workers.merged(cardId, typeof first.merged === 'string' ? first.merged : undefined, note);
   }
 
   /**
    * The pull request at `url` merged, with `commit` the merge put on its base where the forge said:
    * once the card's others are merged too, the card is live, with the first one's merge as its
-   * landing; until then the card's log says what it still waits for.
+   * landing; until then the card's log says what it still waits for. `note`: what the log says
+   * instead of the merge, for one that only counts as merged.
    */
-  private mergedPr(cardId: string, pr: PrState, commit?: string, head?: string) {
+  private mergedPr(cardId: string, pr: PrState, commit?: string, head?: string, note?: string) {
     // its head as merged tells the commits the merge brought, should the approval be taken back
     if (head && this.prsOf(cardId)[0]?.url === pr.url) this.save(cardId, (pr = { ...pr, mergedHead: head }));
-    if (this.prsOf(cardId).length === 1) return this.workers.merged(cardId, commit);
+    if (this.prsOf(cardId).length === 1) return this.workers.merged(cardId, commit, note);
     this.save(cardId, { ...pr, merged: commit ?? true });
-    if (this.allMerged(cardId)) return this.allMergedDone(cardId);
+    if (this.allMerged(cardId)) return this.allMergedDone(cardId, note);
+    if (note) this.board.log(cardId, 'state', 'obeya', note);
     const left = this.prsOf(cardId).filter((p) => !p.merged && !p.closed);
     this.board.log(cardId, 'state', 'obeya', this.board.t.pr.mergedOne(prLabel(pr), left.map((p) => (p.url ? prLabel(p) : null))));
   }
 
+  /** The pull request was closed without a merge, but its changes are on its base branch: it counts as merged. */
+  private closedOnBase(cardId: string, pr: PrState, head: string) {
+    return this.mergedPr(cardId, pr, undefined, head, this.board.t.pr.closedOnBase(prLabel(pr)));
+  }
+
+  /**
+   * A card in its pull requests with none open any more, each closed without a merge, after the
+   * owner's answer to that (opening one again, say) came to nothing: each closed one is read again.
+   * One whose changes are on its base counts as merged, one open on the forge again is watched again;
+   * where none is merged or open after that, the owner is asked again what happens. One the forge
+   * cannot read holds up none of the others; it is read again next round, and the owner is asked
+   * again only once each was read.
+   */
+  private async allClosed(cardId: string) {
+    const notes: string[] = [];
+    let unread = false;
+    for (const p of this.prsOf(cardId).filter((x) => x.closed)) {
+      let s: PrStatus | undefined;
+      let error: unknown;
+      try {
+        s = await this.forge.status(this.cwd(cardId), p.url!, p.openHead);
+      } catch (e) {
+        error = e;
+      }
+      const now = this.prsOf(cardId).find((x) => x.url === p.url);
+      // moved on meanwhile
+      if (this.stopped || !this.idle(cardId) || !now?.closed) return;
+      if (!s) {
+        unread = true;
+        this.unreadable(cardId, now, error);
+        continue;
+      }
+      const { readError: _r, closed: _c, ...read } = now;
+      if (s.state === 'OPEN') {
+        this.save(cardId, read);
+        continue;
+      }
+      if (s.state === 'MERGED' || s.onBase) {
+        if (s.state === 'CLOSED') notes.push(this.board.t.pr.closedOnBase(prLabel(now)));
+        // merged now, it is no longer one closed without a merge
+        this.save(cardId, { ...read, merged: s.mergeCommit ?? true, ...(this.prsOf(cardId)[0]?.url === now.url ? { mergedHead: s.state === 'CLOSED' ? (now.openHead ?? s.head) : s.head } : {}) });
+      } else if (now.readError) this.save(cardId, { ...read, closed: true });
+    }
+    const going = !this.stopped && this.idle(cardId) && !this.openPrs(cardId).length;
+    // the one that makes the card live is said as its landing
+    const last = going && this.allMerged(cardId) ? notes.pop() : undefined;
+    for (const n of notes) this.board.log(cardId, 'state', 'obeya', n);
+    if (!going) return;
+    if (this.allMerged(cardId)) return this.allMergedDone(cardId, last);
+    if (!unread) this.workers.prClosed(cardId, true);
+  }
+
+  /**
+   * Whether the card is in its pull requests with none of them open, each closed without a merge or
+   * merged and at least one closed, none merged where that would make it live, and its worker not at it.
+   */
+  private stuck(cardId: string): boolean {
+    if (!this.idle(cardId)) return false;
+    const prs = this.prsOf(cardId);
+    return prs.length > 0 && prs.every((p) => p.url && (p.closed || p.merged)) && prs.some((p) => p.closed) && !this.allMerged(cardId);
+  }
+
+  /** Whether the card is in its pull requests, not landed, and its worker not at it. */
+  private idle(cardId: string): boolean {
+    return this.board.item(cardId)?.state === 'inPr' && !this.board.row(cardId).landed && !this.workers.busyCards().includes(cardId);
+  }
+
   private async react(cardId: string, state: string, pr: PrState, s: PrStatus) {
     const contribution = fromJson(this.board.row(cardId).contribution);
+    // its head while open: closed later, that one tells whether its changes landed
+    if (s.state === 'OPEN' && pr.openHead !== s.head) this.save(cardId, (pr = { ...pr, openHead: s.head }));
     // a fork's pull request to the original: what is pushed onto it goes onto the fork's main branch as well, the last of it before the card is live
     if (pr.upstream && !contribution && (state === 'inPr' || s.state === 'MERGED')) {
       const next = await this.intoMain(cardId, pr, s);
@@ -197,6 +280,8 @@ export class PrWatcher {
       if (s.state === 'MERGED' && pr.upstream?.merged !== s.head) return;
     }
     if (s.state === 'MERGED') return contribution ? this.workers.merged(cardId, s.mergeCommit) : this.mergedPr(cardId, pr, s.mergeCommit, s.head);
+    // closed, but its changes are on its base already (merged by hand, say): as good as merged
+    if (s.state === 'CLOSED' && s.onBase && !contribution && !pr.upstream) return this.closedOnBase(cardId, pr, pr.openHead ?? s.head);
     const settings = this.settings();
     const noise = settings.prNoise ?? [];
     if (contribution) return this.reactToContributor(cardId, state, pr, s, contribution, noise);

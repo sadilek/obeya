@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type ApproveResult, type CardPatch, draftsOnly, type Item, type RepoRef, type UpstreamRef } from '../core/types';
-import { agentListens, answering, archiveRefusal, askable, finished, handedOver, markable, plannableAsProject, snoozable, stopped } from '../core/card';
+import { agentListens, answering, archiveRefusal, askable, finished, handedOver, markable, plannableAsProject, snoozable, stoppable, stopped } from '../core/card';
 import { ApiError, api, failText } from './api';
 import { cardPath } from './address';
 import { Naming } from './cardLink';
@@ -1044,6 +1044,8 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
   const fresh = newRepoWords(choice, false);
   // an agent is on the card and can be stopped
   const running = item.state === 'working' || item.state === 'waiting' || !!item.finishing;
+  // also one in its pull request in another repository after its work landed on main: stopped, it is live with that landing
+  const stops = stoppable(item);
   // a stopped task starts again, or goes into the archive with its conversation, from this row
   const halted = stopped(item) && !item.queue;
   const own = item.source === 'manual' && !item.prototypeOf;
@@ -1072,7 +1074,7 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
   const archive = worked && (!refusal || refusal === 'holdsWork' || refusal === 'marked');
   // a task whose work the owner approved may be kept out of the archive until checked by hand; once marked, in any state since
   const mark = worked && (markable(item) || item.check !== undefined);
-  if (!unworked && !(running || archive || halted || onPrototype || rest || mark || snoozable(item) || item.revocable)) return null;
+  if (!unworked && !(running || stops || archive || halted || onPrototype || rest || mark || snoozable(item) || item.revocable)) return null;
   return (
     <>
       <div className="actions">
@@ -1080,8 +1082,8 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
         {decide}
         <Later item={item} act={act} />
         <RevokeButton item={item} act={act} />
-        {worked && running && (
-          <button className="btn" title={t.stopHint} onClick={() => act({ action: 'stop' }, { close: true, ack: t.stopped })}>
+        {worked && stops && (
+          <button className="btn" title={item.onMain ? t.stopOnMainHint : t.stopHint} onClick={() => act({ action: 'stop' }, { close: true, ack: t.stopped })}>
             {t.stop}
           </button>
         )}

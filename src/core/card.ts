@@ -15,6 +15,12 @@ export const finished = (s: CardState) => s === 'live' || s === 'done';
  * to land waits no longer.
  */
 export const landedWork = (i: Pick<Item, 'state' | 'onMain'>) => finished(i.state) || !!i.onMain;
+/**
+ * A card the owner may stop: an agent at work on it, waiting for the owner or finishing, or in its
+ * pull request in another repository after its work landed on main (stopped, it is live with that landing).
+ */
+export const stoppable = (i: Pick<Item, 'state' | 'finishing' | 'onMain'>) =>
+  i.state === 'working' || i.state === 'waiting' || !!i.finishing || (i.state === 'inPr' && !!i.onMain);
 /** A card an agent worked on until the owner stopped it: planned again, its branch stays the card's. */
 export const stopped = (i: Pick<Item, 'state' | 'branch' | 'unstarted'>) => i.state === 'planned' && !!i.branch && !i.unstarted;
 /** A finished card of the owner's whose agent is done: the archive may take it. */

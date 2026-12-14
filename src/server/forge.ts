@@ -55,6 +55,14 @@ export interface PrStatus {
   viewer?: string;
   /** Once merged: the commit the merge put on the base branch. */
   mergeCommit?: string;
+  /**
+   * Closed without a merge, but its head commit is on its base branch: its changes landed another
+   * way (merged by hand, say, or the branch brought up to a base that has them). The head is the one
+   * Obeya last saw it open with where `Forge.status` was given that (`known`): a branch reset to its
+   * base before the close would otherwise count as landed. Only asked of a closed one; absent where
+   * the forge cannot tell.
+   */
+  onBase?: boolean;
 }
 
 /**
@@ -62,7 +70,8 @@ export interface PrStatus {
  * so the server answers meanwhile.
  */
 export interface Forge {
-  status(cwd: string, url: string): Promise<PrStatus>;
+  /** The PR as it stands; `known`: the head Obeya last saw it open with, which `onBase` is about where given. */
+  status(cwd: string, url: string, known?: string): Promise<PrStatus>;
   /** The PR's description. */
   body(cwd: string, url: string): Promise<string>;
   /** Replaces the PR's description. */
@@ -391,12 +400,19 @@ interface GhPr {
   mergeable: PrStatus['mergeable'];
   mergeStateStatus?: string;
   headRefOid: string;
+  baseRefName?: string;
   mergeCommit?: { oid: string } | null;
   author: { login: string };
   statusCheckRollup: { __typename: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string; detailsUrl?: string; targetUrl?: string }[];
   comments: { id: string; author: { login: string }; body: string; url: string; createdAt?: string }[];
   reviews: { id: string; author: { login: string }; body: string; submittedAt?: string; state?: string }[];
 }
+
+/**
+ * A branch name as part of an API path: each of its parts encoded (a `#` would cut the path short,
+ * braces and brackets would make curl expand it), its slashes kept, as the forges' compare takes them.
+ */
+export const refInPath = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
 
 /** GitHub through a `gh` runner (the real CLI, or canned output in tests). */
 export const makeGhForge = (
@@ -406,12 +422,12 @@ export const makeGhForge = (
   /** Where gh runs for the repository of the checkout's `origin`. */
   const atOrigin = async (cwd: string): Promise<GhAt> => ({ cwd, ...(await repoOf(cwd)) });
   return {
-    async status(cwd, url) {
+    async status(cwd, url, known) {
       const ref = prRef(url);
       const at = atPr(cwd, url);
       // side by side: each is a round trip to GitHub
       const [pr, inline, threads] = await Promise.all([
-        run(at, 'pr', 'view', ghUrl(url), '--json', 'state,mergeable,mergeStateStatus,headRefOid,mergeCommit,author,statusCheckRollup,comments,reviews'),
+        run(at, 'pr', 'view', ghUrl(url), '--json', 'state,mergeable,mergeStateStatus,headRefOid,baseRefName,mergeCommit,author,statusCheckRollup,comments,reviews'),
         run(at, 'api', `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/comments`, '--paginate'),
         run(
           at,
@@ -427,7 +443,16 @@ export const makeGhForge = (
           'query=query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { databaseId } } } } comments(last: 100) { nodes { id updatedAt } } commits(last: 30) { nodes { commit { committedDate parents { totalCount } } } } } } }',
         ),
       ]);
-      return ghStatus(pr, inline, threads);
+      const s = ghStatus(pr, inline, threads);
+      const base = (JSON.parse(pr) as GhPr).baseRefName;
+      if (s.state !== 'CLOSED' || !base) return s;
+      // closed unmerged: its head behind or level with the base means its changes are there already
+      try {
+        const compared = (await run(at, 'api', `repos/${ref.owner}/${ref.repo}/compare/${refInPath(base)}...${known ?? s.head}`, '--jq', '.status')).trim();
+        return compared ? { ...s, onBase: compared === 'identical' || compared === 'behind' } : s;
+      } catch {
+        return s;
+      }
     },
     async body(cwd, url) {
       return (JSON.parse(await run(atPr(cwd, url), 'pr', 'view', ghUrl(url), '--json', 'body')) as { body: string }).body;

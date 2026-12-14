@@ -1466,6 +1466,12 @@ describe('the configuration changed while the canvas runs', async () => {
     const sessions = workers.sessions.length;
     expect(refused(a.card.id, { action: 'message', text: 'Weiter' })).toBe('repoDown');
     expect(workers.sessions).toHaveLength(sessions);
+    // one whose work landed on main, in its pull request in another repository, may be stopped too: it is live with that landing
+    const docs = canvas.board.create({ title: 'Docs too', x: 0, y: 0 });
+    canvas.board.work(docs.id, { repo: 'api', state: 'inPr', branch: 'obeya/docs', pr: JSON.stringify({ url: 'https://github.com/o/docs/pull/3', number: 3, repo: 'o/docs', seen: [], reported: [], onMain: {} }) });
+    expect(item(docs.id).repoDown).toBe(true);
+    await canvas.act(docs.id, { action: 'stop' });
+    expect(canvas.board.item(docs.id)!.state).toBe('live');
     // the cause fixed, the configuration taken over again (a save, "Try again") starts it at once
     git(own, 'remote', 'set-url', 'origin', api);
     await canvas.apply({ name: 'Produkt', repos: [{ path: web, settings: { land: 'pr' } }, { path: api, settings: { land: 'pr' }, workspaces: [own], clones: 1 }] });

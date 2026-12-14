@@ -2,7 +2,7 @@
 // the login git has for the host. Tests use canned answers.
 
 import { messageOf } from '../core/text';
-import { editedAt, type Forge, type PrStatus, parsePrUrl, reviewComment, withBodyFile } from './forge';
+import { editedAt, type Forge, type PrStatus, parsePrUrl, refInPath, reviewComment, withBodyFile } from './forge';
 import { spawnOutput } from './spawn';
 import { gitCredential, gitTry, LOGIN_TTL } from './git';
 
@@ -43,6 +43,7 @@ interface FjPr {
   draft?: boolean;
   body?: string | null;
   head: { sha: string; ref?: string; repo?: { clone_url?: string; full_name?: string } | null };
+  base?: { ref?: string };
   user: FjUser;
 }
 interface FjReview {
@@ -145,7 +146,7 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
     return at;
   };
   return {
-    async status(cwd, url) {
+    async status(cwd, url, known) {
       const { base, repo, pull, number } = where(url);
       // side by side where one call does not need another's answer: each is a round trip to the server
       const [pr, allReviews, conversation, commits, viewer] = await Promise.all([
@@ -180,7 +181,16 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
       const conflict = !pr.mergeable && !pr.draft && unmergeable.get(url) === pr.head.sha;
       if (pr.mergeable || pr.draft) unmergeable.delete(url);
       else unmergeable.set(url, pr.head.sha);
+      // closed unmerged: no commit of its head (as last seen open, where known) missing from the base means its changes are there already
+      const onBase =
+        stateOf(pr) === 'CLOSED' && pr.base?.ref
+          ? await (api(cwd, base, 'GET', `${repo}/compare/${refInPath(pr.base.ref)}...${known ?? pr.head.sha}`) as Promise<{ total_commits?: number } | undefined>).then(
+              (c) => (typeof c?.total_commits === 'number' ? c.total_commits === 0 : undefined),
+              () => undefined,
+            )
+          : undefined;
       return {
+        ...(onBase === undefined ? {} : { onBase }),
         state: stateOf(pr),
         mergeable: pr.mergeable ? 'MERGEABLE' : conflict ? 'CONFLICTING' : 'UNKNOWN',
         mergeState: pr.draft ? 'DRAFT' : pr.mergeable ? 'CLEAN' : conflict ? 'DIRTY' : 'UNKNOWN',

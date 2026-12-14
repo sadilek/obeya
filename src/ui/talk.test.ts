@@ -89,6 +89,18 @@ test("Obeya's lines that the plan doc ticked a workstream off stand as lines: th
   ]);
 });
 
+test("Obeya's lines on a pull request closed without a merge stand as lines after the agent's reply: why the card is live, or asked again", () => {
+  const reply = ev('talk', 'worker', 'GitHub refuses to reopen docs #3.');
+  const onBase = ev('state', 'obeya', MESSAGES.en.pr.closedOnBase('docs #3'));
+  const still = ev('state', 'obeya', MESSAGES.de.worker.prStillClosed);
+  const { shown, pending } = talkTurns([reply, onBase, still], { over: true });
+  expect(shown.slice(1)).toEqual([
+    { e: onBase, steps: [], line: true },
+    { e: still, steps: [], line: true },
+  ]);
+  expect(pending).toEqual([]);
+});
+
 test("Obeya's line that it linked the demo on the pull request stands, with the link, so the owner sees it without opening the steps", () => {
   const approved = ev('state', 'owner', 'Approved. Obeya merges PR #3.');
   const shared = ev('state', 'obeya', MESSAGES.en.share.shared('https://demos.example/pr-3/'));
