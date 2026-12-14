@@ -149,6 +149,12 @@ export class UsageMeter extends Watched<PlanLimits> {
   }
 }
 
+/** A plan's limits as the bar shows them: the session above the weeks, whichever its harness reports first (agy the week). */
+function inOrder(limits: UsageLimit[]): UsageLimit[] {
+  const rank = (l: UsageLimit) => (l.group === 'session' ? 0 : 1);
+  return limits.toSorted((a, b) => rank(a) - rank(b));
+}
+
 /**
  * The meters of the harnesses, as one for the bar: each runs while the bar shows the limits and its
  * harness has a login (`ready`); the bar shows every plan it has numbers for.
@@ -187,7 +193,7 @@ export class UsageMeters extends Listeners {
   current(): Usage | null {
     const plans = this.meters.flatMap(({ harness, meter }) => {
       const limits = meter.current();
-      return limits ? [{ harness, ...limits }] : [];
+      return limits ? [{ harness, ...limits, limits: inOrder(limits.limits) }] : [];
     });
     return plans.length ? { plans } : null;
   }

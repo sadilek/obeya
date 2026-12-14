@@ -525,6 +525,78 @@ describe('approving directly onto main where work goes out as a pull request', (
       expect(git(origin, 'log', '--format=%s', 'main')).toBe('init');
     });
   });
+
+  describe('approved with an answer picked for the question in the demo report', () => {
+    /** A handover of `X` whose demo report asks which separator; the worker's turn is over. */
+    const asking = async () => {
+      const s = await started();
+      commitIn(s.clone, 'x.ts', 'X');
+      await s.session.call('ready_for_review', { summary: 'S', demo: { ...artifact(), question: { text: 'Semikolon oder Komma?', options: ['Semikolon', 'Komma'] } } });
+      s.session.emit({ type: 'idle' });
+      expect(board.item(s.c.id)!.question).toMatchObject({ text: 'Semikolon oder Komma?' });
+      return s;
+    };
+    /** The worker takes in the answer, replies, and its turn ends. */
+    const replies = (session: Awaited<ReturnType<typeof started>>['session'], text = 'Bleibt beim Semikolon.') => {
+      session.emit({ type: 'tool', name: 'Read', input: {} });
+      session.call('reply', { text });
+      session.emit({ type: 'idle' });
+    };
+
+    test('the answer goes to the worker first, checked at the question; the pull request opens after its reply', async () => {
+      const { c, session } = await asking();
+      expect(await workers.approve(c.id, { picks: ['Semikolon'] })).toEqual({ afterReply: true });
+      // answered before anything lands: the conversation has it as the owner's answer, the approval waiting under it
+      expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'demo', answering: true, approvesAfterReply: 'approve' });
+      expect(board.item(c.id)!.question).toBeUndefined();
+      expect(board.item(c.id)!.demo!.answer).toBe('Semikolon');
+      expect(board.events(c.id).slice(-2)).toMatchObject([
+        { kind: 'answer', author: 'owner', text: 'Semikolon', picks: ['Semikolon'] },
+        { kind: 'state', author: 'owner', text: 'Freigeben, sobald die Antwort da ist; fragt der Agent noch etwas, wird nicht freigegeben.' },
+      ]);
+      expect(board.decisions(null).at(-1)).toMatchObject({ question: 'Semikolon oder Komma?', answer: 'Semikolon', by: 'owner' });
+      // the worker hears the answer with the approval, and not a second time with its next step
+      expect(session.inbox.at(-1)).toContain('answered the question in your demo report (“Semikolon oder Komma?”)');
+      expect(session.inbox.at(-1)).toContain('With it, they approved your work: once you have taken in their answer and replied');
+      expect(session.inbox.at(-1)).toContain('They picked “Semikolon”.');
+      expect(session.toolStep() ?? '').not.toContain('The owner approved');
+      expect(board.item(c.id)!.pr).toBeUndefined();
+      replies(session);
+      await until(() => state(c.id) === 'inPr');
+      await until(() => runtime.last.inbox.some((m) => m.includes('it goes out as a pull request')));
+    });
+
+    test('approved directly, the work goes onto main once the worker has replied, with what its reply changed', async () => {
+      const { c, session, clone } = await asking();
+      expect(await workers.approve(c.id, { direct: true, picks: ['Komma'] })).toEqual({ afterReply: true });
+      expect(session.inbox.at(-1)).toContain('With it, they approved your work to go directly onto main');
+      expect(git(origin, 'log', '--format=%s', 'main')).toBe('init');
+      session.emit({ type: 'tool', name: 'Bash', input: {} });
+      commitIn(clone, 'comma.ts', 'Komma');
+      session.call('reply', { text: 'Auf Komma umgestellt.' });
+      session.emit({ type: 'idle' });
+      await until(() => state(c.id) === 'live');
+      expect(git(origin, 'log', '--format=%s', 'main').split('\n')).toEqual(['Komma', 'X', 'init']);
+    });
+
+    test('a question from the worker after the answer lets the approval lapse', async () => {
+      const { c, session } = await asking();
+      await workers.approve(c.id, { picks: ['Komma'] });
+      session.emit({ type: 'tool', name: 'Read', input: {} });
+      session.call('ask', { question: 'Auch in der Kopfzeile?' });
+      session.emit({ type: 'idle' });
+      await until(() => board.events(c.id).some((e) => e.text === 'Nicht freigegeben: Der Agent hat noch eine Frage.'));
+      expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'question' });
+      expect(board.item(c.id)!.pr).toBeUndefined();
+    });
+
+    test('options not among the question’s are no answer: the approval goes through at once, the question stays unanswered', async () => {
+      const { c } = await asking();
+      await workers.approve(c.id, { picks: ['Tab'] });
+      expect(state(c.id)).toBe('inPr');
+      expect(board.events(c.id).some((e) => e.kind === 'answer')).toBe(false);
+    });
+  });
 });
 
 describe('the landed commit names the demo’s page', () => {

@@ -14,15 +14,15 @@ import { type Asked, decisionLog, withPick } from './advisor';
 import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './board';
 import type { Message, Unread } from './row';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentTool, type Availability, BackgroundWait, sessionHarness } from './runtime';
-import { type CardAgent, cardAgentOf, type Harness } from '../core/agents';
+import { type CardAgent, cardAgentOf, type Harness, modelName } from '../core/agents';
 import { imageNote } from './images';
-import { describeTool, SPOKEN } from './agent-lines';
+import { describeTool, flaggedQuestion, SPOKEN, switchPicked } from './agent-lines';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
 import { clip, tooLong, oneLine } from '../core/text';
 import { openIdea } from '../core/card';
 import { folderPath } from './new-repo';
 import { snoozeTarget } from './snooze-args';
-import { metNote, snoozedUntil, wokeNote } from './worker-texts';
+import { metNote, modelSwitched, snoozedUntil, wokeNote } from './worker-texts';
 
 export interface ExplorerOptions {
   board: Board;
@@ -75,6 +75,8 @@ interface Live {
   said?: string;
   /** The agent snoozed the idea in this turn: words it leaves without a reply are no reply. */
   snoozed?: boolean;
+  /** The safeguards of its model (`from`) stopped the turn under way; `to`: the model its harness offers to go on with. */
+  flagged?: { from: string; to?: string };
   /** Its reply in this turn asked the owner questions: the idea waits for them, and it cannot snooze. */
   asked?: boolean;
 }
@@ -91,16 +93,21 @@ export class Explorers {
   discuss(cardId: string, text: string, spoken = false, images: string[] = [], replyTo?: number) {
     const card = this.idea(cardId);
     const idea = this.o.board.idea(cardId);
+    // the owner has the agent go on with the other model its question offers, maybe with words of their own
+    const to = idea.switch && idea.questions?.[0] && switchPicked(text, idea.questions[0]) ? idea.switch : undefined;
+    if (to) this.o.board.switchedTo(cardId, to.to);
     if (idea.status !== 'open') {
       this.o.board.setIdea(cardId, { status: 'open' });
       this.o.board.log(cardId, 'state', 'owner', this.o.board.t.idea.reopened);
     }
     // words said while the agent works on a reply wait for its next turn, unread until then
     const said = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: this.live.has(cardId) });
-    this.o.board.setIdea(cardId, { yourTurn: false, questions: [], next: undefined });
-    if (text) this.o.onOwnerInput?.(card, text);
+    this.o.board.setIdea(cardId, { yourTurn: false, questions: [], switch: undefined, next: undefined });
+    const words = to ? text.split('\n\n').slice(1).join('\n\n').trim() : text;
+    if (words) this.o.onOwnerInput?.(card, words);
     const quoted = replyTo ? this.o.board.quoted(cardId, replyTo) : undefined;
-    this.send(card, `The owner says${spoken ? ` (${SPOKEN})` : ''}:\n\n${replyNote(quoted, 'explorer')}${text}${this.o.board.numbersNote(text, card.id)}${imageNote(images)}`, { images, said: [said.id], owner: true });
+    const says = !to || words ? `The owner says${spoken ? ` (${SPOKEN})` : ''}:\n\n${replyNote(quoted, 'explorer')}${words}${this.o.board.numbersNote(words, card.id)}` : '';
+    this.send(card, `${[to ? modelSwitched(to) : '', says].filter(Boolean).join('\n\n')}${imageNote(images)}`, { images, said: [said.id], owner: true });
   }
 
   /**
@@ -366,6 +373,7 @@ export class Explorers {
     if (e.type === 'background') return live.work.changed(e.tasks.length);
     // a turn may also start without a message from Obeya (a finished background command)
     live.work.stop();
+    if (e.type === 'text' || e.type === 'tool') live.flagged = undefined;
     switch (e.type) {
       case 'session':
         this.o.board.work(cardId, { session_id: e.id, model: e.model ?? null, effort: e.effort ?? null });
@@ -380,9 +388,18 @@ export class Explorers {
         if (!e.name.startsWith('mcp__')) this.o.board.log(cardId, 'activity', 'explorer', describeTool(e.name, e.input, this.o.board.t));
         break;
       case 'error':
-        this.o.board.log(cardId, 'error', 'obeya', e.message, { token: e.token });
+        // the question about the model says it
+        if (!live.flagged) this.o.board.log(cardId, 'error', 'obeya', e.message, { token: e.token });
         this.interrupt(cardId, 'error');
+        if (live.flagged) this.offerModel(cardId, live.flagged);
         this.o.onReplied?.(cardId, false);
+        break;
+      case 'flagged':
+        live.flagged = { from: e.from, ...(e.to ? { to: e.to } : {}) };
+        break;
+      case 'switched':
+        this.o.board.work(cardId, { model: e.to });
+        this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.switched(modelName(e.from), modelName(e.to)));
         break;
       case 'idle': {
         live.work.running = e.background ?? 0;
@@ -411,6 +428,16 @@ export class Explorers {
         break;
       }
     }
+  }
+
+  /**
+   * The safeguards of the agent's model stopped its turn: the owner decides whether it answers with
+   * the model its harness offers instead, or (without one) what they say differently.
+   */
+  private offerModel(cardId: string, { from, to }: NonNullable<Live['flagged']>) {
+    const q = flaggedQuestion(this.o.board.t, from, to);
+    this.o.board.log(cardId, 'question', 'explorer', formatQuestion(q, this.o.board.language()));
+    this.o.board.setIdea(cardId, { yourTurn: true, questions: [q], switch: to ? { from, to } : undefined });
   }
 
   /** The agent's turn is over: what it said last is the reply, and the owner is next, unless more waits for it. */
@@ -463,7 +490,7 @@ export class Explorers {
     if (next?.step === 'prototype' && covered) next = undefined;
     // snoozed by its agent, it does not wait for the owner meanwhile
     const snoozed = !!this.o.board.snoozedOf(cardId)?.idea && !questions.length;
-    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building.length && !snoozed), questions, next: snoozed ? undefined : next });
+    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building.length && !snoozed), questions, switch: undefined, next: snoozed ? undefined : next });
   }
 
   /**

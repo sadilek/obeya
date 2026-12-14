@@ -22,12 +22,13 @@ export const toJson = <T>(value: NoInfer<T>): Json<T> => JSON.stringify(value);
 
 /**
  * What a card waits on or was handed over with (`CardRow.detail`): the open question (with the
- * tool call that asked the owner's permission), or the handover's summary, whether the work changed
+ * tool call that asked the owner's permission, or the model it offers to switch to), or the handover's summary, whether the work changed
  * nothing and where it lands, and whether its worker is answering the owner's words since.
  */
 export interface Detail {
   question?: Question;
   permission?: AskedPermission;
+  switch?: ModelSwitch;
   summary?: string;
   noChange?: boolean;
   /**
@@ -310,6 +311,8 @@ export interface StoredIdea {
   buildAfterReply?: boolean;
   yourTurn?: boolean;
   questions?: Question[];
+  /** Its question is whether its agent goes on with another model, whose safeguards stopped its turn. */
+  switch?: ModelSwitch;
   next?: NextStep;
   /** The prototypes the brief plans, as the agent last set them. */
   variants?: PlannedPrototype[];
@@ -424,4 +427,10 @@ export interface PausedState {
 export interface AskedPermission {
   name: string;
   input: Record<string, unknown>;
+}
+
+/** The models (ids) of an offer to switch (`detail.switch`, `StoredIdea.switch`): the safeguards of `from` stopped the agent, `to` can go on. */
+export interface ModelSwitch {
+  from: string;
+  to: string;
 }

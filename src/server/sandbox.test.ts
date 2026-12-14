@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cachesIn, osSandbox } from './sandbox';
+import { registerHost, sh } from './hosts';
+import { cachesIn, hostSandbox, osSandbox, seatbeltProfile } from './sandbox';
 import { spawnOutput } from './spawn';
+import { fakeSsh, until } from './testing';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -71,4 +73,106 @@ describe.skipIf(!works)("this machine's sandbox", () => {
 
 test("package managers' caches all lie in the directory given", () => {
   expect(Object.values(cachesIn('/caches')).filter((d) => !d!.replaceAll('\\', '/').startsWith('/caches/'))).toEqual([]);
+});
+
+/** A host that is this machine (`fakeSsh`), with programs of its own there first on its PATH. */
+function fakeHost(programs: Record<string, string> = {}) {
+  const dir = scratch('host');
+  const bin = join(dir, 'home', '.local', 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [name, script] of Object.entries(programs)) writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const name = `box${Math.random().toString(36).slice(2, 8)}`;
+  return { name, dir, host: registerHost({ name, ssh: 'me@box', home: join(dir, 'obeya'), program: fakeSsh(dir) }) };
+}
+
+describe.skipIf(process.platform === 'win32')("a host's sandbox", () => {
+  test.skipIf(!works || process.platform !== 'darwin')('a Mac there: a command writes in the places it may, and the system refuses it any other', async () => {
+    const { host } = fakeHost();
+    const sandbox = hostSandbox(host);
+    expect(await sandbox.available()).toBe(true);
+    const work = join(scratch('in'), "a b's [x]*");
+    mkdirSync(work);
+    const other = scratch('out');
+    const { argv } = await sandbox.start({ argv: ['bash', '-c', `echo in > a.txt; echo out > ${other}/b.txt; cat a.txt`], write: [work], cwd: work, env: {} });
+    const r = await host.run(argv, { cwd: work });
+    expect(r.stdout).toBe('in\n');
+    expect(r.stderr).toContain('Operation not permitted');
+    expect(existsSync(join(other, 'b.txt'))).toBe(false);
+  }, 20_000);
+
+  /** bubblewrap as far as these tests need it: what it was started with goes to `log`, then it runs what follows `--`. */
+  const bwrap = (log: string, refuses = 'false') => `[ "$1" = --new-session ] || exit 1\necho "$@" >> ${sh(log)}\ncase "$*" in ${refuses}) echo "bwrap: refused" >&2; exit 1 ;; esac\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"`;
+
+  test('Linux there: bubblewrap, where it runs something, with what keeps it from user namespaces where it takes that', async () => {
+    const log = join(scratch('log'), 'bwrap');
+    const { host, dir } = fakeHost({ uname: 'echo Linux', bwrap: bwrap(log) });
+    // what a start-up file there prints is not taken for it
+    writeFileSync(join(dir, 'ssh'), readFileSync(join(dir, 'ssh'), 'utf8').replace('#!/bin/sh', '#!/bin/sh\necho Welcome'));
+    expect(await hostSandbox(host).available()).toBe(true);
+    const { argv } = await hostSandbox(host).start({ argv: ['opencode', 'acp'], write: ['/w s', '/tmp'], cwd: '/', env: {} });
+    // beside the graphics cards' devices
+    expect(argv.filter((a, i) => a !== '--dev-bind-try' && argv[i - 1] !== '--dev-bind-try' && argv[i - 2] !== '--dev-bind-try')).toEqual([...'bwrap --new-session --die-with-parent --ro-bind / /'.split(' '), '--bind-try', '/w s', '/w s', '--bind-try', '/tmp', '/tmp', ...'--dev /dev --unshare-pid --unshare-user --cap-drop ALL --proc /proc --disable-userns -- opencode acp'.split(' ')]);
+    expect(argv.join(' ')).toContain(' --dev /dev --dev-bind-try /dev/dri /dev/dri ');
+    const old = fakeHost({ uname: 'echo Linux', bwrap: bwrap(log, '*--disable-userns*') });
+    expect(await hostSandbox(old.host).available()).toBe(true);
+    expect((await hostSandbox(old.host).start({ argv: ['true'], write: [], cwd: '/', env: {} })).argv).not.toContain('--disable-userns');
+  }, 20_000);
+
+  test('none there: Linux without bubblewrap, or where it may make no namespaces, and any other system', async () => {
+    expect(await hostSandbox(fakeHost({ uname: 'echo Linux', bwrap: 'exit 127' }).host).available()).toBe(false);
+    expect(await hostSandbox(fakeHost({ uname: 'echo FreeBSD' }).host).available()).toBe(false);
+  }, 20_000);
+
+  test('once found, the host counts as having it, for who asked before and finds none as well', async () => {
+    const asked = join(scratch('asked'), 'once');
+    const { host } = fakeHost({ uname: `if mkdir ${sh(asked)} 2>/dev/null; then sleep 1; echo FreeBSD; else echo Darwin; fi` });
+    await host.reachable();
+    const first = hostSandbox(host).available();
+    await until(() => existsSync(asked));
+    expect(await hostSandbox(host).available()).toBe(true);
+    expect(await first).toBe(true);
+  }, 20_000);
+
+  test('one that does not start there says so, on which host and why; a host that does not answer is no reason of the sandbox', async () => {
+    const { host, name, dir } = fakeHost({ uname: 'echo Linux', bwrap: bwrap('/dev/null', '*/nowhere*') });
+    const sandbox = hostSandbox(host);
+    expect(await sandbox.available()).toBe(true);
+    await expect(sandbox.start({ argv: ['true'], write: ['/nowhere'], cwd: '/', env: {} })).rejects.toThrow(`The sandbox on ${name} did not start, so the agent did not start: without it, nothing would keep what the agent runs inside its workspace (bwrap: refused)`);
+    writeFileSync(join(dir, 'down'), '');
+    await expect(sandbox.start({ argv: ['true'], write: [], cwd: '/', env: {} })).rejects.toThrow(`${name} does not answer`);
+  }, 20_000);
+});
+
+/** A Seatbelt profile's rules, an operation with one filter each, without those a wider rule of the profile covers. */
+function rulesOf(profile: string): Set<string> {
+  // its expressions, as nested lists
+  const tokens = profile.replace(/^;.*$/gm, '').match(/\(|\)|#?"(?:[^"\\]|\\.)*"|[^\s()"]+/g)!;
+  type Expr = string | Expr[];
+  const read = (): Expr[] => {
+    const list: Expr[] = [];
+    for (let t = tokens.shift(); t !== undefined && t !== ')'; t = tokens.shift()) list.push(t === '(' ? read() : t);
+    return list;
+  };
+  const text = (e: Expr): string => (typeof e === 'string' ? e : `(${e.map(text).join(' ')})`);
+  const rules = new Set<string>();
+  for (const e of read() as Expr[][]) {
+    // `(with message …)` only tags the log
+    const filters = e.filter((f) => Array.isArray(f) && !(f[0] === 'with' && f[1] === 'message'));
+    const ops = e.slice(1).filter((f) => typeof f === 'string');
+    for (const op of ops) for (const f of filters.length ? filters : ['']) rules.add(`${text(e[0]!)} ${text(op)} ${text(f)}`.trim());
+  }
+  for (const r of rules) if (rules.has(r.split(' ').slice(0, 2).join(' ')) && r.split(' ').length > 2) rules.delete(r);
+  return rules;
+}
+
+// an update of the sandbox runtime that changes its profile has the one for hosts changed as well
+test.skipIf(!works || process.platform !== 'darwin')("the profile for a Mac there has the rules of the sandbox runtime's here", async () => {
+  const { argv, ended } = await osSandbox.start({ argv: ['true'], write: ['/w'], cwd: '/', env: process.env });
+  ended();
+  // the shell undoes the quoting: the profile follows `-p`
+  const said = await spawnOutput(['bash', '-c', `words() { while [ "$1" != -p ]; do shift; done; printf %s "$2"; }; words ${argv[2]!}`]);
+  const runtime = rulesOf(said.stdout);
+  // what it adds for itself, what it protects below its own directory, and the write rule it repeats for unlinking
+  const own = (r: string) => /^(allow \S+ \(subpath "(\/private)?\/tmp\/claude"\)|allow \S+ \(subpath ".*\/(\.npm\/_logs|\.claude\/debug)"\)|deny file-write\S* \(|allow file-write-(unlink|create) )/.test(r);
+  expect([...rulesOf(seatbeltProfile(['/w']))].sort()).toEqual([...runtime].filter((r) => !own(r)).sort());
 });

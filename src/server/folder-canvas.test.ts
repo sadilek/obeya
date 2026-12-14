@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { CanvasRuntime } from './canvas';
 import { Store } from './db';
 import type { FolderWorkspaces } from './folder';
-import { artifact, bytes, FakeRuntime, noForge, removeDir } from './testing';
+import { artifact, bytes, FakeRuntime, noForge, removeDir, until } from './testing';
 
 let dir: string;
 let docs: string;
@@ -110,6 +110,25 @@ describe('a canvas over a folder without git', () => {
     canvas.act(rename.id, { action: 'force' });
     await settle();
     expect(item(rename.id).state).toBe('working');
+  });
+
+  test('“Approve” with an answer picked for the demo report’s question: the worker hears it first, and the card is done after its reply', async () => {
+    const card = canvas.board.create({ title: 'Draft the letter', x: 0, y: 0 });
+    const workers = canvas.repoOf(card.id).workers;
+    await workers.start(card.id);
+    const a = runtime.last;
+    await a.use('Write', { file_path: join(docs, 'Estate', 'Reply.md') }, () => writeFileSync(join(docs, 'Estate', 'Reply.md'), 'Dear court,\n'));
+    await a.call('ready_for_review', { summary: 'Drafted.', demo: { ...artifact(), question: { text: 'Formal or plain?', options: ['Formal', 'Plain'] } } });
+    a.emit({ type: 'idle' });
+    expect(await canvas.act(card.id, { action: 'approve', picks: [['Plain']] })).toEqual({ afterReply: true });
+    expect(item(card.id)).toMatchObject({ state: 'waiting', answering: true, approvesAfterReply: 'approve' });
+    expect(canvas.board.events(card.id).at(-2)).toMatchObject({ kind: 'answer', text: 'Plain', picks: ['Plain'] });
+    expect(a.inbox.at(-1)).toContain('They picked “Plain”.');
+    a.emit({ type: 'tool', name: 'Read', input: {} });
+    a.call('reply', { text: 'Plain it is.' });
+    a.emit({ type: 'idle' });
+    await until(() => item(card.id).state === 'done');
+    expect(a.inbox.at(-1)).toContain('Your changes stay in the folder');
   });
 
   test("a question's drafts are no result: a handover without a demo shows the card's changes instead", async () => {

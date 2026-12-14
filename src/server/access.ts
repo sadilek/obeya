@@ -2,12 +2,15 @@
 // of Obeya's own hosts and comes from no other site. A page elsewhere in the owner's browser may
 // send requests to 127.0.0.1 (a `text/plain` POST needs no preflight) and a DNS name rebound to it
 // reaches the server under that name; neither gets an answer. Then the gate has its say (remote.ts):
-// on this machine the owner's key (owner.ts), from another device a paired one.
+// on this machine the owner's key or a signed-in browser (owner.ts), from another device a paired one.
 
 import { timingSafeEqual } from 'node:crypto';
 
 /** The names this machine reaches Obeya by. */
 export const LOCAL_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]'];
+
+/** Whether a URL's host name leads to the machine itself: a name or an address of it alone, or the address that stands for all it has. */
+export const isLoopback = (name: string) => /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|\[::\])$/.test(name);
 
 const PLAIN = { 'content-type': 'text/plain; charset=utf-8' };
 
@@ -24,11 +27,12 @@ export function hostname(host: string): string {
  *   name, a DNS name rebound to this machine). Its port is not checked: a worker on another
  *   machine reaches Obeya through a forwarded port of its own.
  * - An `Origin` other than the address the request was sent to (as `tailscale serve` forwards it:
- *   `X-Forwarded-Proto` and `-Host`), or `Sec-Fetch-Site: cross-site`: 403. A request with neither
+ *   `X-Forwarded-Proto` and `-Host`), or a `Sec-Fetch-Site` of another site or of another port of
+ *   this one (a card's app, whose page could show Obeya's in a frame): 403. A request with neither
  *   (the app's shell, scripts, curl) passes. A page elsewhere cannot set the forwarded headers
  *   without a preflight, which Obeya does not answer.
  * - A link from another site opening one of Obeya's pages in the browser's window (a GET outside
- *   `/api/`, `Sec-Fetch-Mode: navigate` to a `document`) passes despite `cross-site`: it only shows
+ *   `/api/`, `Sec-Fetch-Mode: navigate` to a `document`) passes all the same: it only shows
  *   the page, as typing the address would. Scanning the QR code on a phone often arrives this way
  *   (from the scanner app's page); in a frame of another site the page still gets nothing.
  * - `files`: a GET of one of the workers' files (an HTML artifact's page and what it loads). Its
@@ -49,7 +53,7 @@ export function refusal(req: Request, hosts: readonly string[], files = false): 
     req.headers.get('sec-fetch-mode') === 'navigate' &&
     req.headers.get('sec-fetch-dest') === 'document' &&
     !new URL(req.url).pathname.startsWith('/api/');
-  if ((origin !== null && origin.toLowerCase() !== ownOrigin(req)) || (req.headers.get('sec-fetch-site') === 'cross-site' && !opened)) return new Response("Obeya answers its own page, not another site's.\n", { status: 403, headers: PLAIN });
+  if ((origin !== null && origin.toLowerCase() !== ownOrigin(req)) || (['cross-site', 'same-site'].includes(req.headers.get('sec-fetch-site') ?? '') && !opened)) return new Response("Obeya answers its own page, not another site's.\n", { status: 403, headers: PLAIN });
   return null;
 }
 
@@ -74,6 +78,12 @@ type Handler = (req: Request, server: Bun.Server<unknown>) => unknown;
 /** The routes that serve the workers' files: an HTML artifact's, a looked-up answer's. */
 const FILES = ['/cards/:id/demo/*', '/cards/:id/demos/:n/*', '/cards/:id/files/*', '/threads/:thread/files/*'];
 
+/** The routes of what the page has the browser load or open by its address alone: those of `FILES`, images, a message's files, a card's app. */
+const LINKS = [...FILES, '/images/:file', '/files/stored/:id/:name', '/cards/:id/app/open'];
+
+/** Whether `req` to `route` asks for what an address alone may open, with a session's link key in it (browsers.ts). */
+export const linkable = (req: Request, route: string) => (req.method === 'GET' || req.method === 'HEAD') && LINKS.some((l) => route === `/api/c/:canvas${l}`);
+
 /** The address of one of the workers' files with its key: the route's base (`FILES`, its `:name`s any one step) and the key. */
 const KEYED_FILES = new RegExp(`^(/api/c/[^/]+(?:${FILES.map((f) => f.replace(/\/\*$/, '').replace(/:\w+/g, '[^/]+')).join('|')})/)~([0-9a-f]{32})/`);
 
@@ -88,8 +98,8 @@ export function filesKey(base: string): string {
 /**
  * Whether `req` asks for one of the workers' files at the address with its key (demo.ts sends a
  * request without it there). Its sandboxed frame's page has an origin of its own, and the browser
- * sends what it loads (its stylesheet, its images) as cross-site, without the owner's cookie: the
- * key, which only a request with the owner's key or a paired device's gets to see, lets it in.
+ * sends what it loads (its stylesheet, its images) as cross-site, without a device's cookie: the
+ * key, which only a request of the owner's or a paired device's gets to see, lets it in.
  */
 function keyedFiles(req: Request): boolean {
   const m = new URL(req.url).pathname.match(KEYED_FILES);

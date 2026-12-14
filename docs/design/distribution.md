@@ -197,32 +197,48 @@ what may happen and to run `bun upgrade`).
 The build runs on a push to `main` that changes code (the same paths the self-update ignores are
 left out, except the build workflow itself), keeping the installers a week as artifacts, and on a
 tag `v<version>` matching `package.json`. A tag makes a draft GitHub Release with every installer,
-the updater's archives and signatures, `SHA256SUMS` and `latest.json`. Its notes are the subjects of
+the updater's archives, the signatures, `SHA256SUMS` and `latest.json`. Its notes are the subjects of
 the commits since the previous version tag that change what runs (the first twelve lines also go
 into `latest.json`, for the bar; the first release says it is the first instead of listing the
 history). The owner publishes the draft. The installers have fixed names without the version
 (`Obeya-macOS-arm64.dmg`, `Obeya-Windows-x64-setup.exe`, `obeya_amd64.deb` …), which the README and
 the site link through `releases/latest/download/`, so every version release is made the latest.
 
-The build script signs the updater's archives itself when `TAURI_SIGNING_PRIVATE_KEY` is set (a
-repository secret, read on tags only): `Obeya.app.tar.gz` on macOS, the NSIS installer, the AppImage
-once the server is in it. Tauri's own `createUpdaterArtifacts` is not used: it needs the updater
-plugin's configuration and would sign the AppImage before the server is in it.
+#### Signing
 
-#### Signing and notarisation
+Building runs a lot of other people's code (npm packages, crates and their build scripts, GitHub
+Actions), any of which could read a key or change a file within its reach. So what signs is kept
+apart from what builds: the build jobs see no key and leave unsigned files; on a tag (or a manual run
+with "sign"), once the tests have passed, jobs of their own sign those files and build or install
+nothing from outside but GitHub's own actions and Ubuntu's minisign. They take each build's upload by
+the ID GitHub gave it, and from it only the files that build is to leave; a release that lacks one
+fails. The keys are secrets of a GitHub
+environment that only version tags may use, which only the owner may set, and each is given only to the step that signs
+with it. Every action is named by its full commit, since a tag can be moved to other code, and a tag's
+build uses no cache, which runs of other commits could have filled. This keeps the keys safe; it
+cannot tell whether what a build left is what its source says.
 
-On a tag (or a manual run with "sign") Tauri signs shell, server and DMG with the Developer ID; the
-DMG goes to Apple's notary service with an App Store Connect API key, and the ticket is stapled to
-the DMG and to the app the updater's archive packs. The build fails unless Gatekeeper calls both
+**Mac.** Shell, server and DMG are signed with the Developer ID, in a writable copy of the build's DMG.
+The DMG goes to Apple's notary service with an App Store Connect API key, and the ticket is stapled to
+the DMG and to the app the updater's archive packs. Signing fails unless Gatekeeper calls both
 "Notarized Developer ID". stapler fetches the ticket from Apple's CloudKit, which drops the
 connection for minutes now and then, so each staple and validation is retried for about thirteen
-minutes. One submission covers app and server inside the DMG; Tauri's own notarisation is not used,
-since it skips the DMG and takes no individual key. A tag without the Apple secrets fails rather
+minutes. One submission covers app and server inside the DMG; Tauri's own signing and notarisation are not
+used, since they belong to its build, skip the DMG's notarisation and take no individual key. A tag without the Apple secrets fails rather
 than release an app macOS would not open. Apple accepts Bun's binary with the JIT entitlements
 (2026-10-09).
 
-Windows and Linux builds are unsigned: the release notes say how to check a download against
-`SHA256SUMS`, and the site and README say what SmartScreen shows. The Windows certificate is applied
+**Updates.** The app's archive on macOS, the NSIS installer and the AppImage are signed with Obeya's
+own key pair, in the base64 of a minisign signature that Tauri's updater reads. Each signature is
+checked against the public key the app carries before it goes out: one made with another key would
+cut the installed apps off. Its signed comment names the version, which the updater holds against
+the one `latest.json` announces, so an old version cannot be passed off as a new one (the signatures
+up to 0.17.0 name none, and pass).
+
+**Windows and Linux packages.** Neither system vouches for them, so the same key signs them for
+people who install by hand: a `.minisig` file beside each package, checked with minisign against the
+public key on obeya.si's code signing policy page. `SHA256SUMS` alone would not do, as whoever
+replaces a package can replace it too. The site and README say what SmartScreen shows. The Windows certificate is applied
 for with the SignPath Foundation, whose conditions bring the code signing policy page (see Site) and
 links to it from the site, the README and every release's notes. The maintainer's steps (secrets,
 certificates, keys, agreement) are in `docs/release.md`.
@@ -252,8 +268,8 @@ release; a checkout gets them with its "git pull".
 in this repository, on a card or in a terminal. It follows `docs/release.md` § "A release" and holds
 only what to judge and where the owner comes in; `scripts/release-status.ts` prints what that is
 decided from (the last version tag and the commits since, the version to propose, how far GitHub's
-`main` is behind, the latest release, the site's video against the last UI commit, the build's
-secrets) and, with `draft <tag>`, whether the draft holds everything. `scripts/gh.ts` runs gh on the
+`main` is behind, the latest release, the site's video against the last UI commit, the keys and
+who can read them) and, with `draft <tag>`, whether the draft holds everything. `scripts/gh.ts` runs gh on the
 checkout's origin as the account that owns it, since the machine's active gh account may lack the
 admin rights a workflow run needs; nothing names sadilek/obeya, so in a fork they act on the fork.
 
@@ -450,8 +466,18 @@ no list.
 - **DMG, NSIS installer, AppImage and .deb** (2026-10-06). Rejected: Flatpak and Snap, whose
   sandboxes get in the way of git, agents and the repositories. Windows on ARM once there is a
   machine to try it on.
+- **Keys only in jobs that build nothing** (2026-12-11). Until then the build jobs held them, where every
+  package and action of the build could have read them. Rejected: secrets on the build's signing step
+  alone, as an earlier step of the same job can change what that step runs. Only version tags open the
+  keys, not `main` (owner, 2026-12-14): the Libraries workflow installs fresh packages and may push to
+  `main` and start builds, so a bad package could otherwise put its own signing code on `main` and run
+  it. A try without a release runs on a throwaway tag `v<version>-try`.
+- **minisign with the updater's key for the packages installed by hand** (2026-12-11): one key to
+  guard, its public half already in every app, and one command that works offline on every system.
+  Rejected: GitHub's artifact attestations, which take `gh` and a GitHub login to check; a GPG key,
+  another secret to keep; signing only `SHA256SUMS`, which takes two steps to check.
 - **The Mac app is signed with a Developer ID and notarised from the first release; Windows and
-  Linux ship unsigned with checksums** (2026-10-06). macOS will not open an unnotarised download
+  Linux ship without a signature of their system's** (2026-10-06). macOS will not open an unnotarised download
   without a detour through the system settings; SmartScreen warns about any new installer, signed
   or not, until it has a reputation, so a Windows certificate could wait. Applied for with the
   SignPath Foundation (free for open source) after v0.5.0 (2026-10-19), disclosing that the server

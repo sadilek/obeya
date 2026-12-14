@@ -8,11 +8,11 @@ import type { RepoCommands, RepoSettings, SharedSettings, TrustGroup } from '../
 
 const GROUPS: TrustGroup[] = ['app', 'site', 'claude'];
 
-/** The commands of a repository's `.obeya/settings.json` and Claude Code settings as read; a group it has none of is left out. */
-export function commandsOf(read: Pick<SharedRead, 'settings' | 'claude'> | undefined): RepoCommands {
+/** The commands of a repository's `.obeya/settings.json` (its app's with what of the repository they run) and Claude Code settings as read; a group it has none of is left out. */
+export function commandsOf(read: Pick<SharedRead, 'settings' | 'claude' | 'program'> | undefined): RepoCommands {
   const out: RepoCommands = {};
   const { stop, keep } = read?.settings?.app ?? {};
-  if (stop?.trim() || keep?.trim()) out.app = { ...(stop?.trim() ? { stop } : {}), ...(keep?.trim() ? { keep } : {}) };
+  if (stop?.trim() || keep?.trim()) out.app = { ...(stop?.trim() ? { stop } : {}), ...(keep?.trim() ? { keep } : {}), ...(read?.program && Object.keys(read.program).length ? { program: read.program } : {}) };
   const site = read?.settings?.demo?.site;
   if (site) out.site = { url: site.url, deploy: site.deploy, ...(site.env !== undefined ? { env: site.env } : {}), ...(site.headers ? { headers: site.headers } : {}), ...(site.publish ? { publish: site.publish } : {}) };
   if (read?.claude && Object.keys(read.claude).length) out.claude = read.claude;
@@ -65,18 +65,21 @@ export function withoutHeld(s: SharedSettings | undefined, held: TrustGroup[]): 
 /**
  * The repository's `.obeya/settings.json` now holds this machine's values (`after`, taken over
  * for everyone, see `Config.takenOver`): a group of commands that holds only what the owner set
- * here (`mine`) or confirmed before is theirs and needs no confirming. Returns what is trusted then,
+ * here (`mine`) or confirmed before is theirs and needs no confirming, nor does what of the
+ * repository a command of theirs runs; a trusted one that runs something else now does. Returns what is trusted then,
  * or null where that changes nothing.
  */
-export function trustTakenOver(trusted: RepoCommands | null, after: SharedSettings, mine: RepoSettings | undefined): RepoCommands | null {
-  const now = commandsOf({ settings: after });
+export function trustTakenOver(trusted: RepoCommands | null, after: Pick<SharedRead, 'settings' | 'program'>, mine: RepoSettings | undefined): RepoCommands | null {
+  const now = commandsOf(after);
   const own = commandsOf({ settings: { ...(mine?.app ? { app: mine.app } : {}), ...(mine?.demo ? { demo: mine.demo } : {}) } });
   const next: RepoCommands = { ...trusted };
   let changed = false;
   const app = now.app;
   // each of the two is the owner's or trusted; one that went, though trusted, needs confirming: a stop without its keep could stop what it kept
   const theirs = (f: 'stop' | 'keep') => (app?.[f] === undefined ? trusted?.app?.[f] === undefined : app[f] === own.app?.[f] || app[f] === trusted?.app?.[f]);
-  if (app && !same(app, trusted?.app) && theirs('stop') && theirs('keep')) {
+  // what a command runs of the repository is the owner's own choice with the command; one only trusted counts with what it ran then
+  const chosen = (['stop', 'keep'] as const).every((f) => app?.[f] === undefined || app[f] === own.app?.[f]) || same(app?.program, trusted?.app?.program);
+  if (app && !same(app, trusted?.app) && theirs('stop') && theirs('keep') && chosen) {
     next.app = app;
     changed = true;
   }

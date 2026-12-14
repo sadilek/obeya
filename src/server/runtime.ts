@@ -77,6 +77,15 @@ export type AgentEvent =
    */
   | { type: 'moved'; from: Harness; to: AgentSetting; until: number; outage?: true }
   /**
+   * The safeguards of the model it runs on (`from`, a model id) flagged the conversation and stopped
+   * the turn, which fails (`error`) after this: the harness asked whether to go on with `to`, or
+   * names no model where it has none to offer. Which model it goes on with is the owner's choice
+   * (`AgentSession.switchModel`); the harness asks no further.
+   */
+  | { type: 'flagged'; from: string; to?: string }
+  /** As `flagged`, but the harness went on with `to` by itself, as its own settings have it: the turn runs on. */
+  | { type: 'switched'; from: string; to: string }
+  /**
    * The session's conversation nears what its model has of context on the local server that runs it
    * (`size` tokens, `used` of them): beyond it, that server cuts the conversation's start off (Ollama).
    * Told once, until it has room again.
@@ -184,6 +193,8 @@ export interface AgentSpec {
 export interface AgentSession {
   /** Sends a user message, with images (files) after the text; the session takes it at the next opportunity. */
   send(text: string, images?: string[]): void;
+  /** Has the session go on with another model (its id) from its next turn, where its harness can (Claude Code). */
+  switchModel?(model: string): void;
   /** Ends the session after the current step. */
   close(): void;
   /** Settles when the session has ended. */
@@ -428,6 +439,7 @@ export function withFallback(runtime: AgentRuntime, setting: (role: AgentRole) =
           if (!acted) sent.push({ text, ...(given ? { images: given } : {}) });
           current.send(text, given);
         },
+        switchModel: (model) => current.switchModel?.(model),
         close() {
           closed = true;
           off?.();
@@ -556,7 +568,7 @@ export function withToolNews(runtime: AgentRuntime, heard: ToolsHeard): AgentRun
         firstMessage === undefined ? undefined : withNews(firstMessage),
         images,
       );
-      return { send: (text, more) => session.send(withNews(text), more), close: () => session.close(), done: session.done };
+      return { send: (text, more) => session.send(withNews(text), more), switchModel: (model) => session.switchModel?.(model), close: () => session.close(), done: session.done };
     },
   };
 }
@@ -648,6 +660,8 @@ export function startingLater(starting: Promise<() => AgentSession>, spec: Agent
   });
   return {
     send: (text, images) => (session ? session.send(text, images) : void waiting.push({ text, images })),
+    // one not started yet runs on what it starts with
+    switchModel: (model) => session?.switchModel?.(model),
     close: () => {
       closed = true;
       session?.close();
@@ -711,6 +725,7 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN): Age
       );
       return {
         send: (text, images) => session.send(text, images),
+        switchModel: (model) => session.switchModel?.(model),
         close: () => {
           closed = true;
           if (lifts) onLimit(undefined);
@@ -754,6 +769,8 @@ export function withRest(runtime: AgentRuntime, after = REST_AFTER_MS): AgentRun
       let gone: Promise<void> = Promise.resolve();
       // its turn is over, and no other follows by itself
       let waiting = false;
+      // the model it was switched to, for a process that resumes it
+      let model = spec.model;
       let ended!: () => void;
       const done = new Promise<void>((r) => (ended = r));
       const rest = () => {
@@ -769,6 +786,7 @@ export function withRest(runtime: AgentRuntime, after = REST_AFTER_MS): AgentRun
         const mine = ++generation;
         const resumed: AgentSpec = {
             ...spec,
+            ...(model ? { model } : {}),
             ...(id ? { resume: id } : {}),
             onEvent: (e) => {
               if (mine !== generation) return;
@@ -801,6 +819,10 @@ export function withRest(runtime: AgentRuntime, after = REST_AFTER_MS): AgentRun
           waiting = false;
           if (session) session.send(text, given);
           else begin(text, given);
+        },
+        switchModel(to) {
+          model = to;
+          session?.switchModel?.(to);
         },
         close() {
           closed = true;

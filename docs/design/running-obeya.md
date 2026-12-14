@@ -41,8 +41,9 @@ POST needs no preflight and is parsed as JSON all the same), and a DNS name rebo
 reaches it under that name. So `Host` (and `X-Forwarded-Host`) must be one of Obeya's names
 (`localhost`, `127.0.0.1`, `[::1]`, and while other devices reach it the tailnet name or the address
 it listens on; any port), else 421; an `Origin`, where present, must be Obeya's own (as
-`X-Forwarded-Proto`/`-Host` say behind `tailscale serve`), and `Sec-Fetch-Site: cross-site` is
-refused, else 403. A top-level navigation from another site to a page outside `/api/`
+`X-Forwarded-Proto`/`-Host` say behind `tailscale serve`), and a `Sec-Fetch-Site` of another
+site, or of another port of this one (`same-site`: a card's app, which could show Obeya in a frame
+for the owner to click in), is refused, else 403. A top-level navigation from another site to a page outside `/api/`
 (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`) passes: it only shows the page, and a phone
 scanning the QR code often arrives that way; in another site's frame the page gets nothing. Requests
 with neither header (the app's shell, scripts)
@@ -50,31 +51,49 @@ pass. Bun serves an HTML bundle past any handler, so the page lives at a
 path made up at every start, fetched from there once the request passed.
 
 *The owner's key.* 32 random bytes in `owner.key` in the home, readable by the owner alone. The
-app's shell and Obeya's scripts send it as `X-Obeya-Key`; the page carries it in an
-`HttpOnly; SameSite=Strict` cookie `obeya-<port>` (browsers keep cookies per host, not port).
-Without it the API answers 401 `notOwner`, the page says "This browser is not signed in
-to Obeya" with how to sign in, and no WebSocket opens. A page opened by a link from another site
-lacks the `Strict` cookie: it gets a page that opens the same address again, now with it.
+app's shell and Obeya's scripts send it as `X-Obeya-Key`. No browser ever holds it: a key from before
+browsers had sessions (one without the prefix `obeya2-`), which lay in their cookies, is replaced at
+the server's start. Workers hold no key: their narration goes to a server of its own that answers
+nothing else (their `OBEYA_URL`).
 
-A browser gets the cookie from a link, as in Jupyter: `/login?token=…` (optionally `&next=<path>`)
-sets it and goes on from a page of its own, since a redirect in a cross-site navigation (from another
-app, the app shell's `tauri:` page) carries no `Strict` cookie. The token is made at every server
+*A browser's session.* Each browser on this machine has a session of its own, and no cookie carries
+it: a browser sends a host's cookies to every port of that host, so to any app that runs there. The
+session is a random token in the browser's localStorage (`obeya-session`), which it keeps per origin,
+port included. The page sends it itself: as `X-Obeya-Session`, and for a WebSocket, which takes no
+headers, as the protocol `obeya-session.<token>` beside `obeya`, which the server picks. What the
+browser loads or opens by an address alone (images, a demo's and a card's files, the link to a
+card's app) carries the session's *link key* as `?key=…`, a hash of the token that reads only those
+files. Obeya keeps hashes of both (see Data). A session holds
+only at the port it was made at: once Obeya answers at another, whatever listens at the one before
+finds the token in the browser. A session ends when signed out or unused for 90 days;
+the section "Other devices" lists the browsers, with "Sign out", which acts at once: open pages lose
+their connection and get the page that says how to sign in.
+
+Without key or session the API answers 401 `notOwner` and no WebSocket opens. The page itself goes
+to any program on the machine, since it cannot know the session until it runs and holds nothing of
+the owner's; its first request then leads it to `/login`, "This browser is not signed in to Obeya"
+with how to sign in. That page goes on by itself once another of the browser's tabs signs in.
+
+A browser gets its session from a link, as in Jupyter: `/login?token=…` (optionally `&next=<path>`)
+is a page whose script posts the token to `/login`, keeps the session that comes back and goes on;
+a browser whose session still holds keeps it. The token is made at every server
 start and signs in any number of browsers until it stops; an older link says it no longer holds. Only
 a holder of the key gets it (`POST /api/login-link`, local only): Obeya prints it at every start, and
-a second start prints the running one's; the app's window signs in through it; "Open in
+a second start prints the running one's; the app's window signs in through it, again by itself when
+it was signed out; "Open in
 browser" (File menu on a Mac, the configuration) opens the default browser with a one-time token
 (`once`), through the system's `open`, whose command line other accounts see;
 `scripts/scratch-obeya.ts` prints it as `url` (`--login <port>` again). Once signed in, the address
-alone opens Obeya: the cookie lives as long as browsers allow (400 days). Workers hold no key: their
-narration goes to a server of its own that answers nothing else (their `OBEYA_URL`).
+alone opens Obeya.
 
 *The workers' files.* An HTML artifact or an answer's files load in a sandboxed frame of origin
-`null`, so what its page loads goes without the cookie; it carries instead the key in the address
+`null`, so what its page loads names neither session nor device; it carries instead the key in the address
 the frame's page is redirected to (see The demo on the card), which only the owner or a paired
-device ever sees. The gate of other devices still applies.
+device ever sees, and without the link key, which the page in the frame could read. The gate of
+other devices still applies.
 
-The cookie goes to any server on `127.0.0.1` whatever its port: a page the owner opens there from
-another account on the machine would see it.
+*Apps the workers start* never get what signs in to Obeya, nor can they change it: see Trying the app
+by hand in Conversation on the card.
 
 #### Other devices
 
@@ -722,6 +741,17 @@ beside the scratch dirs.
   drops out by itself); devices are managed
   only on the machine, so a lost phone cannot keep itself in. The device cookie is `SameSite=None`
   over HTTPS, not `Strict`: with `Strict` a worker's HTML artifact could not load its own files.
+- **A browser signs in with a session in its localStorage, not a cookie, apart from the owner's key**
+  (2026-12-11, after a security review): the key lay in a cookie, which the browser sent to every app
+  a worker ran on another port of the machine, and the key is good for everything and never ended. A
+  session is one browser's, ends on its own and can be signed out. Rejected: a cookie with
+  `SameSite` or `HttpOnly` (both hold per site, not per port), a cookie under a `__Host-` name (needs
+  HTTPS), apps at another host name alone (an app can send the browser to its own port at Obeya's
+  host, and the owner may open that by hand). The price: a script running in Obeya's own page could
+  read the session, where it could only have used an `HttpOnly` cookie; workers' pages therefore
+  stay in their sandboxed frames.
+- **Every browser signs in anew once** (2026-12-11): what lay in cookies may have been read, so the
+  move to sessions replaces the key and takes over no sign-in.
 - **Every request is checked for `Host` and `Origin`, from this machine too** (2026-10-16): otherwise
   any site in the owner's browser could start and approve cards with a `text/plain` POST, and a
   rebound DNS name could do everything. No token in the page is needed: what a foreign page may send

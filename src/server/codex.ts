@@ -24,7 +24,7 @@ import { within, withTimeout } from '../core/late';
 import type { UsageLimit } from '../core/types';
 import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, familyName, newestOfFamilies } from '../core/agents';
 import type { ToolCall } from './folder';
-import { HostError, LOST, remote, sessionFiles, type SshHost } from './hosts';
+import { HostError, LOST, portThere, remote, sessionFiles, type SshHost } from './hosts';
 import { which } from './path';
 import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
@@ -459,9 +459,6 @@ const MODELS_WAIT_MS = 30_000;
 async function pluginsListed(server: AppServer): Promise<void> {
   await within(server.request('plugin/list', {}).then(() => {}, () => {}), 15_000);
 }
-/** A port on a host forwarded to a session's hooks here: one of its own per session, as for the narration (`SshHost.session`). */
-const hookPortThere = () => 30_000 + Math.floor(Math.random() * 30_000);
-
 /** Runs agents through `codex app-server`, on the Codex login of the machine they work on: this one, or a host's over SSH. */
 export const codexRuntime: AgentRuntime = {
   start: (spec, firstMessage, images) => new CodexSession(spec, firstMessage, images),
@@ -604,7 +601,7 @@ class CodexSession implements AgentSession {
       roots = roots.map((p) => `${dir}/${basename(p)}`);
       this.carry = (text, images) => carryTo(host, dir, text, images, join(host.o.home, 'files'));
       this.carryable();
-      const port = hookPortThere();
+      const port = portThere();
       const start = host.session({
         cwd,
         files,

@@ -171,6 +171,14 @@ over again. The approval waiting
 holds across a restart, which resumes the worker's turn (or carries it out, where the turn had handed over already) (2026-11-18: an approval straight to main
 went out without the fix its worker was still making, and main's CI stayed red).
 
+Options the owner picked for the question in the demo report and did not send go with the approve
+click, whichever button it is (the ones above, in a fork either choice, in a folder without git),
+as they go with "Accept and start" on a proposal: the worker hears them first, as the owner's answer
+that comes with the approval, they stand ticked at the question in the conversation, and the
+approval waits for the worker's reply as above, the panel open meanwhile. Options not among the
+question's are no answer, and the approval goes through at once (2026-12-14: an approval clicked
+with an option picked landed the card, and the worker never heard the answer).
+
 ### Taking back an approval
 
 An approval clicked by mistake can be taken back while it still stands for something: on a card in

@@ -221,6 +221,7 @@ pre .c { color: #948b7a; }
 .policy p, .policy ul { margin: 14px 0 0; }
 .policy ul { padding-left: 1.2em; display: grid; gap: 8px; }
 .policy .lead { font-family: var(--serif); font-size: 21px; margin-top: 22px; }
+.policy pre { margin: 14px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy a { color: var(--blue); }
 
 /* ---------- the essay, a page of its own ---------- */

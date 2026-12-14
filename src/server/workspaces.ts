@@ -15,7 +15,7 @@ import { type CardDiff, cardDiff } from '../core/diff';
 import type { BlockedClone, LostWork, PoolHost, WorkspaceShortage } from '../core/types';
 import type { Store } from './db';
 import { type GithubLogin, HostError, hostName, LOST, onHost, remote, sh as shWord, type SshHost, TOKEN_HELPER, TOKEN_HELPER_ARGS } from './hosts';
-import { runAppCommand } from './app-command';
+import { runAppCommand, type TrustedProgram } from './app-command';
 import { endProcessesIn } from './folder-processes';
 import { messageOf } from '../core/text';
 import { oneAtATime, shared } from '../core/one-at-a-time';
@@ -564,6 +564,8 @@ export interface WorkspaceOptions {
   busy?: (host: string | null) => number;
   /** The repository's command that stops its app (`app.stop`), run in a workspace before its folder goes (`quiet`). */
   stop?: string;
+  /** What of the repository the owner trusted that command to run; left out, it is not looked at. */
+  trustedProgram?: TrustedProgram;
   /** What its clones are clones of (its remote, its checkout): a folder whose `origin` is none of them is not one of its clones, and stays. */
   origins?: string[];
   /** Called when what the pool shows changes outside a card's lease: a clone's folder kept or gone. */
@@ -2407,8 +2409,9 @@ export class Workspaces implements CardWorkspaces {
    */
   private async quiet(path: string, card?: string) {
     if (this.o.stop) {
-      const stopped = await runAppCommand(path, this.o.stop, { card });
-      if (!stopped.ok) console.error(`workspace ${path}: ${this.o.stop} failed: ${stopped.output}`);
+      const stopped = await runAppCommand(path, this.o.stop, { card, trusted: this.o.trustedProgram });
+      if (stopped.refused) console.log(`workspace ${path}: ${this.o.stop} not run (${stopped.refused === 'changed' ? 'its program is not the one the owner trusted' : 'no sandbox for it'}); ending what runs from it instead`);
+      else if (!stopped.ok) console.error(`workspace ${path}: ${this.o.stop} failed: ${stopped.output}`);
     }
     await this.endIn(path, card);
   }

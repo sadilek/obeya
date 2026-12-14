@@ -61,10 +61,10 @@ import type { DemoKind, PageTags } from '../core/types';
 import type { DemoSite } from '../core/config';
 import { expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
 import type { Theme } from './theme';
-import { ARTIFACT_DIR, type PageCommit, type PageLanguage } from './demo-page';
+import { ARTIFACT_DIR, ARTIFACT_ZIP, type PageCommit, type PageLanguage } from './demo-page';
 import { artifactFiles, captionTracks, demoFiles, silentVideo } from './demo-files';
-import { artifactHeaders, artifactPath, FEED, feedXml, HEADERS, type Meta, newest, NOT_FOUND, notFoundHtml, overviewHtml, pageHtml, pageUrl, ROBOTS, robotsTxt, SITEMAP, sitemapXml, unlistedHeaders, type VersionFiles } from './site-pages';
-import { artifactCopy } from './artifact-copy';
+import { aloneUrl, artifactHeaders, artifactPath, FEED, feedXml, HEADERS, type Meta, newest, NOT_FOUND, notFoundHtml, overviewHtml, pageHtml, pageUrl, ROBOTS, robotsTxt, SITEMAP, sitemapXml, unlistedHeaders, type VersionFiles } from './site-pages';
+import { artifactCopy, isPageFile, sitePage, withData, withheld, withheldZip } from './artifact-copy';
 import { BUN_ENV } from './resources';
 import { spawnOutput } from './spawn';
 import { HERE } from './workspaces';
@@ -377,6 +377,9 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
   const overviewLanguage = (): PageLanguage => opts.language ?? readDemoSettings(home).language;
   const root = site.url.replace(/\/+$/, '');
   const unlisted = !!opts.unlisted;
+  const origin = new URL(site.url).origin;
+  /** The address search engines list an artifact under, on a listed site; none for a page of it besides its `index.html` (`sub` null). */
+  const canonicalOf = (slug: string, sub: string | null): { canonical?: string } => (unlisted || sub === null ? {} : { canonical: pageUrl(site, slug) + artifactPath(sub) });
   /** Where the manifest is on the site: at its root, or in the unlisted site's secret directory. */
   const manifestAt = opts.unlisted ? `${opts.unlisted.secret}/${MANIFEST}` : MANIFEST;
 
@@ -666,6 +669,76 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     await writeFile(join(dir, HEADERS), artifactHeaders(site));
   };
 
+  /**
+   * Keeps the artifacts of pages from before 2026-12-11 (`Meta.isolated`) from running in the site's
+   * origin, as a page published now does: their pages run in a sandbox alone, files a browser could
+   * show as one go into a ZIP. In place, whichever machine shared the page and whether or not its
+   * demo is still there, each as a new revision of it (not where the live site has a newer one that
+   * could not be fetched: its own machine deploys that again). The page keeps its place among the
+   * pages written last (`at`), which the overview's theme goes by. `done` takes how to undo each.
+   */
+  const isolate = async (local: Manifest, live: Live, except: string[], done: Secured[], log: (text: string) => void) => {
+    const open = [...(await here())].flatMap(([slug, m]) => {
+      const subs = [...(m.kind === 'html' ? [''] : []), ...(m.more ?? []).flatMap((x) => (x.kind === 'html' ? [x.dir] : []))];
+      return subs.length && !m.isolated && !except.includes(slug) ? [{ slug, m, subs }] : [];
+    });
+    if (!open.length) return;
+    log(t.isolated(open.length));
+    const max = site.maxFile ?? MAX_FILE;
+    for (const { slug, m, subs } of open) {
+      const target = join(dir, slug);
+      // what changes of it, set aside first
+      const parts: { sub: string; at: string; pages: string[]; held: string[] }[] = [];
+      for (const sub of subs) {
+        const at = join(target, sub, ARTIFACT_DIR);
+        const files = await filesUnder(at).catch(absent<string[]>([]));
+        parts.push({ sub, at, pages: files.filter(isPageFile), held: await withheld(at, files) });
+      }
+      const was = local.pages[slug];
+      const zips = subs.map((sub) => join(target, sub, ARTIFACT_ZIP));
+      const backup = inPlaceBackup(() => [...REWRITTEN, ...parts.flatMap(({ sub, pages, held }) => [...pages, ...held].map((f) => `${sub ? `${sub}/` : ''}${ARTIFACT_DIR}/${f}`))]);
+      const aside = await backup.setAside(slug);
+      done.push({
+        undo: async () => {
+          forget(slug);
+          for (const z of zips) await rm(z, { force: true });
+          await backup.restore(slug, aside);
+          if (was) local.pages[slug] = was;
+          else delete local.pages[slug];
+        },
+        keep: async () => {
+          if (aside) await rm(aside, { recursive: true, force: true });
+        },
+      });
+      forget(slug);
+      for (const { sub, at, pages, held } of parts) {
+        for (const f of pages) {
+          const path = join(at, f);
+          const html = await readFile(path, 'utf8');
+          const { canonical } = canonicalOf(slug, f === 'index.html' ? sub : null);
+          const safe = sitePage(held.length ? withData(html, at, dirname(f), new Set(held)) : html, origin, aloneUrl(site, slug, sub), canonical);
+          // a file over the host's limit would keep the whole site from going out: such a page goes into the ZIP too
+          if (Buffer.byteLength(safe) <= max) await writeFile(path, safe);
+          else held.push(f);
+        }
+        const heldZip = withheldZip(at, held, new Date(m.at));
+        if (heldZip && heldZip.length <= max) await writeFile(join(target, sub, ARTIFACT_ZIP), heldZip);
+        for (const f of held) await rm(join(at, f));
+      }
+      const meta: Meta = { ...m, isolated: true };
+      const read = await versionsFiles(target, meta);
+      // the page around names the ZIP
+      if (subs.some((sub) => read(sub).zip)) {
+        const theme = await readFile(join(target, PAGE_THEME), 'utf8').catch(() => undefined);
+        await writeFile(join(target, 'index.html'), pageHtml(site, slug, meta, read, { unlisted, ...(theme ? { theme } : {}) }));
+      }
+      await writeFile(join(target, 'meta.json'), JSON.stringify(meta, null, 2));
+      const rev = was?.rev ?? 0;
+      const newer = (live.pages[slug]?.rev ?? 0) > rev;
+      local.pages[slug] = { ...(await entryOf(slug)), ...(was ? { at: was.at, machine: was.machine } : {}), rev: newer ? Math.max(rev, 1) : rev + 1 };
+    }
+  };
+
   /** Runs the deploy line on the directory; what it said, for the card's log. */
   const deploy = async (env: Record<string, string>): Promise<string> => {
     await mkdir(dir, { recursive: true });
@@ -735,25 +808,33 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
       const away = new Set(gone.map((g) => g.slug));
       const kept = shared.filter((s) => !away.has(s));
       await checkSite(kept, inPlace ? [] : slugs);
-      const before = new Map(slugs.map((s) => [s, local.pages[s]]));
-      const rev = new Map(slugs.map((s) => [s, Math.max(local.pages[s]?.rev ?? 0, live.pages[s]?.rev ?? 0) + 1]));
+      const secured: Secured[] = [];
+      const before = new Map<string, Entry | undefined>();
+      const rev = new Map<string, number>();
       const aside = new Map<string, string | null>();
-      for (const s of slugs) aside.set(s, await backup.setAside(s));
       const undo = async () => {
-        if (!slugs.length) return;
-        for (const s of slugs) {
+        if (!aside.size && !secured.length) return;
+        for (const [s, b] of aside) {
           forget(s);
-          await backup.restore(s, aside.get(s) ?? null);
+          await backup.restore(s, b);
           const was = before.get(s);
           if (was) local.pages[s] = was;
           else delete local.pages[s];
         }
+        for (const page of secured) await page.undo();
         await writeLocal(local);
         await writeOverview(local);
       };
       let said = '';
       let seen: boolean | null;
       try {
+        // the pages written anew, or withdrawn, need it no more
+        await isolate(local, live, inPlace ? [] : slugs, secured, log);
+        for (const s of slugs) {
+          before.set(s, local.pages[s]);
+          rev.set(s, Math.max(local.pages[s]?.rev ?? 0, live.pages[s]?.rev ?? 0) + 1);
+          aside.set(s, await backup.setAside(s));
+        }
         if (apply)
           for (const s of slugs) {
             local.pages[s] = await apply(s, rev.get(s)!, before.get(s));
@@ -782,6 +863,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
         continue;
       }
       for (const b of aside.values()) if (b) await rm(b, { recursive: true, force: true });
+      for (const page of secured) await page.keep();
       return [said, seen === null ? t.notSeenYet : ''].filter(Boolean).join('\n');
     }
   };
@@ -789,7 +871,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
   /** A new directory in `backup/` for the page's, where it is there; null where it is not. */
   const backupFor = async (slug: string): Promise<string | null> => {
     if (!(await exists(join(dir, slug)))) return null;
-    const backup = join(base, 'backup', `${slug}-${Date.now()}`);
+    const backup = join(base, 'backup', `${slug}-${Date.now()}-${randomUUID().slice(0, 8)}`);
     await mkdir(dirname(backup), { recursive: true });
     return backup;
   };
@@ -856,16 +938,20 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             const html = d.kind === 'html';
             const files = html ? artifactFiles(d.dir) : await demoFiles(d.dir);
             for (const f of html ? ['index.html'] : ['demo.mp4', 'captions.vtt']) if (!files.includes(f)) throw new Refused(t.fileMissing(f, d.dir));
-            // what the artifact loads in CORS mode goes into its copy (artifact-copy.ts)
-            // on a listed site it names its address for search engines
             const sub = i ? String(i + 1) : '';
-            const copy = html ? await artifactCopy(d.dir, files, new URL(site.url).origin, unlisted ? undefined : pageUrl(site, slug) + artifactPath(sub)) : new Map<string, string>();
+            // what the artifact loads goes into its copy, which runs in a sandbox alone (artifact-copy.ts);
+            // on a listed site it names its address for search engines
+            const held = html ? await withheld(d.dir, files) : [];
+            const copy = html ? await artifactCopy(d.dir, files, origin, { page: aloneUrl(site, slug, sub), ...canonicalOf(slug, sub), held }) : new Map<string, string>();
+            const heldZip = withheldZip(d.dir, held);
+            const out = files.filter((f) => !held.includes(f));
             const max = site.maxFile ?? MAX_FILE;
-            for (const f of files) {
-              const size = copy.has(f) ? Buffer.byteLength(copy.get(f)!) : (await stat(join(d.dir, f))).size;
+            const sizes: [string, number][] = heldZip ? [[ARTIFACT_ZIP, heldZip.length]] : [];
+            for (const f of out) sizes.push([f, copy.has(f) ? Buffer.byteLength(copy.get(f)!) : (await stat(join(d.dir, f))).size]);
+            for (const [f, size] of sizes) {
               if (size > max) throw new Refused(t.fileTooLarge(f, (size / 1024 / 1024).toFixed(1), String(Math.round((max / 1024 / 1024) * 10) / 10)));
             }
-            return { d, sub, html, files, copy };
+            return { d, sub, html, files, out, copy, heldZip };
           }),
         );
         const target = join(dir, slug);
@@ -882,14 +968,15 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             // the one whose Obeya publishes it now; a machine whose git has no name keeps whom the page named
             const by = opts.by ?? (await gitName(repo)) ?? before?.by;
             const written = [];
-            for (const { d, sub, html, files, copy } of ready) {
+            for (const { d, sub, html, files, out, copy, heldZip } of ready) {
               const into = join(target, sub, html ? ARTIFACT_DIR : '');
               await mkdir(into, { recursive: true });
-              for (const f of files) {
+              for (const f of out) {
                 await mkdir(dirname(join(into, f)), { recursive: true });
                 await copyFile(join(d.dir, f), join(into, f));
               }
               for (const [f, data] of copy) await writeFile(join(into, f), data);
+              if (heldZip) await writeFile(join(target, sub, ARTIFACT_ZIP), heldZip);
               const source = await sourceHash(d.dir, html ? files : ['demo.mp4']);
               written.push({ d, sub, html, source, at: dated.get(source) ?? now });
             }
@@ -907,6 +994,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
               language: p.language,
               ...(by ? { by } : {}),
               ...(p.tags && Object.values(p.tags).some((v) => v.length) ? { tags: p.tags } : {}),
+              ...(written.some((v) => v.html) ? { isolated: true as const } : {}),
               repo: await repoMark(repo),
               ...(later.length
                 ? {
@@ -1039,6 +1127,12 @@ interface Backup {
   restore: (slug: string, backup: string | null) => Promise<void>;
 }
 
+/** A page secured on the way of a change (`isolate`): how to undo it with the change, or to drop what was set aside for that. */
+interface Secured {
+  undo: () => Promise<void>;
+  keep: () => Promise<void>;
+}
+
 /** What retagging a page in place rewrites of its directory. */
 const REWRITTEN = ['meta.json', 'index.html'];
 
@@ -1159,8 +1253,8 @@ async function sourceHash(dir: string, files: string[]): Promise<string> {
 }
 
 async function versionFiles(dir: string): Promise<VersionFiles> {
-  const [poster, tracks, silent] = await Promise.all([exists(join(dir, 'poster.jpg')), captionTracks(dir), silentVideo(join(dir, 'demo.mp4'))]);
-  return { poster, tracks, silent };
+  const [poster, tracks, silent, zip] = await Promise.all([exists(join(dir, 'poster.jpg')), captionTracks(dir), silentVideo(join(dir, 'demo.mp4')), exists(join(dir, ARTIFACT_ZIP))]);
+  return { poster, tracks, silent, ...(zip ? { zip } : {}) };
 }
 
 /** What each version's directory of the page at `target` holds (`VersionFiles`), as `pageHtml` asks for it, read beforehand without blocking the server. */

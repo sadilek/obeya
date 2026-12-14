@@ -5,10 +5,10 @@
 //       the last version tag and the commits since then that change what runs, the version to
 //       propose, how far GitHub's main is behind, whether `site-media` is still a pre-release and not
 //       the latest release, when the site's video went up next to the last commit to the UI, and
-//       whether the secrets the build workflow signs with are there.
+//       whether the keys the build workflow signs with are there, and only where signing jobs read them.
 //   bun scripts/release-status.ts draft <tag>
 //       what the build workflow's draft release for <tag> holds: every installer, update and
-//       signature, SHA256SUMS, and a latest.json of the tag's version that names every platform.
+//       signature (of updates and of the Windows and Linux packages), SHA256SUMS, and a latest.json of the tag's version that names every platform.
 //
 // It reads `main` and asks GitHub about the checkout's origin as the account that owns it (with
 // the token of its gh login, without switching the account gh has active), through
@@ -21,11 +21,25 @@ import { join } from 'node:path';
 import { git } from './common';
 import { CHECKOUT, ghEnv } from './gh';
 import { RUNS, type Latest } from './release';
+import { toSign } from './sign-packages';
 import { TARGETS } from './targets';
 
 const MAIN = 'main';
 /** What the build workflow signs with (docs/release.md); APPLE_NOTARY_ISSUER only with a team key. */
 export const SECRETS = ['APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_NOTARY_KEY', 'APPLE_NOTARY_KEY_ID', 'TAURI_SIGNING_PRIVATE_KEY'];
+/** The others it signs with where they are set. */
+const OPTIONAL = ['APPLE_NOTARY_ISSUER', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
+/** The GitHub environment that holds them, and what alone may use it. */
+export const SIGNING = 'signing';
+const MAY_SIGN = ['tag v*'];
+/** A tag ruleset that keeps every tag v* from all but the admins: no tag left out, and the bypass
+ * list readable (GitHub omits it for whoever may not edit the ruleset) and naming the admins alone. */
+const GUARDS = [
+  '.target == "tag" and .enforcement == "active"',
+  '(.conditions.ref_name.include | index("refs/tags/v*") != null) and (.conditions.ref_name.exclude | length == 0)',
+  '([.rules[].type] | contains(["creation", "update", "deletion"]))',
+  '.bypass_actors == [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]',
+].join(' and ');
 const UI = 'src/ui';
 
 /** A gh call: its output, or null when it failed. */
@@ -54,7 +68,7 @@ export type Status = {
   /** The last commit to the UI, and how many came after the video went up. */
   ui?: Commit;
   uiSinceVideo: number;
-  /** Secrets the build needs that GitHub does not have (null: they could not be read). */
+  /** Secrets signing needs that the environment does not have (null: they could not be read). */
   missing: string[] | null;
   /** What stands in the way. */
   problems: string[];
@@ -130,10 +144,24 @@ export function status(cwd: string, gh: Gh): Status {
   const since = siteMedia?.video;
   const uiSinceVideo = since ? Number(git(cwd, 'rev-list', '--count', `--since=${since}`, MAIN, '--', UI) ?? 0) : 0;
 
-  const secrets = gh(['secret', 'list', '--json', 'name', '--jq', '.[].name']);
-  const missing = secrets === null ? null : SECRETS.filter((s) => !secrets.split('\n').includes(s));
-  if (missing === null) problems.push('The repository secrets could not be read.');
-  else if (missing.length) problems.push(`Secrets missing: ${missing.join(', ')} (docs/release.md).`);
+  const named = (...where: string[]) => gh(['secret', 'list', ...where, '--json', 'name', '--jq', '.[].name'])?.split('\n') ?? null;
+  const secrets = named('--env', SIGNING);
+  const missing = secrets && SECRETS.filter((s) => !secrets.includes(s));
+  if (missing === null) problems.push(`The secrets of the environment ${SIGNING} could not be read (docs/release.md, The keys).`);
+  else if (missing.length) problems.push(`Secrets missing in the environment ${SIGNING}: ${missing.join(', ')} (docs/release.md, The keys).`);
+  // a job that only names the environment makes it, open to every branch, so its being there says little
+  const rules = gh(['api', `repos/{owner}/{repo}/environments/${SIGNING}/deployment-branch-policies`, '--jq', '.branch_policies[] | .type + " " + .name']);
+  if (rules?.split('\n').sort().join() !== MAY_SIGN.join()) problems.push(`The environment ${SIGNING} is not limited to the tags v* (docs/release.md, The keys).`);
+  // only the owner sets a tag that opens the keys
+  const guarding = (gh(['api', '--paginate', 'repos/{owner}/{repo}/rulesets?targets=tag', '--jq', '.[] | select(.enforcement == "active") | .id']) ?? '').split('\n').filter(Boolean);
+  const guarded = guarding.some((id) => gh(['api', `repos/{owner}/{repo}/rulesets/${id}`, '--jq', GUARDS]) === 'true');
+  if (!guarded) problems.push('No active tag ruleset keeps everyone but the admins from setting, moving or deleting tags v* (docs/release.md, The keys).');
+  const tries = git(cwd, 'ls-remote', '--tags', 'origin', 'refs/tags/v*-try');
+  if (tries) problems.push(`Tags of a signing try are left: ${tries.split('\n').map((l) => l.split('refs/tags/')[1]).join(', ')} (scripts/try-signing.ts deletes them).`);
+  const repository = named();
+  const everywhere = repository?.filter((s) => SECRETS.includes(s) || OPTIONAL.includes(s)) ?? [];
+  if (repository === null) problems.push("The repository's secrets could not be read.");
+  if (everywhere.length) problems.push(`Every job can read ${everywhere.join(', ')}: remove from the repository's secrets what the environment ${SIGNING} holds (docs/release.md, The keys).`);
 
   return { version, tag, changes, commits: all, propose, tagTaken, github, latest, siteMedia, drafts, ui, uiSinceVideo, missing, problems };
 }
@@ -153,7 +181,7 @@ export function report(s: Status): string {
     out.push(`Releases: the latest is ${s.latest ?? '?'}; site-media is ${s.siteMedia.prerelease ? '' : 'not '}a pre-release${s.siteMedia.latest ? ' and the latest' : ''}.`);
     out.push(`Video: published ${day(s.siteMedia.video)}; the last UI commit ${s.ui ? `is of ${day(s.ui.date)} (${s.ui.subject})` : 'is none'}; ${s.uiSinceVideo} UI commits since the video went up.`);
   }
-  if (s.missing) out.push(`Secrets: ${SECRETS.map((n) => `${n} ${s.missing!.includes(n) ? 'missing' : 'there'}`).join(', ')}.`);
+  if (s.missing) out.push(`Secrets for signing: ${SECRETS.map((n) => `${n} ${s.missing!.includes(n) ? 'missing' : 'there'}`).join(', ')}.`);
   out.push(s.problems.length ? `\nIn the way:\n${s.problems.map((p) => `- ${p}`).join('\n')}` : '\nNothing in the way.');
   return out.join('\n');
 }
@@ -164,7 +192,10 @@ export function expectedAssets(): string[] {
   for (const r of Object.values(TARGETS)) {
     for (const a of r.installers) names.add(a.name);
     names.add(r.update.name);
-    names.add(`${r.update.name}.sig`);
+  }
+  for (const f of toSign()) {
+    if (f.minisig) names.add(`${f.name}.minisig`);
+    if (f.sig) names.add(`${f.name}.sig`);
   }
   return [...names].sort();
 }

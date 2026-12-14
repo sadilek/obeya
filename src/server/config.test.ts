@@ -523,7 +523,7 @@ describe("Obeya's configuration", () => {
     expect(git(web, 'rev-parse', 'main').trim()).toBe(before);
     expect(readConfigFile(file)).toEqual([{ repos: [{ path: web, settings }] }]);
     // merged: the values the file now holds go from this machine's
-    c.takenOver(web, undefined, { land: 'pr', checks: ['bun test'] });
+    c.takenOver(web, undefined, { settings: { land: 'pr', checks: ['bun test'] } });
     expect(readConfigFile(file)).toEqual([{ repos: [{ path: web }] }]);
     expect(applied).toBe(0);
   });
@@ -631,7 +631,7 @@ describe("Obeya's configuration", () => {
     mkdirSync(join(dir, 'home'));
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web, settings: { checks: ['a'], setup: 'x' } }] }]));
     const c = config('file', []);
-    c.takenOver(web, { checks: ['a'] }, { checks: ['a'], setup: 'x' });
+    c.takenOver(web, { checks: ['a'] }, { settings: { checks: ['a'], setup: 'x' } });
     expect(readConfigFile(file)).toEqual([{ repos: [{ path: web, settings: { checks: ['a'] } }] }]);
   });
 

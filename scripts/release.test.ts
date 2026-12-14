@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collect, latest, notes, sums } from './release';
+import { collect, gather, latest, notes, sums } from './release';
+import { TARGETS } from './targets';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-release-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -14,28 +15,40 @@ function files(dir: string, names: Record<string, string>) {
   }
 }
 
-test('collects the installers under the names the site links, with the signed update', () => {
+test('collects the installers under the names the site links', () => {
   const bundle = join(tmp, 'bundle-linux');
   files(bundle, {
     'appimage/Obeya_0.4.0_amd64.AppImage': 'image',
-    'appimage/Obeya_0.4.0_amd64.AppImage.sig': 'sig',
     'appimage/Obeya.AppDir/AppRun': 'run',
     'deb/Obeya_0.4.0_amd64.deb': 'deb',
   });
   const out = join(tmp, 'collected-linux');
-  collect('linux-x64', bundle, out);
-  expect(readdirSync(out).sort()).toEqual(['Obeya-Linux-x86_64.AppImage', 'Obeya-Linux-x86_64.AppImage.sig', 'obeya_amd64.deb']);
+  expect(collect('linux-x64', bundle, out)).toEqual(['Obeya-Linux-x86_64.AppImage', 'obeya_amd64.deb']);
+  expect(readdirSync(out).sort()).toEqual(['Obeya-Linux-x86_64.AppImage', 'obeya_amd64.deb']);
 });
 
-test('the Mac update is the app packed beside the DMG; without its signature it stays out', () => {
-  const bundle = join(tmp, 'bundle-mac');
-  files(bundle, { 'dmg/Obeya_0.4.0_aarch64.dmg': 'dmg', 'dmg/bundle_dmg.sh': 'script', 'macos/Obeya.app.tar.gz': 'app' });
-  const out = join(tmp, 'collected-mac');
-  collect('darwin-arm64', bundle, out);
-  expect(readdirSync(out)).toEqual(['Obeya-macOS-arm64.dmg']);
-  files(bundle, { 'macos/Obeya.app.tar.gz.sig': 'sig' });
-  collect('darwin-arm64', bundle, out);
-  expect(readdirSync(out).sort()).toEqual(['Obeya-macOS-arm64.app.tar.gz', 'Obeya-macOS-arm64.app.tar.gz.sig', 'Obeya-macOS-arm64.dmg']);
+test("the Mac's update is named after its DMG, as scripts/sign-mac.ts names it", () => {
+  for (const target of ['darwin-arm64', 'darwin-x64'] as const) {
+    const { installers, update } = TARGETS[target];
+    expect(update.name).toBe(installers[0]!.name.replace(/\.dmg$/, '.app.tar.gz'));
+  }
+});
+
+test('a release takes from each upload only the files that are its own, and all of them', () => {
+  const from = join(tmp, 'uploads');
+  for (const [target, { installers, update }] of Object.entries(TARGETS))
+    for (const { name } of target.startsWith('darwin') ? [...installers, update] : installers) files(from, { [`${target.startsWith('darwin') ? 'signed' : 'obeya'}-${target}/${name}`]: target });
+  // a build that leaves another's file, or one nobody asked for, gets neither in
+  files(from, { 'obeya-linux-x64/Obeya-Windows-x64-setup.exe': 'linux-x64', 'obeya-linux-x64/extra.sh': 'x' });
+  const dir = join(tmp, 'gathered');
+  expect(gather(from, dir, false).sort()).toEqual(readdirSync(dir).sort());
+  expect(readdirSync(dir)).toHaveLength(9);
+  expect(readFileSync(join(dir, 'Obeya-Windows-x64-setup.exe'), 'utf8')).toBe('windows-x64');
+  expect(() => gather(from, dir, false)).toThrow('is not empty');
+  // without the signatures, nor with one file less, there is no release
+  expect(() => gather(from, join(tmp, 'unsigned'), true)).toThrow('obeya_arm64.deb.minisig');
+  rmSync(join(from, 'signed-darwin-x64', 'Obeya-macOS-x64.dmg'));
+  expect(() => gather(from, join(tmp, 'partial'), false)).toThrow('Obeya-macOS-x64.dmg');
 });
 
 test('a missing installer stops the collection', () => {

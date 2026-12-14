@@ -11,6 +11,7 @@
 // says how to connect, and no API. Pairing, the devices and the setting are managed only on this
 // machine itself. A device stays paired until it is removed or goes unused for `UNUSED_MS`.
 
+import { lookup } from 'node:dns/promises';
 import { networkInterfaces } from 'node:os';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,11 +19,12 @@ import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { AccessView, DeviceView, Pairing, RemoteProblem, RemoteSetting, TailscaleState } from '../core/types';
 import { LOCAL_HOSTS, hostname, type Gate } from './access';
-import { AppReach, type Where } from './app-reach';
+import { type App, AppReach, type Where } from './app-reach';
 import { BadRequest } from './board';
 import type { Store } from './db';
 import { OWNER_SETTINGS_FILE as SETTINGS_FILE } from '../../plugin/skills/demo/lib/language.ts';
-import { cookie, Owner } from './owner';
+import { Browsers } from './browsers';
+import { cookies, Owner, ownerCookie } from './owner';
 import { remoteOf, remoteSetting, saveRemote } from './settings';
 import { type NamedEntry, Tailscale } from './tailscale';
 
@@ -31,7 +33,7 @@ export const DEVICE_COOKIE = 'obeya-device';
 export const PAIRING_MS = 5 * 60_000;
 /** Wrong codes after which a pairing code no longer pairs anything. */
 const PAIRING_TRIES = 5;
-/** A device unused this long is no longer paired: a phone given away or lost and forgotten. */
+/** A device unused this long is no longer paired: a phone given away or lost and forgotten; a browser on this machine is signed out. */
 export const UNUSED_MS = 90 * 24 * 3600_000;
 /** How often a device's "last seen" is written. */
 const SEEN_EVERY_MS = 60_000;
@@ -78,6 +80,24 @@ function originOf(req: Request, proxied: boolean): string | null {
   }
 }
 
+/** Whether this system finds names under `localhost` on this machine, as the standard has it (RFC 6761); older Macs and Windows do not. */
+let underLocalhost: Promise<boolean> | undefined;
+const findsUnderLocalhost = () =>
+  (underLocalhost ??= Promise.race([
+    lookup('obeya.localhost', { all: true }).then((found) => found.length > 0 && found.every((a) => LOOPBACK.has(a.address)), () => false),
+    Bun.sleep(1000).then(() => false),
+  ]));
+
+/**
+ * The host at which the browser that sent `req` from this machine opens an app: one of the app's
+ * own, `<label>.localhost`. Chrome, Edge and Firefox find it by themselves, Safari asks the system;
+ * where that does not find it, the host is at least another than the one Obeya is open under.
+ */
+export async function previewHost(label: string, req: Request, finds: () => Promise<boolean> = findsUnderLocalhost): Promise<string> {
+  if (/Chrom(e|ium)\/|Firefox\//.test(req.headers.get('user-agent') ?? '') || (await finds())) return `${label}.localhost`;
+  return hostname(req.headers.get('host') ?? '') === 'localhost' ? '127.0.0.1' : 'localhost';
+}
+
 /** An address as it stands in a URL and a `Host` header: IPv6 in brackets. */
 const inUrl = (address: string) => (address.includes(':') ? `[${address}]` : address);
 
@@ -89,16 +109,15 @@ export interface AccessOptions {
   language?: () => Language;
   now?: () => number;
   platform?: string;
-  /** Who is the owner on this machine; by default the key in `home` (made up for a test without one). */
-  owner?: Owner;
 }
 
 /** What answers on another address: started and stopped by the server, which knows its routes. */
 export type Listen = (address: string | null) => void;
 
 export class Access implements Gate {
-  /** The owner's key: what a request from this machine names. */
+  /** The owner's key and the browsers signed in: what a request from this machine names. */
   readonly owner: Owner;
+  readonly browsers: Browsers;
   readonly store: Store;
   private readonly home?: string;
   private readonly tailscale: Tailscale;
@@ -118,6 +137,8 @@ export class Access implements Gate {
   private pairing: { code: string; address: string; expires: number; tries: number; paired?: DeviceView; replaced?: string } | null = null;
   /** The device each admitted remote request came from: its WebSocket closes when the device is removed. */
   private readonly from = new WeakMap<Request, string>();
+  /** The browser on this machine each admitted request came from, likewise. */
+  private readonly fromBrowser = new WeakMap<Request, string>();
   private readonly removedFns = new Set<(id: string) => void>();
   /** Changes to the network, one after the other. */
   private applying: Promise<void> = Promise.resolve();
@@ -131,18 +152,20 @@ export class Access implements Gate {
     this.language = o.language ?? (() => 'de');
     this.now = o.now ?? Date.now;
     this.platform = o.platform ?? process.platform;
-    this.owner = o.owner ?? new Owner({ home: o.home, language: this.language });
+    this.browsers = new Browsers(this.store, this.now, UNUSED_MS, () => this.port);
+    this.owner = new Owner({ home: o.home, language: this.language, browsers: this.browsers });
     this.setting = o.home ? remoteSetting(o.home) : null;
     this.served = this.readServed();
     this.onRemoved((id) => this.apps.revoke(id));
-    this.apps = new AppReach({ tailscale: this.tailscale, home: o.home, paired: (req) => this.device(req)?.id ?? null, notPaired: () => this.notPairedPage(false) });
+    this.apps = new AppReach({ tailscale: this.tailscale, home: o.home, paired: (req) => this.device(req)?.id ?? null, notPaired: () => this.notPairedPage(false), ours: (c) => c === DEVICE_COOKIE || c === ownerCookie(this.port), owner: (req) => !!this.owner.admits(req, '') });
   }
 
   // ------------------------------------------------------------ the network
 
-  /** Obeya's server answers on `port`: the network is made as the setting says. */
-  start(port: number, listen: Listen): Promise<void> {
+  /** Obeya's server answers on `port`: the network is made as the setting says, and the proxies of cards' apps (found by `appOf`) stand again. */
+  start(port: number, listen: Listen, appOf?: (card: string) => App): Promise<void> {
     this.port = port;
+    if (appOf) this.apps.restore(appOf);
     this.listen = listen;
     // what a run that ended without removing them left serving cards' apps to the tailnet goes, before
     // Obeya serves its own entry: removing rewrites the whole configuration, which would lose one made meanwhile
@@ -234,15 +257,18 @@ export class Access implements Gate {
   }
 
   /**
-   * Where a paired device opens a card's app, which runs at `app` on this machine (where other
-   * devices cannot reach it): a proxy at Obeya's address for other devices, with a port of its own.
-   * Throws with the reason when it cannot be made.
+   * Where the browser that sent `req` opens the app of the card `id` (its code `code`), which runs
+   * where `app` says on this machine: on this machine at a host of the card's own, on a paired
+   * device (which cannot reach the app) at Obeya's address for other devices, each with a port of
+   * its own and a proxy of Obeya's behind it (app-reach.ts). Throws with the reason when that
+   * cannot be made.
    */
-  async reach(app: string): Promise<string> {
+  async openApp(req: Request, server: Bun.Server<unknown>, { id, code }: { id: string; code: string }, app: App): Promise<string> {
+    if (this.isLocal(req, server)) return this.apps.open(id, app, await previewHost(`card-${code}`, req));
     await this.applying;
     const where = this.where();
     if (!where) throw new Error('other devices do not reach Obeya');
-    return this.apps.reach(app, where);
+    return this.apps.reach(id, app.at, where);
   }
 
   private readServed(): NamedEntry | null {
@@ -313,6 +339,7 @@ export class Access implements Gate {
       ...(this.problem && this.setting ? { problem: this.problem } : {}),
       addresses: machineAddresses(),
       devices: this.devices(),
+      browsers: this.browsers.list(),
       pairing: p,
       platform: this.platform,
     };
@@ -339,13 +366,18 @@ export class Access implements Gate {
 
   /**
    * What a request gets instead of its route's answer, or `null`: a local one passes with the
-   * owner's key (and to sign in), a remote one from a paired device too, but for managing access;
+   * owner's key or a browser's session (and to sign in), a remote one from a paired device, but for managing access;
    * another gets the page that says how to sign in or connect, or a 401 for the API.
    */
   admit(req: Request, server: Bun.Server<unknown>, route: string): Response | null {
     // what a browser fetches to make the home-screen app, maybe without its cookies: nothing in them is the owner's
     if (PUBLIC.has(route)) return null;
-    if (this.isLocal(req, server)) return route === '/login' ? null : this.owner.refusal(req, server.port!, route);
+    if (this.isLocal(req, server)) {
+      if (route === '/login') return null;
+      const as = this.owner.admits(req, route);
+      if (as?.browser) this.fromBrowser.set(req, as.browser);
+      return as ? null : this.owner.refusal(route);
+    }
     if (route === '/pair') return null;
     const device = this.device(req);
     if (device) {
@@ -366,6 +398,18 @@ export class Access implements Gate {
     return this.isLocal(req, server) ? this.owner.login(req, server.port!) : new Response(null, { status: 303, headers: { location: '/' } });
   }
 
+  /** The page at `/login` signs its browser in (`Owner.signIn`). */
+  async signIn(req: Request): Promise<Response> {
+    const body: unknown = await req.json().catch(() => null);
+    const name = (app: boolean) => (app ? `${deviceName(req.headers.get('user-agent') ?? '').split(' · ')[0]} · Obeya` : deviceName(req.headers.get('user-agent') ?? ''));
+    return this.owner.signIn(body && typeof body === 'object' ? body : {}, name);
+  }
+
+  /** The browser on this machine an admitted request came from. */
+  browserOf(req: Request): string | undefined {
+    return this.fromBrowser.get(req);
+  }
+
   /** The device an admitted remote request came from. */
   deviceOf(req: Request): string | undefined {
     return this.from.get(req);
@@ -373,9 +417,9 @@ export class Access implements Gate {
 
   /** The paired device a request's cookie names; one unused for too long is removed. */
   device(req: Request): DeviceView | null {
-    const token = cookie(req, DEVICE_COOKIE);
-    if (!token) return null;
-    const d = this.store.deviceByToken(sha256(token));
+    const d = cookies(req, DEVICE_COOKIE)
+      .map((token) => this.store.deviceByToken(sha256(token)))
+      .find((d) => d);
     if (!d) return null;
     const now = this.now();
     const seen = Date.parse(d.lastSeen);

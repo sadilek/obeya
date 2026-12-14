@@ -192,6 +192,24 @@ describe('approving a card for the original', () => {
     await until(() => state(id) === 'inPr');
     expect(git(main, 'rev-parse', 'mine')).toBe(git(ws, 'rev-parse', `${branch}-into-mine`));
   });
+
+  test('an answer picked for the question in the demo report goes to the worker first; the work goes to the original after its reply', async () => {
+    const c = board.create({ title: 'Fix the banner', x: 0, y: 0 });
+    await workers.start(c.id);
+    commit(board.row(c.id).workspace!, 'fix.ts', 'fix\n', 'Add fix.ts');
+    const session = runtime.last;
+    await session.call('ready_for_review', { summary: 'S', demo: { ...artifact(), question: { text: 'Blue or red?', options: ['Blue', 'Red'] } } });
+    session.emit({ type: 'idle' });
+    expect(await workers.approve(c.id, { upstream: true, picks: ['Red'] })).toEqual({ afterReply: true });
+    expect(board.events(c.id).at(-2)).toMatchObject({ kind: 'answer', picks: ['Red'] });
+    expect(session.inbox.at(-1)).toContain('They picked “Red”.');
+    expect(state(c.id)).toBe('waiting:demo');
+    session.emit({ type: 'tool', name: 'Read', input: {} });
+    session.call('reply', { text: 'Red it is.' });
+    session.emit({ type: 'idle' });
+    await until(() => state(c.id) === 'inPr');
+    expect(pr(c.id).upstream).toMatchObject({ ported: true });
+  });
 });
 
 describe('the pull request to the original', () => {

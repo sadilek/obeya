@@ -281,12 +281,16 @@ export class SshHost {
     return this.pathRead ? undefined : this.readPath();
   }
 
-  /** Runs a program (or a shell line) there without blocking the server; `input` is its stdin, after the environment line (`env` added to it). */
-  async run(command: string[] | string, o: { cwd?: string; timeout?: number; input?: string; env?: Record<string, string> } = {}): Promise<Output> {
-    const [, lost] = await Promise.all([this.loginRead(o.cwd), this.pathKnown()]);
+  /**
+   * Runs a program (or a shell line) there without blocking the server; `input` is its stdin, after
+   * the environment line (`env` added to it), which has the repository's GitHub login unless `login` is false.
+   */
+  async run(command: string[] | string, o: { cwd?: string; timeout?: number; input?: string; env?: Record<string, string>; login?: false } = {}): Promise<Output> {
+    const login = o.login === false ? undefined : o.cwd;
+    const [, lost] = await Promise.all([this.loginRead(login), this.pathKnown()]);
     if (lost) return lost;
     const r = await spawnOutput(this.argv(command, { cwd: o.cwd, env: true }), {
-      stdin: new Blob([this.envLine(o.cwd, o.env), o.input ?? '']),
+      stdin: new Blob([this.envLine(login, o.env), o.input ?? '']),
       ...(o.timeout ? { timeout: o.timeout } : {}),
     });
     const code = r.signal ? LOST : r.code;
@@ -547,11 +551,12 @@ export class SshHost {
    * Claude Code for its models) starts at once, in the home there without `cwd`. A host that cannot be made ready ends the process as a lost connection would. With
    * `OBEYA_URL` in the environment (Obeya's narration server, which answers nothing else), a port
    * there is forwarded to it, as `OBEYA_URL` there; `forwards` are more (`-R`), for the session's own hooks, and
-   * `local` a port here forwarded to one there (`-L`, a server the session starts there). `onExit`
+   * `local` a port here forwarded to one there (`-L`, a server the session starts there). `called` is
+   * the program's name there where the command is what starts it (a sandbox). `onExit`
    * hears the exit code of `ssh` (`LOST`: the connection failed or dropped), `onStderr` what the
    * command there and ssh say on stderr.
    */
-  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; local?: string; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
+  session(o: { cwd?: string; files?: HostFiles; login?: boolean; forwards?: string[]; local?: string; called?: string; onExit?: (code: number | null) => void; onStderr?: (text: string) => void }): (s: SpawnOptions) => SpawnedProcess {
     const ready = Promise.all([o.files && this.prepare(o.files), this.loginRead(o.cwd), this.pathKnown()]).then(([dir, , lost]) => {
       if (lost) throw new HostError(`${this.name}: ${failureText(lost)}`);
       return dir;
@@ -568,14 +573,12 @@ export class SshHost {
         const here = s.env.OBEYA_URL ? Number(new URL(s.env.OBEYA_URL).port) : 0;
         // a port of its own per session, as sessions there run side by side, and none the session's own
         // forwards take (a clash would end the session as a lost connection)
-        const taken = new Set((o.forwards ?? []).map((f) => Number(f.split(':')[1])));
-        let there = 0;
-        while (here && (!there || taken.has(there))) there = 30_000 + Math.floor(Math.random() * 30_000);
+        const there = here ? portThere(o.forwards) : 0;
         // a session cut off by a dropped connection may still run there: the one that resumes it ends it first;
         // not itself, whose pid a host that restarted since (a container, say) may give out again
         const pid = dir && o.cwd ? sh(`${dir}/sessions/${o.cwd.replace(/[^\w.-]+/g, '-')}.pid`) : undefined;
         const previous = pid
-          ? `mkdir -p ${sh(`${dir}/sessions`)}; old=$(cat ${pid} 2>/dev/null); [ -n "$old" ] && [ "$old" != $$ ] && ps -p "$old" -o command= 2>/dev/null | grep -q ${sh(basename(s.command))} && kill "$old"; echo $$ > ${pid};`
+          ? `mkdir -p ${sh(`${dir}/sessions`)}; old=$(cat ${pid} 2>/dev/null); [ -n "$old" ] && [ "$old" != $$ ] && ps -p "$old" -o command= 2>/dev/null | grep -q ${sh(o.called ?? basename(s.command))} && kill "$old"; echo $$ > ${pid};`
           : '';
         const forward = [...(here ? [`127.0.0.1:${there}:127.0.0.1:${here}`] : []), ...(o.forwards ?? [])];
         const argv = this.argv(`${previous} exec ${[s.command, ...args].map(sh).join(' ')}`, {
@@ -623,6 +626,19 @@ export function freePort(port: number): Promise<number | null> {
       server.close(() => done(got));
     });
   });
+}
+
+/**
+ * A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s
+ * (forwards given as `<bind>:<port>:…`). Below the ports a system gives out by itself (from 32768 on
+ * Linux, 49152 on a Mac): one of those may be some program's by now, and a forward that cannot be
+ * made ends the session as a lost connection.
+ */
+export function portThere(taken: string[] = []): number {
+  const used = new Set(taken.map((f) => Number(f.split(':')[1])));
+  let port = 0;
+  while (!port || used.has(port)) port = 10_000 + Math.floor(Math.random() * 20_000);
+  return port;
 }
 
 /** Whether something here takes connections on `port`. */

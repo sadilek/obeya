@@ -422,13 +422,20 @@ export class Commander {
     const card = this.openCard(focus.card);
     const said = input.forwarded ? undefined : transcript;
     const replyTo = card ? this.o.board.quoted(card, input.replyTo)?.id : undefined;
+    // the step it looked an answer up for: its reply stands at the end of that answer, not on its own
+    const takesUp = card && input.answered ? this.answerLine(card, input.answered.from) : undefined;
     // a reply that only answers (no actions to take back, no answer to look up) waits in the sheet
     // until the owner sees it, as a looked-up answer does: it may come once the sheet is closed; on a
     // card it stands in the conversation, where a confirmation folds away
     const reply = (confirm: string, how: TalkReply = {}) => {
       this.o.board.sheet.reply(talk, confirm, how);
       return card
-        ? this.o.board.log(card, 'say', 'coordinator', confirm, { ...(how.wish ? { wish: how.wish } : {}), ...(how.waits ? { reply: true as const } : {}), ...(input.forwarded ? { forwarded: true as const } : {}) }).id
+        ? this.o.board.log(card, 'say', 'coordinator', confirm, {
+            ...(how.wish ? { wish: how.wish } : {}),
+            ...(how.waits ? { reply: true as const } : {}),
+            ...(input.forwarded ? { forwarded: true as const } : {}),
+            ...(takesUp !== undefined ? { takesUp } : {}),
+          }).id
         : undefined;
     };
     let decision: Decision;
@@ -845,6 +852,12 @@ export class Commander {
     this.o.board.sheet.step(x.id, null);
     if (!heard) return void this.hold(talk, h);
     this.announce(heard, card, talk);
+  }
+
+  /** The line of the card's log that holds the answer exchange `id` looked up, if it is there. */
+  private answerLine(card: string, id: number): number | undefined {
+    const thread = this.o.board.sheet.exchange(id)?.thread ?? id;
+    return this.o.board.events(card).findLast((e) => e.answer && !e.answer.live && e.answer.thread === thread)?.id;
   }
 
   /** Words Whisper should expect: Obeya's own, and the titles on the canvas. */
@@ -1581,7 +1594,7 @@ export class Commander {
         ? [
             `No words of the owner's this time: you take up a step you said you would take once you had looked something up. ${when(input.answered.at)} the owner ${input.answered.said ? `said: "${input.answered.said}"` : 'asked'}, and you answered: "${input.answered.promised}", looking up: "${input.answered.question}", to then: ${input.answered.then}`,
             `The answer ${answerTag(input.answered.from)} is in (the owner sees it too): ${input.answered.answer}`,
-            "Take that step now with act, as you said you would, from what the answer says. Where the answer does not allow it (the look-up failed, or found nothing to act on), tell the owner with reply instead. The owner reads your confirm as a notice and can take the actions back.",
+            "Take that step now with act, as you said you would, from what the answer says. Where the answer does not allow it (the look-up failed, or found nothing to act on), tell the owner with reply instead. Your confirm (or reply) stands at the end of the answer the owner has just read, as what was done with it, and reaches them as a notice from which they can take the actions back: one short sentence on what you did (or why not), naming the cards by their titles.",
           ]
         : input.after
         ? [

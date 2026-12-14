@@ -41,9 +41,30 @@ export const FRAMES_POLICY = "frame-src 'self' data: blob:";
  * only add their attributes. It says UTF-8 ahead of the page too, for a page opened from disk, whose
  * own `<meta charset>` may come too late after the policy.
  */
-export function sealed(html: string, own?: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pagePolicy(own)}"><meta http-equiv="x-dns-prefetch-control" content="off">${html}`;
-}
+export const sealed = (html: string, own?: string): string => sealedHead(own) + html;
+
+const sealedHead = (own?: string) => `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${pagePolicy(own)}"><meta http-equiv="x-dns-prefetch-control" content="off">`;
+
+/**
+ * A sealed page (`sealed`) for a static site, that runs in a sandbox alone: its HTML stands in the
+ * file as text, which a script of Obeya's writes into the document only where the document has no
+ * origin (`null`: in the sandboxed frame of the page around it, or under a host's `sandbox` header).
+ * Opened at its own address without one, it would run in the site's origin; there the script goes
+ * to `page`, which shows it in its frame. Whatever keeps the script from running keeps the page from
+ * running too. The HTML is parsed right where the script stands, so the page is the same as a sealed
+ * one. The text is ASCII, which reads the same in whatever character encoding a host says the file
+ * has (in Shift_JIS, the last byte of a character could take the backslash before a quote along and
+ * end the string). `head`: what the head says besides, sandboxed or not.
+ */
+export const sandboxedOnly = (html: string, own: string, page: string, head = ''): string =>
+  `${sealedHead(own)}${head}<script>document.currentScript.remove();if(self.origin==='null')document.write(${asciiInScript(html)});else location.replace(${asciiInScript(page)})</script>`;
+
+/**
+ * Text as JSON for a `<script>` element in ASCII alone, each other character by its code. Of the `<`
+ * only those written so that could close the element or open a comment (`<!`, `</`, `<s`): a page is
+ * full of them, and a host takes a file only up to a size.
+ */
+const asciiInScript = (text: string) => JSON.stringify(text).replace(/<(?=[!/s])|[\u0080-\uffff]/gi, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
  * The page's height, sent to the page around it whenever it changes, by a pixel too: there the

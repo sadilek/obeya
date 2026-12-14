@@ -5,7 +5,9 @@ import type { GithubForNewRepo } from './new-repo';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { defaultsFor } from '../adapters';
+import { defaultsFor, filesAt } from '../adapters';
+import type { TrustedProgram } from './app-command';
+import { readProgram } from './app-program';
 import { Answers, answersDir, answerTag, questionTask } from './answers';
 import type { CanvasRemains } from './canvas-delete';
 import { type DefaultRead, keepCanvasId, keepRepoIds, listedClones, machineSettings, namesClones, originUrl, readRepos, readTreeOf, type RepoReads, type Resolved, resolveCanvas, setShare, SHARE_FIELDS, settled, shareRef, siteOf, upstreamOf, visibilityKey } from './canvas-config';
@@ -58,8 +60,9 @@ import { changesCode, RESTART_PATIENCE_MS, whenIdle } from './self-update';
 import { Sharing } from './share';
 import { dimensions } from '../core/page-tags';
 import { type DueRestart, finishedRow, PLANNED_AGAIN, releaseHeld, Workers } from './workers';
+import type { WorkerOptions } from './worker-options';
 import { type CardWorkspaces, type FileAt, type Landed, Workspaces } from './workspaces';
-import { useBranchSetting } from './branches';
+import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
@@ -104,6 +107,8 @@ export interface CanvasDeps {
   workerEnv?: Record<string, string>;
   /** How long a waiting card's app runs on before it is stopped (Parking); five minutes when left out. */
   parkGrace?: number;
+  /** Whose the listener on a port is (`WorkerOptions.listener`). */
+  listener?: WorkerOptions['listener'];
   /** How often the watcher looks at open pull requests; two minutes when left out. */
   prPollMs?: number;
   /** The language of Obeya's interface now (`ownerLanguage`): its own words; German when left out (the tests). */
@@ -221,6 +226,9 @@ const TAG_ARCHIVE_PAGE = 100;
 
 /** What waits while a card's new repository is about to be made (`NewRepo.due`): every other way on. */
 const DUE_REFUSES: CardAction['action'][] = ['start', 'force', 'build', 'planDoc', 'splitOff', 'prototype', 'snooze', 'startAt', 'accept'];
+
+/** The options picked for a demo report's question, its only one, as a click that approves takes them along (`useOpenQuestions(...).along`). */
+const demoPicks = (picks: unknown): string[] => (Array.isArray(picks) && Array.isArray(picks[0]) ? picks[0].filter((o): o is string => typeof o === 'string') : []);
 
 /** The owner's actions on a card that change only the board: they go also while its repository does not run on the canvas. */
 const BOARD_ONLY: CardAction['action'][] = ['agent', 'name', 'dequeue', 'reorder', 'startAt', 'dismiss', 'keep', 'park', 'drop'];
@@ -781,6 +789,14 @@ export class CanvasRuntime {
     const isPublic = !info.folder && board.setting(visibilityKey(info.path)) === 'public';
     // whether the repository shares here, which the UI shows
     Object.assign(ref, shareRef(site, deps.home, info.path, isPublic));
+    // what the owner trusted an app command to run of the repository: with the command, as its main branch had it, or,
+    // where the command is this machine's own, what its main branch has now; in a folder the agents write what is there
+    const trustedProgram: TrustedProgram = async (command) => {
+      const mine = this.settingsOf(rc)()?.app;
+      if (info.folder) return {};
+      if (mine?.stop !== command && mine?.keep !== command) return this.deps.store.trustedCommands(info.path)?.app?.program ?? {};
+      return (await readProgram([command], filesAt(info.path, (await defaultBranchCommit(info.path)).commit))).parts;
+    };
     // until its set-up stops: what git finishes for it after that changes nothing
     let running = true;
     const stops: (() => void)[] = [() => (running = false)];
@@ -830,6 +846,7 @@ export class CanvasRuntime {
         machines: [{ host: null, ...(rc.slots !== undefined ? { slots: rc.slots } : {}) }, ...remoteHosts.map((h) => ({ host: h.name, ...(h.slots !== undefined ? { slots: h.slots } : {}) }))],
         busy: (host) => workers.busyOn(host),
         ...(adapter.app?.stop ? { stop: adapter.app.stop } : {}),
+        trustedProgram,
         origins: [info.remote, info.path].filter((x): x is string => !!x),
         changed: () => board.changed(),
       });
@@ -950,7 +967,9 @@ export class CanvasRuntime {
       limits: this.limits,
       demoDirectory: () => demoDirectory(readDemoSettings(deps.home)),
       keptDemos: join(deps.home, 'kept-demos'),
+      trustedProgram,
       ...(deps.parkGrace !== undefined ? { parkGrace: deps.parkGrace } : {}),
+      ...(deps.listener ? { listener: deps.listener } : {}),
     });
     Object.assign(repo, { ref, info, adapter, site, read, workspaces, workers, projectAgents, ready: Promise.all([placed, cloned]).then(() => {}) });
     void this.lookVisibility(repo);
@@ -1514,6 +1533,7 @@ export class CanvasRuntime {
       // where work lands on the local main, the checkout is the read tree; otherwise a worktree on the default branch
       r.read.retarget(r.info.folder || r.adapter.land === 'main' ? null : join(this.deps.home, 'read', this.id, r.ref.id));
       this.watch(r);
+      r.workers.settingsChanged();
     }
     this.board.docsChanged();
   }
@@ -1600,6 +1620,11 @@ export class CanvasRuntime {
   /** The address of the card's app as the owner opens it, which keeps it running a while (`Workers.openApp`); none once it no longer runs. */
   openApp(cardId: string): Promise<string | null> {
     return this.repoOf(cardId).workers.openApp(cardId);
+  }
+
+  /** Where the card's app answers now; none once it no longer runs or is no longer the card's (`Workers.appTarget`). */
+  async appTarget(cardId: string): Promise<string | null> {
+    return this.board.item(cardId) ? this.repoOf(cardId).workers.appTarget(cardId) : null;
   }
 
   /** The owner edits a card; what they write in it is offered for learning once they have written it. */
@@ -1883,7 +1908,7 @@ export class CanvasRuntime {
       case 'answer':
         return this.repoOf(cardId).workers.answer(cardId, text.trim(), images, !!a.spoken, replyTo, picks, this.spot(a.spot));
       case 'approve':
-        return this.repoOf(cardId).workers.approve(cardId, { direct: !!a.direct, findings: this.decisions(a.findings), comments: this.comments(a.comments), ...(typeof a.upstream === 'boolean' ? { upstream: a.upstream } : {}) });
+        return this.repoOf(cardId).workers.approve(cardId, { direct: !!a.direct, findings: this.decisions(a.findings), comments: this.comments(a.comments), ...(typeof a.upstream === 'boolean' ? { upstream: a.upstream } : {}), picks: demoPicks(a.picks) });
       case 'undo':
         return this.repoOf(cardId).workers.undo(cardId);
       case 'pushMain':
@@ -1897,7 +1922,7 @@ export class CanvasRuntime {
       case 'unapprove':
         return this.repoOf(cardId).workers.unapprove(cardId);
       case 'pushChanges':
-        return this.repoOf(cardId).workers.pushContribution(cardId);
+        return this.repoOf(cardId).workers.pushContribution(cardId, demoPicks(a.picks));
       case 'editHeld':
         return this.repoOf(cardId).workers.editHeld(cardId, a.body);
       case 'accept':

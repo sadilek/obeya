@@ -74,12 +74,13 @@ if (!reuse) {
   ] as const) {
     rmSync(to, { recursive: true, force: true });
     mkdirSync(to, { recursive: true });
-    const signing: Record<string, string> = version === NEW ? { TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(dir, 'check.key'), 'utf8'), TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' } : {};
-    run([process.execPath, 'scripts/build-app.ts', '--bundles', bundles, '--config', config(version)], { env: { PATH, ...signing } });
+    run([process.execPath, 'scripts/build-app.ts', '--bundles', bundles, '--config', config(version)], { env: { PATH } });
     // what is installed: the app on macOS; elsewhere the update is the installer
     if (os === 'darwin') cpSync(join(BUNDLE, 'macos', 'Obeya.app'), join(to, 'Obeya.app'), { recursive: true, verbatimSymlinks: true });
-    if (os !== 'darwin' || version === NEW) cpSync(built(), join(to, UPDATE));
-    if (version === NEW) cpSync(`${built()}.sig`, join(to, `${UPDATE}.sig`));
+    // the update is the app packed as scripts/sign-mac.ts packs it there, and the installer elsewhere
+    if (os === 'darwin' && version === NEW) run(['tar', '-czf', join(to, UPDATE), 'Obeya.app'], { cwd: to, env: { COPYFILE_DISABLE: '1' } });
+    if (os !== 'darwin') cpSync(built(), join(to, UPDATE));
+    if (version === NEW) run([process.execPath, 'x', 'tauri', 'signer', 'sign', '-f', join(dir, 'check.key'), '--app-version', NEW, join(to, UPDATE)], { cwd: join(ROOT, 'app'), env: { PATH, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' } });
   }
   writeFileSync(join(dir, 'port'), String(port));
 }

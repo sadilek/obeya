@@ -322,6 +322,10 @@ const de = {
     },
     parked: 'App im Workspace gestoppt, solange die Karte wartet. Der Agent startet sie wieder, wenn er sie braucht.',
     parkKept: 'Die App im Workspace läuft weiter, während die Karte wartet: Sie hält Daten, die bleiben sollen. Soll sie trotzdem gestoppt werden, sag es dem Agenten.',
+    parkRefused: {
+      changed: 'Die App im Workspace läuft weiter, während die Karte wartet: Das Programm, das sie stoppt, ist hier nicht das, dem du vertraut hast, deshalb führt Obeya es nicht selbst aus. Soll die App gestoppt werden, sag es dem Agenten.',
+      open: 'Die App im Workspace läuft weiter, während die Karte wartet: Auf diesem Rechner kann Obeya nicht verhindern, dass das Programm, das sie stoppt, Dateien außerhalb des Workspace ändert. Soll die App gestoppt werden, sag es dem Agenten.',
+    },
     parkFailed: (output: string) => `Die App im Workspace zu stoppen, ist fehlgeschlagen: ${output}`,
     /** The page the owner's browser gets for a card whose app no longer runs. */
     appGone: 'Die App dieser Karte läuft nicht mehr. Soll der Agent sie wieder starten, sag es ihm auf der Karte.',
@@ -366,6 +370,16 @@ const de = {
     /** Why it is asked: the repository's settings ask before commands that start so. */
     askedBefore: (prefix: string) => `Die Einstellungen des Repositorys verlangen eine Rückfrage vor \`${prefix}\`.`,
     allow: 'Erlauben',
+    /** The safeguards of the agent's model stopped it, as the question the card waits on; `to`: the model its harness offers instead, where it does. */
+    flagged: (from: string, to?: string) =>
+      `Die Sicherheitsprüfung von ${from} hat die Arbeit des Agenten gestoppt. Das passiert auch bei harmlosen Aufgaben.\n\n${
+        to
+          ? `Mit ${to} kann der Agent da weitermachen, wo er stehen geblieben ist. Wenn du stattdessen etwas schreibst, versucht er es damit noch einmal auf ${from}.`
+          : `Ein anderes Modell bietet Claude Code dafür nicht an. Schreib, was der Agent anders machen soll, dann versucht er es noch einmal.`
+      }`,
+    switchModel: (to: string) => `Zu ${to} wechseln`,
+    /** As its settings have it, Claude Code went on with another model by itself. */
+    switched: (from: string, to: string) => `Die Sicherheitsprüfung von ${from} hat die Arbeit des Agenten gestoppt. Er macht mit ${to} weiter, wie es Claude Code eingestellt ist.`,
     deny: 'Ablehnen',
     limitStatus: 'Nutzungslimit',
     limitStatusUntil: (when: string) => `Nutzungslimit · weiter ${when}`,
@@ -658,6 +672,7 @@ const de = {
     downloadBad: (file: string) => `${file} von der Site passt nicht zu ihrem Manifest.`,
     pageKept: (file: string, here: boolean) =>
       `${file} von der Site passt nicht zu ihrem Manifest, auch ohne das, was der Host selbst einfügt. ${here ? 'Diese Seite geht in dem Stand hinaus, den dieser Rechner von ihr hat' : 'Diese Seite fehlt in diesem Deploy'}; der Rechner, der sie geteilt hat, deployt sie wieder, sobald er es bemerkt.`,
+    isolated: (n: number) => `Ältere Seiten mit Artefakten abgesichert (${n}): Auch unter ihrer eigenen Adresse laufen die Artefakte jetzt nur noch in der Sandbox.`,
     cameBetween: 'Der Deploy eines anderen Rechners kam dazwischen; noch eine Runde.',
     lostTwice: 'Zweimal kam der Deploy eines anderen Rechners dazwischen; die Site zeigt die Änderung nicht. Bitte noch einmal.',
     notSeenYet: 'Die Site zeigt den neuen Stand noch nicht; der nächste Deploy prüft wieder.',
@@ -943,6 +958,10 @@ const en: Messages = {
     },
     parked: 'Stopped the app in the workspace while the card waits. The agent starts it again when it needs it.',
     parkKept: 'The app in the workspace keeps running while the card waits: it holds data that should stay. To have it stopped anyway, tell the agent.',
+    parkRefused: {
+      changed: 'The app in the workspace keeps running while the card waits: the program that stops it is not the one you trusted here, so Obeya does not run it by itself. To have the app stopped, tell the agent.',
+      open: 'The app in the workspace keeps running while the card waits: on this machine Obeya cannot keep the program that stops it from changing files outside the workspace. To have the app stopped, tell the agent.',
+    },
     parkFailed: (output: string) => `Stopping the app in the workspace failed: ${output}`,
     /** The page the owner's browser gets for a card whose app no longer runs. */
     appGone: 'The app of this card no longer runs. To have the agent start it again, tell it on the card.',
@@ -982,6 +1001,14 @@ const en: Messages = {
     permission: (what: string, reason?: string) => `The agent wants to do this, and the settings ask for your confirmation:\n\n${what}${reason ? `\n\nWhy it asks: ${reason}` : ''}`,
     askedBefore: (prefix: string) => `the repository’s settings ask before \`${prefix}\`.`,
     allow: 'Allow',
+    flagged: (from: string, to?: string) =>
+      `${from}'s safeguards stopped the agent's work. This also happens with harmless tasks.\n\n${
+        to
+          ? `With ${to}, the agent can go on where it stopped. If you write something instead, it tries again with that on ${from}.`
+          : `Claude Code offers no other model for it. Write what the agent should do differently, and it tries again.`
+      }`,
+    switchModel: (to: string) => `Switch to ${to}`,
+    switched: (from: string, to: string) => `${from}'s safeguards stopped the agent's work. It goes on with ${to}, as Claude Code is set to.`,
     deny: 'Deny',
     limitStatus: 'Usage limit',
     limitStatusUntil: (when: string) => `Usage limit · continues ${when}`,
@@ -1249,6 +1276,7 @@ const en: Messages = {
     downloadBad: (file: string) => `${file} from the site does not match its manifest.`,
     pageKept: (file: string, here: boolean) =>
       `${file} from the site does not match its manifest, even without what the host adds itself. ${here ? 'This page goes out as this machine has it' : 'This deploy goes without this page'}; the machine that shared it deploys it again once it notices.`,
+    isolated: (n: number) => `Secured older pages with artifacts (${n}): at their own address too, the artifacts now run in the sandbox only.`,
     cameBetween: 'Another machine’s deploy came in between; one more round.',
     lostTwice: 'Another machine’s deploy came in between twice; the site does not show the change. Please try again.',
     notSeenYet: 'The site does not show the new state yet; the next deploy checks again.',

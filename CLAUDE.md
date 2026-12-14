@@ -40,6 +40,9 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   headless whenever possible.
 - Reviews of the code (security, code quality and the like) always bring in Codex (`codex exec`)
   as a second reviewer.
+- A security hardening names the concrete attack it prevents and stays no stricter than that
+  attack requires: before restricting what agents or users can do, check which legitimate use
+  cases the restriction would break, and keep them possible.
 - Voice on this machine: Parakeet through uv, the default, needs nothing set. For Whisper instead:
   `OBEYA_WHISPER_BACKEND=mlx OBEYA_WHISPER_PYTHON=/Users/sadilek/dev/stimmzwilling/.venv/bin/python`
   (has `mlx_whisper`; the model is cached). That Python alone, without the backend, fails: it has no

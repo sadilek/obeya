@@ -968,6 +968,12 @@ export interface CardEvent {
    */
   forwarded?: true;
   /**
+   * Obeya's reply on the card that takes up the step it looked an answer up for (what it did once the
+   * answer was in, or why it did not): the id of that answer's line. It stands at the end of the
+   * answer, which says what it found, not as a message of its own.
+   */
+  takesUp?: number;
+  /**
    * An error of a session that signed in to Claude with a token (Obeya's `claude-token` or
    * `CLAUDE_CODE_OAUTH_TOKEN`; on another machine, without one, that machine's own login), not with
    * this machine's account: signing in again here does not renew it, a new token does.
@@ -1552,8 +1558,8 @@ export type CardAction =
   | { action: 'revoke' }
   | { action: 'keepApproval' }
   | { action: 'unapprove' }
-  /** A review card whose worker's own changes are held (`HeldChanges`): Obeya pushes them and posts their text, without merging ("Push only"). */
-  | { action: 'pushChanges' }
+  /** A review card whose worker's own changes are held (`HeldChanges`): Obeya pushes them and posts their text, without merging ("Push only"). `picks`: as on `approve`. */
+  | { action: 'pushChanges'; picks?: string[][] }
   /** The same card: the owner's own wording of the text that goes onto the PR with the approval, in place of the held one. */
   | { action: 'editHeld'; body: string }
   /**
@@ -1561,7 +1567,8 @@ export type CardAction =
    * `findings`: on a review card, the decisions on its findings that stood unsent, which go with the merge (a follow-up task, ignored).
    */
   /** `upstream`: in a fork, whether the work goes to the original repository as a pull request too, in place of the card's choice (`Item.upstream`). */
-  | { action: 'approve'; direct?: boolean; findings?: Record<string, ChangeRoute>; comments?: Record<string, string>; upstream?: boolean }
+  /** `picks`: the options the owner picked for the question of the demo report and had not sent: they go to the agent first, and the approval waits for its reply. */
+  | { action: 'approve'; direct?: boolean; findings?: Record<string, ChangeRoute>; comments?: Record<string, string>; upstream?: boolean; picks?: string[][] }
 
   /** In a folder without git, on a card waiting for approval: what it changed there is put back as it was before ("Discard changes"). */
   | { action: 'undo' }
@@ -2066,6 +2073,15 @@ export interface DeviceView {
   app?: string;
 }
 
+/** A browser on the machine Obeya runs on that is signed in. */
+export interface BrowserView {
+  id: string;
+  /** From its user agent: "Mac · Chrome"; the app's window: "Mac · Obeya". */
+  name: string;
+  signedInAt: string;
+  lastSeen: string;
+}
+
 /** A one-time code that pairs a device: in the QR code with the address, and to type in. */
 export interface Pairing {
   code: string;
@@ -2092,6 +2108,10 @@ export interface AccessView {
   /** This machine's addresses beyond loopback, to pick one for another VPN. */
   addresses: string[];
   devices: DeviceView[];
+  /** The browsers on this machine that are signed in. */
+  browsers: BrowserView[];
+  /** The one of `browsers` that asks. */
+  browser?: string;
   pairing: Pairing | null;
   /** The server's platform: what to install or run differs by it. */
   platform: string;

@@ -1427,6 +1427,12 @@ const de = {
     devicesHint: 'Ein Gerät bleibt verbunden, bis du es hier entfernst oder es 90 Tage lang nicht benutzt wurde. Benachrichtigungen schaltest du auf dem Telefon ein, in Obeya, geöffnet vom Home-Bildschirm.',
     pushOn: 'Benachrichtigungen an',
     noDevices: 'Noch keins.',
+    /** The browsers signed in on the machine Obeya runs on. */
+    browsers: 'Browser auf diesem Rechner',
+    browsersHint: 'Jeder Browser meldet sich einzeln an und bleibt es, bis du ihn hier abmeldest oder er 90 Tage lang nicht benutzt wurde.',
+    thisBrowser: 'dieser hier',
+    signedInAt: (when: string) => `angemeldet ${when}`,
+    signOut: 'Abmelden',
     pairedAt: (when: string) => `verbunden ${when}`,
     seenAt: (when: string) => `zuletzt ${when}`,
     // the dialog „Telefon verbinden“
@@ -1591,7 +1597,7 @@ const de = {
     savesAll: 'Speichern nimmt die Änderungen aller Leinwände mit; links markiert.',
     groups: { workspaces: 'Wo die Agenten arbeiten', landing: 'Branch und Landen', github: 'GitHub', app: 'App und Prüfungen', plans: 'Pläne und Sprache', demos: 'Demos' },
     trust: {
-      app: 'App stoppen und behalten (app.stop, app.keep): Obeya führt sie aus, wenn eine Karte wartet. Bis dahin bleibt die App laufen.',
+      app: 'App stoppen und behalten (app.stop, app.keep) mit den Skripten dahinter: Obeya führt sie aus, wenn eine Karte wartet oder ihr Workspace aufgeräumt wird. Wo es eine Sandbox gibt (macOS, Linux mit bubblewrap), ändern sie nur Dateien im Workspace, sonst laufen sie mit deinen Rechten. Bis dahin bleibt die App laufen.',
       site: 'Demo-Seite (demo.site): Obeya veröffentlicht mit diesem Befehl und liest die Seite unter dieser Adresse. Bis dahin werden Demos exportiert.',
       claude: 'Agenten-Konfiguration des Repositorys (.claude/, .mcp.json; .agents/ für Gemini): Agenten führen ihre Hooks und MCP-Server ohne Rückfrage aus. Bis dahin arbeiten sie ohne sie, Gemini startet in so einem Repository dann nicht.',
       trust: 'Diesen Befehlen vertrauen',
@@ -3860,6 +3866,11 @@ const en: Strings = {
     devicesHint: 'A device stays connected until you remove it here or it goes unused for 90 days. Notifications are turned on on the phone, in Obeya opened from its home screen.',
     pushOn: 'notifications on',
     noDevices: 'None yet.',
+    browsers: 'Browsers on this computer',
+    browsersHint: 'Each browser signs in by itself and stays signed in until you sign it out here or it goes unused for 90 days.',
+    thisBrowser: 'this one',
+    signedInAt: (when: string) => `signed in ${when}`,
+    signOut: 'Sign out',
     pairedAt: (when: string) => `connected ${when}`,
     seenAt: (when: string) => `last ${when}`,
     scan: "Scan the code with your phone's camera; it has to be in the same VPN.",
@@ -4001,7 +4012,7 @@ const en: Strings = {
     savesAll: 'Saving takes the changes of all canvases; marked on the left.',
     groups: { workspaces: 'Where agents work', landing: 'Branch and landing', github: 'GitHub', app: 'App and checks', plans: 'Plans and language', demos: 'Demos' },
     trust: {
-      app: 'Stopping and keeping the app (app.stop, app.keep): Obeya runs them while a card waits. Until then the app keeps running.',
+      app: 'Stopping and keeping the app (app.stop, app.keep), with the scripts behind them: Obeya runs them while a card waits or its workspace is cleaned up. Where there is a sandbox (macOS, Linux with bubblewrap) they only change files in the workspace, elsewhere they run with your rights. Until then the app keeps running.',
       site: 'Demo site (demo.site): Obeya deploys with this command and reads the site at this address. Until then demos are exported.',
       claude: 'The repository’s agent configuration (.claude/, .mcp.json; .agents/ for Gemini): agents run its hooks and MCP servers without asking. Until then they work without it, and Gemini does not start in such a repository.',
       trust: 'Trust these commands',

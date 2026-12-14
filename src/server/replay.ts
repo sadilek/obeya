@@ -174,6 +174,7 @@ export function recordingRuntime(inner: AgentRuntime, dir: string, home: string)
           line({ type: 'send', text, images: images?.length ?? 0 });
           session.send(text, images);
         },
+        switchModel: (model) => session.switchModel?.(model),
         close() {
           closed = true;
           line({ type: 'close' });

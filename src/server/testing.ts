@@ -50,6 +50,11 @@ export class FakeSession implements AgentSession {
     this.inbox.push(text);
     this.images.push(images);
   }
+  /** The models it was switched to, in order. */
+  models: string[] = [];
+  switchModel(model: string) {
+    this.models.push(model);
+  }
   close() {
     this.closed = true;
     this.abort.abort();
@@ -592,7 +597,10 @@ export function syncGitCalls() {
  * its workers one in `GH_TOKEN`) does not reach the host. Each command it ran is appended to `<dir>/log`, with the target first; each
  * connection it tried, reachable or not, adds a line to `<dir>/tries`. A forward (`-L` from here,
  * `-R` from there, the same on one machine) is a proxy on this machine for as long as the command
- * runs; the command's pid goes to `<dir>/forwards`, each proxy's to `<dir>/proxies`. The host's
+ * runs; the command starts once every proxy takes connections, as with `ExitOnForwardFailure=yes`,
+ * which Obeya gives every command with forwards, and a forward that cannot be made (its port taken)
+ * ends the connection with 255 instead. The command's pid goes to `<dir>/forwards`, each proxy's to
+ * `<dir>/proxies`. The host's
  * login shell (`SHELL` there) is a stand-in too, not this machine's: it reads `<dir>/profile` where
  * that exists, as a login shell reads the owner's profile, then runs its command.
  */
@@ -613,13 +621,17 @@ exec sh -c "$2"
   writeFileSync(
     proxy,
     `import { connect, createServer } from 'node:net';
+import { writeFileSync } from 'node:fs';
 const [, port, host, to] = /^(?:.*?:)?(\\d+):(\\[[^\\]]*\\]|[^:]*):(\\d+)$/.exec(process.argv[2]!)!;
 createServer((c) => {
   const t = connect(Number(to), host!.replace(/^\\[|\\]$/g, ''));
   c.pipe(t).pipe(c);
   t.on('error', () => c.destroy());
   c.on('error', () => t.destroy());
-}).listen(Number(port), '127.0.0.1');
+})
+  .on('error', () => process.exit(1))
+  // the file the stand-in waits for before it runs the command
+  .listen(Number(port), '127.0.0.1', () => writeFileSync(process.argv[3]!, ''));
 `,
   );
   writeFileSync(
@@ -639,14 +651,23 @@ unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 [ -z "$fwd" ] && exec sh -c "$*"
 echo $$ >> ${JSON.stringify(join(dir, 'forwards'))}
 proxy=
+command=
+trap 'kill $proxy $command 2>/dev/null; exit 255' TERM INT
+n=0
 for f in $fwd; do
-  ${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} "$f" & proxy="$proxy $!"
+  n=$((n + 1)); ready=${JSON.stringify(join(dir, 'ready'))}-$$-$n
+  ${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} "$f" "$ready" & proxy="$proxy $!"
   echo $! >> ${JSON.stringify(join(dir, 'proxies'))}
+  # as ssh with ExitOnForwardFailure: the command runs once the forward is made, or not at all
+  while [ ! -e "$ready" ]; do
+    kill -0 $! 2>/dev/null || { kill $proxy 2>/dev/null; echo "Error: port forwarding failed for $f" >&2; exit 255; }
+    sleep 0.01
+  done
+  rm -f "$ready"
 done
 # a command in the background reads /dev/null in dash, even with <&0: stdin goes by another fd
 exec 3<&0
 sh -c "$*" <&3 3<&- & command=$!
-trap 'kill $proxy $command 2>/dev/null; exit 255' TERM INT
 wait $command; code=$?
 kill $proxy 2>/dev/null
 # as ssh does: the command's exit code

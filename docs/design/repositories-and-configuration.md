@@ -347,7 +347,9 @@ unnoticed (VS Code has Workspace Trust for the same reason).
 
 So they count only as the owner last trusted them. Obeya keeps per repository path the trusted
 values themselves (not a hash, so the dialog shows a diff) in three groups: `app` (stop and keep
-together, since a stop without its keep could stop what it keeps), `site`, and `claude` (each file
+together, since a stop without its keep could stop what it keeps, with what of the repository they
+run, as the main branch has it: the scripts their words name, those scripts' relative imports where
+they are JavaScript or TypeScript, a package script's lines, a Makefile), `site`, and `claude` (each file
 under `.claude/` and `.mcp.json`, and under Antigravity's directories). A group the main branch has
 otherwise is held: the settings are read without it (no stop or keep, no site; demos are exported),
 and an agent working in the repository starts with `settingSources: ['user']` and gets its
@@ -368,8 +370,13 @@ only the files that changed; see Diffs of settings), and "Trust these commands",
 exactly what was shown (refused where it changed meanwhile; also for a repository not saved yet), and
 the canvases follow at once. Held values show "from the repository, not trusted yet". A worker's
 own workspace may change Claude Code configuration: that counts while the main branch's is trusted
-and waits for trust once it lands. Trust covers the configuration, not the code it calls: a trusted
-hook runs whatever its script says now, as the checks do.
+and waits for trust once it lands. For `site` and `claude` trust covers the configuration, not the
+code it calls: a trusted hook runs whatever its script says now, as the checks do. For `app` it
+covers the program: a script changed on the main branch holds the commands until the owner confirms
+it, and one changed in a workspace does not run there (see Parking; for a command this machine sets,
+against the main branch's now). What the words do not tell (`npx`, a shell's `-c`, a file git does
+not have) counts as unknown and runs only in a sandbox, as all that a command runs of a folder
+without git does, whose files are the agents' own.
 
 #### Diffs of settings
 
@@ -770,6 +777,10 @@ its status lines in German).
 - **A repository's commands and Claude Code configuration count only as last trusted** (2026-10-16),
   since the SDK runs them even in read-only sessions and switching hooks and MCP off is not enough.
   Values are kept, not hashes, to show a diff.
+- **Trusting `app.stop` and `app.keep` trusts the scripts they run** (2026-12-11): the command's text
+  alone (`node .obeya/app.mjs stop`) says nothing of what runs, and a merge could change the script
+  unnoticed. Commands trusted before are confirmed once more where they run a script. Rejected: all
+  a script may load, which no one can tell.
 - **The main branch prefers the usual names to the checked-out branch** (2026-10-14). Rejected:
   `origin/HEAD` else `main`, which on a `master` repository without a remote landed on a branch that
   did not exist.

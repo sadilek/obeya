@@ -283,11 +283,15 @@ answer is in, and says both („Ich lese die offenen Issues auf GitHub und lege 
 Aufgabe an.“); the look-up agent hears the step, so its answer brings what the step needs (each
 issue's number, title, link and what it asks for), but takes no action itself. Once the answer is
 in, the Coordinator takes the step up as it takes up a wait: an exchange without words of the
-owner's, after the answer, where the asking one was (the sheet, or the card then open), its actions
-with one confirmation as a notice with "Undo", its new cards starting like any new card. Where
-the answer does not allow the step (the look-up failed, or found nothing), it replies instead. The
-step stands until it is decided, so a restart takes it up again; the answer does not come to the
-Coordinator a second time as news with the next command.
+owner's, where the asking one was (the sheet, or the card then open), its actions with one
+confirmation as a notice with "Undo", its new cards starting like any new card. Where the answer
+does not allow the step (the look-up failed, or found nothing), it replies instead. That
+confirmation or reply is a sentence at the end of the answer's message, on what was done with it,
+not a message of its own: the owner reads the announcement and the result, and a third message that
+summed up the answer again to name the step was one too many (owner, 2026-12-14). Without the
+answer in view (an earlier page of the card's log), it stands on its own. The step stands until it
+is decided, so a restart takes it up again; the answer does not come to the Coordinator a second
+time as news with the next command.
 
 #### Confirmation and undo
 

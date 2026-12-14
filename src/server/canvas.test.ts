@@ -923,6 +923,49 @@ describe("a repository's settings for everyone (.obeya/settings.json)", () => {
     expect(canvas.board.canvas.repos[0]!.share).toBe(true);
   });
 
+  test('a waiting card has its app stopped by the program the owner trusted, not by one its agent changed', async () => {
+    const shop = gitRepo(join(dir, 'shop'), {
+      '.obeya/settings.json': JSON.stringify({ land: 'main', app: { stop: 'sh scripts/stop.sh' } }),
+      'scripts/stop.sh': 'echo stopped > stopped.txt\n',
+    });
+    const store = new Store(':memory:');
+    store.trustCommands(shop, commandsOf(await readShared(shop)));
+    expect(store.trustedCommands(shop)).toEqual({ app: { stop: 'sh scripts/stop.sh', program: { 'scripts/stop.sh': 'echo stopped > stopped.txt' } } });
+    canvas = await start({ repos: [{ path: shop }] }, { store, home: dir, runtime, forge: noForge, parkGrace: 10 });
+    const board = canvas.board;
+    const r = canvas.repos[0]!;
+    const waiting = async (title: string, change?: string) => {
+      const { id } = board.create({ title, x: 0, y: 0 });
+      await r.workers.start(id);
+      const ws = board.row(id).workspace!;
+      if (change) writeFileSync(join(ws, 'scripts/stop.sh'), change);
+      runtime.last.call('ask', { question: 'Which colour?' });
+      runtime.last.emit({ type: 'idle' });
+      return { id, ws };
+    };
+    const same = await waiting('Same');
+    await until(() => board.row(same.id).parked, 10_000);
+    expect(existsSync(join(same.ws, 'stopped.txt'))).toBe(true);
+    const changed = await waiting('Changed', 'echo mine > stopped.txt\n');
+    await until(() => board.events(changed.id).at(-1)!.text === board.t.worker.parkRefused.changed, 10_000);
+    expect(board.row(changed.id).parked).toBeNull();
+    expect(existsSync(join(changed.ws, 'stopped.txt'))).toBe(false);
+  }, 30_000);
+
+  test('a card that waits already has its app stopped once the owner trusts the command', async () => {
+    const shop = gitRepo(join(dir, 'shop'), { '.obeya/settings.json': JSON.stringify({ land: 'main', app: { stop: 'echo stopped > stopped.txt' } }) });
+    const store = new Store(':memory:');
+    canvas = await start({ repos: [{ path: shop }] }, { store, home: dir, runtime, forge: noForge, parkGrace: 10 });
+    const { id } = canvas.board.create({ title: 'Waits', x: 0, y: 0 });
+    await canvas.repos[0]!.workers.start(id);
+    runtime.last.call('ask', { question: 'Which colour?' });
+    runtime.last.emit({ type: 'idle' });
+    expect(canvas.board.row(id).parked).toBeNull();
+    store.trustCommands(shop, commandsOf(await readShared(shop)));
+    await canvas.settingsChanged();
+    await until(() => canvas!.board.row(id).parked, 10_000);
+  }, 30_000);
+
   test("commands new in them wait for the owner's trust: no stop, no demo site, the repository's agents without its Claude Code settings", async () => {
     const site = { title: 'Demos', url: 'https://demos.example.dev', deploy: 'git {dir}' };
     const shop = gitRepo(join(dir, 'shop'), {

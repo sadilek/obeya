@@ -36,6 +36,8 @@ export interface Turn {
    * steps that led to it. It says only what changed since that one, so it stands under the reply.
    */
   then?: Turn;
+  /** A looked-up answer: what Obeya did with it, the step it had looked it up for (`CardEvent.takesUp`), which stands at its end. */
+  took?: CardEvent;
 }
 
 export interface Talk {
@@ -101,7 +103,7 @@ export const shownAuthor = (question: boolean, e: Pick<CardEvent, 'author' | 'ki
 /** What the owner says to the card's agent. */
 const toAgent = (e: CardEvent) => (e.kind === 'hint' || e.kind === 'answer' || e.kind === 'talk') && (e.author === 'owner' || e.kind === 'answer');
 
-const place = (e: CardEvent, prev: CardEvent | undefined): 'owner' | 'agent' | 'aside' | 'line' | 'step' | 'after' => {
+const place = (e: CardEvent, prev: CardEvent | undefined): 'owner' | 'agent' | 'aside' | 'line' | 'step' | 'after' | 'took' => {
   if (toAgent(e)) return 'owner';
   switch (e.kind) {
     case 'closing':
@@ -116,6 +118,7 @@ const place = (e: CardEvent, prev: CardEvent | undefined): 'owner' | 'agent' | '
       // it could not read them), its answer that Obeya cannot do what they asked, with its link to report that,
       // and a confirmation that created cards, with their links
       if (e.author === 'owner') return 'owner';
+      if (e.takesUp !== undefined) return 'took';
       if (e.wish || e.reply || e.created?.length) return 'aside';
       return (e.author === 'coordinator' || e.author === 'project') && !(prev?.kind === 'say' && prev.author === 'owner') ? 'aside' : 'step';
     case 'error':
@@ -149,7 +152,8 @@ export function demoHandover(demo: Demo, shown: Turn[]): Turn | undefined {
  * may build on the reply, stands below it.
  * What Obeya read to look a question up (its steps) is not the agent's work: it folds under the
  * answer it looked up, and while it still looks, under its reply that it does; `answers`: a Question
- * card, whose own agent Obeya's is, so its steps are the card's agent's.
+ * card, whose own agent Obeya's is, so its steps are the card's agent's. What Obeya then did with an
+ * answer it looked up for a step (`CardEvent.takesUp`) stands at that answer's end (`took`).
  */
 export function talkTurns(all: CardEvent[], opts: { open?: Question[]; over?: boolean; paused?: boolean; working?: boolean; answers?: boolean } = {}): Talk {
   const shown: Turn[] = [];
@@ -203,6 +207,12 @@ export function talkTurns(all: CardEvent[], opts: { open?: Question[]; over?: bo
         steps = [];
       } else if (last) (last.then ?? last).steps.push(e);
       else steps.push(e);
+    }
+    else if (where === 'took') {
+      // what Obeya did with an answer it looked up stands at its end; without the answer in view, on its own
+      const answer = shown.findLast((x) => x.e.id === e.takesUp);
+      if (answer && !answer.took) answer.took = e;
+      else shown.push({ e, steps: [] });
     }
     else if (where === 'line' || where === 'aside') {
       // Obeya's reply to what the agent passed on answers its last step: the steps up to there stand
@@ -471,21 +481,24 @@ function named(shown: Turn[]) {
  * The messages of a card's conversation the owner has not seen: those it shows (`talk`, not the words
  * folded into a message's steps) after the last event they saw (`seen`, an event id), and never those
  * before their own last words, which they wrote having read them. A reply and the handover that follows
- * it in the same message (`then`) count once, as the one message the owner sees. Until 2026-10-17 every
+ * it in the same message (`then`), and an answer and what Obeya did with it (`took`), count once, as the one message the owner sees. Until 2026-10-17 every
  * word an agent said counted, also those between its tool calls, and a card with two handovers counted
  * 81; until 2026-10-22 such a reply and its handover counted two.
  */
 export const unseen = (talk: Talk, events: CardEvent[], seen = -1): number => {
-  const turns = new Set(unseenTurns(talk, events, seen));
-  return talk.shown.filter((x) => turns.has(x) || (x.then && turns.has(x.then))).length;
+  const ids = new Set(unseenTurns(talk, events, seen).map((x) => x.e.id));
+  return talk.shown.filter((x) => [x.e, x.then?.e, x.took].some((e) => e && ids.has(e.id))).length;
 };
 
-/** Those messages themselves, a handover that follows its reply in the same message (`then`) on its own. */
+/**
+ * Those messages themselves, a handover that follows its reply in the same message (`then`) and what
+ * Obeya did with an answer it looked up (`took`) on their own.
+ */
 export function unseenTurns(talk: Talk, events: CardEvent[], seen = -1): Turn[] {
   const spoke = events.findLast((e) => e.author === 'owner')?.id ?? -1;
   const from = Math.max(seen, spoke);
   const message = (x: Turn) => !x.line && !x.quiet && x.e.author !== 'owner' && x.e.id > from;
-  return talk.shown.flatMap((x) => [x, ...(x.then ? [x.then] : [])]).filter(message);
+  return talk.shown.flatMap((x) => [x, ...(x.then ? [x.then] : []), ...(x.took ? [{ e: x.took, steps: [] }] : [])]).filter(message);
 }
 
 /**

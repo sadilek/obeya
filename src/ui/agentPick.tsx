@@ -22,7 +22,7 @@ const agentsView = () => api.agents().then((v) => (last = v));
 /** A model as a picker names it, without its version: Claude's by Obeya's names for them, Codex's and Gemini's by their family's name, OpenCode's by the name OpenCode gives it, else its id. */
 export const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'name'>) =>
   harness === 'claude'
-    ? (t.config.agents.models[m.value as AgentModel] ?? m.value)
+    ? (t.config.agents.models[m.value as AgentModel] ?? modelName(m.value))
     : harness === 'opencode'
       ? m.value === 'default'
         ? t.config.agents.opencodeDefault

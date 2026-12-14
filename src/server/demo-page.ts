@@ -25,6 +25,8 @@ export const PAGE_WORDS: Record<
     commit: string;
     commits: string;
     ownWindow: string;
+    /** The link saving the files an artifact's page on a site has beside it only in a ZIP (`ARTIFACT_ZIP`). */
+    files: string;
     demoOf: (day: string) => string;
     /** A page on a site (`site-pages.ts`): when it was shared and by whom (git's name of the one whose Obeya shared it), the link to the overview; the overview's own words. */
     sharedOn: (day: string, by?: string) => string;
@@ -61,6 +63,7 @@ export const PAGE_WORDS: Record<
     commit: 'Commit ansehen',
     commits: 'Commits ansehen',
     ownWindow: 'In eigenem Fenster öffnen',
+    files: 'Dateien herunterladen (ZIP)',
     demoOf: (day) => `Demo vom ${day}`,
     sharedOn: (day, by) => (by ? `Geteilt von ${by} am ${day}` : `Geteilt am ${day}`),
     allDemos: 'Alle Demos',
@@ -105,6 +108,7 @@ export const PAGE_WORDS: Record<
     commit: 'View commit',
     commits: 'View commits',
     ownWindow: 'Open in its own window',
+    files: 'Download files (ZIP)',
     demoOf: (day) => `Demo from ${day}`,
     sharedOn: (day, by) => (by ? `Shared by ${by} on ${day}` : `Shared on ${day}`),
     allDemos: 'All demos',
@@ -368,6 +372,9 @@ const artifactFrame = (attr: string, title: string) => `<div class="artifact"><i
 /** "Open in its own window": the page with the artifact alone (`?alone`, `?alone=<n>` for the one at that place of several). */
 const ownWindow = (alone: string, w: (typeof PAGE_WORDS)[PageLanguage]) => `<a href="?${alone}" target="_blank" rel="noopener">${w.ownWindow}</a>`;
 
+/** "Download files (ZIP)": the artifact's files that have no address of their own on the site. */
+const zipLink = (href: string, w: (typeof PAGE_WORDS)[PageLanguage]) => `<a href="${esc(href)}" download>${w.files}</a>`;
+
 // Each video of a page (in its `.grid`): its chapters' buttons, and a big play button over it until it
 // first plays (a click anywhere on it but its controls starts it, instead of the small button in the
 // corner). A host that serves no byte ranges (Cloudflare Pages answers a range request with the whole
@@ -420,7 +427,7 @@ const BLOB = `
 /** The page of an HTML artifact: title and text above it, the artifact in a frame below. */
 export interface ArtifactPageParts extends PageParts {
   /** The artifact's page beside this one, or its HTML for a page that holds everything. */
-  artifact: { src: string } | { html: string };
+  artifact: { src: string; zip?: string } | { html: string };
   /** A page passed on as a file (the ZIP), opened from disk. */
   disk?: boolean;
 }
@@ -444,7 +451,7 @@ export function artifactPageHtml(p: ArtifactPageParts): string {
   const w = PAGE_WORDS[p.language];
   const frame =
     'src' in p.artifact ? artifactFrame(p.disk ? '' : `src="${esc(p.artifact.src)}" `, p.title) : artifactFrame(`srcdoc="${esc(sealed(withHeightReport(p.artifact.html)))}" `, p.title);
-  const links = ['src' in p.artifact ? ownWindow('alone', w) : '', changeLink(p, w)].filter(Boolean);
+  const links = [...('src' in p.artifact ? [ownWindow('alone', w), p.artifact.zip ? zipLink(p.artifact.zip, w) : ''] : []), changeLink(p, w)].filter(Boolean);
   return `${pageStart(p, { policy: pagePolicy(ON_DISK) })}${links.length ? `<div class="links">${links.join('')}</div>\n` : ''}${frame}
 ${credit(p.language)}</main>
 <script>${
@@ -510,7 +517,7 @@ ${held.map((t) => `<script type="text/vtt" class="captions" data-lang="${esc(t.l
 /** A demo version on a page with several: its title and text, and where its files are, relative to the page. */
 export type StackedDemo = { title: string; text: string; base: string } & (
   | { kind: 'video'; chapters: [number, string][]; poster: boolean; tracks: { file: string; language: string }[]; silent?: boolean }
-  | { kind: 'html' }
+  | { kind: 'html'; zip?: boolean }
 );
 
 export interface StackedPageParts extends Omit<PageParts, 'title' | 'text'> {
@@ -547,7 +554,7 @@ export function stackedPageHtml(p: StackedPageParts): string {
   const block = (d: StackedDemo, i: number) => {
     const link = i === 0 ? changeLink(p, w) : '';
     if (d.kind === 'html')
-      return `<div class="links">${ownWindow(`alone=${i + 1}`, w)}${link}</div>
+      return `<div class="links">${ownWindow(`alone=${i + 1}`, w)}${d.zip ? zipLink(d.base + ARTIFACT_ZIP, w) : ''}${link}</div>
 ${artifactFrame(`src="${esc(d.base + ARTIFACT_DIR)}/" `, d.title)}`;
     return videoGrid(
       {
@@ -584,3 +591,5 @@ ${credit(language)}</main>
 
 /** An HTML artifact's directory on a page, beside the page's `index.html`. */
 export const ARTIFACT_DIR = 'artifact';
+/** A ZIP beside it on a site, with those of its files that stay off the site (`withheld` in artifact-copy.ts). */
+export const ARTIFACT_ZIP = 'artifact-files.zip';

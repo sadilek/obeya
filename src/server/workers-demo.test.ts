@@ -8,6 +8,7 @@ import { needsYou } from '../core/card';
 import { BadRequest } from './board';
 import { DEMO_SKILL_FILE, demoSkillName, OBEYA_PLUGIN } from './demo';
 import { Images } from './images';
+import type { Listener } from './listeners';
 import { artifact, until } from './testing';
 import { board, dir, eachTest, handedOver, manual, rebuild, runtime, setup, state, workers } from './workers-fixture';
 
@@ -15,8 +16,9 @@ eachTest();
 
 describe('parking: the app of a card that waits for the owner', () => {
   /** Workers whose settings stop the app by writing `parked.log` in the workspace, after a grace of `grace` ms. */
-  const parking = (more: Partial<NonNullable<RepoAdapter['app']>> = {}, grace = 10, tryGrace?: number) => {
+  const parking = (more: Partial<NonNullable<RepoAdapter['app']>> = {}, grace = 10, tryGrace?: number, listener: Listener = { state: 'own' }) => {
     rebuild({
+      listener: async () => listener,
       adapter: { ...generic, land: 'main', workspaces: 'clones', app: { run: 'Start it with `bun run stack`.', stop: 'echo stopped >> parked.log', ...more } },
       parkGrace: grace,
       ...(tryGrace !== undefined ? { tryGrace } : {}),
@@ -160,17 +162,29 @@ describe('parking: the app of a card that waits for the owner', () => {
     expect(runtime.last.inbox[0]).toContain('Obeya stopped the app');
   });
 
+  test('an app that is not the card’s own is not offered', async () => {
+    parking({}, 40, undefined, { state: 'other', by: 'postgres (process 42)' });
+    const c = manual();
+    await workers.start(c.id);
+    const heard = await runtime.last.call('app_running', { url: 'http://localhost:5432/' });
+    expect(heard).toContain('Not recorded: what listens on port 5432, postgres (process 42), neither runs from your workspace');
+    expect(board.item(c.id)!.app).toBeUndefined();
+  });
+
   test('the app the worker says runs is offered on the card until Obeya stops it', async () => {
     parking({}, 40);
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.inbox[0]).toContain('give its address with app_running');
-    expect(runtime.last.call('app_running', { url: 'localhost:5173' })).toContain('Not recorded');
-    runtime.last.call('app_running', { url: 'http://localhost:5173/' });
+    expect(await runtime.last.call('app_running', { url: 'localhost:5173' })).toContain('Not recorded');
+    // only an app on the workspace's machine
+    for (const url of ['http://192.168.1.1/', 'http://example.com:5173/', 'http://169.254.169.254/', 'http://localhost.example.com/', 'http://me@localhost:5173/'])
+      expect(await runtime.last.call('app_running', { url })).toContain("the app that runs on your workspace's machine");
+    await runtime.last.call('app_running', { url: 'http://localhost:5173/' });
     expect(board.item(c.id)!.app).toBe('http://localhost:5173/');
-    runtime.last.call('app_running', { url: '' });
+    await runtime.last.call('app_running', { url: '' });
     expect(board.item(c.id)!.app).toBeUndefined();
-    runtime.last.call('app_running', { url: 'http://localhost:5174/' });
+    await runtime.last.call('app_running', { url: 'http://localhost:5174/' });
     await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
     await until(() => board.row(c.id).parked);
@@ -182,7 +196,7 @@ describe('parking: the app of a card that waits for the owner', () => {
     parking({}, 10, 150);
     const c = manual();
     await workers.start(c.id);
-    runtime.last.call('app_running', { url: 'http://localhost:5173/' });
+    await runtime.last.call('app_running', { url: 'http://localhost:5173/' });
     await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
     expect(await workers.openApp(c.id)).toBe('http://localhost:5173/');
@@ -198,7 +212,7 @@ describe('parking: the app of a card that waits for the owner', () => {
     await workers.start(c.id);
     expect(await workers.appUp(c.id)).toBe(false);
     const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('nicht gefunden', { status: 404 }) });
-    runtime.last.call('app_running', { url: `http://localhost:${app.port}/` });
+    await runtime.last.call('app_running', { url: `http://localhost:${app.port}/` });
     expect(await workers.appUp(c.id)).toBe(true);
     await app.stop(true);
     expect(await workers.appUp(c.id)).toBe(false);

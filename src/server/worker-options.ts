@@ -7,10 +7,12 @@ import type { Item, UpstreamRef } from '../core/types';
 import type { AgentEffort, AgentSetting, Harness } from '../core/agents';
 import type { Listeners } from '../core/watched';
 import type { RepoSettings } from '../core/config';
+import type { TrustedProgram } from './app-command';
 import type { Board } from './board';
 import type { FolderWorkspaces } from './folder';
 import type { Forge } from './forge';
 import type { InputContext } from './learner';
+import type { listenerOf } from './listeners';
 import type { StoredDemo } from './row';
 import type { AgentRuntime } from './runtime';
 import type { CardWorkspaces, Landed, Workspaces } from './workspaces';
@@ -73,10 +75,14 @@ export interface WorkerOptions {
   backgroundLimit?: number;
   /** How long a worker asked to pause at a safe point has for it, before Obeya pauses it at once. */
   pauseLimit?: number;
+  /** What of the repository the owner trusted an app command (`app.stop`, `app.keep`) to run; left out, it is not looked at. */
+  trustedProgram?: TrustedProgram;
   /** How long a card waits for the owner, its worker idle, before Obeya stops its workspace's app (`app.stop`). */
   parkGrace?: number;
   /** How long after the owner last opened the card's app Obeya leaves it running at the least, for them to try it by hand. */
   tryGrace?: number;
+  /** Whose the listener on a port of a workspace's machine is (`listenerOf` when left out); a stand-in in tests, whose apps run in the test itself. */
+  listener?: typeof listenerOf;
   /** How long the owner's comments on places in the demo video wait at most for them to finish watching. */
   holdGrace?: number;
   /** How long comments the owner finished watching with wait for an approval clicked at the same time, which takes them. */
