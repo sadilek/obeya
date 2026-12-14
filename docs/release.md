@@ -108,6 +108,13 @@ gives the secret to the one step that uses it, takes finished files, and install
 from outside. Actions are named by their full commit with the version behind it as a comment;
 Dependabot proposes newer ones in that form (`.github/dependabot.yml`).
 
+No job that may write or publish, or that sees a key, restores anything from the Actions cache: setup-bun
+runs there with `no-cache: true`, setup-node without a cache, and nothing else restores one. Any job on
+`main` may fill that cache, the Libraries update with its fresh packages among them, and the cache's
+rights do not follow the token's `permissions`; what such a job restored would run with its rights
+(the Pages workflow's, say, to publish obeya.si). The builds of a version tag use no cache either.
+`scripts/workflows.test.ts` checks every workflow for it.
+
 ### The updater's key
 
 Installed apps install only what is signed with Obeya's own key pair (Tauri's updater, made with

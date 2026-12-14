@@ -214,8 +214,9 @@ nothing from outside but GitHub's own actions and Ubuntu's minisign. They take e
 the ID GitHub gave it, and from it only the files that build is to leave; a release that lacks one
 fails. The keys are secrets of a GitHub
 environment that only version tags may use, which only the owner may set, and each is given only to the step that signs
-with it. Every action is named by its full commit, since a tag can be moved to other code, and a tag's
-build uses no cache, which runs of other commits could have filled. This keeps the keys safe; it
+with it. Every action is named by its full commit, since a tag can be moved to other code, and neither a tag's
+build nor any job that may write or publish or sees a key restores from the Actions cache, which runs
+of other commits could have filled, the Libraries update's fresh packages among them. This keeps the keys safe; it
 cannot tell whether what a build left is what its source says.
 
 **Mac.** Shell, server and DMG are signed with the Developer ID, in a writable copy of the build's DMG.

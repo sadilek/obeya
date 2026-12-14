@@ -95,3 +95,51 @@ test('the Libraries workflow runs the updated libraries only where its token may
   const checkouts = [...update!.steps, ...land!.steps].filter((s) => s.uses?.startsWith('actions/checkout@'));
   expect(checkouts.map((s) => (s as { with?: Record<string, unknown> }).with?.ref)).toEqual(['${{ github.sha }}', '${{ github.sha }}']);
 });
+
+type With = Record<string, unknown>;
+/** What restores from the Actions cache in a step, or undefined where nothing does. */
+function restoresCache(step: Step & { with?: With }): string | undefined {
+  const [action] = (step.uses ?? '').split('@');
+  const w = step.with ?? {};
+  switch (action) {
+    case 'oven-sh/setup-bun': return w['no-cache'] === true ? undefined : 'setup-bun without no-cache: true';
+    case 'actions/setup-node': return w.cache || w['package-manager-cache'] !== false ? 'setup-node with a cache' : undefined;
+    case 'actions/setup-python':
+    case 'actions/setup-java': return w.cache ? `${action} with a cache` : undefined;
+    case 'actions/setup-go': return w.cache === false ? undefined : 'setup-go with a cache';
+    case 'astral-sh/setup-uv': return w['enable-cache'] === false ? undefined : 'setup-uv with a cache';
+    case 'actions/cache':
+    case 'actions/cache/restore':
+    case 'Swatinem/rust-cache': return action;
+  }
+  return undefined;
+}
+/** A job's steps, with those of the repository's own actions it runs in their place. */
+const stepsOf = (steps: Step[]): Step[] =>
+  steps.flatMap((s) => s.uses?.startsWith('./')
+    ? stepsOf((Bun.YAML.parse(readFileSync(join(GITHUB, '..', s.uses, 'action.yml'), 'utf8')) as { runs: { steps?: Step[] } }).runs.steps ?? [])
+    : [s]);
+
+test('a job that may write or publish, or sees a key, restores nothing from the Actions cache', () => {
+  // whatever job runs on the default branch may fill that cache, those that install fresh packages too
+  const trusted: string[] = [];
+  for (const file of files.filter((f) => f.startsWith('workflows/'))) {
+    const w = workflow(file);
+    for (const [name, job] of Object.entries(w.jobs)) {
+      // without permissions, the token gets the repository's defaults, which may write
+      const permissions = (job.permissions ?? w.permissions) as Record<string, string> | undefined;
+      const writes = !permissions || Object.values(permissions).some((p) => p !== 'read' && p !== 'none');
+      if (!writes && !secrets(job)) continue;
+      trusted.push(`${file}: ${name}`);
+      for (const step of stepsOf(job.steps)) expect(restoresCache(step), `${file}: ${name}, ${step.name ?? step.uses}`).toBeUndefined();
+    }
+  }
+  expect(trusted.sort()).toEqual([
+    'workflows/build.yml: release', 'workflows/build.yml: sign', 'workflows/build.yml: sign-mac',
+    'workflows/libraries.yml: land', 'workflows/pages.yml: deploy',
+  ]);
+  // and it would see one: the jobs that only build do restore
+  const restored = Object.values(build.jobs).flatMap((job) => stepsOf(job.steps)).map(restoresCache).filter(Boolean);
+  expect(restored).toContain('setup-bun without no-cache: true');
+  expect(restored).toContain('Swatinem/rust-cache');
+});
