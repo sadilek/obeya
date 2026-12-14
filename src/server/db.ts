@@ -680,6 +680,8 @@ export const MIGRATIONS = [
     signed_in_at TEXT NOT NULL,
     last_seen TEXT NOT NULL
   );`,
+  // Obeya's reply on a card that takes up the step it looked an answer up for: that answer's line, which it stands under
+  'ALTER TABLE events ADD COLUMN takes_up INTEGER;',
 ];
 
 /**
@@ -701,6 +703,7 @@ const EVENT_FIELDS = {
   reply: 'flag',
   forwarded: 'flag',
   token: 'flag',
+  takesUp: 'int',
 } as const satisfies Partial<Record<keyof CardEvent, 'text' | 'int' | 'flag' | 'json' | 'list'>>;
 type EventField = keyof typeof EVENT_FIELDS;
 const FIELDS = Object.entries(EVENT_FIELDS) as [EventField, (typeof EVENT_FIELDS)[EventField]][];

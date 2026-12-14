@@ -156,7 +156,7 @@ export function Conversation({
         explained={turn.e.id === explained}
         demoQuestion={turn === handover ? item.demo : undefined}
         quoted={turn.e.replyTo ? byId.get(turn.e.replyTo) : undefined}
-        fresh={fresh.has(turn.e.id) || (!!turn.then && fresh.has(turn.then.e.id))}
+        fresh={fresh.has(turn.e.id) || (!!turn.then && fresh.has(turn.then.e.id)) || (!!turn.took && fresh.has(turn.took.id))}
         onReply={onReply}
         onDelete={held.includes(turn.e.id) ? () => takeBack(item.id, turn.e) : undefined}
         hint={turn.e.id === hinted}
@@ -472,6 +472,7 @@ function Message({
           <Body md={turn.then.e.text} />
         </div>
       )}
+      {turn.took && <Took e={turn.took} />}
       {demoQuestion?.question && (
         <div className={`demo-q${demoQuestion.answer === undefined ? '' : ' answered'}`}>
           <b>{t.talk.demoQuestion}</b> {demoQuestion.question}
@@ -492,6 +493,16 @@ function Message({
       <Steps steps={turn.then ? [...steps, ...turn.then.steps] : steps} />
       {unread && <div className="hint unread-mark">{unread}</div>}
     </Msg>
+  );
+}
+
+/** What Obeya did with an answer it looked up for a step, at the answer's end: the cards it made linked, a draft for its makers where it could not. */
+function Took({ e }: { e: CardEvent }) {
+  return (
+    <div className="took" data-ev={e.id}>
+      <ReplyBody md={e.text} created={e.created} />
+      {e.wish && <WishReplyLink wish={e.wish} />}
+    </div>
   );
 }
 
@@ -914,7 +925,7 @@ function useShownFrom(card: string, box: RefObject<HTMLElement | null>, shown: T
   // a message asked for that does not show: it shows from there, loading earlier pages of the log until it is among them
   const seeking = useRef<string | null>(null);
   const seek = (ev: string) => {
-    const at = shown?.findIndex((x) => String(x.e.id) === ev || String(x.then?.e.id) === ev) ?? -1;
+    const at = shown?.findIndex((x) => String(x.e.id) === ev || String(x.then?.e.id) === ev || String(x.took?.id) === ev) ?? -1;
     if (at >= 0 && at < from) {
       seeking.current = null;
       going.current = ev;

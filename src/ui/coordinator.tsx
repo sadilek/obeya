@@ -301,6 +301,8 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
   if (!talk.length) return null;
   // the newest text answer's "Show as walkthrough" stays in view until the owner has used it once
   const hinted = talk.findLast((x) => tellable(x, items))?.id;
+  // what Obeya did with an answer it looked up for a step, once it has replied: at that answer's end, by its exchange
+  const took = new Map(talk.filter((x) => x.answered !== undefined && x.reply !== undefined && !x.heldUntil && talk.some((a) => a.id === x.answered)).map((x) => [x.answered!, x]));
   return (
     <div
       className="talk conv"
@@ -327,6 +329,8 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
               </a>
             </div>
           );
+        if (x.answered !== undefined && took.get(x.answered) === x) return null;
+        const step = took.get(x.id);
         return (
           <Fragment key={x.id}>
             {/* Obeya took a step up by itself, once a card it waited on got there or the answer it looked up for it came in: no words of the owner's */}
@@ -397,7 +401,7 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
                 {(x.answer !== undefined || (x.question && !x.stopped && !!x.files?.length)) && (
                   <Msg
                     by={x.answerBy ?? 'coordinator'}
-                    className={fresh.includes(x.id) ? 'fresh' : undefined}
+                    className={fresh.includes(x.id) || (step && fresh.includes(step.id)) ? 'fresh' : undefined}
                     who={t.author[x.answerBy ?? 'coordinator']}
                     ev={talkEv({ talk: x.id, part: 'answer' })}
                     onReply={x.answer !== undefined ? reply('answer', x.answerBy ?? 'coordinator', x.answer) : undefined}
@@ -414,6 +418,14 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
                   >
                     {x.answer !== undefined ? <Body md={x.answer} /> : <div className="hint">{t.coordinator.lookingUp}</div>}
                     {x.thread !== undefined && <AnswerFiles thread={x.thread} files={x.files} />}
+                    {step && x.answer !== undefined && (
+                      <div className={`took${step.undone ? ' undone' : ''}`}>
+                        <ReplyBody md={step.reply!} created={step.created} items={items} onOpen={onOpen} />
+                        {step.wish && !step.undone && <WishReplyLink wish={step.wish} />}
+                        {step.undone && <div className="hint">{t.coordinator.undone}</div>}
+                        {step.waits?.map((w) => <WaitLine key={w.card} talk={step.id} wait={w} card={items.find((i) => i.id === w.card)} onOpen={onOpen} />)}
+                      </div>
+                    )}
                   </Msg>
                 )}
               </>

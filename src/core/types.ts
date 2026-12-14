@@ -968,6 +968,12 @@ export interface CardEvent {
    */
   forwarded?: true;
   /**
+   * Obeya's reply on the card that takes up the step it looked an answer up for (what it did once the
+   * answer was in, or why it did not): the id of that answer's line. It stands at the end of the
+   * answer, which says what it found, not as a message of its own.
+   */
+  takesUp?: number;
+  /**
    * An error of a session that signed in to Claude with a token (Obeya's `claude-token` or
    * `CLAUDE_CODE_OAUTH_TOKEN`; on another machine, without one, that machine's own login), not with
    * this machine's account: signing in again here does not renew it, a new token does.

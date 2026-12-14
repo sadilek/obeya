@@ -300,6 +300,24 @@ test("what Obeya reads to look up a question on a card the worker works on folds
   ]);
 });
 
+test('what Obeya did with an answer it looked up for a step stands at the end of that answer, not as a message of its own', () => {
+  const asked = ev('say', 'owner', 'Warum fragt der Agent nach? Deckt der Vorschlag das ab, nimm ihn an.');
+  const looking = { ...ev('say', 'coordinator', 'Ich schaue nach und nehme den Vorschlag dann an.'), reply: true as const };
+  const read = ev('activity', 'coordinator', '$ cat src/server/gemini.ts');
+  const found = { ...ev('say', 'coordinator', 'Der Vorschlag deckt genau das ab.'), answer: { thread: 1 } };
+  const took = { ...ev('say', 'coordinator', 'Daraufhin angenommen und gestartet.'), takesUp: found.id };
+  const { shown } = talkTurns([asked, looking, read, found, took], { over: true });
+  expect(shown).toEqual([
+    { e: asked, steps: [] },
+    { e: looking, steps: [] },
+    { e: found, steps: [read], took },
+  ]);
+  // it counts once with the answer, as the one message the owner sees
+  expect(unseen({ shown, pending: [], unread: [], asked: [], below: [] }, [asked, looking, read, found, took], found.id)).toBe(1);
+  // the answer not among the lines loaded: it stands on its own
+  expect(talkTurns([took], { over: true }).shown).toEqual([{ e: took, steps: [] }]);
+});
+
 test("Obeya's reply that answers the owner's question on a card without an agent stands, where a confirmation folds away", () => {
   const asked = ev('say', 'owner', 'Inwiefern überlappt sich diese Karte mit „Export“?');
   const answered = { ...ev('say', 'coordinator', 'Beide ändern den Export; diese nur für alte Karten.'), reply: true as const };

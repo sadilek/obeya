@@ -1313,6 +1313,8 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .talk .msg .q-opts li.on { color: var(--ink); border-color: var(--working); background: color-mix(in srgb, var(--working) 10%, var(--card)); font-weight: 600; }
 .talk .msg .q-opts li.on::before { content: "✓ "; color: var(--working); }
 .talk .msg .then { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 13.5px; }
+/* what Obeya did with an answer it looked up for a step, at the answer's end */
+.talk .msg .took { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .talk .msg .then-who { float: left; margin-right: 6px; font-size: 11px; line-height: 20px; font-weight: 600; color: var(--ink); }
 .talk .msg .then-who .t { color: var(--muted); font-weight: 400; margin-left: 4px; }
 .talk .msg .demo-q { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 13.5px; }
@@ -2051,7 +2053,7 @@ button.link:hover { text-decoration: underline; }
 /* a project's conversation with its project agent grows in its sheet, which scrolls: no scrollbar of its own */
 #sheet .p-talk .talk { max-height: none; overflow: visible; margin-bottom: 4px; }
 /* what the owner took back stays, struck through */
-.talk .msg.undone :is(.p-lead, .p-list, .p-table) { text-decoration: line-through; text-decoration-color: var(--muted); }
+.talk :is(.msg.undone, .msg .took.undone) :is(.p-lead, .p-list, .p-table) { text-decoration: line-through; text-decoration-color: var(--muted); }
 .k-rest { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .k-rest .reshare { margin: 8px 0; }
 .fold-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 2px; border: 0; background: none; font: inherit; font-size: 13px;

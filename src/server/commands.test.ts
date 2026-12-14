@@ -1656,6 +1656,27 @@ describe('a step the Coordinator takes once it has looked something up', () => {
     expect(later.brief).toContain(`the answer A${asking!.id} came in, and you took up the step you had looked it up for → you: "Zwei neue Aufgaben`);
   });
 
+  test("on a card, what it did with the answer stands at that answer's end", async () => {
+    const card = board.create({ title: 'Agent fragt nach', x: 0, y: 0 });
+    const k = looking();
+    const heard = k.hear('Warum fragt der Agent nach? Deckt der Vorschlag das ab, nimm ihn an.', { card: card.id });
+    await settle();
+    runtime.last.call('look_up', { question: 'Warum fragt der Agent nach?', then: 'Accept and start the proposal if it covers it.', confirm: 'Ich schaue nach und nehme den Vorschlag dann an.' });
+    runtime.last.emit({ type: 'idle' });
+    await heard;
+    const [asking] = board.sheet.latest();
+    // the answer stands in the card's conversation, as the look-up delivers it
+    board.sheet.answer(asking!.id, 'Der Vorschlag deckt genau das ab.', 'coordinator');
+    const answer = board.log(card.id, 'say', 'coordinator', 'Der Vorschlag deckt genau das ab.', { answer: { thread: asking!.id } });
+    expect(k.answerIn(asking!.id)).toBe(true);
+    await until(() => runtime.last.inbox.length === 2);
+    expect(runtime.last.inbox.at(-1)).toContain('stands at the end of the answer the owner has just read');
+    runtime.last.call('reply', { confirm: 'Daraufhin nichts angenommen: der Vorschlag ist schon gestartet.' });
+    runtime.last.emit({ type: 'idle' });
+    await until(() => board.events(card.id).some((e) => e.takesUp !== undefined));
+    expect(board.events(card.id).at(-1)).toMatchObject({ kind: 'say', author: 'coordinator', text: 'Daraufhin nichts angenommen: der Vorschlag ist schon gestartet.', takesUp: answer.id });
+  });
+
   test('the tasks of a step it looked up land where the owner was when they asked, also after a restart', async () => {
     const place = { x: 1200, y: -300, view: { x: 800, y: -600, w: 900, h: 700 } };
     const k = looking();
