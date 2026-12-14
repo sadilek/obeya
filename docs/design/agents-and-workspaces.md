@@ -114,8 +114,11 @@ JSON-RPC 2.0, a message per line), with one session: started with `session/new` 
 restart with `session/resume` by its id (kept as `gemini:<id>`), the instructions appended to agy's
 system prompt (`_meta.antigravity.systemPrompt.append`) and Obeya's tools as an MCP server over HTTP
 on the loopback, a path with a token of its own per session, given anew with every start and resume:
-a resumed session lists them from the server and so has them as they are now (agy names them
-`mcp_obeya_<name>`). The protocol part (the connection, prompts, Obeya's tools as an MCP server)
+a resumed session lists them from the server and so has them as they are now. agy calls them by
+two names, both Obeya's own tools, which run without asking the owner and show on the card as
+Obeya's: `mcp_obeya_<name>` up to agy 1.5.13, and from 1.5.29 on its one tool `call_mcp_tool`, whose
+arguments name the server (`ServerName`), the tool (`ToolName`) and carry its arguments (`Arguments`,
+an object or its JSON text); another server's tool there stays a question for the owner. The protocol part (the connection, prompts, Obeya's tools as an MCP server)
 stands apart from what is agy's, for another ACP agent later; the owner is offered no "any ACP
 agent". Right after opening, the session takes its model from the catalog the session itself
 reports: the newest model of the family it is to run on (`gemini-#-neon` stands for `gemini-4-neon`

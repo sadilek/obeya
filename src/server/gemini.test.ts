@@ -94,6 +94,29 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
   });
 
+  test("Obeya's tools called through agy's call_mcp_tool run without asking the owner, named as on every harness", async () => {
+    const asked: PermissionRequest[] = [];
+    const askOwner = async (r: PermissionRequest): Promise<PermissionAnswer> => (asked.push(r), { allow: false, message: 'no' });
+    const s = start({ askOwner }, 'mcp obeya report {"status":"half done"}');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['tool said: shown: half done']);
+    expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__obeya__report', input: { status: 'half done' } });
+    // where agy asks all the same, Obeya allows it without the owner
+    const t = start({ askOwner, env: { FAKE_AGY_ASK: 'always' } }, 'mcp obeya report {"status":"asked"}');
+    await until(() => t.idles() === 1);
+    expect(t.texts()).toEqual(['tool said: shown: asked']);
+    expect(asked).toEqual([]);
+  });
+
+  test("another MCP server's tool called through call_mcp_tool is still the owner's question", async () => {
+    const asked: PermissionRequest[] = [];
+    const s = start({ askOwner: async (r) => (asked.push(r), { allow: true }) }, 'mcp github create_issue {"title":"x"}');
+    await until(() => s.idles() === 1);
+    expect(asked).toEqual([{ name: 'mcp__github__create_issue', input: { title: 'x' } }]);
+    expect(s.texts()).toEqual(['ran github create_issue']);
+    expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__github__create_issue', input: { title: 'x' } });
+  });
+
   test("a tool's arguments are checked against its schema, as on Claude Code", async () => {
     const s = start({}, 'tool report {"status":5}');
     await until(() => s.idles() === 1);
@@ -385,6 +408,10 @@ test("agy's tool calls as Claude Code's", () => {
   expect(geminiCall('3', 'edit_file', { Path: '/w/a.txt', Target: 'x', Replacement: 'y' })).toEqual({ id: '3', name: 'Edit', input: { file_path: '/w/a.txt' } });
   expect(geminiCall('4', 'mcp_obeya_report', { status: 's' })).toEqual({ id: '4', name: 'mcp__obeya__report', input: { status: 's' } });
   expect(geminiCall('5', 'browser_click', { x: 1 })).toEqual({ id: '5', name: 'browser_click', input: { x: 1 } });
+  // from agy 1.5.29 on, an MCP server's tools go through call_mcp_tool, their arguments an object or its JSON text
+  expect(geminiCall('6', 'call_mcp_tool', { ServerName: 'obeya', ToolName: 'report', Arguments: { status: 's' }, toolSummary: 'Report' })).toEqual({ id: '6', name: 'mcp__obeya__report', input: { status: 's' } });
+  expect(geminiCall('7', 'call_mcp_tool', { ServerName: 'obeya', ToolName: 'ask', Arguments: '{"question":"Which?"}' })).toEqual({ id: '7', name: 'mcp__obeya__ask', input: { question: 'Which?' } });
+  expect(geminiCall('8', 'call_mcp_tool', { ServerName: 'github', ToolName: 'create_issue', Arguments: {} })).toEqual({ id: '8', name: 'mcp__github__create_issue', input: {} });
 });
 
 test("Obeya's hook acts only in Obeya's sessions, and lets a call run where it cannot reach Obeya", () => {

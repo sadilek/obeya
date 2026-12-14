@@ -294,10 +294,27 @@ export const WAIT_REFUSED = waitRefusal(
 /** agy's tools that only read, the ones a read-only agent may call. */
 const READS = /^(?:view_[a-z_]+|read_file|grep_search|list_dir|find_by_name|codebase_search)$/;
 
-/** Obeya's tools as agy names them (`mcp_<server>_<tool>`). */
+/** Obeya's tools as agy 1.5.13 named them (`mcp_<server>_<tool>`). */
 const OBEYA_TOOL = /^mcp_obeya_(.+)$/;
 
-/** An agy tool call as Claude Code's would be (the card's log and a folder's watch read them alike): Obeya's tools as `mcp__obeya__…`, a command as `Bash`, a file written as `Write`, edited as `Edit`, read as `Read`. */
+/** An MCP tool as agy calls it from 1.5.29 on: through one tool of its own, `call_mcp_tool`, which names the server and the tool and carries the tool's arguments (an object, or its JSON text). */
+function mcpCall(name: string, args: Record<string, unknown>): { server: string; tool: string; input: Record<string, unknown> } | undefined {
+  if (name !== 'call_mcp_tool' || typeof args.ServerName !== 'string' || typeof args.ToolName !== 'string') return undefined;
+  let input: unknown = args.Arguments;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      input = {};
+    }
+  }
+  return { server: args.ServerName, tool: args.ToolName, input: input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {} };
+}
+
+/** Whether a call of agy's is one of Obeya's own tools, in either of the forms agy has named them. */
+const obeyaTool = (name: string, args: Record<string, unknown>) => OBEYA_TOOL.test(name) || mcpCall(name, args)?.server === 'obeya';
+
+/** An agy tool call as Claude Code's would be (the card's log and a folder's watch read them alike): an MCP server's tools as `mcp__<server>__…` (Obeya's among them), a command as `Bash`, a file written as `Write`, edited as `Edit`, read as `Read`. */
 export function geminiCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const obeya = OBEYA_TOOL.exec(name);
@@ -305,6 +322,11 @@ export function geminiCall(id: string, name: string, args: Record<string, unknow
   if (obeya) {
     const { toolSummary: _, ...input } = args;
     return { id, name: `mcp__obeya__${obeya[1]}`, input };
+  }
+  const mcp = mcpCall(name, args);
+  if (mcp) {
+    const { toolSummary: _, ...input } = mcp.input;
+    return { id, name: `mcp__${mcp.server}__${mcp.tool}`, input };
   }
   switch (name) {
     case 'run_command':
@@ -1146,7 +1168,7 @@ class GeminiSession implements AgentSession {
       return {};
     }
     if (h.hookEventName !== 'PreToolUse') return undefined;
-    if (OBEYA_TOOL.test(name)) return { decision: 'allow' };
+    if (obeyaTool(name, h.toolCall?.args ?? {})) return { decision: 'allow' };
     if (this.spec.readOnly && !READS.test(name)) {
       this.emit({ type: 'denied', name: call.name, input: call.input, by: 'mode' });
       return { decision: 'deny', reason: 'This agent only reads: it changes no file and runs no command.' };
@@ -1175,9 +1197,10 @@ class GeminiSession implements AgentSession {
     const options = (p.options ?? []) as AcpPermissionOption[];
     const tool = (p.toolCall ?? {}) as AcpToolCall & { args?: Record<string, unknown> };
     const name = tool.name ?? '';
+    const args = tool.args ?? tool.rawInput ?? {};
     // Obeya's own tools are the agent's way to Obeya: never a question to the owner
-    if (OBEYA_TOOL.test(name)) return pickPermission(options, 'allow_once');
-    const call = geminiCall(tool.toolCallId ?? '', name || tool.title || '', tool.args ?? tool.rawInput ?? {});
+    if (obeyaTool(name, args)) return pickPermission(options, 'allow_once');
+    const call = geminiCall(tool.toolCallId ?? '', name || tool.title || '', args);
     const input = call.name === 'Bash' ? { command: call.input.command } : call.input;
     // the owner allowed it just before it ran
     if (call.name === 'Bash' && this.allowed.delete(String(input.command))) return pickPermission(options, 'allow_once');
