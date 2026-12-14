@@ -694,7 +694,9 @@ Code session has its own browser, muted and with the silent `speechSynthesis` (s
 keyed by the session's process (`CLAUDE_PID`); the silencing must be in place before a page's first
 script, in every out-of-process frame and every later document. The browser closes when the session
 ends, at `stop` or on a signal; on Windows `stop` closes it through CDP, since a signal there kills its
-holder outright, which leaves the browser behind.
+holder outright, which leaves the browser behind. Chrome there at times closes the connection at
+that close before it answers, without an error (one `stop` in twenty under the CI's load), so a
+closed connection ends every command still waiting on it at once instead of after its timeout.
 Without `CLAUDE_PID` (a terminal) there is one browser per user. `--fake-mic` plays a WAV as the
 microphone.
 
