@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { modelChoices, providerGroups } from '../core/agents';
+import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
 import { Harnesses, hostOpencode } from './harnesses';
 import { onHost, registerHost, type SshHost } from './hosts';
 import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
@@ -68,9 +68,9 @@ afterEach(() => {
 });
 
 /** A session on OpenCode there, in the workspace `ws` there (`cwd`: another), with what it reports. */
-function start(first: string, o: Partial<AgentSpec> & { cwd?: string; sandbox?: Sandbox } = {}) {
+function start(first: string, o: Partial<AgentSpec> & { cwd?: string; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean } = {}) {
   const events: AgentEvent[] = [];
-  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, hostSandbox: () => o.sandbox ?? NO_SANDBOX });
+  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, hostSandbox: () => o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const tools = [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }];
   const spec: AgentSpec = { system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], onEvent: (e) => events.push(e), ...o, cwd: onHost(name, o.cwd ?? join(dir, 'ws')), env: { FAKE_OPENCODE_LOG: requests, ...o.env } };
   const session = runtime.start(spec, first);
@@ -270,6 +270,16 @@ describe('an OpenCode session on a host', () => {
     t.session.close();
     await t.session.done;
   }, 60_000);
+
+  overSsh('on a host without a sandbox, an agent that may write starts only once the owner lets it run without one there', async () => {
+    const hosts: (string | null)[] = [];
+    const s = start('hello', { withoutSandbox: (host) => (hosts.push(host), false) });
+    await s.session.done;
+    expect(s.events).toHaveLength(1);
+    expect(opencodeSandboxMissing((s.events[0] as { message: string }).message)).toEqual({ host: name });
+    expect(hosts).toEqual([name]);
+    expect(asked()).toEqual([]);
+  }, 30_000);
 
   overSsh('a host without OpenCode, or with one too old, says so', async () => {
     // the stand-in's host is this machine: an opencode on its PATH would be found

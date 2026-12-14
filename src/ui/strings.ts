@@ -1573,9 +1573,13 @@ const de = {
       notReady: (name: string) => `${name} (nicht eingerichtet)`,
       /** Where a harness is not set up: what makes it one to choose. */
       setUp: 'Einrichten unter Einrichtung → Agenten.',
-      /** Under the groups while one of them (or its fallback) runs on OpenCode: the machines its agents run on without a sandbox (null: this one), and what to expect of small models. */
-      opencodeHint: (unsandboxed: (string | null)[]) =>
-        `${unsandboxed.length ? `${unsandboxed.map((host) => (host === null ? 'auf diesem Rechner' : `auf ${host}`)).join(' und ').replace(/^a/, 'A')} läuft OpenCode ohne Sandbox: Befehle der Agenten laufen dort ohne Abschirmung. Obeya lehnt Schreiben außerhalb des Workspace nur beim Datei-Werkzeug ab; ein Shell-Befehl kann das umgehen. ` : ''}Kleine und kostenlose Modelle ziehen Aufgaben oft nicht sauber durch: Sie schweifen ab, ändern ungefragt Dateien oder bleiben in Schleifen hängen.`,
+      /** Under the groups while one of them (or its fallback) runs on OpenCode: what to expect of small models. */
+      opencodeHint: 'Kleine und kostenlose Modelle ziehen Aufgaben oft nicht sauber durch: Sie schweifen ab, ändern ungefragt Dateien oder bleiben in Schleifen hängen.',
+      /** A machine OpenCode's agents would run on without a sandbox (null: this one), above the choice to let them. */
+      noSandbox: (host: string | null) =>
+        `${host === null ? 'Auf diesem Rechner' : `Auf ${host}`} hat OpenCode keine Sandbox: Befehle seiner Agenten könnten dort überall schreiben, auch außerhalb ihres Workspace. Agenten auf OpenCode starten dort nur, wenn du es erlaubst.`,
+      /** The choice to let them run there all the same. */
+      withoutSandbox: 'Ohne Sandbox laufen lassen',
       /** OpenCode's own default model, where a group runs on it (`default`). */
       opencodeDefault: 'OpenCode-Standardmodell',
       roles: {
@@ -2131,6 +2135,10 @@ const de = {
     reauthenticate: 'Erneut anmelden',
     startAfterReauthenticate: 'Nach der Anmeldung den Agenten erneut starten.',
     afterReauthenticate: 'Nach der Anmeldung die Nachricht erneut senden, damit der Agent weiterarbeitet.',
+    /** On a card whose agent on OpenCode did not start for want of a sandbox: lets agents on OpenCode run without one on that machine (null: this one). */
+    allowWithoutSandbox: (host: string | null) => (host === null ? 'Auf diesem Rechner ohne Sandbox laufen lassen' : `Auf ${host} ohne Sandbox laufen lassen`),
+    /** Once allowed: what to do next, and where to take it back. */
+    allowedWithoutSandbox: (start: boolean) => `Erlaubt; zurücknehmen kannst du es in der Konfiguration unter Agenten und Modelle. ${start ? 'Starte den Agenten jetzt erneut.' : 'Sende deine Nachricht erneut, damit der Agent weiterarbeitet.'}`,
     newToken: 'Neuen Token erstellen',
     atComputer: (token: boolean) => `${token ? 'Den neuen Token gibt es' : 'Die neue Anmeldung geht'} am Rechner, auf dem Obeya läuft: dort bietet diese Meldung „${token ? 'Neuen Token erstellen' : 'Erneut anmelden'}“.`,
     tokenWhy: 'Dieser Agent meldet sich mit Obeyas Token an, nicht mit der Anmeldung dieses Rechners.',
@@ -3998,8 +4006,10 @@ const en: Strings = {
       wait: 'Wait',
       notReady: (name: string) => `${name} (not set up)`,
       setUp: 'Set it up under Setup → Agents.',
-      opencodeHint: (unsandboxed: (string | null)[]) =>
-        `${unsandboxed.length ? `${unsandboxed.map((host) => `on ${host ?? 'this machine'}`).join(' and ').replace(/^o/, 'O')}, OpenCode runs without a sandbox: the agents’ commands run unshielded there. Obeya refuses writing outside the workspace only for the file tool; a shell command can get around it. ` : ''}Small and free models often do not carry a task through cleanly: they wander off, change files nobody asked for or get stuck in loops.`,
+      opencodeHint: 'Small and free models often do not carry a task through cleanly: they wander off, change files nobody asked for or get stuck in loops.',
+      noSandbox: (host: string | null) =>
+        `${host === null ? 'On this machine' : `On ${host}`}, OpenCode has no sandbox: its agents’ commands could write anywhere there, outside their workspace too. Agents on OpenCode start there only if you allow it.`,
+      withoutSandbox: 'Let them run without a sandbox',
       opencodeDefault: 'OpenCode’s default model',
       roles: {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
@@ -4551,6 +4561,8 @@ const en: Strings = {
     reauthenticate: 'Reauthenticate',
     startAfterReauthenticate: 'After signing in, start the agent again.',
     afterReauthenticate: 'After signing in, send your message again to continue the agent’s work.',
+    allowWithoutSandbox: (host: string | null) => (host === null ? 'Run without a sandbox on this machine' : `Run without a sandbox on ${host}`),
+    allowedWithoutSandbox: (start: boolean) => `Allowed; you can take it back in the Configuration under Agents and models. ${start ? 'Now start the agent again.' : 'Now send your message again to continue the agent’s work.'}`,
     newToken: 'Create a new token',
     atComputer: (token: boolean) => `${token ? 'A new token is created' : 'Signing in again happens'} at the computer Obeya runs on, where this message offers “${token ? 'Create a new token' : 'Reauthenticate'}”.`,
     tokenWhy: 'This agent signs in with Obeya’s token, not with this machine’s login.',

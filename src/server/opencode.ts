@@ -970,10 +970,16 @@ async function moveSession(serve: Serve, real: (paths: string[]) => Promise<stri
   sessionDirs.set(`${key}\0${id}`, cwd);
 }
 
-/** How OpenCode's agents run (`opencodeRuntime`); `pluginWaitMs`, how long a session waits for Obeya's plugin, and the sandboxes, this machine's (`sandbox`) and a host's (`hostSandbox`), are for tests. */
+/**
+ * How OpenCode's agents run (`opencodeRuntime`). `withoutSandbox`: whether the owner lets agents that
+ * may write run on a machine without a sandbox (this one, null, or a host by name), asked at each
+ * start; without it, they do not start there. `pluginWaitMs`, how long a session waits for Obeya's
+ * plugin, and the sandboxes, this machine's (`sandbox`) and a host's (`hostSandbox`), are for tests.
+ */
 interface RuntimeOptions {
   dir: string;
   writable?: () => string[];
+  withoutSandbox?: (host: string | null) => boolean;
   localContext?: LocalContext;
   pluginWaitMs?: number;
   sandbox?: Sandbox;
@@ -992,6 +998,13 @@ async function gitCommonDir(cwd: string): Promise<string | undefined> {
   const out = r?.code === 0 ? r.stdout.trim() : '';
   return out && !resolve(out).startsWith(resolve(cwd)) ? resolve(out) : undefined;
 }
+
+/**
+ * Why an agent that may write does not start on a machine without a sandbox (this one: null) until
+ * the owner lets it run there without one; worded as `opencodeSandboxMissing` reads it.
+ */
+const noSandbox = (host: string | null) =>
+  `OpenCode has no sandbox on ${host ?? 'this machine'}. (Its agents' commands could write anywhere there, so agents on OpenCode start there only once you allow them to run without a sandbox, here or in Agents and models.)`;
 
 /** What a session on a host without OpenCode fails with. */
 const notInstalledOn = (host: string) => `OpenCode is not installed on ${host}: no \`opencode\` on its PATH`;
@@ -1214,6 +1227,7 @@ class OpencodeSession implements AgentSession {
     // OpenCode 1 would read the owner's configuration beside Obeya's and not run Obeya's plugin
     const version = await opencodeVersion({ ...process.env, ...spec.env });
     if (version && !opencodeSupported(version)) throw new Error(tooOld(version));
+    if (!spec.readOnly && !(await (this.o.sandbox ?? osSandbox).available()) && !this.o.withoutSandbox?.(null)) throw new Error(noSandbox(null));
     await opencodeDir(this.o.dir).prepare(spec.plugins ?? []);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
     const writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp']), ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
@@ -1277,6 +1291,7 @@ class OpencodeSession implements AgentSession {
     const found = await survey(host, cwd);
     if (!found.version) throw new Error(notInstalledOn(host.name));
     if (!opencodeSupported(found.version)) throw new Error(tooOld(found.version));
+    if (!spec.readOnly && !(await (this.o.hostSandbox ?? hostSandbox)(host).available()) && !this.o.withoutSandbox?.(host.name)) throw new Error(noSandbox(host.name));
     this.realPaths = (paths) => realPathsThere(host, paths);
     const config = await hostDir(host).prepare((spec.plugins ?? []).map((p) => `${dir}/${basename(p)}/skills`));
     const writable = [cwd, ...(spec.dirs ?? []), found.tmp, '/tmp', ...(spec.readOnly || !found.common ? [] : [found.common]), `${found.home}/demos`].map((d) => posix.resolve(d));

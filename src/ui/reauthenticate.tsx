@@ -131,3 +131,41 @@ export function CodexLogin({ host, start = false }: { host: string | null; start
     </div>
   );
 }
+
+/**
+ * Lets agents on OpenCode run without a sandbox on the machine that has none (`host`: null for this
+ * one), where a card's agent did not start for want of one: the same choice as in the Configuration
+ * under Agents and models, which takes effect at once and is taken back there.
+ */
+export function AllowWithoutSandbox({ host, start = false }: { host: string | null; start?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [done, setDone] = useState(false);
+  // allowed meanwhile (on another failure, in the Configuration): the line is history, and offers nothing
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.agents().then((v) => live && setAllowed(v.withoutSandbox.includes(host)), () => live && setAllowed(false));
+    return () => void (live = false);
+  }, [host]);
+  const allow = async () => {
+    setBusy(true);
+    setStatus('');
+    try {
+      await api.allowWithoutSandbox(host, true);
+      setDone(true);
+    } catch (e) {
+      setStatus(failText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (done) return <div className="reauthenticate"><div className="hint" role="status">{t.setup.allowedWithoutSandbox(start)}</div></div>;
+  if (allowed !== false) return null;
+  return (
+    <div className="reauthenticate">
+      <button className="btn small" disabled={busy} onClick={() => void allow()}>{t.setup.allowWithoutSandbox(host)}</button>
+      {status && <span className="hint" role="status">{status}</span>}
+    </div>
+  );
+}

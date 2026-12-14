@@ -3,7 +3,8 @@
 // Client Protocol over stdio and plays a turn by what the user's text asks for, its hooks run as agy
 // runs them (the `hooks.json` under `--gemini-dir`'s `config`, before and after each tool call, a
 // tool refused where one answers anything but nothing at all, `{}` included). Every request it gets
-// goes to the file `FAKE_AGY_LOG` names, a JSON line each.
+// goes to the file `FAKE_AGY_LOG` names, a JSON line each, after a line `start` with the directories
+// it was started on.
 //
 // - `tool <name> <json>`: calls Obeya's tool through the session's MCP server and says what it returned,
 //   as agy 1.5.13 called it (`mcp_obeya_<name>`).
@@ -82,6 +83,8 @@ if (args[0] !== 'acp') {
 
 const geminiDir = args[args.indexOf('--gemini-dir') + 1]!;
 const log = (m: unknown) => process.env.FAKE_AGY_LOG && appendFileSync(process.env.FAKE_AGY_LOG, `${JSON.stringify(m)}\n`);
+// what it was started with, first: the Gemini directory, and the application data relative to it
+log({ method: 'start', params: { geminiDir, appDataDir: args.includes('--app-data-dir') ? args[args.indexOf('--app-data-dir') + 1] : undefined } });
 const write = (m: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...(m as object) })}\n`);
 let next = 1000;
 const asked = new Map<number, (r: any) => void>();

@@ -207,6 +207,8 @@ export const api = {
   /** Saves the model or the effort of one group. */
   saveAgents: (role: AgentRole, choice: Partial<Omit<AgentSetting, 'fallback'>> & { fallback?: AgentFallback | null }) => call<AgentsView>('PUT', '/api/agents', { [role]: choice }),
   /** Updates Claude Code in the background, here or on the host named; the view says how far it got. */
+  /** Lets agents on OpenCode run without a sandbox on a machine that has none (host null: this one), or no longer. */
+  allowWithoutSandbox: (host: string | null, allowed: boolean) => call<AgentsView>('PUT', '/api/agents/without-sandbox', { host, allowed }),
   updateHarness: (harness: Harness, host?: string) => call<AgentsView>('POST', '/api/agents/update', host === undefined ? { harness } : { harness, host }),
   /** The setup assistant's list: what Obeya needs on this machine. */
   setup: () => call<MachineView>('GET', '/api/setup'),

@@ -593,8 +593,10 @@ and opens Obeya's conversation (Space for voice does not reach Obeya while the d
 The other sections save on their own, restarting nothing: the demo settings into `demo.json` (see
 The demo settings and voices), the personal demo site below them into `personal-site.json` (see The
 personal site in Sharing demos), languages, theme, models, whether the bar shows the usage limits
-(`usageMeter: false` when not) and whether the page shows what agents cost (`costs: true` when it
-does) into `settings.json` in Obeya's home.
+(`usageMeter: false` when not), whether the page shows what agents cost (`costs: true` when it
+does) and the machines without a sandbox where agents on OpenCode may run all the same
+(`withoutSandbox: { "here": true, "hosts": ["build-box"] }`, see OpenCode in Agents and workspaces)
+into `settings.json` in Obeya's home.
 
 #### GitHub account
 

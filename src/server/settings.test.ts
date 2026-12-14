@@ -6,7 +6,7 @@ import { languageOf } from '../core/locale';
 import { AGENT_DEFAULTS, type AgentSetting } from '../core/agents';
 import { byHarness, withAgentSetting } from './runtime';
 import { OWNER_SETTINGS_FILE as SETTINGS_FILE, systemLanguage } from '../../plugin/skills/demo/lib/language.ts';
-import { agentSetting, agentsView, conversationLanguage, languageView, ownerLanguage, saveAgents, saveLanguage, saveTheme, saveSwitch, switchView, themeView } from './settings';
+import { agentSetting, agentsView, conversationLanguage, languageView, ownerLanguage, saveAgents, saveLanguage, saveTheme, saveSwitch, saveWithoutSandbox, switchView, themeView, withoutSandbox } from './settings';
 import { FakeRuntime } from './testing';
 
 const homes: string[] = [];
@@ -247,4 +247,25 @@ test('costs: not shown until turned on, which alone stands in the file', () => {
   // anything else in the file shows none
   writeFileSync(join(home, SETTINGS_FILE), JSON.stringify({ costs: 'on' }));
   expect(switchView(home, 'costs').on).toBe(false);
+});
+
+test('agents on OpenCode run without a sandbox only on the machines the owner allows it for, each taken back on its own, beside the other settings', () => {
+  const home = scratchHome();
+  saveTheme(home, { theme: 'dark' });
+  expect(withoutSandbox(home, null)).toBe(false);
+  expect(agentsView(home).withoutSandbox).toEqual([]);
+  expect(saveWithoutSandbox(home, { host: 'build-box', allowed: true })).toEqual(['build-box']);
+  expect(saveWithoutSandbox(home, { host: null, allowed: true })).toEqual([null, 'build-box']);
+  expect(withoutSandbox(home, null)).toBe(true);
+  expect(withoutSandbox(home, 'build-box')).toBe(true);
+  expect(withoutSandbox(home, 'other-box')).toBe(false);
+  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toMatchObject({ theme: 'dark', withoutSandbox: { here: true, hosts: ['build-box'] } });
+  expect(saveWithoutSandbox(home, { host: null, allowed: false })).toEqual(['build-box']);
+  expect(saveWithoutSandbox(home, { host: 'build-box', allowed: false })).toEqual([]);
+  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8')).withoutSandbox).toBeUndefined();
+  expect(() => saveWithoutSandbox(home, { host: '', allowed: true })).toThrow();
+  expect(() => saveWithoutSandbox(home, { host: null, allowed: 'yes' })).toThrow();
+  // anything else the file names there counts for nothing
+  writeFileSync(join(home, SETTINGS_FILE), JSON.stringify({ withoutSandbox: { here: 'yes', hosts: [1, '', 'box'] } }));
+  expect(agentsView(home).withoutSandbox).toEqual(['box']);
 });

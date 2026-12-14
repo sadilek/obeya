@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { modelChoices, providerGroups } from '../core/agents';
+import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
 import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
@@ -44,7 +44,7 @@ beforeAll(() => {
 const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
 
 /** A session on the stand-in `opencode acp`, with what it reports and what OpenCode was asked. */
-function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox } = {}, first?: string) {
+function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean } = {}, first?: string) {
   const home = o.home ?? scratch();
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
@@ -58,7 +58,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
     ...o,
     env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
   };
-  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000, sandbox: o.sandbox ?? NO_SANDBOX });
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -265,6 +265,20 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     await until(() => s.events.some((e) => e.type === 'error'));
     expect(s.events).toEqual([{ type: 'error', message: 'The sandbox did not start' }]);
     expect(s.requests()).toEqual([]);
+  });
+
+  test('on a machine without a sandbox, an agent that may write starts only once the owner lets it run without one there', async () => {
+    const asked: (string | null)[] = [];
+    const s = start({ withoutSandbox: (host) => (asked.push(host), false) }, 'hello');
+    await until(() => s.events.some((e) => e.type === 'error'));
+    const message = (s.events.find((e) => e.type === 'error') as { message: string }).message;
+    expect(opencodeSandboxMissing(message)).toEqual({ host: null });
+    expect(asked).toEqual([null]);
+    expect(s.requests()).toEqual([]);
+    // one that only reads needs no sandbox
+    const r = start({ readOnly: true, withoutSandbox: () => false }, 'hello');
+    await until(() => r.idles() === 1);
+    expect(r.texts()).toEqual(['echo: hello']);
   });
 
   test('an agent that only reads runs without the sandbox', async () => {

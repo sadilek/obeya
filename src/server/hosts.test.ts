@@ -618,10 +618,14 @@ describe('a Gemini session on a host', () => {
     // the tools' server as the host reaches it: a port there forwarded to the one here
     expect(opened.mcpServers[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/\S+$/);
     expect(s.events[0]).toMatchObject({ type: 'session', model: 'gemini-4-neon' });
-    // Obeya's directory there: its hook, the plugin's skills as copied there, and the grants of the session
-    expect(JSON.parse(readFileSync(join(there(), 'config', 'hooks.json'), 'utf8')).obeya.PreToolUse).toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(there(), 'config', 'skills.json'), 'utf8'))).toEqual({ entries: [{ path: join(dir, 'net', 'home', '.obeya', 'remote', 'plugin', 'skills') }] });
-    const grants = JSON.parse(readFileSync(join(there(), 'config', 'projects', 'default-cli-project.json'), 'utf8')).permissionGrants.permissionGrants.allow as string[];
+    // a directory of the session's own in Obeya's there: its hook, the plugin's skills as copied there, and its grants; agy's application data Obeya's there
+    const started = asked().find((r) => r.method === 'start')!.params;
+    const own = started.geminiDir as string;
+    expect(own.startsWith(`${there()}/sessions/`)).toBe(true);
+    expect(started.appDataDir).toBe('../../antigravity-cli');
+    expect(JSON.parse(readFileSync(join(own, 'config', 'hooks.json'), 'utf8')).obeya.PreToolUse).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(own, 'config', 'skills.json'), 'utf8'))).toEqual({ entries: [{ path: join(dir, 'net', 'home', '.obeya', 'remote', 'plugin', 'skills') }] });
+    const grants = JSON.parse(readFileSync(join(own, 'config', 'projects', 'default-cli-project.json'), 'utf8')).permissionGrants.permissionGrants.allow as string[];
     expect(grants).toContain(`write_file(${join(dir, 'net', 'home', 'demos')})`);
     // by the real path too, which agy matches against: a temporary directory behind a link (/tmp on macOS)
     expect(grants).toContain(`write_file(${realpathSync(tmpdir())})`);
@@ -642,6 +646,8 @@ describe('a Gemini session on a host', () => {
     expect(log()).not.toContain('sk-claude');
     s.session.close();
     await s.session.done;
+    // its grants there go as it ends
+    await until(() => !existsSync(own), 15_000);
   }, 120_000);
 
   overSsh("a turn that fails for the quota waits for the reset of the host's own quota; one without the login says so for the host", async () => {

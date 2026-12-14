@@ -35,7 +35,7 @@ import icon180 from '../ui/logo/apple-touch-icon.png' with { type: 'file' };
 import icon512 from '../ui/logo/icon-512.png' with { type: 'file' };
 import { servePdfjs } from './pdfjs';
 import { Tailscale } from './tailscale';
-import { agentsView, languageView, ownerLanguage, saveAgents, saveLanguage, saveSwitch, saveTheme, switchView, themeView } from './settings';
+import { agentsView, languageView, ownerLanguage, saveAgents, saveLanguage, saveSwitch, saveTheme, saveWithoutSandbox, switchView, themeView } from './settings';
 import { proposeTags, TagProposals } from './tag-proposal';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
@@ -425,6 +425,13 @@ function ownerSettingsRoutes(x: Routing) {
         // a fallback set now takes over for the agents that wait for the limit
         limits?.changed();
         return view;
+      }),
+    },
+    // whether agents on OpenCode may run without a sandbox on a machine that has none (`{ host, allowed }`, host null for this one), read at each start
+    '/api/agents/without-sandbox': {
+      PUT: needs(config, async (c, req) => {
+        saveWithoutSandbox(c.home, await req.json());
+        return agentsView(c.home, (await harnesses?.view()) ?? [], harnesses?.preferred());
       }),
     },
     // a harness (`{ harness }`, Claude Code where none is named) brought up to date in the background, here or on the host named (`{ host }`), at the owner's click; the view says how far it got

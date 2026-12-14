@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { geminiLoginLost } from '../core/login';
 import type { ToolCall } from './folder';
@@ -56,7 +56,9 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string } = {}, fir
   };
   const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
   const idles = () => events.filter((e) => e.type === 'idle').length;
-  return { session, events, requests, texts, idles, home, cwd };
+  /** The Gemini directory agy runs this session on. */
+  const own = () => requests().find((r) => r.method === 'start')!.params.geminiDir as string;
+  return { session, events, requests, texts, idles, home, cwd, own };
 }
 
 describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp', () => {
@@ -75,8 +77,11 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     ]);
     expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('auto');
     expect(s.events[0]).toEqual({ type: 'session', id: 'gemini:session-1', model: 'gemini-4-neon', effort: 'xhigh' });
-    // agy runs with Obeya's own directory, with Obeya's hook in it
-    expect(JSON.parse(readFileSync(join(s.home, 'gemini', 'config', 'hooks.json'), 'utf8'))).toEqual(hooksFile(false));
+    // agy runs on a directory of the session's own in Obeya's, with Obeya's hook in it, and on Obeya's application data, shared by all sessions
+    expect(dirname(s.own())).toBe(join(s.home, 'gemini', 'sessions'));
+    expect(s.requests().find((r) => r.method === 'start')!.params.appDataDir).toBe(join('..', '..', 'antigravity-cli'));
+    expect(resolve(s.own(), join('..', '..', 'antigravity-cli'))).toBe(join(s.home, 'gemini', 'antigravity-cli'));
+    expect(JSON.parse(readFileSync(join(s.own(), 'config', 'hooks.json'), 'utf8'))).toEqual(hooksFile(false));
   });
 
   test('a family the session lists no model of does not start, rather than run on agy’s own choice', async () => {
@@ -271,21 +276,40 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     const repo = gitRepo(join(home, 'repo'));
     const worktree = join(home, 'wt');
     git(repo, 'worktree', 'add', '-q', '-b', 'card', worktree);
-    const project = join(home, 'gemini', 'config', 'projects', 'default-cli-project.json');
     const s = start({ home, cwd: worktree }, 'hello');
     await until(() => s.idles() === 1);
+    const project = join(s.own(), 'config', 'projects', 'default-cli-project.json');
     const allow: string[] = JSON.parse(readFileSync(project, 'utf8')).permissionGrants.permissionGrants.allow;
     expect(allow).toContain(`write_file(${join(realpathSync(repo), '.git')})`);
     expect(allow).toContain(`write_file(${tmpdir()})`);
     // agy matches grants against real paths: the temporary directory by its own too (/private/var/… on macOS)
     expect(allow).toContain(`write_file(${realpathSync(tmpdir())})`);
     expect(allow.some((a) => /^read_file\(.*\.gitconfig\)$/.test(a)) || !existsSync(join(process.env.HOME!, '.gitconfig'))).toBe(true);
-    // the next session's start leaves out the grants of one that has ended
+    // the session's grants go as it ends, with its directory
     s.session.close();
     await s.session.done;
-    const t = start({ home, readOnly: true, tools: [] }, 'hello');
-    await until(() => t.idles() === 1);
-    expect(JSON.parse(readFileSync(project, 'utf8')).permissionGrants.permissionGrants.allow).not.toContain(`write_file(${join(realpathSync(repo), '.git')})`);
+    expect(existsSync(s.own())).toBe(false);
+  });
+
+  test('sessions running at once each have only their own grants, and one that ends takes its own along', async () => {
+    const home = scratch();
+    const a = start({ home, cwd: join(home, 'a'), dirs: [join(home, 'a-extra')] }, 'hello');
+    const b = start({ home, cwd: join(home, 'b'), dirs: [join(home, 'b-extra')] }, 'hello');
+    await until(() => a.idles() === 1 && b.idles() === 1);
+    expect(a.own()).not.toBe(b.own());
+    const allow = (s: typeof a) => JSON.parse(readFileSync(join(s.own(), 'config', 'projects', 'default-cli-project.json'), 'utf8')).permissionGrants.permissionGrants.allow as string[];
+    expect(allow(a)).toContain(`write_file(${join(home, 'a-extra')})`);
+    expect(allow(a).join()).not.toContain('b-extra');
+    expect(allow(b)).toContain(`write_file(${join(home, 'b-extra')})`);
+    expect(allow(b).join()).not.toContain('a-extra');
+    a.session.close();
+    await a.session.done;
+    expect(existsSync(a.own())).toBe(false);
+    expect(allow(b)).toContain(`write_file(${join(home, 'b-extra')})`);
+    // a read-only agent gets nothing to write
+    const r = start({ home, readOnly: true, tools: [] }, 'hello');
+    await until(() => r.idles() === 1);
+    expect(allow(r).filter((g) => g.startsWith('write_file('))).toEqual([]);
   });
 
   test("the owner's own global rules and MCP servers come along into Obeya's directory, with the skills of Obeya's plugin", async () => {
@@ -297,9 +321,9 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     mkdirSync(join(plugin, 'skills', 'demo'), { recursive: true });
     const s = start({ home, plugins: [plugin] }, 'hello');
     await until(() => s.idles() === 1);
-    expect(readFileSync(join(home, 'gemini', 'GEMINI.md'), 'utf8')).toBe('Be brief.\n');
-    expect(readFileSync(join(home, 'gemini', 'config', 'mcp_config.json'), 'utf8')).toBe('{"mcpServers":{}}');
-    expect(JSON.parse(readFileSync(join(home, 'gemini', 'config', 'skills.json'), 'utf8'))).toEqual({ entries: [{ path: join(plugin, 'skills') }] });
+    expect(readFileSync(join(s.own(), 'GEMINI.md'), 'utf8')).toBe('Be brief.\n');
+    expect(readFileSync(join(s.own(), 'config', 'mcp_config.json'), 'utf8')).toBe('{"mcpServers":{}}');
+    expect(JSON.parse(readFileSync(join(s.own(), 'config', 'skills.json'), 'utf8'))).toEqual({ entries: [{ path: join(plugin, 'skills') }] });
   });
 
   test('in a workspace on a host the configuration does not name, the agent does not start', async () => {
@@ -431,18 +455,25 @@ test("Gemini's tokens at Google's list prices of the day: Argon and Flash rise o
   expect(geminiCost('gemini-5-carbon', tokens)).toBeCloseTo(3 + 0.15 + 15, 6);
 });
 
-test("sessions starting at once each keep their sandbox grants: no start writes an older picture over another's", async () => {
+test("sessions starting at once each get a directory of their own with their own grants, which goes as they end; an older Obeya's leftovers go first", async () => {
   const dir = mkdtempSync(join(tmpdir(), 'obeya-gemini-dir-'));
   try {
+    // what an Obeya before left: the one file of grants for all sessions, and a session's directory after a crash
+    mkdirSync(join(dir, 'gemini', 'config', 'projects'), { recursive: true });
+    writeFileSync(join(dir, 'gemini', 'config', 'projects', 'default-cli-project.json'), '{}');
+    mkdirSync(join(dir, 'gemini', 'sessions', 'crashed', 'config'), { recursive: true });
     const g = new GeminiDir(join(dir, 'gemini'), join(dir, 'own'));
     const a = {};
     const b = {};
-    await Promise.all([g.prepare(a, { read: [], write: ['/a'] }, []), g.prepare(b, { read: [], write: ['/b'] }, [])]);
-    const allow = () => JSON.parse(readFileSync(join(dir, 'gemini', 'config', 'projects', 'default-cli-project.json'), 'utf8')).permissionGrants.permissionGrants.allow;
-    expect(allow()).toEqual(['write_file(/a)', 'write_file(/b)']);
-    g.release(a);
-    await g.prepare(b, { read: [], write: ['/b'] }, []);
-    expect(allow()).toEqual(['write_file(/b)']);
+    const [da, db] = await Promise.all([g.prepare(a, { read: [], write: ['/a'] }, []), g.prepare(b, { read: [], write: ['/b'] }, [])]);
+    const allow = (d: string) => JSON.parse(readFileSync(join(d, 'config', 'projects', 'default-cli-project.json'), 'utf8')).permissionGrants.permissionGrants.allow;
+    expect(allow(da)).toEqual(['write_file(/a)']);
+    expect(allow(db)).toEqual(['write_file(/b)']);
+    expect(existsSync(join(dir, 'gemini', 'config'))).toBe(false);
+    expect(existsSync(join(dir, 'gemini', 'sessions', 'crashed'))).toBe(false);
+    await g.release(a);
+    expect(existsSync(da)).toBe(false);
+    expect(allow(db)).toEqual(['write_file(/b)']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

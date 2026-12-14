@@ -25,6 +25,8 @@ interface Settings {
   agents?: Partial<Record<AgentRole, Chosen>>;
   /** How other devices reach Obeya; absent, they do not. */
   remote?: RemoteSetting;
+  /** The machines without a sandbox where the owner lets agents on OpenCode run all the same: this one (`here`), hosts by name. */
+  withoutSandbox?: { here?: true; hosts?: string[] };
   /** The on/off choices (`SWITCHES`), each only where it differs from its default. */
   usageMeter?: boolean;
   costs?: boolean;
@@ -51,7 +53,7 @@ function read(home: string): Settings {
     const language = LANGUAGES.find((l) => l === o.language);
     const conversationLanguage = LANGUAGES.find((l) => l === o.conversationLanguage);
     const theme = THEMES.find((x) => x === o.theme);
-    return { ...o, language, conversationLanguage, theme, agents: agentsOf(o.agents), remote: remoteOf(o.remote) ?? undefined, ...switchesOf(o) };
+    return { ...o, language, conversationLanguage, theme, agents: agentsOf(o.agents), remote: remoteOf(o.remote) ?? undefined, withoutSandbox: withoutSandboxOf(o.withoutSandbox), ...switchesOf(o) };
   } catch {
     return {};
   }
@@ -107,7 +109,7 @@ export function saveSwitch(home: string, key: Switch, input: unknown): UsageMete
 }
 
 /** Saves one of the owner's choices, or with `null` takes it out; the other settings in the file stay. */
-function save<K extends 'language' | 'conversationLanguage' | 'theme' | 'remote' | 'usageMeter' | 'costs'>(home: string, key: K, value: Settings[K] | null, what: string) {
+function save<K extends 'language' | 'conversationLanguage' | 'theme' | 'remote' | 'usageMeter' | 'costs' | 'withoutSandbox'>(home: string, key: K, value: Settings[K] | null, what: string) {
   write(home, { ...read(home), [key]: value ?? undefined });
   console.log(`Obeya: ${what} saved to ${join(home, SETTINGS_FILE)}`);
 }
@@ -176,7 +178,38 @@ export function agentSetting(home: string, role: AgentRole, fallback: Harness = 
 /** Each group's setting, with the harnesses this machine has (`Harnesses.view`). */
 export function agentsView(home: string, harnesses: HarnessView[] = [], fallback?: Harness): AgentsView {
   const agents = Object.fromEntries(AGENT_ROLES.map((r) => [r, agentSetting(home, r, fallback)])) as Record<AgentRole, AgentSetting>;
-  return { file: join(home, SETTINGS_FILE), agents, harnesses, preset: fallback ?? 'claude' };
+  return { file: join(home, SETTINGS_FILE), agents, harnesses, preset: fallback ?? 'claude', withoutSandbox: machinesWithoutSandbox(home) };
+}
+
+/** The machines without a sandbox as the file names them; anything else there is left out. */
+function withoutSandboxOf(input: unknown): Settings['withoutSandbox'] {
+  const o = (input && typeof input === 'object' ? input : {}) as { here?: unknown; hosts?: unknown };
+  const hosts = Array.isArray(o.hosts) ? [...new Set(o.hosts.filter((h): h is string => typeof h === 'string' && h.trim() !== ''))] : [];
+  return o.here === true || hosts.length ? { ...(o.here === true ? { here: true as const } : {}), ...(hosts.length ? { hosts } : {}) } : undefined;
+}
+
+/** The machines the owner lets agents on OpenCode run on without a sandbox: this one (null), and hosts by name. */
+function machinesWithoutSandbox(home: string): (string | null)[] {
+  const w = read(home).withoutSandbox;
+  return [...(w?.here ? [null] : []), ...(w?.hosts ?? [])];
+}
+
+/** Whether the owner lets agents on OpenCode run without a sandbox on this machine (null) or the host named; read at each start. */
+export const withoutSandbox = (home: string, host: string | null): boolean => machinesWithoutSandbox(home).includes(host);
+
+/**
+ * Saves whether agents on OpenCode may run without a sandbox on a machine that has none
+ * (`{ host, allowed }`, host null for this one). Other machines and settings in the file stay.
+ */
+export function saveWithoutSandbox(home: string, input: unknown): (string | null)[] {
+  const { host, allowed } = (input && typeof input === 'object' ? input : {}) as { host?: unknown; allowed?: unknown };
+  if (host !== null && (typeof host !== 'string' || !host.trim())) throw new BadRequest('invalid', 'host must be a host name or null for this machine');
+  if (typeof allowed !== 'boolean') throw new BadRequest('invalid', 'allowed must be true or false');
+  const machines = machinesWithoutSandbox(home).filter((m) => m !== host);
+  if (allowed) machines.push(host);
+  const hosts = machines.filter((m): m is string => m !== null);
+  save(home, 'withoutSandbox', withoutSandboxOf({ here: machines.includes(null), hosts }) ?? null, `agents on OpenCode ${allowed ? 'run' : 'do not run'} without a sandbox on ${host ?? 'this machine'},`);
+  return machinesWithoutSandbox(home);
 }
 
 /**

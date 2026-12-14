@@ -350,4 +350,16 @@ export interface AgentsView {
   harnesses: HarnessView[];
   /** What a group the owner chose nothing for runs on here: Claude Code, unless it is not ready and Codex (else Gemini) is. */
   preset: Harness;
+  /** The machines the owner lets agents on OpenCode run on without a sandbox, where there is none: this one (null), and hosts by name. */
+  withoutSandbox: (string | null)[];
+}
+
+/**
+ * Whether a message says an agent on OpenCode did not start for want of a sandbox the owner has not
+ * let it do without, as Obeya words that failure (`noSandbox` in the server's OpenCode runtime), and
+ * where: the host's name, or null for the machine Obeya runs on.
+ */
+export function opencodeSandboxMissing(message: string): { host: string | null } | null {
+  const m = /^OpenCode has no sandbox on (this machine|\S+)\. \(/.exec(message);
+  return m ? { host: m[1] === 'this machine' ? null : m[1]! } : null;
 }

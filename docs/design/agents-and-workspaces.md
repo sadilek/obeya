@@ -133,24 +133,29 @@ What changed since the instructions were built goes with the result of Obeya's n
 AGENTS.md and GEMINI.md, not CLAUDE.md: a repository without either between the workspace and its
 root has its CLAUDE.md appended to the instructions, as Codex reads CLAUDE.md as a fallback name.
 
-Every session runs agy on a Gemini directory of Obeya's own (`--gemini-dir`, `gemini/` in Obeya's
-home), so what Obeya needs agy to do never touches the owner's own Antigravity configuration: the
+Every session runs agy on a Gemini directory of its own (`--gemini-dir`, `gemini/sessions/<id>` in
+Obeya's home), whose application data (`--app-data-dir`, which agy takes only relative to the Gemini
+directory: `../../antigravity-cli`) is Obeya's, shared by all sessions: conversations and transcripts
+lie there, so a session resumed on another directory finds its conversation (measured 2026-12-14).
+So what Obeya needs agy to do never touches the owner's own Antigravity configuration: the
 login stays the owner's (agy keeps it in the system's keyring; where it reaches none, over SSH or on
-a Linux machine without one, in a file of its own Gemini directory, `antigravity-cli/antigravity-oauth-token`,
-which Obeya's directory links to, so agy writes the token it renews through the link into the
+a Linux machine without one, in a file of the application data, `antigravity-cli/antigravity-oauth-token`,
+which Obeya's links to, so agy writes the token it renews through the link into the
 owner's file, measured 2026-11-21), and the owner's global rules
-(`GEMINI.md`) and MCP servers are copied in at each start, their skills listed beside Obeya's.
+(`GEMINI.md`) and MCP servers are copied into the session's directory as it starts, their skills listed beside Obeya's.
 There: Obeya's hook (`config/hooks.json`); the skills of Obeya's plugin and the owner's
-(`config/skills.json`); and the grants of agy's terminal sandbox for every session running
-(`config/projects/default-cli-project.json`, the project agy's ACP sessions belong to), rewritten
-at each start with the grants of the sessions that run: readable the global git configuration and
+(`config/skills.json`); and the grants of agy's terminal sandbox for that session alone
+(`config/projects/default-cli-project.json`, the project agy's ACP sessions belong to): readable
+the global git configuration and
 every file it includes (so commits carry the owner's identity and signing; agy's sandbox blocks
 reading outside the workspace, and an agent that could not read an include committed with the global
 configuration switched off), writable the git directory a worktree commits into, the agent's extra
 directories, the temporary directory and the demo directory (agy asks before its file tools write
 outside the workspace, so a worker's demo would otherwise be a question to the owner each time),
 each path also by its real one, which agy matches a grant against (a grant of `/tmp/x` lets
-nothing into `/private/tmp/x`, which it is on macOS; measured 2026-11-21). Commands run in that sandbox; what would
+nothing into `/private/tmp/x`, which it is on macOS; measured 2026-11-21). agy reads the grants anew
+at every command, so a session's directory goes as the session ends, and its grants with it;
+directories an Obeya left behind (a crash) go before this one's first session. Commands run in that sandbox; what would
 leave it (a command run outside it, a file written outside the workspace) agy's own reviewer in auto
 mode allows or refuses, and what it leaves to a person becomes the question the card waits on.
 Obeya approves nothing of agy's on its own, but its own tools. agy ends a turn without a word to the
@@ -238,10 +243,12 @@ network: Obeya's own servers on the loopback, Ollama, the SSH agent's socket. So
 Codex's does, not an agent that sets out to get around it (the git directory it commits into has hooks and a
 configuration that git runs outside; Docker's socket writes anywhere). Not available on
 Windows (the runtime's support is alpha and wants an installation with admin rights), nor on Linux
-without bubblewrap or where the system lets no one make user namespaces; there
-OpenCode runs without, and the Configuration says so for that machine (see
-Harnesses, models and effort). Where it is available but does not start, neither does the agent,
-and the card says why.
+without bubblewrap or where the system lets no one make user namespaces. There an agent that may
+write starts only once the owner chose to let OpenCode's agents run without a sandbox on that machine:
+until then the card says that the machine has no sandbox and what that means, with "Run without a
+sandbox on <machine>", the same choice as the Configuration's (see Harnesses, models and effort),
+asked at each start; the owner then starts the agent again. Read-only agents need no sandbox. Where
+it is available but does not start, neither does the agent, and the card says why.
 
 What tools need inside it, each measured (2026-12-09):
 
@@ -365,9 +372,12 @@ providers with free models, then the rest, free models first within each; each p
 field above filters all of them by name and id. OpenCode's own default (whatever its configuration or
 the last model used names) is the preset, "OpenCode's default model", above the providers with the
 model it is.
-The Configuration says under "Agents and models", while any group runs on OpenCode, on which machines
-its agents' commands run without a sandbox (this one and hosts with OpenCode, where they have none), so that writing outside the workspace is refused there for the file tool
-only, and that small and free models often do not carry a task through cleanly.
+The Configuration says under "Agents and models", while any group runs on OpenCode, that small and
+free models often do not carry a task through cleanly, and names each machine without a sandbox
+(this one and hosts with OpenCode, where they have none): its agents' commands could write anywhere
+there, so they start there only once the owner ticks "Let them run without a sandbox" for that
+machine (`withoutSandbox` in `settings.json`; a machine allowed stays listed, to take it back, while
+no group runs on OpenCode).
 
 #### At the limit
 
@@ -1042,9 +1052,11 @@ tools, each through a port of its own.
 A Gemini session there runs agy on Obeya's Gemini directory there (`gemini` in `~/.obeya/remote`),
 written over the connection at each start as the one here is (see Gemini): Obeya's hook, the skills
 of the plugins as copied there and the host's own, agy's global rules and MCP servers there, and the
-sandbox's grants of every session of this Obeya on that host: readable the host's global git
+sandbox's grants of the session: readable the host's global git
 configuration and what it includes, writable the git directory a worktree commits into, the agent's
-extra directories, the temporary directory and `~/demos` there. What a session needs to know of the
+extra directories, the temporary directory and `~/demos` there. As here, each session has a directory
+of its own there (`gemini/sessions/<id>`) with its own grants, on the application data shared there,
+removed as it ends (where the host still answers; one left behind grants nothing, since no agy runs on it). What a session needs to know of the
 host for that (those paths, the repository's own agy configuration where it waits for the owner,
 its CLAUDE.md where agy reads no instructions there) is asked in one command. Images of the owner's
 messages go inline in the prompt, read here; the message names them by their copies there.
@@ -1268,6 +1280,12 @@ server's context), and what the repository's work needs.
   model, and it judges the command's text, not what it does); a container per agent (the owner's
   toolchain, logins and local servers are not in it, and it needs Docker); guessing from a command's
   text what it writes (misses as much as it catches); approving every call to a person.
+- **OpenCode without a sandbox only where the owner allows it, per machine** (owner, 2026-12-14):
+  on a machine without one, a shell command of an agent could write anywhere, which a hint in the
+  Configuration alone did not stop. The choice is the owner's, once per machine, and offered on the
+  card whose agent did not start, so a Windows machine stays usable. Rejected: refusing OpenCode
+  there altogether (Windows has no sandbox the runtime supports); a choice per card (asked again and
+  again, it becomes a click without thought).
 - **A host's sandbox from a command line written here** (2026-12-11): it needs nothing on the host
   but the system's own sandbox. Rejected: the sandbox runtime copied to the host (it needs Node or
   Bun there); the runtime asked here for the host's command line (it looks at this machine's files,
@@ -1282,12 +1300,22 @@ server's context), and what the repository's work needs.
   setting of the owner's, and a larger context needs memory the machine may not have).
 - **A Gemini directory of Obeya's own** (2026-11-20): agy reads hooks only from files (the
   workspace's `.agents/`, its global configuration, plugins), none per session or process, and its
-  sandbox's grants only from a project's settings. Obeya's own `--gemini-dir` holds them without
+  sandbox's grants only from a project's settings. Obeya's own `--gemini-dir` (one per session, see
+  above) holds them without
   writing into the owner's configuration or the repositories, and the login stays the keyring's.
   Rejected: installing Obeya's hook and grants in the owner's `~/.gemini` (every own agy session of
   the owner would carry them); a workspace's `.agents/hooks.json` (a file in every repository, which
   git would show). The owner's global rules, skills and MCP servers are carried over so a session
   reads what agy would read without Obeya.
+- **A Gemini directory per session, the application data shared** (2026-12-14): agy reads the
+  sandbox's grants anew at every command, from the one project its ACP sessions belong to, so one
+  directory for all sessions gave each the grants of every other running, and an ended one's until
+  the next start (measured with two sessions at once). agy's ACP takes no project or settings per
+  session. Rejected: the places to write as the session's `additionalDirectories` (they become
+  workspace roots: agy reads their AGENTS.md and runs the hooks of their `.agents/`, outside its
+  sandbox, so one agent's hook in the shared demo directory would run in every other session;
+  measured); a Gemini directory per session with its own application data (a resumed session would
+  not find its conversation in another).
 - **agy's hook before every command, not its permission request** (2026-11-20): a hook can refuse a
   command with a reason, which the agent reads and works on from; a refused permission request ends
   the turn without a word (measured: a refused ten-minute sleep ended the turn after 4.4 seconds,

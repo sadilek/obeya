@@ -33,7 +33,8 @@ import { worked as isWorked } from './cardState';
 import { cardTalk, demoHandover, talkState, coordinatorReads, shownAuthor, snoozeLine, type Talk, type Turn, unseenTurns } from './talk';
 import { WishReplyLink } from './wish';
 import { claudeLoginFailed, codexLoginLost, geminiLoginLost } from '../core/login';
-import { CodexLogin, Reauthenticate } from './reauthenticate';
+import { AllowWithoutSandbox, CodexLogin, Reauthenticate } from './reauthenticate';
+import { opencodeSandboxMissing } from '../core/agents';
 import { clip } from '../core/text';
 import { DecidedChip, useUnsentComments, useUnsentDecisions } from './review';
 
@@ -375,6 +376,7 @@ function Line({
       {turn.e.kind === 'error' && !explained && claudeLoginFailed(turn.e.text) && <Reauthenticate token={turn.e.token} />}
       {turn.e.kind === 'error' && !explained && codexLoginLost(turn.e.text) && <CodexLogin host={codexLoginLost(turn.e.text)!.host} />}
       {turn.e.kind === 'error' && !explained && geminiLoginLost(turn.e.text) && <Reauthenticate gemini={geminiLoginLost(turn.e.text)!} />}
+      {turn.e.kind === 'error' && !explained && opencodeSandboxMissing(turn.e.text) && <AllowWithoutSandbox host={opencodeSandboxMissing(turn.e.text)!.host} />}
     </div>
   ) : (
     <Message turn={turn} {...rest} />
@@ -1110,6 +1112,7 @@ export function LastFailure({ item }: { item: Item }) {
         {claudeLoginFailed(last.text) && <Reauthenticate start token={last.token} />}
         {codexLoginLost(last.text) && <CodexLogin start host={codexLoginLost(last.text)!.host} />}
         {geminiLoginLost(last.text) && <Reauthenticate start gemini={geminiLoginLost(last.text)!} />}
+        {opencodeSandboxMissing(last.text) && <AllowWithoutSandbox start host={opencodeSandboxMissing(last.text)!.host} />}
       </div>
     </div>
   );

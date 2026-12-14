@@ -991,6 +991,7 @@ function AgentsBlock({ on }: { on: boolean }) {
   const a = t.config.agents;
   const choose = (role: AgentRole, choice: Parameters<typeof api.saveAgents>[1]) => act(async () => setView(await api.saveAgents(role, choice)));
   const unready = view.harnesses.filter((h) => !h.ready);
+  const onOpenCode = AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode');
   return (
     <>
       <Head title={a.title} hint={a.hint(view.preset)} file={view.file} />
@@ -1050,8 +1051,17 @@ function AgentsBlock({ on }: { on: boolean }) {
         <HarnessUpdate key={h} harness={h} view={view} onView={setView} />
       ))}
       {unready.length > 0 && <p className="hint">{`${unready.map((h) => a.notReady(t.harnesses[h.id])).join(', ')}. ${a.setUp}`}</p>}
-      {/* where agents on OpenCode run without a sandbox and what its models are like, once a group or its fallback runs there */}
-      {AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode') && <p className="hint cfg-warn">{a.opencodeHint(unsandboxed(view.harnesses))}</p>}
+      {/* what OpenCode's models are like, once a group or its fallback runs there; and the machines where its agents would run without a sandbox, which they do only as the owner lets them */}
+      {onOpenCode && <p className="hint cfg-warn">{a.opencodeHint}</p>}
+      {(onOpenCode ? [...new Set([...unsandboxed(view.harnesses), ...view.withoutSandbox])] : view.withoutSandbox).map((host) => (
+        <div key={host ?? ''} className="cfg-sandbox">
+          <p className="hint cfg-warn">{a.noSandbox(host)}</p>
+          <label className="c-check">
+            <input type="checkbox" checked={view.withoutSandbox.includes(host)} disabled={busy} onChange={(e) => act(async () => setView(await api.allowWithoutSandbox(host, e.target.checked)))} />
+            {a.withoutSandbox}
+          </label>
+        </div>
+      ))}
       {status && <p className="hint c-status">{status}</p>}
     </>
   );

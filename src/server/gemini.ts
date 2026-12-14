@@ -5,16 +5,17 @@
 // as Codex's are; Antigravity's Claude and GPT models are left out, since they only repeat what the
 // other harnesses run directly.
 //
-// Every session runs agy with a Gemini directory of Obeya's own (`--gemini-dir <OBEYA_HOME>/gemini`):
-// the login stays the owner's (agy keeps it in the system's keyring), the owner's global rules,
-// skills and MCP servers are carried over into it, and what Obeya needs agy to do goes there without
-// touching the owner's configuration. There: Obeya's hook (`hooks.json`), which agy runs before and
-// after every tool call and which posts the call to the session's own server on the loopback (the URL
-// with its token in `OBEYA_GEMINI_HOOK`, set for that agy process alone); the sandbox's grants
-// (`projects/default-cli-project.json`), which make readable the global git configuration and the
-// files it includes, and writable the git directory a worktree commits into, the agent's extra
-// directories and the temporary directory, for every session that runs; and the skills of Obeya's
-// plugin (`skills.json`).
+// Every session runs agy with a Gemini directory of its own in Obeya's (`--gemini-dir
+// <OBEYA_HOME>/gemini/sessions/<id>`), its application data Obeya's, shared by all (conversations,
+// transcripts): the login stays the owner's (agy keeps it in the system's keyring), the owner's
+// global rules, skills and MCP servers are carried over into it, and what Obeya needs agy to do goes
+// there without touching the owner's configuration. There: Obeya's hook (`hooks.json`), which agy
+// runs before and after every tool call and which posts the call to the session's own server on the
+// loopback (the URL with its token in `OBEYA_GEMINI_HOOK`, set for that agy process alone); the
+// sandbox's grants of that session alone (`projects/default-cli-project.json`), which make readable
+// the global git configuration and the files it includes, and writable the git directory a worktree
+// commits into, the agent's extra directories, the temporary directory and the demo directory; and
+// the skills of Obeya's plugin (`skills.json`). The directory goes as the session ends.
 //
 // Agents run in agy's auto mode: commands run in its terminal sandbox, and what would leave it agy's
 // own reviewer allows or refuses; what the reviewer leaves to a person becomes the question the card
@@ -26,9 +27,9 @@
 // Gemini directory there (written over the connection), its hook and Obeya's tools reaching their
 // servers here through forwarded ports.
 
-import { copyFile, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { messageOf } from '../core/text';
 import { within } from '../core/late';
@@ -465,62 +466,84 @@ async function realPathsThere(host: SshHost, grants: Grants): Promise<Grants> {
 }
 
 /**
- * Obeya's own Gemini directory (`--gemini-dir`), shared by every session of this Obeya: Obeya's hook,
- * the sandbox's grants of the sessions that run, the skills of their plugins, and what of the owner's
- * own global configuration agy would read (`~/.gemini`: rules, skills, MCP servers), carried over at
- * each start.
+ * Obeya's own Gemini directory (`gemini/` in Obeya's home), which holds what agy keeps across
+ * sessions (its application data: conversations, transcripts, the login where it is a file), and in
+ * it a Gemini directory of each session's own (`sessions/<id>`, agy's `--gemini-dir`, its application
+ * data the shared one): Obeya's hook, the sandbox's grants of that session alone, the skills of its
+ * plugins, and what of the owner's own global configuration agy would read (`~/.gemini`: rules,
+ * skills, MCP servers), carried over at its start. agy reads the grants anew at every command, so
+ * one file for all sessions gave each the grants of all (measured 2026-12-14); the session's
+ * directory goes as it ends, and its grants with it.
  */
 export class GeminiDir {
-  private grants = new Map<object, Grants>();
-  private plugins = new Set<string>();
+  /** Each session's own directory, by the session. */
+  private sessions = new Map<object, string>();
 
   constructor(
     readonly dir: string,
     private own = join(homedir(), '.gemini'),
   ) {}
 
-  /** Starts one after the other, so a start never writes an older picture of the grants over a later one's. */
-  private writing: Promise<unknown> = Promise.resolve();
-
-  /** Makes it ready for a session that needs `grants` and loads `plugins`; the grants stay until `release`. */
-  prepare(key: object, grants: Grants, plugins: string[], windows = process.platform === 'win32'): Promise<void> {
-    this.grants.set(key, grants);
-    for (const p of plugins) this.plugins.add(p);
-    const done = this.writing.then(() => this.write(windows));
-    this.writing = done.catch(() => {});
-    return done;
-  }
-
-  private async write(windows: boolean): Promise<void> {
-    const config = join(this.dir, 'config');
+  /** A directory of the session's own, with its `grants` and `plugins`; it stays until `release`. */
+  async prepare(key: object, grants: Grants, plugins: string[], windows = process.platform === 'win32'): Promise<string> {
+    await leftoversGone(this.dir);
+    const session = join(this.dir, SESSIONS, randomBytes(9).toString('hex'));
+    this.sessions.set(key, session);
+    const config = join(session, 'config');
     await mkdir(join(config, 'projects'), { recursive: true });
-    await writeIfChanged(join(config, 'hooks.json'), `${JSON.stringify(hooksFile(windows), null, 2)}\n`);
-    await this.writeGrants();
+    await writeFile(join(config, 'hooks.json'), `${JSON.stringify(hooksFile(windows), null, 2)}\n`);
+    await writeFile(join(config, 'projects', 'default-cli-project.json'), grantsFile(grants));
     const skills: string[] = [];
-    for (const d of [...[...this.plugins].map((p) => join(p, 'skills')), join(this.own, 'config', 'skills')]) if (await exists(d)) skills.push(d);
-    await writeIfChanged(join(config, 'skills.json'), skillsFile(skills));
+    for (const d of [...plugins.map((p) => join(p, 'skills')), join(this.own, 'config', 'skills')]) if (await exists(d)) skills.push(d);
+    await writeFile(join(config, 'skills.json'), skillsFile(skills));
     // the owner's own global rules and MCP servers, as agy reads them without Obeya
-    await carry(join(this.own, 'GEMINI.md'), join(this.dir, 'GEMINI.md'));
+    await carry(join(this.own, 'GEMINI.md'), join(session, 'GEMINI.md'));
     await carry(join(this.own, 'config', 'mcp_config.json'), join(config, 'mcp_config.json'));
     await linkLogin(join(this.own, LOGIN_FILE), join(this.dir, LOGIN_FILE));
+    return session;
   }
 
-  /** The session no longer runs: its grants go with the next start. */
-  release(key: object): void {
-    this.grants.delete(key);
-  }
-
-  /** The sandbox's grants of every session that runs, as agy reads them for the project its ACP sessions belong to. */
-  private async writeGrants() {
-    await writeIfChanged(join(this.dir, 'config', 'projects', 'default-cli-project.json'), grantsFile([...this.grants.values()]));
+  /** The session no longer runs: its directory goes, and the grants in it. */
+  release(key: object): Promise<void> {
+    const session = this.sessions.get(key);
+    this.sessions.delete(key);
+    return session ? rm(session, { recursive: true, force: true }).catch(() => {}) : Promise.resolve();
   }
 }
 
-/** The project agy's ACP sessions belong to, with the sandbox's grants of every session given. */
-function grantsFile(all: Grants[]): string {
-  const read = [...new Set(all.flatMap((g) => g.read))].map((p) => `read_file(${p})`);
-  const write = [...new Set(all.flatMap((g) => g.write))].map((p) => `write_file(${p})`);
-  const project = { id: 'default-cli-project', name: 'CLI Project', projectResources: {}, permissionGrants: { permissionGrants: { allow: [...read, ...write] } } };
+/** Where the sessions' own Gemini directories lie in Obeya's. */
+const SESSIONS = 'sessions';
+
+/**
+ * agy's arguments for a session on its own Gemini directory, `session`, which lies in Obeya's
+ * (`sessions/<id>`): the application data is Obeya's, shared by all sessions, so a session resumed on
+ * another directory finds its conversation (agy takes it only relative to the Gemini directory).
+ */
+const acpArgs = (session: string, sep = '/') => ['acp', '--gemini-dir', session, '--app-data-dir', ['..', '..', 'antigravity-cli'].join(sep)];
+
+/** Obeya's Gemini directories whose leftovers are gone in this process. */
+const cleaned = new Map<string, Promise<void>>();
+
+/**
+ * Before this process's first session: the directories of sessions that ended with an Obeya before
+ * (a crash leaves them), and the one file of grants for all sessions an older Obeya kept.
+ */
+function leftoversGone(dir: string): Promise<void> {
+  let done = cleaned.get(dir);
+  if (!done) {
+    done = Promise.all([rm(join(dir, SESSIONS), { recursive: true, force: true }), rm(join(dir, 'config'), { recursive: true, force: true }), rm(join(dir, 'GEMINI.md'), { force: true })]).then(
+      () => {},
+      () => {},
+    );
+    cleaned.set(dir, done);
+  }
+  return done;
+}
+
+/** The project agy's ACP sessions belong to, with the sandbox's grants of one session. */
+function grantsFile(grants: Grants): string {
+  const allow = [...new Set(grants.read)].map((p) => `read_file(${p})`).concat([...new Set(grants.write)].map((p) => `write_file(${p})`));
+  const project = { id: 'default-cli-project', name: 'CLI Project', projectResources: {}, permissionGrants: { permissionGrants: { allow } } };
   return `${JSON.stringify(project, null, 2)}\n`;
 }
 
@@ -528,50 +551,36 @@ function grantsFile(all: Grants[]): string {
 const skillsFile = (dirs: string[]) => `${JSON.stringify({ entries: dirs.map((path) => ({ path })) }, null, 2)}\n`;
 
 /**
- * Obeya's Gemini directory on a host (`gemini` in Obeya's directory there), shared by every session
- * of this Obeya on that host as `GeminiDir` is here, and written over the connection at each start:
- * Obeya's hook, the sandbox's grants of the sessions that run there, the skills of their plugins (as
- * copied there) and the host's own, and the global rules and MCP servers of agy's own configuration
- * there (`~/.gemini`).
+ * Obeya's Gemini directory on a host (`gemini` in Obeya's directory there), as `GeminiDir` is here:
+ * agy's application data shared by the sessions there, and a directory of each session's own in it,
+ * written over the connection as it starts: Obeya's hook, the sandbox's grants of that session alone,
+ * the skills of its plugins (as copied there) and the host's own, and the global rules and MCP servers
+ * of agy's own configuration there (`~/.gemini`); removed as the session ends.
  */
 class HostGeminiDir {
-  private grants = new Map<object, Grants>();
-  private skills = new Set<string>();
-  /** Starts one after the other, so a start never writes an older picture of the grants over a later one's. */
-  private writing: Promise<unknown> = Promise.resolve();
+  private sessions = new Map<object, string>();
 
   constructor(
     private host: SshHost,
     readonly dir: string,
   ) {}
 
-  /** Makes it ready for a session that needs `grants` and lists `skills` (directories there); the grants stay until `release`. */
-  prepare(key: object, grants: Grants, skills: string[]): Promise<void> {
-    this.grants.set(key, grants);
-    for (const d of skills) this.skills.add(d);
-    const done = this.writing.then(() => this.write());
-    this.writing = done.catch(() => {});
-    return done;
-  }
-
-  release(key: object): void {
-    this.grants.delete(key);
-  }
-
-  private async write() {
-    const config = `${this.dir}/config`;
-    // each file written whole and moved into place, so a session reading it meanwhile sees the old or the new one
-    const put = (file: string, text: string) => `printf %s ${sh(text)} > ${sh(`${file}.obeya`)} && mv ${sh(`${file}.obeya`)} ${sh(file)}`;
+  /** A directory of the session's own there, with its `grants` and `skills` (directories there); it stays until `release`. */
+  async prepare(key: object, grants: Grants, skills: string[]): Promise<string> {
+    const session = `${this.dir}/${SESSIONS}/${randomBytes(9).toString('hex')}`;
+    this.sessions.set(key, session);
+    const config = `${session}/config`;
+    const put = (file: string, text: string) => `printf %s ${sh(text)} > ${sh(file)}`;
     // as agy reads them there without Obeya
-    const carry = (from: string, to: string) => `if [ -f "$HOME/.gemini/${from}" ]; then cp "$HOME/.gemini/${from}" ${sh(`${to}.obeya`)} && mv ${sh(`${to}.obeya`)} ${sh(to)}; else rm -f ${sh(to)}; fi`;
+    const carry = (from: string, to: string) => `if [ -f "$HOME/.gemini/${from}" ]; then cp "$HOME/.gemini/${from}" ${sh(to)}; fi`;
     const script = [
       // for the owner alone: the MCP servers' configuration may hold their keys
       'umask 077',
       `mkdir -p ${sh(`${config}/projects`)}`,
       put(`${config}/hooks.json`, `${JSON.stringify(hooksFile(false), null, 2)}\n`),
-      put(`${config}/projects/default-cli-project.json`, grantsFile([...this.grants.values()])),
-      put(`${config}/skills.json`, skillsFile([...this.skills])),
-      carry('GEMINI.md', `${this.dir}/GEMINI.md`),
+      put(`${config}/projects/default-cli-project.json`, grantsFile(grants)),
+      put(`${config}/skills.json`, skillsFile(skills)),
+      carry('GEMINI.md', `${session}/GEMINI.md`),
       carry('config/mcp_config.json', `${config}/mcp_config.json`),
       // the host's own login, where agy keeps it as a file (no keyring over SSH), read through a link (see `linkLogin`)
       `if [ -f "$HOME/.gemini/${LOGIN_THERE}" ] && [ "$(readlink ${sh(`${this.dir}/${LOGIN_THERE}`)})" != "$HOME/.gemini/${LOGIN_THERE}" ]; then mkdir -p ${sh(`${this.dir}/antigravity-cli`)} && ln -sfn "$HOME/.gemini/${LOGIN_THERE}" ${sh(`${this.dir}/${LOGIN_THERE}`)}; fi`,
@@ -579,6 +588,14 @@ class HostGeminiDir {
     const r = await this.host.run(script);
     if (r.code === LOST) throw new HostError(`${this.host.name} does not answer`);
     if (r.code !== 0) throw new Error(`Obeya's Gemini directory on ${this.host.name} could not be written: ${failureText(r)}`);
+    return session;
+  }
+
+  /** The session no longer runs: its directory there goes, and the grants in it (where the host answers). */
+  release(key: object): void {
+    const session = this.sessions.get(key);
+    this.sessions.delete(key);
+    if (session) void this.host.run(`rm -rf ${sh(session)}`).catch(() => {});
   }
 }
 
@@ -681,15 +698,6 @@ async function linkLogin(own: string, obeya: string) {
     await rm(obeya, { force: true });
     await symlink(own, obeya);
   } catch {}
-}
-
-/** Writes `text` to `file` unless it holds it already. */
-async function writeIfChanged(file: string, text: string) {
-  if ((await readFile(file, 'utf8').catch(() => null)) === text) return;
-  // whole, and moved into place: a session reading it meanwhile sees the old or the new file
-  await writeFile(`${file}.obeya`, text);
-  // Windows refuses replacing a file another process holds open: then in place
-  await rename(`${file}.obeya`, file).catch(() => writeFile(file, text));
 }
 
 /** A file of the owner's configuration copied to Obeya's directory, or removed there where the owner has none. */
@@ -874,12 +882,13 @@ class GeminiSession implements AgentSession {
         else this.emit({ type: 'error', message: withStderr(messageOf(e), this.acp?.stderr ?? '') });
         this.acp?.close();
       })
-      .finally(() => {
+      .finally(async () => {
         this.carryable();
         this.hooks?.close();
         this.tools?.close();
-        this.dir.release(this);
         this.hostDir?.release(this);
+        // its grants go with it: the session is over once they are
+        await this.dir.release(this);
       });
   }
 
@@ -936,11 +945,11 @@ class GeminiSession implements AgentSession {
       write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...this.writable()],
     });
     if (this.closed) return undefined;
-    await this.dir.prepare(this, grants, spec.plugins ?? []);
+    const session = await this.dir.prepare(this, grants, spec.plugins ?? []);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
-    const acp = new AcpConnection({ bin, args: ['acp', '--gemini-dir', this.dir.dir], cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env, OBEYA_GEMINI_HOOK: hooks.url() } });
+    const acp = new AcpConnection({ bin, args: acpArgs(session, sep), cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env, OBEYA_GEMINI_HOOK: hooks.url() } });
     const notes = spec.untrusted ? undefined : await claudeNotes(spec.cwd);
     return { acp, cwd: spec.cwd, ...(notes ? { notes } : {}), ...(this.tools ? { tools: this.tools.url } : {}) };
   }
@@ -969,7 +978,7 @@ class GeminiSession implements AgentSession {
     let gemini = hostDirs.get(host);
     if (!gemini) hostDirs.set(host, (gemini = new HostGeminiDir(host, `${dir}/gemini`)));
     this.hostDir = gemini;
-    await gemini.prepare(this, grants, found.skills);
+    const session = await gemini.prepare(this, grants, found.skills);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
@@ -988,7 +997,7 @@ class GeminiSession implements AgentSession {
       },
       onStderr: (text) => this.acp && (this.acp.stderr = stderrTail(this.acp.stderr, text)),
     });
-    const proc = start({ command: 'agy', args: ['acp', '--gemini-dir', gemini.dir], cwd, env: { ...spec.env, OBEYA_GEMINI_HOOK: hooks.url(hookPort) }, signal: new AbortController().signal });
+    const proc = start({ command: 'agy', args: acpArgs(session), cwd, env: { ...spec.env, OBEYA_GEMINI_HOOK: hooks.url(hookPort) }, signal: new AbortController().signal });
     const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
     if (tools) tools.port = String(toolPort);
     return { acp, cwd, ...(found.notes ? { notes: found.notes } : {}), ...(tools ? { tools: tools.href } : {}) };

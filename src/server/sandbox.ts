@@ -152,6 +152,8 @@ let found: boolean | undefined;
 /** This machine's sandbox. */
 export const osSandbox: Sandbox = {
   async available() {
+    // this machine counts as one without a sandbox (`OBEYA_FAKE_NO_SANDBOX`), for demos and live checks of what agents do there
+    if (process.env.OBEYA_FAKE_NO_SANDBOX) return false;
     // Windows: the sandbox runtime's is alpha there and wants an install with admin rights
     if (process.platform === 'darwin') return true;
     if (process.platform !== 'linux') return false;
