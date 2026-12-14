@@ -232,8 +232,9 @@ than release an app macOS would not open. Apple accepts Bun's binary with the JI
 own key pair, in the base64 of a minisign signature that Tauri's updater reads. Each signature is
 checked against the public key the app carries before it goes out: one made with another key would
 cut the installed apps off. Its signed comment names the version, which the updater holds against
-the one `latest.json` announces, so an old version cannot be passed off as a new one (the signatures
-up to 0.17.0 name none, and pass).
+the one `latest.json` announces, so an old version cannot be passed off as a new one. The updater
+turns down a signature that names no version (`requireSignedVersion`), as those up to 0.17.0 did:
+otherwise one of them would pass the comparison by naming nothing.
 
 **Windows and Linux packages.** Neither system vouches for them, so the same key signs them for
 people who install by hand: a `.minisig` file beside each package, checked with minisign against the
@@ -301,8 +302,9 @@ workers. An install that fails says why in a dialog, and the old version starts 
 A .deb cannot be replaced by the app (dpkg needs root): its bar offers the release to download
 instead. No update is offered for an Obeya the app did not start in this run (it would not see it
 end), nor from a checkout, which follows its git (see Pulling from the upstream). `bun
-scripts/check-update.ts` has a locally built 0.0.1 update itself to a 0.0.2 from a local release; it
-passes on macOS arm64, Windows x64 and Linux x64 (2026-10-09).
+scripts/check-update.ts` has a locally built 0.0.1 update itself to a 0.0.2 from a local release,
+after turning it down while its signature names no version or 0.0.1; it passes on macOS arm64,
+Windows x64 and Linux x64 (2026-10-09), the refusals on macOS arm64 (2026-12-14).
 
 ### Site
 
@@ -472,6 +474,10 @@ no list.
   keys, not `main` (owner, 2026-12-14): the Libraries workflow installs fresh packages and may push to
   `main` and start builds, so a bad package could otherwise put its own signing code on `main` and run
   it. A try without a release runs on a throwaway tag `v<version>-try`.
+- **Updates whose signature names no version are turned down** (2026-12-14). Letting them pass, as
+  the updater does by default, would let a forged `latest.json` offer an old release signed before
+  versions were named as the newest. Since a release whose signatures named none would now cut
+  the installed apps off, signing reads each one back and fails without its version.
 - **minisign with the updater's key for the packages installed by hand** (2026-12-11): one key to
   guard, its public half already in every app, and one command that works offline on every system.
   Rejected: GitHub's artifact attestations, which take `gh` and a GitHub login to check; a GPG key,

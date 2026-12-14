@@ -4,6 +4,10 @@
 // owner's words that came through speech recognition.
 
 import type { Messages } from '../core/messages';
+import type { Board } from './board';
+import type { AgentEvent } from './runtime';
+import type { ModelOffer, ModelSwitch } from './row';
+import { formatQuestion } from '../core/card';
 import type { Question } from '../core/types';
 import { modelName } from '../core/agents';
 import { clip, oneLine } from '../core/text';
@@ -59,15 +63,50 @@ const code = (text: string) =>
     .join('\n');
 
 /** What the owner decides once the safeguards of the agent's model `from` stopped its turn: whether it goes on with `to`, the model its harness offers instead, where it does. */
-export const flaggedQuestion = (t: Messages, from: string, to?: string): Question => ({
+const flaggedQuestion = (t: Messages, from: string, to?: string): Question => ({
   text: t.worker.flagged(modelName(from), to && modelName(to)),
   options: to ? [t.worker.switchModel(modelName(to))] : [],
   stuck: true,
 });
 
 /** Whether the owner's answer to that question picks the switch: its option, alone (a worker's) or after the question (an idea's), or the same in their own words. */
-export function switchPicked(text: string, q: Question): boolean {
+function switchPicked(text: string, q: Question): boolean {
   const [lead = ''] = text.split('\n\n');
   const says = (s: string) => s.trim().replace(/[.!]+$/, '').toLowerCase();
   return q.options.some((o) => says(lead) === says(o) || says(lead) === says(`**${oneLine(q.text)}** ${o}`));
+}
+
+/** What an agent hears that goes on with another model (`to`), after the safeguards of the one it had (`from`) stopped its turn. */
+export const modelSwitched = ({ from, to }: ModelSwitch) =>
+  `Your last turn stopped because the safeguards of ${modelName(from)} flagged the conversation, and the owner chose to have you go on with ${modelName(to)}. Go on where you stopped.`;
+
+/** A refusal only stops the agent if its turn fails before it makes further progress. */
+export class ModelStop extends Error {
+  constructor(readonly from: string, readonly to?: string, readonly session?: string) {
+    super('Model safeguards stopped the turn');
+  }
+
+  offer(board: Board, card?: string, by: 'worker' | 'explorer' | 'project' | 'coordinator' = 'worker'): ModelOffer {
+    const question = flaggedQuestion(board.t, this.from, this.to);
+    if (card) board.log(card, 'question', by, formatQuestion(question, board.language()));
+    return { question, ...(this.to ? { switch: { from: this.from, to: this.to } } : {}) };
+  }
+}
+
+/** Keep the dialog until the error it explains, unless Claude Code continued on its own. */
+export function modelEvent(turn: { flagged?: ModelStop; sessionId?: string }, e: AgentEvent, board?: Board, card?: string) {
+  if (e.type === 'flagged') turn.flagged = new ModelStop(e.from, e.to, turn.sessionId);
+  if (e.type === 'text' || e.type === 'tool' || e.type === 'switched') turn.flagged = undefined;
+  if (e.type === 'switched' && board && card) {
+    board.work(card, { model: e.to });
+    board.log(card, 'state', 'obeya', board.t.worker.switched(modelName(e.from), modelName(e.to)));
+  }
+}
+
+/** Only an offered option changes the model. Keep any comment beside the pick. */
+export function modelAnswer(text: string, offer?: Partial<ModelOffer>) {
+  const change = offer?.switch && offer.question && switchPicked(text, offer.question) ? offer.switch : undefined;
+  const words = change ? text.split('\n\n').slice(1).join('\n\n').trim() : text;
+  const note = change && modelSwitched(change);
+  return { change, words, note, message: note ? [note, words].filter(Boolean).join('\n\n') : words };
 }

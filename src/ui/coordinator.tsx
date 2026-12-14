@@ -14,6 +14,7 @@ import { isWalkthrough } from '../core/walkthrough';
 import { type Reply, setReply, talkEv, talkQuote } from './reply';
 import { clock, stamp, t } from './strings';
 import { CiteButton } from './cite';
+import { Questions, useQuestions } from './conversation';
 import { Composer } from './composer';
 import { DictatedArea } from './dictation';
 import { cardDraft, OBEYA_DRAFT } from './draft';
@@ -110,6 +111,27 @@ export function CoordinatorSheet({ on, canvas, items, preferences, settings, rep
   );
 }
 
+/** The same picks and draft as on cards. A sheet may have several independent
+ * look-ups waiting, so the pick identifies the exchange it answers. */
+function useOffers(talk: Talk[], draft: string) {
+  const open = talk.filter((x) => x.modelQuestion && !x.joinedInto);
+  const picks = useQuestions(draft, open.map((x) => x.modelQuestion!), open.map((x) => x.id));
+  const chosen = open[picks.picks.findIndex((p) => p.length)];
+  return {
+    question(x: Talk) {
+      const i = open.indexOf(x);
+      return i < 0 ? null : <Questions questions={[x.modelQuestion!]} picks={[picks.picks[i] ?? []]} choose={(_, o) => picks.choose(i, o)} />;
+    },
+    allowEmpty: picks.picked,
+    answer(text: string, replyTo?: Reply['to']): [string, Reply['to'] | undefined] {
+      const target = chosen ?? (!replyTo && open.length === 1 ? open[0] : undefined);
+      if (!target) return [text, replyTo];
+      const option = chosen?.modelQuestion?.options[0];
+      return [[option, text].filter(Boolean).join('\n\n'), { talk: target.id, part: 'said' }];
+    },
+  };
+}
+
 /**
  * Obeya's conversation with the field under it, in the sheet and in the phone view; `draft` is the
  * field's (the sidebar's, or the phone view's for this canvas). `on`: the conversation is in view,
@@ -126,11 +148,22 @@ export function CoordinatorTalk({
   draft = OBEYA_DRAFT,
 }: Pick<Props, 'on' | 'talk' | 'items' | 'repos' | 'onOpen' | 'onTell'> & { allItems?: Item[]; draft?: string }) {
   const fresh = useRead(on, talk, () => api.readTalk());
+  const offers = useOffers(talk, draft);
   return (
     <>
-      <Conversation talk={talk} fresh={fresh} items={allItems ?? items} onOpen={onOpen} draft={draft} />
+      <Conversation offers={offers} talk={talk} fresh={fresh} items={allItems ?? items} onOpen={onOpen} draft={draft} />
       {/* a command in writing, for when speaking is not possible; its screenshots go to the cards it creates or concerns */}
-      <Composer className="tell" draft={draft} placeholder={t.voice.typePlaceholder} obeya onSend={(text, images, replyTo, spoken) => onTell(text, images, replyTo, draft, spoken)} />
+      <Composer
+        className="tell"
+        draft={draft}
+        placeholder={offers.allowEmpty ? t.ask.words : t.voice.typePlaceholder}
+        obeya
+        allowEmpty={offers.allowEmpty}
+        onSend={(text, images, replyTo, spoken) => {
+          const [words, to] = offers.answer(text, replyTo);
+          return onTell(words, images, to, draft, spoken);
+        }}
+      />
       <ReviewHint items={items} repos={repos} />
     </>
   );
@@ -176,6 +209,7 @@ function ReviewHint({ items, repos }: { items: Item[]; repos: RepoRef[] }) {
 export function ProjectTalk({ on, project, talk, items, onOpen }: { on: boolean; project: Item; talk: Talk[]; items: Item[]; onOpen: (i: Item) => void }) {
   const fresh = useRead(on, talk, (ids) => api.readTalk(ids));
   const draft = cardDraft(project.id);
+  const offers = useOffers(talk, draft);
   const [error, setError] = useState('');
   const end = useFollowInSheet(talk);
   // answers that waited unread (the project's card said so) are where the sheet opens, below the workstreams
@@ -187,14 +221,16 @@ export function ProjectTalk({ on, project, talk, items, onOpen }: { on: boolean;
     <section className="p-talk" ref={end}>
       <h4 className="p-h">{t.plan.askHead}</h4>
       {!talk.length && <p className="hint">{t.plan.askHint}</p>}
-      <Conversation talk={talk} fresh={fresh} items={items} onOpen={onOpen} draft={draft} sheetOf={project.id} />
+      <Conversation offers={offers} talk={talk} fresh={fresh} items={items} onOpen={onOpen} draft={draft} sheetOf={project.id} />
       {!project.archivedAt && (
         <Composer
           className="tell"
           draft={draft}
-          placeholder={t.plan.askPlaceholder}
+          placeholder={offers.allowEmpty ? t.ask.words : t.plan.askPlaceholder}
           label={t.plan.askSend}
-          onSend={(text, images, replyTo, spoken) => {
+          allowEmpty={offers.allowEmpty}
+          onSend={(words, images, to, spoken) => {
+            const [text, replyTo] = offers.answer(words, to);
             setError('');
             return api.act(project.id, { action: 'consult', text, ...(images ? { images } : {}), ...(replyTo && typeof replyTo !== 'number' ? { replyTo } : {}), ...(spoken ? { spoken } : {}) }).catch((e) => {
               setError(failText(e));
@@ -230,7 +266,7 @@ function useFollowInSheet(talk: Talk[]) {
   }, []);
   const last = talk.at(-1);
   // what changes once the owner asks and once an answer comes
-  const key = `${last?.id}:${last?.answer !== undefined}`;
+  const key = `${last?.id}:${last?.answer !== undefined || !!last?.modelQuestion}`;
   const seen = useRef(key);
   useEffect(() => {
     if (key === seen.current) return;
@@ -293,7 +329,7 @@ function Fold({ kind, head, open, onToggle, children }: { kind?: string; head: s
  * that reply to it. Words written in a project's sheet went straight to its project agent, with no
  * reply of Obeya's; outside that sheet (`sheetOf`) a line names the project.
  */
-function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Talk[]; fresh: number[]; items: Item[]; onOpen: (i: Item) => void; draft: string; sheetOf?: string }) {
+function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { offers: ReturnType<typeof useOffers>; talk: Talk[]; fresh: number[]; items: Item[]; onOpen: (i: Item) => void; draft: string; sheetOf?: string }) {
   const box = useRef<HTMLDivElement>(null);
   // every change on the canvas brings a new snapshot: only what the owner just said takes the
   // conversation back to its end, so they can read further up in the meantime
@@ -340,14 +376,14 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
               </div>
             ) : x.answered ? null : (
               <Msg by="owner" who={t.author.owner} at={x.at} ev={talkEv({ talk: x.id, part: 'said' })} onReply={reply('said', 'owner', x.said)}>
-                {x.replyTo && <Quote q={talkQuote(x.replyTo)} />}
+                {x.replyTo && !(x.addsTo && x.replyTo.text === x.continues) && <Quote q={talkQuote(x.replyTo)} />}
                 <Body md={x.said} />
                 <Shots ids={x.images} />
                 {x.continues && <Continues question={x.continues} reading={x.answer === undefined && !card} adds={x.addsTo} />}
                 {asked && <div className="hint">{t.coordinator.askedIn(plain(asked.title))}</div>}
               </Msg>
             )}
-            {x.askedIn ? null : x.heldUntil ? (
+            {x.askedIn || (x.modelQuestion && !x.question) ? null : x.heldUntil ? (
               <Msg by="coordinator" className="thinking" who={t.author.coordinator}>
                 <div className="hint">{(x.heldByOutage ? t.coordinator.heldUnreachable : t.coordinator.held)(clock(x.heldUntil))}</div>
               </Msg>
@@ -378,7 +414,8 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf }: { talk: Ta
             ) : (
               <>
                 {/* a question it looked up: the answer follows the acknowledgement, or the later words that went into its look-up; stopped, it waits for "Resume" */}
-                {x.question && x.answer === undefined && !x.joinedInto && x.stopped && (
+                {offers.question(x)}
+                {!x.modelQuestion && x.question && x.answer === undefined && !x.joinedInto && x.stopped && (
                   <Msg
                     by={x.askedIn ? 'project' : 'coordinator'}
                     className="paused"

@@ -5043,7 +5043,7 @@ export const money = (usd: number) => usd.toLocaleString(locale, { style: 'curre
 export const landingLabel = (i: { contribution?: { held?: unknown } }) => (i.contribution ? (i.contribution.held ? t.review.pushingHeld : t.review.merging) : t.approving);
 
 /** What a card's state line says: the first that holds of what is listed, in this order. */
-export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean }; state: CardState; need?: Need; pr?: unknown; contribution?: { held?: unknown }; landing?: true; queue?: Queue; idea?: Idea; question?: unknown; answering?: true; answered?: true; finishing?: boolean; followUp?: boolean; paused?: true; restartPaused?: true; pausing?: true; snoozed?: Snooze; prototypeEnd?: 'discarded' | 'built'; retro?: string; proposal?: { setup?: true }; branch?: string }): string {
+export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean; modelQuestion?: unknown }; state: CardState; need?: Need; pr?: unknown; contribution?: { held?: unknown }; landing?: true; queue?: Queue; idea?: Idea; question?: unknown; answering?: true; answered?: true; finishing?: boolean; followUp?: boolean; paused?: true; restartPaused?: true; pausing?: true; snoozed?: Snooze; prototypeEnd?: 'discarded' | 'built'; retro?: string; proposal?: { setup?: true }; branch?: string }): string {
   if (i.snoozed) {
     const { on, contributor, until } = i.snoozed;
     if (on) return t.snooze.on(on.title, on.state, until && snoozeWhen(until));
@@ -5051,7 +5051,7 @@ export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean }; 
     return t.snooze.until(snoozeWhen(until!));
   }
   if (i.pausing) return t.pause.pausing;
-  if (i.kind === 'question') return i.paused ? t.pause.working : i.thread?.thinking ? t.question.reading : t.question.ready;
+  if (i.kind === 'question') return i.paused ? t.pause.working : i.thread?.modelQuestion ? t.ask.question : i.thread?.thinking ? t.question.reading : t.question.ready;
   if (i.prototypeEnd) return t.idea.ended[i.prototypeEnd];
   if (i.paused) return pausedLabel(i);
   if (i.restartPaused) return restartPausedLabel(i);

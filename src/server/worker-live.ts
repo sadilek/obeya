@@ -1,5 +1,6 @@
 // A worker's session as Obeya follows it, for the `Workers` that run it and the tools it calls.
 
+import type { ModelStop } from './agent-lines';
 import type { BackgroundTask } from '../core/types';
 import type { AgentEffort, Harness } from '../core/agents';
 import type { AgentSession, BackgroundWait, PermissionAnswer } from './runtime';
@@ -83,7 +84,7 @@ export interface Live {
   /** The error the worker's last turn failed with (not logged in, say); gone once it says or does something. */
   failed?: string;
   /** The safeguards of its model (`from`) stopped the turn under way; `to`: the model its harness offers to go on with. */
-  flagged?: { from: string; to?: string };
+  flagged?: ModelStop;
   /** Between a message and the end of the turn it starts: a restart now would cut the worker off. */
   busy: boolean;
   /**

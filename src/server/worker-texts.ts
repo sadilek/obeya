@@ -8,8 +8,7 @@ import { failureReason } from './runtime';
 import type { Awaited, RestartReason, Snooze, Spot } from '../core/types';
 import { ownWords } from '../core/card';
 import type { DueRestart } from './workers';
-import type { ModelSwitch } from './row';
-import { type Harness, HARNESS_NAMES, modelName } from '../core/agents';
+import { type Harness, HARNESS_NAMES } from '../core/agents';
 
 /** Where in the demo video the owner's words are, as the worker reads it above them. */
 export const spotNote = (spot: Spot) => {
@@ -208,10 +207,6 @@ export const ASK_FOR_LINK = 'Before you point anyone to your demo (an issue you 
 
 /** The error a worker's turn failed with, as the owner and the worker read it. */
 export const failureText = (failed: string, t: Messages) => failureReason(clip(failed, 1200), t);
-
-/** What an agent hears that goes on with another model (`to`), after the safeguards of the one it had (`from`) stopped its turn. */
-export const modelSwitched = ({ from, to }: ModelSwitch) =>
-  `Your last turn stopped because the safeguards of ${modelName(from)} flagged the conversation, and the owner chose to have you go on with ${modelName(to)}. Go on where you stopped.`;
 
 /** A text that ends a sentence, with a full stop where it has no closing mark of its own. */
 export const sentence = (text: string) => `${text}${/[.!?]$/.test(text) ? '' : '.'}`;

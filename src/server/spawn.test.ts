@@ -69,6 +69,24 @@ test('a process on a thread of its own gets what the server gives it: directory,
   expect(await spawnOutput(['obeya-no-such-program']).then(() => null, (e: unknown) => e)).toBeInstanceOf(Error);
 }, 30_000);
 
+test('a timeout that ends its tree ends what the process started too, which holds its output open, and returns once it fires', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-spawn-tree-'));
+  try {
+    const late = join(dir, 'late');
+    // a program that starts another, which inherits its output and would write a file seconds later
+    const inner = `await Bun.sleep(3000); require('fs').writeFileSync(${JSON.stringify(late)}, '')`;
+    const outer = `console.log('started'); await Bun.spawn([process.execPath, '-e', ${JSON.stringify(inner)}], { stdout: 'inherit', stderr: 'inherit' }).exited`;
+    const t = performance.now();
+    const out = await spawnOutput([process.execPath, '-e', outer], { timeout: 1000, tree: true });
+    expect(performance.now() - t).toBeLessThan(2500);
+    expect([out.stdout.trim(), out.signal]).toEqual(['started', 'SIGTERM']);
+    await Bun.sleep(3000);
+    expect(existsSync(late)).toBe(false);
+  } finally {
+    removeDir(dir);
+  }
+}, 10_000);
+
 test('a process a thread cannot be given starts on the server’s thread, once, and leaves nothing waiting on the thread', async () => {
   const spawn = Bun.spawn;
   let here = 0;

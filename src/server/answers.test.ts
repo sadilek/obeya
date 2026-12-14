@@ -1426,3 +1426,78 @@ describe('an answer told as a walkthrough', () => {
     expect(answerer().inbox[0]).toContain('How does a card land?');
   });
 });
+
+describe('a model stops an answer', () => {
+  const model = 'claude-opus-4-8';
+  const refuse = async (id: string, session = answerer()) => {
+    session.emit({ type: 'session', id });
+    session.emit({ type: 'flagged', from: 'claude-opus-5-5', to: model });
+    session.emit({ type: 'error', message: 'raw refusal' });
+    session.emit({ type: 'idle' });
+    await settle();
+  };
+
+  test('a Question card waits through a restart, keeps the question and comment, and leaves the future worker alone', async () => {
+    const first = await lookedUp('When?', 'When?', 'May', 'calendar');
+    const card = canvas.answers.toCard(first);
+    canvas.act(card.id, { action: 'agent', agent: { harness: 'claude', model: 'sonnet' } });
+    canvas.tell(card.id, 'Which day?', [], false);
+    const count = runtime.withTool('answer_owner').length;
+    await refuse('calendar');
+    await reopen();
+    expect(runtime.withTool('answer_owner')).toHaveLength(count);
+    const q = board().item(card.id)!.thread!.modelQuestion!;
+    expect(q.options[0]).toContain('Opus 4.8');
+    expect(board().events(card.id).at(-1)?.kind).toBe('question');
+    canvas.answers.ask(card.id, q.options[0] + '\n\nInclude the year.', {});
+    expect(answerer().spec).toMatchObject({ resume: 'calendar', model });
+    expect(answerer().inbox[0]).toContain('Which day?');
+    expect(answerer().inbox[0]).toContain('Include the year.');
+    expect(board().item(card.id)!.agent?.model).toBe('sonnet');
+    expect(board().item(card.id)!.thread?.modelQuestion).toBeUndefined();
+    answerer().call('answer_owner', { text: 'May 1, 2027' });
+    answerer().emit({ type: 'idle' });
+    await settle();
+    expect(board().item(card.id)!.thread?.answers).toBe(2);
+    canvas.tell(card.id, 'And next time?', [], false);
+    expect(answerer().spec.model).toBe(model);
+  });
+
+  test('a project switches its session for this answer and later questions', async () => {
+    const project = workstream().parent!;
+    const talk = canvas.answers.askProject(project, 'What is left?', []);
+    await refuse('plan');
+    await reopen();
+    const q = board().sheet.exchange(talk)!.modelQuestion!;
+    expect(q.options[0]).toContain('Opus 4.8');
+    const next = canvas.answers.askProject(project, q.options[0]!, [], { talk, part: 'said' });
+    expect(answerer().spec).toMatchObject({ resume: 'plan', model });
+    expect(board().sheet.exchange(talk)?.modelQuestion).toBeUndefined();
+    answerer().call('answer_owner', { text: 'One task.' });
+    answerer().emit({ type: 'idle' });
+    await settle();
+    expect(board().sheet.exchange(next)?.answer).toBe('One task.');
+    canvas.answers.askProject(project, 'What was the goal?', []);
+    expect(answerer().spec).toMatchObject({ resume: 'plan', model });
+  });
+
+  test('a project look-up begun on a workstream accepts the switch in the project sheet', async () => {
+    const w = workstream();
+    await say('What is left?', { card: w.id }, 'look_up', { question: 'What is left?', confirm: 'Checking.' });
+    await refuse('workstream');
+    const x = board().projectHistory(w.parent!).talk.at(-1)!;
+    expect(board().snapshot().talk.at(-1)?.modelQuestion).toEqual(x.modelQuestion);
+    canvas.answers.askProject(w.parent!, x.modelQuestion!.options[0]!, [], { talk: x.id, part: 'said' });
+    expect(answerer().spec).toMatchObject({ resume: 'workstream', model });
+    expect(board().sheet.exchange(x.id)?.modelQuestion).toBeUndefined();
+  });
+
+  test('a look-up in chat resumes directly, without another command or a fresh look-up', async () => {
+    await say('Why?', {}, 'look_up', { question: 'Why?', confirm: 'Checking.' });
+    await refuse('reading');
+    const x = board().sheet.latest().at(-1)!;
+    await canvas.commander.hear(x.modelQuestion!.options[0]!, {}, [], { replyTo: { talk: x.id, part: 'said' } });
+    expect(answerer().spec).toMatchObject({ resume: 'reading', model });
+    expect(answerer().inbox[0]).toContain('Go on where you stopped');
+  });
+});

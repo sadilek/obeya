@@ -1,6 +1,7 @@
 // Spoken (or typed) commands: the Coordinator reads what the owner said as one or more actions,
 // confirms them in one sentence, and runs them after a short delay unless the owner takes them back.
 
+import { modelAnswer, modelEvent, ModelStop } from './agent-lines';
 import { z } from 'zod';
 import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
 import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
@@ -235,6 +236,8 @@ export interface CommanderOptions {
 /** The Coordinator's conversation with the owner: one agent session that reads command after command. */
 export interface Session {
   agent: AgentSession;
+  sessionId?: string;
+  flagged?: ModelStop;
   ended: boolean;
   /** The interface and conversation languages it started with (`ui/conversation`); others chosen since take a new session. */
   languages: string;
@@ -327,8 +330,16 @@ interface Waiting {
 /** A command whose undo window ends sooner than this is not offered for undo again. */
 const UNDO_SHOWN_MS = 1000;
 
+/** A command resumed after the owner answered a model question. */
+interface Continuation {
+  session?: string;
+  model?: string;
+  note?: string;
+}
+
 /** Words the usage limit kept the Coordinator from reading, and how it reads them once the limit lifts. */
 interface Held {
+  continuation?: Continuation;
   transcript: string;
   images: string[];
   focus: Focus;
@@ -388,6 +399,24 @@ export class Commander {
     const talk = this.o.board.sheet.add(transcript, '', { card, images, replyTo: quoted });
     if (card && said) this.o.board.log(card, 'say', 'owner', said, { images, replyTo });
     const held: Held = { transcript, images, focus, input, at: new Date().toISOString() };
+    // A reply to a model question goes straight to the session that asked, even for
+    // a look-up that would normally need the Coordinator to identify its thread.
+    const prior = quoted && this.o.board.sheet.exchange(quoted.talk);
+    if (prior?.modelQuestion) {
+      if (prior.question) {
+        const confirm = this.o.board.t.worker.resumedByOwner;
+        this.o.board.sheet.reply(talk, confirm, { lookUp: { question: prior.question, about: prior.about ?? null } });
+        this.o.board.followTalk(talk, prior.id);
+        this.o.lookUp?.(talk);
+        return { confirm, talk };
+      }
+      const { change, words, note } = modelAnswer(transcript, this.o.board.sheet.takeOffer(prior.id));
+      held.continuation = { session: prior.session, model: change?.to, note };
+      if (change) {
+        held.transcript = [prior.said, words].filter(Boolean).join('\n\n');
+        held.images = [...(prior.images ?? []), ...images];
+      }
+    }
     // what the usage limit held is read first, in the order it was said; while the limit holds, these words wait with it
     const h = (await this.readAfterHeld(talk, held)) ?? this.hold(talk, held);
     return card ? h : { ...h, talk };
@@ -418,7 +447,8 @@ export class Commander {
   }
 
   /** Reads the words of exchange `talk` and acts on them; nothing when the usage limit kept the Coordinator from reading them. */
-  private async answer(talk: number, { transcript, focus, images, input }: Held): Promise<Heard | undefined> {
+  private async answer(talk: number, held: Held): Promise<Heard | undefined> {
+    const { transcript, focus, images, input } = held;
     if (this.stopped) return undefined;
     const card = this.openCard(focus.card);
     const said = input.forwarded ? undefined : transcript;
@@ -441,7 +471,7 @@ export class Commander {
     };
     let decision: Decision;
     try {
-      decision = await this.interpret(transcript, focus, images, input);
+      decision = await this.interpret(held);
     } catch (e) {
       // the canvas stopped while it read them: they stay held, for the canvas to read once it runs again
       if (this.stopped) return undefined;
@@ -450,6 +480,13 @@ export class Commander {
         const limit = e.limit.outage ? { ...e.limit, resetsAt: outageRetry(this.outages++) } : e.limit;
         this.heldUntil = limitLifts(limit, this.o.limitMargin ?? LIMIT_MARGIN);
         return undefined;
+      }
+      if (e instanceof ModelStop) {
+        const offer = e.offer(this.o.board);
+        const confirm = offer.question.text;
+        reply(confirm, { waits: true, answers: false });
+        this.o.board.sheet.offerModel(talk, offer, e.session);
+        return { confirm };
       }
       // the Coordinator's session failed (not logged in, say): the owner hears why, not that they went unheard
       const t = this.o.board.t;
@@ -518,7 +555,7 @@ export class Commander {
     if (!this.held.has(talk) && card) this.o.board.log(card, 'say', 'coordinator', confirm, { reply: true, ...(h.input.forwarded ? { forwarded: true as const } : {}) });
     this.held.set(talk, h);
     const until = new Date(this.heldUntil).toISOString();
-    for (const [id, { focus, input }] of this.held) this.o.board.sheet.hold(id, { until, ...(this.heldOutage ? { outage: true as const } : {}), reading: { focus, input } });
+    for (const [id, { focus, input, continuation, transcript, images }] of this.held) this.o.board.sheet.hold(id, { until, ...(this.heldOutage ? { outage: true as const } : {}), reading: { focus, input, ...(continuation ? { continuation, transcript, images } : {}) } });
     this.waitForLimit();
     return { confirm };
   }
@@ -603,8 +640,8 @@ export class Commander {
     }
     // and the words the usage limit held are read once it lifts
     for (const x of this.o.board.sheet.held()) {
-      const { focus, input } = x.held.reading as Pick<Held, 'focus' | 'input'>;
-      this.held.set(x.id, { transcript: x.said, images: x.images ?? [], focus, input, at: x.at });
+      const reading = x.held.reading as Pick<Held, 'focus' | 'input'> & Partial<Held>;
+      this.held.set(x.id, { transcript: x.said, images: x.images ?? [], ...reading, at: x.at });
       this.heldUntil = Math.max(this.heldUntil, Date.parse(x.held.until));
       this.heldOutage = !!x.held.outage;
     }
@@ -900,7 +937,7 @@ export class Commander {
   }
 
   /** A session whose tools act on whatever command it is reading. */
-  private open(): Session {
+  private open(continuation?: Continuation): Session {
     // the examples in the owner's conversation language, the names of Obeya's own cards in the interface's
     const language = this.o.board.conversation();
     const ui = this.o.board.language();
@@ -913,6 +950,8 @@ export class Commander {
     s.agent = this.o.runtime.start({
       cwd: this.o.cwd,
       readOnly: true,
+      resume: continuation?.session,
+      agent: continuation?.model ? { harness: 'claude', model: continuation.model } : undefined,
       role: 'coordinator',
       system: system(language, ui),
       tools: [
@@ -1057,10 +1096,12 @@ export class Commander {
         },
       ],
       onEvent: (e) => {
+        modelEvent(s, e);
+        if (e.type === 'session') s.sessionId = e.id;
         if (e.type === 'error') {
           s.ended = true;
           s.agent.close();
-          s.reading?.end(e.limit ? new LimitError(e.message, e.limit) : new Error(e.message));
+          s.reading?.end(s.flagged ?? (e.limit ? new LimitError(e.message, e.limit) : new Error(e.message)));
         } else if (e.type === 'idle') s.reading?.end();
       },
     });
@@ -1438,17 +1479,20 @@ export class Commander {
     return this.o.board.canvas.repos.some((r) => r.id === id);
   }
 
-  private interpret(transcript: string, focus: Focus, images: string[], input: Input): Promise<Decision> {
+  private interpret(held: Held): Promise<Decision> {
     return new Promise((decide, fail) => {
-      this.turns = this.turns.then(() => this.read(transcript, focus, images, input, decide)).catch(fail);
+      this.turns = this.turns.then(() => this.read(held, decide)).catch(fail);
     });
   }
 
   /** Reads one command; settles when the turn has ended, while the decision goes out as soon as it is taken. */
-  private async read(transcript: string, focus: Focus, images: string[], input: Input, decide: (d: Decision) => void, retry = true): Promise<void> {
+  private async read(held: Held, decide: (d: Decision) => void, retry = true): Promise<void> {
+    const { transcript, focus, images, input, continuation } = held;
     if (this.stopped) throw new Error('the canvas stopped');
-    const warmed = this.live();
-    const s = warmed ?? (this.session = this.open());
+    // Typing may have warmed a fresh process since the refusal.
+    if (continuation) this.live()?.agent.close();
+    const warmed = continuation ? null : this.live();
+    const s = warmed ?? (this.session = this.open(continuation));
     let decided = false;
     const ended = new Promise<Error | undefined>((end) => {
       s.reading = {
@@ -1463,13 +1507,14 @@ export class Commander {
       };
     });
     const files = this.o.imageFiles?.(images) ?? [];
-    s.agent.send(this.brief(s, transcript, focus, input, files.length), files);
+    s.agent.send([continuation?.note, this.brief(s, transcript, focus, input, files.length)].filter(Boolean).join('\n\n'), files);
     const error = await ended;
     s.reading = undefined;
     if (error && !decided) {
+      if (error instanceof ModelStop) throw error;
       // a session that waited or talked before may have gone stale: read the command once more in a fresh one
       // and one the limit stopped, where a fresh session would run on the fallback (a fresh one too, once it had begun)
-      if (retry && (error instanceof LimitError ? !!this.o.fallsBack?.() : warmed)) return this.read(transcript, focus, images, input, decide, false);
+      if (retry && (error instanceof LimitError ? !!this.o.fallsBack?.() : warmed)) return this.read(held, decide, false);
       throw error;
     }
     if (!decided) decide({ commands: [], confirm: this.o.board.t.voice.notUnderstood });

@@ -8,7 +8,7 @@ import { MESSAGES, type Messages, type Pause } from '../core/messages';
 import { changeSize, docImages, fileKind, isImage, normalPath, shownFiles } from '../core/files';
 import { type Awaited, type MoveTo, type WorkerTurn, type ChangeSize, type Item, type Question, type RestartReason, type Share, type Snooze, type Spot, type SpotInput, type ChangeRoute, type UpstreamRef, type AdoptedPr, type ApproveResult } from '../core/types';
 import { answering, askable, pausable, pausableNow, formatQuestion, handedOver, needsYou, stoppable } from '../core/card';
-import { AGENT_EFFORTS, agentName, type AgentSetting, type CardAgent, cardAgentOf, type Harness, HARNESS_NAMES, HARNESSES, modelFits, modelName, storedModel } from '../core/agents';
+import { AGENT_EFFORTS, agentName, type AgentSetting, type CardAgent, cardAgentOf, type Harness, HARNESS_NAMES, HARNESSES, modelFits, storedModel } from '../core/agents';
 import { cardEnv } from './card-mark';
 import { findTranscript } from './transcript';
 import type { CardLanding } from '../core/config';
@@ -40,9 +40,9 @@ import { WorkerBriefing } from './worker-briefing';
 import { appRunning, type Live, newLive, onlyApp } from './worker-live';
 import { WorkerTools } from './worker-tools';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
-import { describeTool, flaggedQuestion, permissionWhat, SPOKEN, switchPicked } from './agent-lines';
+import { describeTool, modelAnswer, modelEvent, modelSwitched, permissionWhat, SPOKEN } from './agent-lines';
 import { mergeBranch, mergeConflictHelp, takeoverNote } from './worker-texts';
-import { AFTER_DONE, AFTER_LANDING, AFTER_RESTART, answerNote, regainedNote, UNPUSHED_LINK, FOLLOW_UP, FOLLOW_UP_FOLDER, ASK_FOR_LINK, failureText, hostResumed, IN_WORKTREE, LINK_DEMO, modelSwitched, NOT_LANDED, PAUSE_STILL, PAUSE_TAKEN_BACK, pauseNotice, REPO_RESTARTED, RESTART_OFF, RESTARTED, RESUMED, restartNotice, restartWaits, ROUND_DEMO, RUNS_YOUR_CHANGE, sentence, SESSION_ENDED, spotNote, stillDue, wokeNote } from './worker-texts';
+import { AFTER_DONE, AFTER_LANDING, AFTER_RESTART, answerNote, regainedNote, UNPUSHED_LINK, FOLLOW_UP, FOLLOW_UP_FOLDER, ASK_FOR_LINK, failureText, hostResumed, IN_WORKTREE, LINK_DEMO, NOT_LANDED, PAUSE_STILL, PAUSE_TAKEN_BACK, pauseNotice, REPO_RESTARTED, RESTART_OFF, RESTARTED, RESUMED, restartNotice, restartWaits, ROUND_DEMO, RUNS_YOUR_CHANGE, sentence, SESSION_ENDED, spotNote, stillDue, wokeNote } from './worker-texts';
 
 export type { WorkerOptions } from './worker-options';
 
@@ -714,7 +714,8 @@ export class Workers {
     const row = this.o.board.row(cardId);
     const detail = fromJson(row.detail) ?? {};
     if (detail.permission) return this.answerPermission(card, detail.permission, w);
-    if (detail.switch && card.question && switchPicked(w.text, card.question)) return this.switchModel(card, detail.switch, w);
+    const { change, words: comment } = modelAnswer(w.text, detail);
+    if (change) return this.switchModel(card, change, w, comment);
     const question = detail.question;
     const q = question?.text ?? this.pendingQuestion(cardId) ?? '';
     // an answer given at a place in the demo video (one the question brought, say) is about that place
@@ -782,8 +783,7 @@ export class Workers {
    * card runs on that model from then on, after a restart too: it is the card's own choice, as one
    * picked before the start. No decision for the log: it is about the model, not the work.
    */
-  private switchModel(card: Item, to: ModelSwitch, w: OwnerWords) {
-    const words = w.text.split('\n\n').slice(1).join('\n\n').trim();
+  private switchModel(card: Item, to: ModelSwitch, w: OwnerWords, words: string) {
     this.backToWork(card.id);
     this.o.board.log(card.id, 'answer', 'owner', w.text, { images: w.images, replyTo: w.replyTo });
     if (words) this.o.onOwnerInput?.(card, 'answer', words, { question: card.question?.text ?? '' });
@@ -799,7 +799,7 @@ export class Workers {
    * differently. Asking again by itself, as after another failure, would fail the same way. A
    * question or handover of the worker's own that waits for the owner stands.
    */
-  private offerModel(cardId: string, live: Live, { from, to }: NonNullable<Live['flagged']>) {
+  private offerModel(cardId: string, live: Live, stop: NonNullable<Live['flagged']>) {
     this.setBusy(live, false);
     // resumed after a restart, it would only fail the same way
     live.restartPaused = false;
@@ -808,11 +808,10 @@ export class Workers {
     live.stalled = true;
     const card = this.o.board.item(cardId);
     if (!card || (card.state === 'waiting' && !answering(card))) return;
-    const q = flaggedQuestion(this.o.board.t, from, to);
-    this.o.board.log(cardId, 'question', 'worker', formatQuestion(q, this.o.board.language()));
+    const offer = stop.offer(this.o.board, cardId);
     this.lapseApproval(cardId);
     this.wokenForOwner(cardId);
-    this.o.board.work(cardId, { state: 'waiting', need: 'question', detail: toJson({ question: q, ...(to ? { switch: { from, to } } : {}) }) });
+    this.o.board.work(cardId, { state: 'waiting', need: 'question', detail: toJson(offer) });
   }
 
   /**
@@ -3296,7 +3295,7 @@ export class Workers {
       live.ran = true;
     }
     if (e.type === 'text' || e.type === 'tool' || e.type === 'error') live.turn.acted = true;
-    if (e.type === 'text' || e.type === 'tool') live.flagged = undefined;
+    modelEvent(live, e, this.o.board, cardId);
     if (e.type === 'text' || e.type === 'tool' || (e.type === 'idle' && !e.more)) live.pending = undefined;
     switch (e.type) {
       case 'moved': {
@@ -3355,13 +3354,6 @@ export class Workers {
         live.failed = e.message;
         // the question about the model says it (`offerModel`)
         if (!live.flagged) this.o.board.log(cardId, 'error', 'obeya', e.message, { token: e.token });
-        break;
-      case 'flagged':
-        live.flagged = { from: e.from, ...(e.to ? { to: e.to } : {}) };
-        break;
-      case 'switched':
-        this.o.board.work(cardId, { model: e.to });
-        this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.switched(modelName(e.from), modelName(e.to)));
         break;
       case 'lost':
         this.lost(cardId, live);

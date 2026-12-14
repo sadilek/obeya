@@ -836,8 +836,10 @@ there (once the owner trusted it, see Trusting a repository's commands), unless 
 card runs at least 30 minutes (see Trying the app by hand). The card's log says the app was stopped,
 and the next message to the worker tells it to start the app again as the recipe says; a message
 arriving during the stop waits for it. A failed stop is an error on the card; the worker hears
-nothing of it. After a restart,
-waiting cards are parked the same way. Only processes go; the workspace stays the card's.
+nothing of it. A `stop` or `keep` still running after two minutes has failed and ends with all it
+started: ended alone, what it ran (a shell's command, the sandbox's) went on and held its output
+open. After a restart, waiting cards are parked the same way. Only processes go; the workspace
+stays the card's.
 
 A stop command whose script the workspace lacks (`node .obeya/app.mjs stop` on a branch older than
 the script) does not run: nothing of it can run there, so there is nothing to stop, no error and no

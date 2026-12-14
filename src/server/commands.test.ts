@@ -1921,3 +1921,46 @@ describe('created card links in replies', () => {
     expect(board.snapshot().talk[0]!.created).toEqual([{ id: first.id, title: 'Erste' }]);
   });
 });
+
+test('a refusal in a warm chat waits for the owner and resumes the stopped command on the offered model', async () => {
+  const k = commander();
+  const { session } = await say(k, 'Hello', 'reply', { confirm: 'Hello' });
+  session.emit({ type: 'session', id: 'chat' });
+  const hearing = k.hear('What is left?', {});
+  await settle();
+  session.emit({ type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
+  session.emit({ type: 'error', message: 'raw refusal' });
+  await settle();
+  expect(runtime.sessions).toHaveLength(1);
+  const x = board.sheet.exchange((await hearing).talk!)!;
+  expect(x.reply).not.toContain('raw refusal');
+  k.warm();
+  const result = k.hear(x.modelQuestion!.options[0]! + '\n\nJust the titles.', {}, [], { replyTo: { talk: x.id, part: 'said' } });
+  await settle();
+  expect(runtime.last.spec).toMatchObject({ resume: 'chat', agent: { harness: 'claude', model: 'claude-opus-4-8' } });
+  expect(runtime.last.inbox[0]).toContain('What is left?');
+  expect(runtime.last.inbox[0]).toContain('Just the titles.');
+  runtime.last.call('reply', { confirm: 'Returns' });
+  runtime.last.emit({ type: 'idle' });
+  expect((await result).confirm).toBe('Returns');
+  expect(board.sheet.exchange(x.id)?.modelQuestion).toBeUndefined();
+});
+
+test('without an alternative, the owner can reword a stopped command on the same model', async () => {
+  const k = commander();
+  const heard = k.hear('Show all tasks', {});
+  await settle();
+  runtime.last.emit({ type: 'session', id: 'list' });
+  runtime.last.emit({ type: 'flagged', from: 'claude-opus-5-5' });
+  runtime.last.emit({ type: 'error', message: 'raw refusal' });
+  const talk = (await heard).talk!;
+  expect(board.sheet.exchange(talk)?.modelQuestion?.options).toEqual([]);
+  const retry = k.hear('Only planned tasks', {}, [], { replyTo: { talk, part: 'said' } });
+  await settle();
+  expect(runtime.last.spec.resume).toBe('list');
+  expect(runtime.last.spec.agent).toBeUndefined();
+  expect(runtime.last.inbox[0]).toContain('Only planned tasks');
+  runtime.last.call('reply', { confirm: 'Returns' });
+  runtime.last.emit({ type: 'idle' });
+  await retry;
+});

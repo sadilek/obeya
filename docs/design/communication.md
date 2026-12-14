@@ -150,16 +150,26 @@ agent's session failed with an error".
 #### A model's safeguards
 
 A model's safeguards can stop an agent in the middle of harmless work (Opus 5.5 does so on security
-reviews), and whatever it then does on that model is refused again. Claude Code offers another model
-for it, which the SDK passes on only to a client that says it can ask (the dialog
-`refusal_fallback_prompt`); without it the turn just fails. Obeya puts that on the card as a question:
-"Opus 5.5's safeguards stopped the agent's work. This also happens with harmless tasks.", with the
-one option "Switch to Opus 4.8". Picked, the same session goes on with that model where it stopped,
-its conversation kept, and so does the card from then on, after a restart and in new sessions too:
-the model becomes the card's own choice (see At the limit in Agents and workspaces). Words of the
-owner instead start another try on the model it has. Where Claude Code offers no model, the question
-has no option. Where Claude Code's own settings have it switch without asking (`switchModelsOnFlag`,
-its default), it does, and the conversation says so in a line. An idea's agent asks the same way.
+reviews). Retrying on that model can fail the same way. Claude Code offers another model through
+the SDK dialog `refusal_fallback_prompt`. The client must tell the SDK it can ask the owner
+to receive this dialog.
+
+On tasks, ideas and Question cards, in a project's sheet and in Obeya's chat, the conversation
+asks the same question where the turn stopped. For example, “Opus 5.5's safeguards stopped the
+agent's work. This also happens with harmless tasks.” comes with “Switch to Opus 4.8”. Choosing
+that option and sending resumes the same session with the suggested model, the unfinished request
+and any words the owner added. Words alone try again on the current model. If Claude Code has no
+alternative, the question has no option. If Claude Code switches automatically
+(`switchModelsOnFlag`, its default), the turn continues without a question. Tasks and ideas
+show the automatic switch in the conversation.
+
+The choice stays with the agent that stopped. On tasks and ideas it becomes the card's own model
+(see At the limit in Agents and workspaces). A project keeps it across all its threads. Other
+look-ups keep it for their thread, including on a Question card, independently of the model picked
+for a future task. In Obeya's chat it applies to the command session. A switch on a look-up in
+the chat goes straight to the agent looking it up. It leaves the command session alone. An open
+choice survives a restart and waits for the owner. A look-up begun on a workstream also
+shows its question in the project's sheet and in chat. Answering in either clears it in both.
 
 ### Pausing an agent
 

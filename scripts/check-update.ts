@@ -4,7 +4,11 @@
 // (macOS: the app in a scratch directory; Windows: the NSIS installer, silently, for this user;
 // Linux: the AppImage in a scratch directory), and serves the second as the release the first
 // finds. Then, on a scratch home:
-//   - the app finds 0.0.2, downloads it and its server shows it (`GET /api/app-update`);
+//   - the app turns 0.0.2 down while its signature names no version (as those up to 0.17.0 did),
+//     and while it names 0.0.1 (an old release passed off as the new one): it downloads it, and
+//     its server shows no update;
+//   - once the signature names 0.0.2, the app finds it, downloads it and its server shows it
+//     (`GET /api/app-update`);
 //   - installing it (`POST /api/app-update/install`, the bar's button) ends the server, the shell
 //     installs the update and starts the app again: the installed program is now 0.0.2's, and a
 //     server it started answers on the home;
@@ -20,7 +24,7 @@
 // exits 1 when one failed.
 
 import { type Subprocess } from 'bun';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { recorded } from '../src/server/instance';
@@ -48,7 +52,12 @@ const OLD = '0.0.1';
 const NEW = '0.0.2';
 /** What is installed of each version, and what the update of the new one is. */
 const made = { old: join(dir, 'old'), new: join(dir, 'new') };
-const reuse = !!options.reuse && existsSync(join(dir, 'port')) && existsSync(made.old) && existsSync(made.new);
+/** The signatures of the new version's update the release offers one after the other: the first two are to be turned down. */
+const SIGNED = { unversioned: 'no version', old: `version ${OLD}`, new: `version ${NEW}` } as const;
+type Signed = keyof typeof SIGNED;
+const signature = (s: Signed) => join(made.new, `${UPDATE}.${s}.sig`);
+const reuse =
+  !!options.reuse && existsSync(join(dir, 'port')) && existsSync(made.old) && existsSync(made.new) && (Object.keys(SIGNED) as Signed[]).every((s) => existsSync(signature(s)));
 const port = reuse ? Number(readFileSync(join(dir, 'port'), 'utf8')) : await freePort();
 async function freePort() {
   const s = Bun.serve({ port: 0, fetch: () => new Response() });
@@ -80,13 +89,26 @@ if (!reuse) {
     // the update is the app packed as scripts/sign-mac.ts packs it there, and the installer elsewhere
     if (os === 'darwin' && version === NEW) run(['tar', '-czf', join(to, UPDATE), 'Obeya.app'], { cwd: to, env: { COPYFILE_DISABLE: '1' } });
     if (os !== 'darwin') cpSync(built(), join(to, UPDATE));
-    if (version === NEW) run([process.execPath, 'x', 'tauri', 'signer', 'sign', '-f', join(dir, 'check.key'), '--app-version', NEW, join(to, UPDATE)], { cwd: join(ROOT, 'app'), env: { PATH, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' } });
+    if (version === NEW)
+      for (const [s, app] of [
+        ['unversioned', null],
+        ['old', OLD],
+        ['new', NEW],
+      ] as const) {
+        run([process.execPath, 'x', 'tauri', 'signer', 'sign', '-f', join(dir, 'check.key'), ...(app ? ['--app-version', app] : []), join(to, UPDATE)], {
+          cwd: join(ROOT, 'app'),
+          env: { PATH, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' },
+        });
+        renameSync(join(to, `${UPDATE}.sig`), signature(s));
+      }
   }
   writeFileSync(join(dir, 'port'), String(port));
 }
 
 // ---------------------------------------------------------------- the release the old one finds
-let fetched = 0;
+/** The signature the release offers now, and how often the update was fetched with it. */
+let offered: Signed = 'unversioned';
+const fetched: Record<Signed, number> = { unversioned: 0, old: 0, new: 0 };
 const releases = Bun.serve({
   port,
   hostname: '127.0.0.1',
@@ -97,10 +119,10 @@ const releases = Bun.serve({
         version: NEW,
         notes: '- The check found this version.',
         pub_date: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
-        platforms: { [platform]: { url: `http://127.0.0.1:${port}/${UPDATE}`, signature: readFileSync(join(made.new, `${UPDATE}.sig`), 'utf8').trim() } },
+        platforms: { [platform]: { url: `http://127.0.0.1:${port}/${UPDATE}`, signature: readFileSync(signature(offered), 'utf8').trim() } },
       });
     if (path === `/${UPDATE}`) {
-      fetched++;
+      fetched[offered]++;
       return new Response(Bun.file(join(made.new, UPDATE)));
     }
     return new Response('Not found', { status: 404 });
@@ -156,20 +178,46 @@ try {
   app = Bun.spawn([program], {
     env: { ...process.env, OBEYA_HOME: home, OBEYA_PORT: String(await freePort()), OBEYA_UPDATE_EVERY: '5', APPIMAGE_EXTRACT_AND_RUN: '1' },
     stdout: 'inherit',
-    stderr: 'inherit',
+    stderr: 'pipe',
   });
+  // what the app says goes on to this script's output; the updater's refusals are read from it
+  let said = '';
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of app.stderr as ReadableStream<Uint8Array>) {
+      process.stderr.write(chunk);
+      said += decoder.decode(chunk, { stream: true });
+    }
+  })();
   const first = await until('the app starts its server', 120_000, () => serverEntry());
-  const found = await check(`the app finds ${NEW}, downloads it, and its server shows it`, async () => {
+  /** The updater's reason to turn the update down while it is signed so. */
+  const refusals: [Exclude<Signed, 'new'>, string][] = [
+    ['unversioned', 'does not specify the version it was signed for'],
+    ['old', `signed for version ${OLD} but the update endpoint announced version ${NEW}`],
+  ];
+  let refused = true;
+  for (const [s, reason] of refusals) {
+    refused &&= await check(`the app turns ${NEW} down while its signature names ${SIGNED[s]}`, async () => {
+      offered = s;
+      const from = said.length;
+      await until(`the updater's refusal (${reason})`, 120_000, () => fetched[s] > 0 && said.slice(from).includes(reason));
+      const u = await api('GET', '/api/app-update');
+      expect(u === null, `the server shows ${JSON.stringify(u)}`);
+      return `fetched ${fetched[s]} times`;
+    });
+  }
+  offered = 'new';
+  const found = await check(`the app finds ${NEW} once its signature names ${NEW}, downloads it, and its server shows it`, async () => {
     const update = await until('the update in the server', 120_000, async () => {
       const u = (await api('GET', '/api/app-update')) as { version?: string; download?: string } | null;
       return u?.version ? u : null;
     });
     expect(update.version === NEW, `the server shows ${update.version}`);
     expect(!update.download, 'the app says it cannot install it');
-    expect(fetched === 1, `the update was fetched ${fetched} times`);
+    expect(fetched.new === 1, `the update was fetched ${fetched.new} times`);
     return `pid ${first.pid}`;
   });
-  if (found) {
+  if (refused && found) {
     await check(`installing it ends the server, replaces the app with ${NEW} and starts it again`, async () => {
       const asked = (await api('POST', '/api/app-update/install')) as { updating?: boolean } | null;
       expect(asked?.updating, `the server answered ${JSON.stringify(asked)}`);

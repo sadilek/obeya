@@ -79,6 +79,14 @@ test('a file missing, or a key other than the one installed apps trust, stops it
   expect(existsSync(calls[0]!.key!)).toBe(false);
 });
 
+test('a signature that does not name the version, which the updater would turn down, stops it', () => {
+  const minisign: Minisign = (args) => {
+    // a minisign that drops the trusted comment it was given
+    if (args[0] === '-S') writeFileSync(args[args.indexOf('-x') + 1]!, 'signature\ntrusted comment: timestamp:1\n');
+  };
+  expect(() => sign(release('unversioned'), join(tmp, 'c'), '0.18.0', { key: base64(KEY) }, minisign, 'PUBLIC')).toThrow('does not name version 0.18.0');
+});
+
 test('the key the site and the docs give for checking a download is the one installed apps trust', () => {
   const key = publicKey();
   expect(key).toMatch(/^RW[0-9A-Za-z+/]{54}$/);
