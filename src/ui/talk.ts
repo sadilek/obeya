@@ -202,8 +202,9 @@ export function talkTurns(all: CardEvent[], opts: { open?: Question[]; over?: bo
     else if (where === 'step') steps.push(e);
     else if (where === 'after') {
       // closing words after a reply or handover fold under it, the last of its steps; so do the
-      // steps the agent took after it in the same turn (a card it proposed, say)
-      const last = shown.findLast((x) => !x.line && agentAuthor(x.e));
+      // steps the agent took after it in the same turn (a card it proposed, say). Obeya's reply to
+      // what the agent passed on answered the owner as a reply does: closing words after it fold under it.
+      const last = shown.findLast((x) => !x.line && (agentAuthor(x.e) || !!x.e.forwarded));
       if (last && last === shown.at(-1)) {
         (last.then ?? last).steps.push(...steps, e);
         steps = [];

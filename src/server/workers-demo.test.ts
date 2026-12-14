@@ -10,6 +10,7 @@ import { DEMO_SKILL_FILE, demoSkillName, OBEYA_PLUGIN } from './demo';
 import { Images } from './images';
 import type { Listener } from './listeners';
 import { artifact, until } from './testing';
+import { ANSWERED } from './to-obeya';
 import { board, dir, eachTest, handedOver, manual, rebuild, runtime, setup, state, workers } from './workers-fixture';
 
 eachTest();
@@ -507,6 +508,28 @@ describe('handing over with a demo', () => {
     runtime.last.emit({ type: 'text', text: 'Ja, sie stimmen.' });
     runtime.last.emit({ type: 'idle' });
     expect(board.item(c.id)!.answered).toBe(true);
+  });
+
+  test("words on its handover that only ask Obeya are answered by Obeya's reply: the worker adds nothing, and its closing words fold under that reply", async () => {
+    rebuild({ toObeya: async () => 'Folgeaufgabe „Import“ angelegt.' });
+    const { card: c } = await handedOver({ demo: { dir: demoDir(), chapters: ['Vorher', 'Nachher'] } });
+    workers.message(c.id, 'Folgekarte für den Import dafür.');
+    const w = runtime.last;
+    expect(w.spec.system).toContain('answer with reply what it asks of you');
+    expect(await w.call('to_obeya', { request: 'A follow-up card for the import' })).toBe(`Obeya: Folgeaufgabe „Import“ angelegt.\n\n${ANSWERED}`);
+    w.emit({ type: 'text', text: 'Die Folgekarte ist angelegt; an meiner Übergabe ändert sich nichts.' });
+    w.emit({ type: 'idle' });
+    // the card is the owner's again, answered, and the worker's words are no message of their own
+    expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'demo', answered: true });
+    expect(board.item(c.id)!.answering).toBeUndefined();
+    expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'closing', author: 'worker' });
+    expect(board.events(c.id).some((e) => e.author === 'worker' && (e.kind === 'talk' || e.kind === 'say') && e.text.includes('Folgekarte'))).toBe(false);
+    // a request that passed nothing on is no answer
+    rebuild({ toObeya: async () => 'Nothing passed on: the owner has said nothing on your card.' });
+    workers.message(c.id, 'Und noch eine.');
+    expect(await runtime.last.call('to_obeya', { request: 'Another card' })).toBe('Nothing passed on: the owner has said nothing on your card.');
+    runtime.last.emit({ type: 'idle' });
+    expect(board.item(c.id)!.answered).toBeUndefined();
   });
 
   test('a worker that a background command wakes after it answered is at work again until its turn ends', async () => {

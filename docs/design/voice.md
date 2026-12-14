@@ -164,7 +164,19 @@ The result is actions with a confirmation and "Undo" (above the mic, as a notice
 page, in the card's conversation), a reply or a look-up, returned as the tool's result. Nothing goes
 back to the agent as a note, answer or feedback (refused if it tries): it has the words. In the card's
 conversation Obeya's reply stands where it came, below the agent's passing-on and above its next
-message (see The conversation). An agent at
+message (see The conversation).
+
+Obeya's reply is the answer to the owner's words, on every kind of card: the tool's result tells the
+agent so, and that it says only what the reply leaves open for its own work, else ends its turn. A
+turn that passed something on and adds nothing gives the card back as an answer would: a worker's
+card goes back to the owner, an idea is the owner's turn again with the questions and next step it
+had before their words, a Question card's look-up is over (words from the sheet get Obeya's reply
+as their answer). Words the agent writes after Obeya's reply fold under it as closing words do under
+a reply. Chosen 2026-12: "Folgekarte dafür" got Obeya's confirmation and then the agent saying the
+same again, because the agents' instructions demanded an answer to every message. Rejected: the
+agent relaying Obeya's reply while that reply folds into "History" (the relay loses the "Undo" and
+the links to the new cards, and comes a turn later); merging the two messages in the conversation
+(whether the agent's only repeats Obeya's takes another model call, and the cause stays). An agent at
 work may see the words only at its next tool call, so "gib frei" typed on a card costs a turn of
 several seconds where the button "Approve" is immediate.
 

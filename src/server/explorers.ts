@@ -8,7 +8,7 @@ import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { type Language, ownersLanguage, repositoryLanguage } from '../core/locale';
 import { MESSAGES } from '../core/messages';
-import { type Awaited, type CardEvent, type Item, type Mock, NEXT_STEPS, type NextStep, type PlannedPrototype, type Question, type SettledPart, type Snooze } from '../core/types';
+import { type Awaited, type CardEvent, type Idea, type Item, type Mock, NEXT_STEPS, type NextStep, type PlannedPrototype, type Question, type SettledPart, type Snooze } from '../core/types';
 import { formatQuestion } from '../core/card';
 import { type Asked, decisionLog, withPick } from './advisor';
 import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './board';
@@ -79,10 +79,21 @@ interface Live {
   flagged?: ModelStop;
   /** Its reply in this turn asked the owner questions: the idea waits for them, and it cannot snooze. */
   asked?: boolean;
+  /** Obeya's reply to what it passed on in this turn (`to_obeya`) answered the owner's words, as a reply of its own would. */
+  passed?: boolean;
+  /** Its words since then: its closing words, unless a step follows them. */
+  closing?: string;
 }
 
 export class Explorers {
   private live = new Map<string, Live>();
+
+  /**
+   * The questions and next step the owner's words took off the card, by idea, until the agent's
+   * next reply: a turn in which Obeya's reply to what the agent passed on answered those words puts
+   * them back, as nothing in it answered them.
+   */
+  private before = new Map<string, Pick<Idea, 'questions' | 'next'>>();
 
   constructor(private o: ExplorerOptions) {}
 
@@ -102,6 +113,7 @@ export class Explorers {
     }
     // words said while the agent works on a reply wait for its next turn, unread until then
     const said = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: this.live.has(cardId) });
+    if (!this.before.has(cardId)) this.before.set(cardId, { questions: idea.questions ?? [], ...(idea.next ? { next: idea.next } : {}) });
     this.o.board.setIdea(cardId, { yourTurn: false, questions: [], switch: undefined, next: undefined });
     if (words) this.o.onOwnerInput?.(card, words);
     const quoted = replyTo ? this.o.board.quoted(cardId, replyTo) : undefined;
@@ -214,8 +226,8 @@ export class Explorers {
   interrupt(cardId: string, why: Unread['why'], paused = false) {
     const live = this.live.get(cardId);
     if (live) {
-      // a reply already given answered the turn's messages
-      const messages = [...(live.replied ? [] : live.current), ...live.queue];
+      // a reply already given answered the turn's messages, and so did Obeya's to what the agent passed on
+      const messages = [...(live.replied || live.passed ? [] : live.current), ...live.queue];
       if (messages.length) this.o.board.setIdea(cardId, { unread: { why, messages } });
     } else {
       // parked or dropped while paused: that is what the agent hears when it goes on
@@ -379,10 +391,15 @@ export class Explorers {
         break;
       case 'text':
         live.lastText = e.text;
-        // what it thinks on the way to its reply; words after the reply, or after it snoozed, only close the turn
-        if (!live.replied && !live.snoozed && e.text.trim()) this.o.board.log(cardId, 'say', 'explorer', clip(e.text.trim(), 12000));
+        // what it thinks on the way to its reply; words after the reply, or after it snoozed, only close
+        // the turn; after Obeya's reply to what it passed on, they wait to see whether a step follows them
+        if (live.replied || live.snoozed || !e.text.trim()) break;
+        if (live.passed) live.closing = clip(e.text.trim(), 12000);
+        else this.o.board.log(cardId, 'say', 'explorer', clip(e.text.trim(), 12000));
         break;
       case 'tool':
+        if (live.closing !== undefined) this.o.board.log(cardId, 'say', 'explorer', live.closing);
+        live.closing = undefined;
         // its own tools show in the conversation and the brief, not as reading
         if (!e.name.startsWith('mcp__')) this.o.board.log(cardId, 'activity', 'explorer', describeTool(e.name, e.input, this.o.board.t));
         break;
@@ -431,12 +448,21 @@ export class Explorers {
     this.o.board.setIdea(cardId, { yourTurn: true, questions: [offer.question], switch: offer.switch });
   }
 
-  /** The agent's turn is over: what it said last is the reply, and the owner is next, unless more waits for it. */
+  /**
+   * The agent's turn is over: what it said last is the reply, and the owner is next, unless more waits
+   * for it. Where Obeya's reply to what the agent passed on answered the owner instead, its closing
+   * words fold under that reply, and the owner is next with the questions and next step they had.
+   */
   private turnOver(cardId: string, live: Live) {
     // a turn without reply still said something: that is the reply, unless the turn was for the brief only
     const said = live.lastText.trim() || live.said;
-    if (!live.replied && !live.quiet && !live.snoozed && said) this.answer(cardId, said);
+    if (!live.replied && !live.quiet && !live.snoozed) {
+      if (live.passed) this.answeredByObeya(cardId, live.closing);
+      else if (said) this.answer(cardId, said);
+    }
     live.replied = false;
+    live.passed = false;
+    live.closing = undefined;
     live.snoozed = false;
     live.asked = false;
     live.lastText = '';
@@ -472,6 +498,7 @@ export class Explorers {
    * Its questions stand in the conversation too, and stay there once answered, with the options picked.
    */
   private answer(cardId: string, text: string, questions: Question[] = [], next?: NextStep, mocks: Mock[] = []) {
+    this.before.delete(cardId);
     this.o.board.log(cardId, 'talk', 'explorer', text, { mocks });
     for (const q of questions) this.o.board.log(cardId, 'question', 'explorer', formatQuestion(q, this.o.board.language()));
     const building = this.o.board.items().filter((i) => i.prototypeOf === cardId && (i.state === 'planned' || i.state === 'working'));
@@ -514,7 +541,7 @@ export class Explorers {
     return current([
       {
         name: 'reply',
-        description: `Your turn in the conversation, shown on the card beside the brief (markdown, in ${OWNER_LANGUAGE}): a few sentences that do not repeat the brief. questions: the questions you ask now, each with its answer options (multiple: true when several may be chosen together); the card shows them under your reply for the owner to pick from, so the reply does not repeat them; pick: the options you would choose yourself if you had to decide (one, or several when multiple), and pick_why: why, in one short sentence in ${OWNER_LANGUAGE}. next: what you would do next in the owner's place, always: answer (the open questions come first), build, splitOff (with a part marked with plan_split), planDoc, prototype, park or drop, with why in one short sentence in ${OWNER_LANGUAGE}; the card marks that click for the owner. mocks: only when the owner asked to see something the brief has no place for; ${MOCKS}. Call it once per message, then end your turn.`,
+        description: `Your turn in the conversation, shown on the card beside the brief (markdown, in ${OWNER_LANGUAGE}): a few sentences that do not repeat the brief. questions: the questions you ask now, each with its answer options (multiple: true when several may be chosen together); the card shows them under your reply for the owner to pick from, so the reply does not repeat them; pick: the options you would choose yourself if you had to decide (one, or several when multiple), and pick_why: why, in one short sentence in ${OWNER_LANGUAGE}. next: what you would do next in the owner's place, always: answer (the open questions come first), build, splitOff (with a part marked with plan_split), planDoc, prototype, park or drop, with why in one short sentence in ${OWNER_LANGUAGE}; the card marks that click for the owner. mocks: only when the owner asked to see something the brief has no place for; ${MOCKS}. Call it once per message${this.o.toObeya ? " (none where to_obeya's result answered all of it)" : ''}, then end your turn.`,
         schema: {
           text: z.string(),
           questions: z
@@ -629,8 +656,25 @@ export class Explorers {
           return `Snoozed until ${snoozedUntil(s)}. ${live.replied ? 'End your turn now' : 'Reply if the owner is to hear something now, then end your turn'}; Obeya resumes this conversation then.`;
         },
       },
-      ...(this.o.toObeya ? [toObeyaTool((request) => this.o.toObeya!(cardId, request))] : []),
+      ...(this.o.toObeya ? [toObeyaTool((request) => this.o.toObeya!(cardId, request), () => (live.passed = true))] : []),
     ]);
+  }
+
+  /**
+   * Obeya's reply to what the agent passed on answered the owner's words, and the agent added no reply:
+   * its closing words, if any, fold under Obeya's reply, and the owner is next with the questions and
+   * next step their words had taken off the card, as nothing answered them. An idea the request
+   * turned into something else (built, planned) is no longer the agent's to hand back.
+   */
+  private answeredByObeya(cardId: string, closing: string | undefined) {
+    if (closing) this.o.board.log(cardId, 'closing', 'explorer', closing);
+    const before = this.before.get(cardId);
+    this.before.delete(cardId);
+    if (this.o.board.item(cardId)?.state !== 'idea') return;
+    const building = this.o.board.items().some((i) => i.prototypeOf === cardId && (i.state === 'planned' || i.state === 'working'));
+    const questions = before?.questions ?? [];
+    const snoozed = !!this.o.board.snoozedOf(cardId)?.idea && !questions.length;
+    this.o.board.setIdea(cardId, { yourTurn: questions.length > 0 || (!building && !snoozed), questions, next: snoozed ? undefined : before?.next });
   }
 
   /**
@@ -724,7 +768,7 @@ Tools, within a turn in this order:
 - plan_prototypes: whenever the brief plans prototypes you have not passed to it yet, or the plan changes (which variants are to be seen side by side, and what each is to show). The owner then starts them all with one click, one worker per variant.
 - plan_split: whenever part of the idea is settled while the rest is still open, or that split changes or goes: the part to build now, as one worker's task.
 - plan_repo: whenever the owner says the idea is to be built in a repository that does not exist yet, or where that changes.
-- reply, last: your turn in the conversation. Exactly once per message, then end your turn; only snooze may follow it.
+- reply, last: your turn in the conversation. Once per message, then end your turn; only snooze may follow it.${toObeya ? " Where to_obeya's result answered all the message asked, that result is your turn." : ''}
 - snooze: when the discussion waits for something outside it that the owner wants you to look for yourself later (an answer on a pull request, checked once a day), or for another card to get somewhere; after reply when you give one.
 
 The owner decides on the card whether to build the idea, build its settled part, turn it into a plan doc, have a throwaway prototype built, park it or drop it. With every reply, say through next what you would do in their place if you had to decide, and why; the card marks that click, so the owner sees at a glance where to go on:

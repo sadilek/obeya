@@ -28,7 +28,9 @@ If the session is gone (Claude prunes old ones), a new one starts with where the
 It has a worker's tools and permission mode, so it checks what the discussion depends on (git
 history, a CI run, the web) instead of guessing; nothing it does starts work. It asks back, shows
 variants with their trade-offs and says what they would cost. It passes on with `to_obeya` whatever
-asks Obeya for something (build, plan, a prototype, park, drop, anything about another card).
+asks Obeya for something (build, plan, a prototype, park, drop, anything about another card); where
+Obeya's reply answers all the owner said, it adds no reply of its own (see Passing a request on to
+Obeya in Voice).
 
 Its questions come with answer options, radio buttons or checkboxes when several fit together; the
 owner picks, may add words, and both go out as one message naming each question (how answered and

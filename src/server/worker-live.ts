@@ -51,7 +51,7 @@ export const newLive = ({ acted, ...o }: Pick<Live, 'host' | 'busy' | 'work' | '
 export interface Turn {
   /** Whether the worker called `ask` or `ready_for_review` (or another tool that leaves the card to the owner). */
   handedOver: boolean;
-  /** Whether the worker answered the owner with `reply`. */
+  /** Whether the owner's words are answered: the worker replied, or Obeya's reply to what it passed on (`to_obeya`) answered them. */
   answered?: boolean;
   /** Whether the worker had words for the owner: said something, replied, or passed their words on to Obeya. */
   spoke?: boolean;

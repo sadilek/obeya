@@ -526,9 +526,9 @@ export interface Idea {
   buildAfterReply?: true;
   /** The agent replied and the owner has not answered yet: an open idea then needs the owner. */
   yourTurn: boolean;
-  /** The questions of the agent's latest reply, until the owner says something. */
+  /** The questions of the agent's latest reply, until the owner says something (back once Obeya's reply to what the agent passed on was all the answer). */
   questions: Question[];
-  /** What the agent would do next in the owner's place, from its latest reply, until the owner says something. */
+  /** What the agent would do next in the owner's place, from its latest reply, until the owner says something (back as with `questions`). */
   next?: NextStep;
   /** The prototypes the brief plans, one per variant: "Have a prototype built" offers them, to start at once. */
   variants: PlannedPrototype[];

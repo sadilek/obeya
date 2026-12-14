@@ -3,6 +3,7 @@ import { needsYou } from '../core/card';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { board, canvas, dir, eachTest, item, main, restart, runtime, settle } from './canvas-fixture';
+import { ANSWERED } from './to-obeya';
 import { Explorers } from './explorers';
 import { commit, type FakeSession, heard, identify, until } from './testing';
 import { git } from './git';
@@ -1527,10 +1528,63 @@ describe('by voice', () => {
     expect(k.call('act', { actions: [{ do: 'discuss', card: 'K1', text: 'Projekt' }], confirm: 'Ok.' })).toContain('reached this card');
     expect(k.call('act', { actions: [{ do: 'plan_doc', card: 'K1' }], confirm: 'Ok.' })).toContain("waits for the reply the idea's agent is working on");
     k.call('reply', { confirm: 'Planen geht per Klick, sobald deine Antwort da ist.' });
-    expect(await result).toBe('Obeya: Planen geht per Klick, sobald deine Antwort da ist.');
+    expect(await result).toBe(`Obeya: Planen geht per Klick, sobald deine Antwort da ist.\n\n${ANSWERED}`);
     // the owner's words are on the card once, the Coordinator's answer under them
     expect(board().events(i.id).filter((e) => e.author === 'owner').map((e) => e.text)).toEqual(['Mach daraus ein Projekt']);
     expect(board().events(i.id).at(-1)).toMatchObject({ kind: 'say', author: 'coordinator', text: 'Planen geht per Klick, sobald deine Antwort da ist.' });
+  });
+
+  test("a turn in which Obeya's reply to what the agent passed on answered everything gives the idea back with one answer, its questions and next step as they were", async () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Los.' });
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    const asked = { question: 'Welches Format?', options: ['CSV', 'PDF'] };
+    s.call('reply', { text: 'Eine Frage noch.', questions: [asked], next: { step: 'answer', why: 'Das Format entscheidet den Rest.' } });
+    s.emit({ type: 'idle' });
+    const before = item(i.id).idea!;
+
+    canvas.tell(i.id, 'Folgekarte für den Import dafür', [], false);
+    expect(item(i.id).idea).toMatchObject({ yourTurn: false, questions: [], thinking: true });
+    const now = explorer();
+    expect(now.spec.tools.find((t) => t.name === 'reply')!.description).toContain("none where to_obeya's result answered all of it");
+    const result = now.call('to_obeya', { request: 'A follow-up card for the import' }) as Promise<string>;
+    await settle();
+    reader().call('act', { actions: [{ do: 'new_card', card: 'K1', title: 'Import', body: 'Zählerstände importieren.' }], confirm: 'Folgeaufgabe „Import“ angelegt.' });
+    reader().emit({ type: 'idle' });
+    // the agent hears that this is the owner's answer, and says only what is left for it
+    expect(await result).toBe(`Obeya: Folgeaufgabe „Import“ angelegt.\n\n${ANSWERED}`);
+    now.emit({ type: 'text', text: 'Die Folgekarte ist angelegt.' });
+    now.emit({ type: 'idle' });
+
+    // one answer: Obeya's; the agent's closing words fold under it, and no reply of its own follows
+    expect(talk(i.id)).toEqual([
+      ['owner', 'Los.'],
+      ['explorer', 'Eine Frage noch.'],
+      ['owner', 'Folgekarte für den Import dafür'],
+    ]);
+    const after = board().events(i.id).slice(-2);
+    expect(after.map((e) => [e.kind, e.author, e.text])).toEqual([
+      ['say', 'coordinator', 'Folgeaufgabe „Import“ angelegt.'],
+      ['closing', 'explorer', 'Die Folgekarte ist angelegt.'],
+    ]);
+    expect(item(i.id).idea).toMatchObject({ thinking: false, yourTurn: true, questions: before.questions, next: before.next });
+  });
+
+  test('a turn that passed something on and then replied answers with its reply, as before', async () => {
+    const i = idea();
+    canvas.tell(i.id, 'Folgekarte dafür, und was ist mit PDF?', [], false);
+    const s = explorer();
+    s.emit({ type: 'session', id: 'sess-1' });
+    const result = s.call('to_obeya', { request: 'A follow-up card' }) as Promise<string>;
+    await settle();
+    reader().call('act', { actions: [{ do: 'new_card', card: 'K1', title: 'Import', body: 'I.' }], confirm: 'Angelegt.' });
+    reader().emit({ type: 'idle' });
+    await result;
+    s.call('reply', { text: 'PDF steht jetzt als Variante im Stand.', next: { step: 'build', why: 'Klar genug.' } });
+    s.emit({ type: 'idle' });
+    expect(talk(i.id).at(-1)).toEqual(['explorer', 'PDF steht jetzt als Variante im Stand.']);
+    expect(item(i.id).idea).toMatchObject({ yourTurn: true, next: { step: 'build' } });
   });
 
   test('"nimm noch X auf und bau es dann" passes X on and builds once the reply is there, unless it asks questions', async () => {

@@ -278,7 +278,7 @@ export class WorkerTools {
       },
       {
         name: 'reply',
-        description: `Answer a note or feedback from the owner in your card's conversation: a sentence or two in ${language}, what you change because of it or why nothing. The reply does not end your turn: if work remains, carry on with it; if none does (your work is handed over and the note changes nothing), your turn ends with the reply, and the card goes on waiting for the owner's approval.`,
+        description: `Answer what a note or feedback from the owner asks of you, in your card's conversation: a sentence or two in ${language}, what you change because of it or why nothing. The reply does not end your turn: if work remains, carry on with it; if none does (your work is handed over and the note changes nothing), your turn ends with the reply, and the card goes on waiting for the owner's approval.`,
         schema: { text: z.string() },
         run: ({ text }) => {
           const s = String(text).trim();
@@ -762,11 +762,15 @@ export class WorkerTools {
         : []),
       ...(this.o.toObeya
         ? [
-            toObeyaTool((request) => {
-              // what Obeya does or replies is shown to the owner as the answer to their words
-              live.turn.spoke = true;
-              return this.o.toObeya!(cardId, request);
-            }),
+            toObeyaTool(
+              (request) => this.o.toObeya!(cardId, request),
+              () => {
+                // what Obeya does or replies is shown to the owner as the answer to their words: the
+                // worker's closing words after it fold under it, as after a reply
+                live.turn.spoke = true;
+                live.turn.answered = true;
+              },
+            ),
           ]
         : []),
     ]);

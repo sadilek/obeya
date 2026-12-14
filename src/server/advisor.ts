@@ -11,11 +11,17 @@ import { type Language, ownersLanguage } from '../core/locale';
 import type { AnswerFile, Question } from '../core/types';
 import { type AgentRuntime, type AgentTool, BackgroundWait, type OnLimit } from './runtime';
 import { clip, oneLine } from '../core/text';
+import { type Forward, toObeyaTool } from './to-obeya';
 
 /** An answer to a question the owner asked, for the card or the sheet, with the files it comes with. */
 export interface OwnerAnswer {
   text: string;
   files?: AnswerFile[];
+  /**
+   * Obeya's replies to what the agent passed on (`to_obeya`), when they were all the answer: the
+   * agent gave none of its own, and `text` holds its closing words (empty without any).
+   */
+  passedOn?: string[];
 }
 
 export interface Briefing {
@@ -39,8 +45,10 @@ export interface Briefing {
   askBefore?: () => string[];
   /** The output directory of the thread: the answer may come with files in it. */
   dir?: string;
-  /** Tools besides answer_owner (to_obeya, on a Question card). */
+  /** Tools besides answer_owner (a walkthrough's). */
   tools?: AgentTool[];
+  /** Passes on what the owner's words ask of Obeya (`to_obeya`, on a Question card); Obeya's reply answers them, unless the agent adds an answer of its own. */
+  toObeya?: Forward;
   /** Screenshot files that come with the message. */
   images?: string[];
   /** Ends the turn at once, its session with it (the owner paused the agent): the answer fails with `Interrupted`. */
@@ -100,10 +108,14 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
       work.stop();
       session.close();
     };
+    // Obeya's replies to what the agent passed on: they answer the owner where the agent adds no answer
+    const passed: string[] = [];
     const over = () => {
       close();
       if (answer) return;
-      if (last.trim()) settle({ text: last.trim() });
+      // its words after Obeya's reply close the turn
+      if (passed.length) settle({ text: last.trim(), passedOn: passed });
+      else if (last.trim()) settle({ text: last.trim() });
       else reject(new Error('no answer'));
     };
     const pass = (text: string, images: string[]) => {
@@ -171,6 +183,14 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
             },
           },
           ...(b.tools ?? []),
+          ...(b.toObeya
+            ? [
+                toObeyaTool(b.toObeya, (reply) => {
+                  passed.push(reply);
+                  last = '';
+                }),
+              ]
+            : []),
         ],
         ...(b.onHearing ? { contextUpdate: stepTakes } : {}),
         onEvent: (e) => {
@@ -246,7 +266,7 @@ The owner asked a question about the canvas, spoken or typed. Obeya's quick read
 - "What would the agent do on this card?": the message holds the task the card's worker gets at its start. Derive from it, the plan doc and the repository's instructions the concrete steps the worker would take, in order, and what it would ask the owner. Say what it would change, and where the plan leaves it open.
 - Answer what was asked, concretely and grounded in what you read; name the source (plan doc section, file). Say where you are guessing. Never answer that you cannot know: say what the sources say.
 - The owner does not read code: no code blocks, file paths only where they help.
-Read and check what you need, then call answer_owner exactly once and end your turn.
+Read and check what you need, then answer what the owner asks of you with answer_owner, once, and end your turn.
 `.trim();
 
 /**

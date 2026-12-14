@@ -10,7 +10,7 @@ import type { Board } from './board';
 import { pathOfRef } from './plan-ref';
 import { outsidePlanDir } from './repo';
 import type { AgentRuntime, AgentTool, OnLimit } from './runtime';
-import { TO_OBEYA } from './to-obeya';
+import { type Forward, TO_OBEYA } from './to-obeya';
 
 export class ProjectAgents {
   /** Questions about one project are answered one after the other, in one session. */
@@ -49,18 +49,17 @@ export class ProjectAgents {
       onWaiting?: Briefing['onWaiting'];
       onHearing?: Briefing['onHearing'];
       images?: string[];
-      toObeya?: AgentTool;
+      toObeya?: Forward;
       tools?: AgentTool[];
       rules?: string;
     } = {},
   ): Promise<OwnerAnswer> {
-    const { toObeya, rules = '', ...passed } = more;
-    const tools = [...(more.tools ?? []), ...(toObeya ? [toObeya] : [])];
+    const { rules = '', ...passed } = more;
+    const { toObeya } = more;
     return oneAtATime(this.queues, project.id, () => {
       const row = this.board.row(project.id);
       return inform({
         ...passed,
-        tools,
         onLimit,
         runtime: this.runtime,
         cwd: this.repoPath(),

@@ -68,6 +68,7 @@ import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
+import { NOTHING_PASSED } from './to-obeya';
 
 export type { CanvasConfig, RepoConfig };
 
@@ -1775,7 +1776,7 @@ export class CanvasRuntime {
     const task = !steps.length && card && card.state !== 'proposal' && (card.body.trim() || card.title.trim());
     const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: false } : task ? { text: task, spoken: false, task: true } : undefined);
     const later = steps.length ? ` Obeya itself takes these steps once your card ${steps.map((w) => `${reaches(w.state)}: ${w.then.replace(/[.\s]+$/, '')}`).join('; ')}. If you asked for one of them, it is not missing: leave it to Obeya.` : '';
-    if (!said) return `Nothing passed on: the owner has said nothing on your card. to_obeya passes on the owner's own words.${later}`;
+    if (!said) return `${NOTHING_PASSED} the owner has said nothing on your card. to_obeya passes on the owner's own words.${later}`;
     const h = await this.commander.forward(cardId, request, said);
     this.commander.announce(h, cardId);
     // the agent learns what the owner finds under the answer

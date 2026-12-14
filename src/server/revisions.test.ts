@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ANSWERED } from './to-obeya';
 import type { Item } from '../core/types';
 import { agentListens } from '../core/card';
 import { board, canvas, eachTest, restart, runtime, say as tell, settle } from './canvas-fixture';
@@ -124,7 +125,7 @@ describe('a proposal reworked by what the owner says', () => {
     const tag = k.inbox.at(-1)!.match(/(K\d+) \[proposal\] "CSV-Export prüfen"/)![1]!;
     expect(k.call('act', { actions: [{ do: 'accept', card: tag }], confirm: 'Ich übernehme den Vorschlag und starte ihn.' })).not.toContain('goes by a click');
     k.emit({ type: 'idle' });
-    expect(await result).toBe('Obeya: Ich übernehme den Vorschlag und starte ihn.');
+    expect(await result).toBe(`Obeya: Ich übernehme den Vorschlag und starte ihn.\n\n${ANSWERED}`);
     await settle(30);
     expect(board().item(p.id)!.proposal?.acceptAfterRevision).toBe(true);
     // nothing to rework: the reviser ends without a new text, and the proposal goes as it is

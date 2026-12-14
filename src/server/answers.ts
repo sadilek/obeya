@@ -20,7 +20,7 @@ import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './bo
 import { imageNote } from './images';
 import type { ProjectAgents } from './project-agents';
 import type { AgentRuntime, OnLimit } from './runtime';
-import { TO_OBEYA, toObeyaTool } from './to-obeya';
+import { TO_OBEYA } from './to-obeya';
 import { describeTool, modelAnswer, ModelStop, SPOKEN } from './agent-lines';
 import { clip, messageOf } from '../core/text';
 import { AnswerWalkthrough, prepareWalkthrough, readWalkthrough, type Told, type Voicing, WALKTHROUGH_RULES } from './walkthrough';
@@ -713,16 +713,22 @@ export class Answers {
     const text = clip(a.text, 12000);
     // the card may have become an idea meanwhile; the answer stands in its conversation all the same
     this.dropLive(cardId, stored.talk);
-    this.o.board.log(cardId, 'talk', by, text, { answer: answerRef(stored.talk, a.files) });
+    // Obeya's reply to what the agent passed on stands there already, as the answer: the agent's
+    // closing words fold under it, and nothing more comes up above the microphone
+    const byObeya = a.passedOn !== undefined;
+    if (!byObeya) this.o.board.log(cardId, 'talk', by, text, { answer: answerRef(stored.talk, a.files) });
+    else if (text) this.o.board.log(cardId, 'closing', by, text);
     const now = this.o.board.row(cardId).thread ? this.o.board.thread(cardId) : undefined;
     if (now) {
       const left = (now.pending ?? []).filter((p) => !heard(p));
-      this.o.board.setThread(cardId, { answers: now.answers + 1, files: now.files + (a.files?.length ?? 0), thinking: left.length > 0, pending: left });
+      this.o.board.setThread(cardId, { ...(byObeya ? {} : { answers: now.answers + 1, files: now.files + (a.files?.length ?? 0) }), thinking: left.length > 0, pending: left });
     }
     // the owner asked it to pause once its answer was given: what was asked meanwhile waits for them to let it go on
     if (this.o.board.row(cardId).pausing) this.halt(cardId);
-    this.o.board.notify({ cardId, text, inTalk: true });
-    for (const p of taken) if (p.talk) this.answer(p.talk, root.question, text, by, a.files);
+    if (!byObeya) this.o.board.notify({ cardId, text, inTalk: true });
+    // words that came from the sheet get Obeya's reply there as their answer
+    const answer = byObeya ? a.passedOn!.join('\n\n') : text;
+    for (const p of taken) if (p.talk) this.answer(p.talk, root.question, answer, byObeya ? 'coordinator' : by, byObeya ? [] : a.files);
   }
 
   /**
@@ -784,7 +790,7 @@ export class Answers {
         ...(c.onWaiting ? { onWaiting: c.onWaiting } : {}),
         ...(c.onHearing ? { onHearing: c.onHearing } : {}),
         ...(c.asked ? { images: c.asked.images } : {}),
-        ...(from && this.o.toObeya ? { toObeya: toObeyaTool((request) => this.o.toObeya!(from, request)) } : {}),
+        ...(from && this.o.toObeya ? { toObeya: (request: string) => this.o.toObeya!(from, request) } : {}),
         ...(told ? { tools: [told.tool()], rules } : {}),
       });
     }
@@ -803,7 +809,8 @@ export class Answers {
         language: this.o.board.conversation(),
         ...(resume ? { resume } : {}),
         ...(images?.length ? { images } : {}),
-        tools: [...(told ? [told.tool()] : []), ...(toObeya ? [toObeyaTool((request) => toObeya(c.card!, request))] : [])],
+        tools: told ? [told.tool()] : [],
+        ...(toObeya ? { toObeya: (request: string) => toObeya(c.card!, request) } : {}),
         ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
         askBefore: () => this.o.askBefore?.(c.about) ?? [],
         ...(c.signal ? { signal: c.signal } : {}),
@@ -852,6 +859,8 @@ export class Answers {
 
   /** `project`: the project whose agent answered, whose sheet shows the answer in full too. */
   private deliver(talkId: number, thread: number, by: By, question: string, a: OwnerAnswer, card: string | undefined, project: Item | undefined) {
+    // all the answer was Obeya's reply to what the agent passed on, which the owner has seen: it answers the exchange too
+    if (a.passedOn) return this.byObeya(talkId, thread, question, a.passedOn, card);
     const text = clip(a.text, 12000);
     const t = this.o.board.sheet.exchange(talkId);
     // in the log of the card that was open; with the thread moved onto a Question card meanwhile, there too
@@ -871,6 +880,17 @@ export class Answers {
     }
     // above the microphone too, wherever the owner is by now; in full on the card or in the sheet
     this.o.board.notify({ ...(card || moved ? { cardId: card ?? moved, inTalk: true as const } : { talk: talkId, ...(by === 'project' && project ? { project: project.id } : {}) }), text });
+    this.o.onAnswer?.(talkId, question, text);
+  }
+
+  /**
+   * The agent of an exchange's look-up passed on what the owner's words asked of Obeya and added no
+   * answer: Obeya's reply, which the owner saw as it came, answers the exchange.
+   */
+  private byObeya(talkId: number, thread: number, question: string, replies: string[], card: string | undefined) {
+    const text = clip(replies.join('\n\n'), 12000);
+    if (card) this.dropLive(card, thread);
+    this.o.board.sheet.answer(talkId, text, 'coordinator');
     this.o.onAnswer?.(talkId, question, text);
   }
 

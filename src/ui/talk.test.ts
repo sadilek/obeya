@@ -256,6 +256,20 @@ test("Obeya's reply to what the worker passed on stands where it came: the steps
   expect(talkTurns([asked, read, looking, more, reply]).shown.map((x) => x.e)).toEqual([asked, read, looking, more, reply]);
 });
 
+test("closing words after Obeya's reply to what the agent passed on fold under that reply, which is the answer", () => {
+  const review = ev('review', 'worker', 'Übergeben.');
+  const asked = ev('hint', 'owner', 'Folgekarte dafür.');
+  const passing = ev('activity', 'worker', 'to_obeya');
+  const created = { ...ev('say', 'coordinator', 'Folgeaufgabe „Import“ angelegt.'), forwarded: true as const };
+  const closing = ev('closing', 'worker', 'Die Folgekarte ist angelegt.');
+  expect(talkTurns([review, asked, passing, created, closing], { over: true }).shown).toEqual([
+    { e: review, steps: [] },
+    { e: asked, steps: [] },
+    { e: passing, steps: [passing], quiet: true },
+    { e: created, steps: [closing] },
+  ]);
+});
+
 test("the worker's message that builds on what Obeya answered it stands below that answer, its words before passing on above it", () => {
   const asked = ev('hint', 'owner', 'Hast du den Kontext aus dem Seitenchat gesehen?');
   const words = ev('say', 'worker', 'Den Seitenchat hole ich über Obeya.');

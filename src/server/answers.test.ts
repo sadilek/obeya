@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { ANSWERED } from './to-obeya';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pagePolicy } from '../core/frame';
@@ -719,6 +720,32 @@ describe('a thread on a Question card', () => {
     expect(board().events(card.id).filter((e) => e.kind === 'talk').map((e) => e.text).slice(-3)).toEqual(['und im Oktober?', 'und November?', 'Oktober: 12 ct. November: noch nichts.']);
   });
 
+  test("words that only ask Obeya are answered by Obeya's reply alone: the agent's closing words fold under it", async () => {
+    const { first, card } = await moved();
+    const noticed: unknown[] = [];
+    board().onNotice((n) => noticed.push(n));
+    canvas.tell(card.id, 'Folgekarte dafür', [], false);
+    const a = answerer();
+    expect(a.spec.system).toContain('answer what the owner asks of you with answer_owner, once');
+    const passed = a.call('to_obeya', { request: 'A follow-up card for this' }) as Promise<string>;
+    await settle();
+    const k = runtime.withTool('act').at(-1)!;
+    k.call('act', { actions: [{ do: 'new_card', card: 'K1', title: 'Gutschriften prüfen', body: 'Jeden Monat.' }], confirm: 'Folgeaufgabe „Gutschriften prüfen“ angelegt.' });
+    k.emit({ type: 'idle' });
+    expect(await passed).toBe(`Obeya: Folgeaufgabe „Gutschriften prüfen“ angelegt.\n\n${ANSWERED}`);
+    a.emit({ type: 'text', text: 'Die Folgekarte ist angelegt.' });
+    a.emit({ type: 'idle' });
+    await settle();
+    // one answer, Obeya's; the agent's words close under it, and count as no answer of the card's
+    expect(board().events(card.id).slice(-2).map((e) => [e.kind, e.author, e.text])).toEqual([
+      ['say', 'coordinator', 'Folgeaufgabe „Gutschriften prüfen“ angelegt.'],
+      ['closing', 'coordinator', 'Die Folgekarte ist angelegt.'],
+    ]);
+    expect(board().item(card.id)!.thread).toEqual({ talk: first, answers: 2, files: 1 });
+    expect(board().thread(card.id).pending).toEqual([]);
+    expect(noticed.map((n) => (n as { text: string }).text)).toEqual(['Folgeaufgabe „Gutschriften prüfen“ angelegt.']);
+  });
+
   test('words written while its agent reads reach it with its next step; taken back before that, it never hears them', async () => {
     const { card } = await moved();
     canvas.tell(card.id, 'und im Oktober?', [], false);
@@ -1220,10 +1247,14 @@ describe("a question asked in a project's sheet", () => {
     expect(k.inbox.at(-1)).toContain('Starte bitte W4.');
     k.call('reply', { confirm: 'Mache ich gleich.' });
     k.emit({ type: 'idle' });
-    expect(await passed).toBe('Obeya: Mache ich gleich.');
+    expect(await passed).toBe(`Obeya: Mache ich gleich.\n\n${ANSWERED}`);
     // Obeya's reply stands in its sheet, not in a card's log
     expect(board().sheet.latest().at(-1)).toMatchObject({ said: 'Starte bitte W4.', reply: 'Mache ich gleich.' });
     expect(board().sheet.latest().at(-1)!.cardId).toBeUndefined();
+    // the agent adds nothing: Obeya's reply answers the words in the sheet too
+    a.emit({ type: 'idle' });
+    await settle();
+    expect(board().sheet.latest().find((x) => x.askedIn === project().id)).toMatchObject({ said: 'Starte bitte W4.', answer: 'Mache ich gleich.', answerBy: 'coordinator' });
   });
 
   test('still being answered when Obeya restarts, it is asked again; "Make it a card" puts its card beside the project', async () => {

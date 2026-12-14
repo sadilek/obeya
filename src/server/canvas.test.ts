@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { ANSWERED } from './to-obeya';
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1885,7 +1886,7 @@ describe("the owner's words on a card with an agent", () => {
     expect(k.inbox[0]).toContain('"mach noch eine Folgeaufgabe für Excel"');
     k.call('act', { actions: [{ do: 'new_card', card: 'K1', title: 'Excel-Export', body: 'Auch als Excel.' }], confirm: 'Folgeaufgabe „Excel-Export“ angelegt, der Agent fängt an.' });
     k.emit({ type: 'idle' });
-    expect(await result).toBe('Obeya: Folgeaufgabe „Excel-Export“ angelegt, der Agent fängt an.');
+    expect(await result).toBe(`Obeya: Folgeaufgabe „Excel-Export“ angelegt, der Agent fängt an.\n\n${ANSWERED}`);
     // the owner sees it above the microphone, with "Undo" while it waits, and in the card's conversation
     expect(notices).toEqual([{ cardId: c.id, text: 'Folgeaufgabe „Excel-Export“ angelegt, der Agent fängt an.', token: expect.any(String), undoMs: 5000 }]);
     expect(canvas.board.events(c.id).at(-1)).toMatchObject({ kind: 'say', author: 'coordinator' });
@@ -1902,7 +1903,7 @@ describe("the owner's words on a card with an agent", () => {
     expect(k.inbox[0]).toContain("its task counts as the owner's own words (they typed it, you wrote it from what they said, or they accepted it from an agent's proposal): \"Lege ein Repo in /tmp/kassenbuch an, then ask Obeya to create the canvas Kassenbuch on it.\"");
     k.call('reply', { confirm: 'Ich lege den Canvas „Kassenbuch“ an, sobald das Repo da ist.' });
     k.emit({ type: 'idle' });
-    expect(await result).toBe('Obeya: Ich lege den Canvas „Kassenbuch“ an, sobald das Repo da ist.');
+    expect(await result).toBe(`Obeya: Ich lege den Canvas „Kassenbuch“ an, sobald das Repo da ist.\n\n${ANSWERED}`);
   });
 
   test("pass on nothing where the owner has said nothing on a proposal: its words are an agent's until the owner accepts it", async () => {
