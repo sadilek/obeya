@@ -5,7 +5,7 @@ import { generic } from '../adapters/generic';
 import { BadRequest, Board } from './board';
 import { artifact, commit, heard, until, ws } from './testing';
 import { board, dir, doc, eachTest, main, manual, newWorkers, rebuild, runtime, setDocs, setup, setWorkers, spaces, state, store, workers } from './workers-fixture';
-import { GIT, git, gitOrNull } from './git';
+import { git, gitOrNull } from './git';
 import { HarnessLimits } from './limits';
 
 eachTest({ ...generic, land: 'main', workspaces: 'worktrees' });
@@ -353,7 +353,7 @@ describe('a worktree per card', () => {
     expect(() => git(wb, 'rebase', '--quiet', 'main')).toThrow();
     writeFileSync(join(wb, 'same.ts'), 'A and B');
     git(wb, 'add', '.');
-    Bun.spawnSync([GIT, '-C', wb, '-c', 'core.editor=true', 'rebase', '--continue']);
+    git(wb, '-c', 'core.editor=true', 'rebase', '--continue');
     expect(await sb.call('ready_for_review', { summary: 'Konflikt gelöst', demo: artifact() })).toContain('lands your work');
     expect(state(b.id)).toBe('working');
     sb.emit({ type: 'idle' });

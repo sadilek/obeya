@@ -27,6 +27,12 @@ const run = mkdtempSync(join(tmpdir(), `${RUN}${process.pid}-`));
 // TEMP and TMP are where Windows looks
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = run;
 
+// git ranks GIT_EDITOR above `-c core.editor=…`: one a non-interactive shell exports (`false`, say)
+// would fail the tests' `-c core.editor=true rebase --continue`. Only processes started with
+// `process.env` (`git` from git.ts) go without it: `Bun.spawnSync` without an `env` hands on the
+// environment Bun started with.
+delete process.env.GIT_EDITOR;
+
 // the work retrospective looks for transcripts there: never the machine's own. The live tests need
 // the machine's login from there, so they set it back while they run (from `OBEYA_MACHINE_CLAUDE_CONFIG_DIR`).
 if (process.env.CLAUDE_CONFIG_DIR) process.env.OBEYA_MACHINE_CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
