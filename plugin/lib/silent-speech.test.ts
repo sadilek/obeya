@@ -51,10 +51,11 @@ describe('silent speech', () => {
       ['Hallo Welt', 'start', 0],
       ['Hallo Welt', 'end', 10],
     ]);
-    // 70 ms a character at rate 1: "Lena" ends after 280 ms, "Hallo Welt" at rate 2 after 350 ms
-    const [, lenaEnd, , halloEnd] = log.map(([, , , ms]) => ms);
-    expect(lenaEnd).toBeGreaterThanOrEqual(270);
-    expect(lenaEnd).toBeLessThan(600);
+    // 70 ms a character at rate 1: "Lena" ends 280 ms after its start, "Hallo Welt" at rate 2 350 ms
+    // after its own; measured from its start, not from the call, which a busy machine got to late
+    const [lenaStart, lenaEnd, , halloEnd] = log.map(([, , , ms]) => ms);
+    expect(lenaEnd! - lenaStart!).toBeGreaterThanOrEqual(270);
+    expect(lenaEnd! - lenaStart!).toBeLessThan(600);
     expect(halloEnd).toBeGreaterThanOrEqual(270 + 340);
   });
 
