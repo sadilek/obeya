@@ -939,7 +939,22 @@ beside the scratch dirs.
   failure for "not there" (Codex on Windows, whose `process.env` Bun cannot copy to a thread; the
   environment is copied into a plain object before it goes). A thread that fails or ends before its code ran started nothing: what it was
   given starts on the server's thread. One that fails or ends later fails what it was running, and
-  nothing is started twice (a push, a landing). What a thread answers settles in a turn of the event
+  nothing is started twice (a push, a landing). A start the system refuses for its own state
+  (memory, handles or processes running out on a saturated machine: `EUNKNOWN` from `uv_spawn` on
+  Windows; a command line too long for it) reads as a call that failed, with an exit code no
+  program exits with and what the system said, not as an error: the callers wait for an exit code,
+  and such an error from a call nothing waited on ended the whole server (2026-12-12). Only the
+  start itself counts: a program or folder that is not there still throws (callers take it for
+  "not installed"), as does an option the start cannot take (a programming error) and a failure
+  after the process started, which may have done its work. A caller that reads an exit code as an
+  answer reads that one as none: ssh that could not start here is a connection that failed, without
+  marking the host down; a refused probe is no "file not there", a refused merge check no "merges
+  cleanly", a refused diff no "nothing changed" (taking back a rebase-merged PR then fails rather
+  than taking back its last commit alone), and a refused process listing no empty list. The
+  agents' processes, started as Node starts them and watched through their `error` event, get a
+  refused start as that event as Node gives it, as for a program not there: Bun throws it from the
+  start instead, which ended the server where the start came from a call nothing waited on (the
+  usage limits read as a page opens, say). What a thread answers settles in a turn of the event
   loop of its own: settled straight from the thread's message, a promise `bun test` waits for with
   `expect(…).rejects` or `.resolves` stayed pending (Bun 1.4.3) and the test file hung. Settled so,
   a rejection that only `expect(…).rejects` waits for still counted as unhandled on the CI runner

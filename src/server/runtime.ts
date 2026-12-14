@@ -3,7 +3,7 @@
 // gemini.ts), the decorators that wrap any of them, and what the runtimes share.
 
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
-import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { hostName, remote, type SshHost } from './hosts';
@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { filesIn } from './files';
 import { askedBefore } from './shell';
-import { belowNormal, belowNormalArgv, OWN_GROUP } from './spawn';
+import { belowNormal, belowNormalArgv, OWN_GROUP, startProcess } from './spawn';
 import type { Messages } from '../core/messages';
 import type { ToolWatch } from './folder';
 import { agentDefault, type AgentEffort, type AgentRole, type AgentSetting, type CardAgent, type Harness, replacement, storedModel } from '../core/agents';
@@ -846,10 +846,12 @@ const here = new Set<ChildProcess>();
  */
 export function startHere(argv: string[], o: SpawnOptions): ChildProcess {
   const [program, ...args] = belowNormalArgv(argv);
-  const p = spawn(program!, args, o);
+  // a start the system refuses comes as its `error` event, which the harness's runtime hears
+  const p = startProcess(program!, args, o);
   belowNormal(p.pid, () => p.exitCode !== null || p.signalCode !== null);
   here.add(p);
-  p.once('exit', () => here.delete(p));
+  // one that never started has no `exit`, only `close`
+  for (const ended of ['exit', 'close']) p.once(ended, () => here.delete(p));
   return p;
 }
 

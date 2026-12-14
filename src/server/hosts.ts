@@ -13,7 +13,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { resource } from './resources';
-import { failureText, OWN_GROUP, spawnOutput } from './spawn';
+import { failureText, NOT_STARTED, OWN_GROUP, spawnOutput } from './spawn';
 import { expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
 import { messageOf } from '../core/text';
 import { SHELL_PATIENCE_MS } from './path';
@@ -254,6 +254,7 @@ export class SshHost {
     this.reading ??= (async () => {
       const patience = this.o.patience ?? SHELL_PATIENCE_MS;
       const r = await spawnOutput(this.argv(terminalPath(patience), { path: false }), { timeout: 3 * patience });
+      if (r.code === NOT_STARTED) return { code: LOST, stdout: '', stderr: r.stderr };
       const code = r.signal ? LOST : r.code;
       this.heard(code);
       if (code === LOST) return { code, stdout: '', stderr: r.stderr };
@@ -293,6 +294,9 @@ export class SshHost {
       stdin: new Blob([this.envLine(login, o.env), o.input ?? '']),
       ...(o.timeout ? { timeout: o.timeout } : {}),
     });
+    // ssh the system would not start here heard no answer, as a connection that failed; but nothing
+    // was heard of the host either, which stays as up or down as it was
+    if (r.code === NOT_STARTED) return { code: LOST, stdout: r.stdout, stderr: r.stderr };
     const code = r.signal ? LOST : r.code;
     this.heard(code);
     return { code, stdout: r.stdout, stderr: r.stderr };
@@ -587,6 +591,7 @@ export class SshHost {
           ...(forward.length ? { forward } : {}),
           ...(o.local ? { local: o.local } : {}),
         });
+        // a start the system refuses throws here, which `deferred` ends as a lost connection
         const child = spawn(argv[0]!, argv.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP });
         // with Obeya reachable, a voice it holds loaded narrates from Obeya's machine (OBEYA_HOLDS_VOICE: no need to install it here)
         const { OBEYA_URL: _, ...own } = s.env;
