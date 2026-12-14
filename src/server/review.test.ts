@@ -740,6 +740,19 @@ describe('a review card', () => {
     expect(fake.said.reviews).toEqual(['Please keep the file in its folder.', 'Because.']);
   });
 
+  test('the owner’s words the worker reads only with its handover’s result let a change request through', async () => {
+    const id = await reviewCard();
+    runtime.last.call('findings', { findings: FINDINGS });
+    // written while the worker works: they wait for its next step
+    workers.message(id, 'Ask him to keep the file in its folder.');
+    expect(board.events(id).at(-1)!.unread).toBe(true);
+    expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact(), review: results })).toContain('Ask him to keep the file in its folder.');
+    expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.' })).toContain('waits for amerlander');
+    // a second request needs the owner's word again
+    expect(await runtime.last.call('request_changes', { body: 'And one more thing.' })).toContain('Not sent');
+    expect(fake.said.reviews).toEqual(['Please keep the file in its folder.']);
+  });
+
   test('"Change it myself" only where the contributor allows maintainers’ edits', async () => {
     const id = await reviewCard(false);
     await handOver();

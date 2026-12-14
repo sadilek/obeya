@@ -79,6 +79,8 @@ export interface ReviewHost {
 export class ReviewCards {
   /** Review cards whose "Push main" waits out its undo window (`pushMainFor`), or runs. */
   private pushingMain = new Map<string, ReturnType<typeof setTimeout> | true>();
+  /** Review cards whose change request is going out now: a second one waits for it to be through (`requestChanges`). */
+  private requesting = new Set<string>();
   /** What `mainNotes` read last (or is reading), under the seal the refs had before. */
   private notesRead: { seal: string; notes: string | Promise<string> } | null = null;
 
@@ -688,15 +690,26 @@ export class ReviewCards {
     const c = fromJson(this.o.board.row(cardId).contribution);
     if (!this.o.forge || !c) return 'Not sent: this card reviews no pull request.';
     if (!body.trim()) return 'Not sent: the review has no text.';
+    if (this.requesting.has(cardId)) return `Not sent: a request to ${c.author} is going out already.`;
     const refused = this.unasked(cardId, c, ids);
     if (refused) return refused;
+    this.requesting.add(cardId);
+    try {
+      return await this.sendRequest(cardId, c, body, ids);
+    } finally {
+      this.requesting.delete(cardId);
+    }
+  }
+
+  /** `requestChanges` once the worker may send it. */
+  private async sendRequest(cardId: string, c: StoredContribution, body: string, ids: number[]): Promise<string | undefined> {
     const still = this.w.sameRun(cardId);
     // the head the request is about, where no handover named one yet: a push after it is news for the worker
     const ws = this.o.board.row(cardId).workspace;
     const head = c.reviewed ?? (ws ? await gitAsync(ws, 'rev-parse', 'HEAD').catch(() => undefined) : undefined);
     let url: string | void;
     try {
-      url = await this.o.forge.requestChanges(this.forgeCwd(cardId), c.url, body.trim());
+      url = await this.o.forge!.requestChanges(this.forgeCwd(cardId), c.url, body.trim());
     } catch (e) {
       return `Not sent: the forge refused it (${messageOf(e)}). Tell the owner with reply if it keeps failing.`;
     }
@@ -738,13 +751,11 @@ export class ReviewCards {
     if (c.obeyaAsks) return undefined;
     const undecided = ids.filter((id) => !c.findings?.some((f) => f.id === id && f.status === 'open' && f.decided === 'contributor'));
     if (ids.length && !undecided.length) return undefined;
-    const after = c.wordsAfter ?? 0;
-    const spoke = this.o.board
-      .events(cardId)
-      .some((e) => e.id > after && e.author === 'owner' && (e.kind === 'hint' || e.kind === 'answer') && !e.unread && !c.decisionsOnly?.includes(e.id));
-    if (spoke) return undefined;
+    // the latest handover counts as well where the card has no mark of its own (made before Obeya kept one)
+    const after = Math.max(c.wordsAfter ?? 0, this.o.board.lastHandover(cardId) ?? 0);
+    if (this.o.board.ownerWordsAfter(cardId, after).some((id) => !c.decisionsOnly?.includes(id))) return undefined;
     const named = undecided.length ? `${undecided.length === 1 ? 'finding' : 'findings'} ${undecided.map((id) => `#${id}`).join(', ')}` : 'any finding';
-    return `Not sent: the owner has not decided ${named} for ${c.author}, nor written to you on the card since your ${c.wordsAfter === undefined ? 'review began' : 'latest handover or request to them'}. What goes to ${c.author} in the owner's name is the owner's decision: record what you would ask of them as findings and hand over (ready_for_review); the owner decides on each.`;
+    return `Not sent: the owner has not decided ${named} for ${c.author}, nor written to you on the card since your ${after ? 'latest handover or request to them' : 'review began'}. What goes to ${c.author} in the owner's name is the owner's decision: record what you would ask of them as findings and hand over (ready_for_review); the owner decides on each.`;
   }
 
   /** The owner's line `eventId` holds decisions on findings and no words of their own: it lets no change request through beyond those decisions (`unasked`). */

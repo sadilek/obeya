@@ -501,6 +501,16 @@ export class Board {
     return this.store.event(cardId, id);
   }
 
+  /** The owner's words on the card (messages, answers) its agent has read since line `after` of its log, by line. */
+  ownerWordsAfter(cardId: string, after: number): number[] {
+    return this.store.ownerWordsAfter(cardId, after);
+  }
+
+  /** The line of the card's latest handover, if it has one. */
+  lastHandover(cardId: string): number | undefined {
+    return this.store.lastHandover(cardId);
+  }
+
   /** The message of the card's conversation the owner's words reply to, if `id` is one: what someone said, not a step or a state change. */
   quoted(cardId: string, id: unknown): CardEvent | undefined {
     if (typeof id !== 'number' || !Number.isInteger(id)) return;

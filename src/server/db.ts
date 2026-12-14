@@ -1264,6 +1264,20 @@ export class Store {
     })();
   }
 
+  /** The owner's words on the card (messages, answers) its agent has read since line `after` of its log: written after it, or read only after it. */
+  ownerWordsAfter(cardId: string, after: number): number[] {
+    const rows = this.db
+      .query("SELECT id FROM events WHERE card_id = $c AND author = 'owner' AND kind IN ('hint', 'answer') AND unread IS NULL AND (id > $a OR read_after >= $a)")
+      .all({ c: cardId, a: after }) as { id: number }[];
+    return rows.map((r) => r.id);
+  }
+
+  /** The line of the card's latest handover, if it has one. */
+  lastHandover(cardId: string): number | undefined {
+    const { last } = this.db.query("SELECT MAX(id) AS last FROM events WHERE card_id = $c AND kind = 'review' AND author = 'worker'").get({ c: cardId }) as { last: number | null };
+    return last ?? undefined;
+  }
+
   /** Takes an event out of the card's log. */
   deleteEvent(cardId: string, id: number) {
     this.db.query('DELETE FROM events WHERE card_id = $c AND id = $id').run({ c: cardId, id });
