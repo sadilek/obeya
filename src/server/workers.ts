@@ -258,6 +258,7 @@ export class Workers {
   /** Ends the subscription to the board's changes. */
   private unwatch: () => void;
   private unlimits?: () => void;
+  private unlifts?: () => void;
   /** What the card's worker is told before it does anything: its instructions and its task. */
   private brief: WorkerBriefing;
   /** The app in the card's workspace while its worker is away from it. */
@@ -329,6 +330,8 @@ export class Workers {
     this.unlimits = o.limits?.onChange(() => {
       if ([...this.live.values()].some((l) => l.limited !== undefined)) o.board.changed();
     });
+    // and goes on at once when the limit lifts before its time (the owner reset it)
+    this.unlifts = o.limits?.onLift?.((harness, host) => this.limitLifted(harness, host));
     // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
     this.unwatch = o.board.onChange(() => {
       // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
@@ -2780,6 +2783,7 @@ export class Workers {
     // workers of a repository started afresh are its new ones: these settle no lease any more
     this.unwatch();
     this.unlimits?.();
+    this.unlifts?.();
     this.shut = true;
     // a worker in a turn, or paused for the restart, is resumed by the next start whatever its card's state
     for (const [id, l] of this.live) if ((l.busy || l.restartPaused) && this.o.board.item(id)) this.o.board.work(id, { resumes: 1 });
@@ -3332,11 +3336,14 @@ export class Workers {
           // a try during an outage that failed again, with nothing of the agent's since: the card's line stands, its status line moves on
           const again = !!e.limit.outage && live.outage && live.limited !== undefined;
           live.limited = limitLifts(e.limit, this.o.limitMargin ?? LIMIT_MARGIN);
+          // a try after a lift before its time that met the limit again: the card's line stands too
+          const sameAgain = !e.limit.outage && live.tryingEarly !== undefined;
+          live.tryingEarly = undefined;
           live.outage = !!e.limit.outage;
           const t = this.o.board.t;
           if (e.limit.outage) {
             if (!again) this.o.board.log(cardId, 'state', 'obeya', `${t.failure.unreachable(e.message)} ${t.worker.outageRetries(t.when(live.limited))}`);
-          } else this.o.board.log(cardId, 'state', 'obeya', `${e.message}. ${e.limit.resetsAt ? t.worker.limitResumes(t.when(live.limited)) : t.worker.limitRetries(t.when(live.limited))}`);
+          } else if (!sameAgain) this.o.board.log(cardId, 'state', 'obeya', `${e.message}. ${e.limit.resetsAt ? t.worker.limitResumes(t.when(live.limited)) : t.worker.limitRetries(t.when(live.limited))}`);
           break;
         }
         // a failure that is no wait ends the one before: the worker does not go on by itself
@@ -3703,11 +3710,24 @@ export class Workers {
     const t = this.o.board.t;
     this.o.board.work(cardId, { status_line: live.outage ? t.worker.outageStatusUntil(t.when(at)) : t.worker.limitStatusUntil(t.when(at)) });
     clearTimeout(live.lifts);
-    live.lifts = atTime(at, () => {
-      live.lifts = undefined;
-      if (this.live.get(cardId) !== live || !this.goesOnAfterLimit(cardId)) return;
-      this.deliver(cardId, live.outage ? OUTAGE_OVER : LIMIT_LIFTED);
-    });
+    live.lifts = atTime(at, () => this.limitOver(cardId, live));
+  }
+
+  /** The limit the worker waits for is over: it goes on where it stopped, if it is still at work on the card. */
+  private limitOver(cardId: string, live: Live) {
+    clearTimeout(live.lifts);
+    live.lifts = undefined;
+    if (this.live.get(cardId) !== live || !this.goesOnAfterLimit(cardId)) return;
+    this.deliver(cardId, live.outage ? OUTAGE_OVER : LIMIT_LIFTED);
+  }
+
+  /** The limit of `harness` (on `host`, else here) lifted before its time: the workers waiting for it go on now. */
+  private limitLifted(harness: Harness, host: string | null) {
+    for (const [cardId, live] of [...this.live]) {
+      if (!live.lifts || live.host !== host || (live.on && live.on.harness !== harness)) continue;
+      if (!live.outage) live.tryingEarly = live.limited;
+      this.limitOver(cardId, live);
+    }
   }
 
   /** Whether the card's worker goes on by itself once the usage limit lifts: it is at work on the card, not waiting for the owner. */
@@ -3722,6 +3742,7 @@ export class Workers {
   private unlimited(cardId: string, live: Live) {
     live.limited = undefined;
     live.outage = undefined;
+    live.tryingEarly = undefined;
     const before = live.statusBefore;
     live.statusBefore = undefined;
     if (before !== undefined) this.o.board.work(cardId, { status_line: before });

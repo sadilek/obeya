@@ -453,7 +453,7 @@ describe('the Coordinator remembers', () => {
     expect(heard.token).toBeDefined();
   });
 
-  test('starting a queued card starts it now despite the likely conflict; one still being checked starts by itself', async () => {
+  test('starting a queued card starts it now despite the likely conflict, one still being checked without waiting for the check', async () => {
     const running = board.create({ title: 'Export', x: 0, y: 0 });
     board.work(running.id, { state: 'working' });
     const behind = board.create({ title: 'Archiv', x: 0, y: 0 });
@@ -466,13 +466,14 @@ describe('the Coordinator remembers', () => {
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`${tag(behind)} [queued behind "Export"] "Archiv"`);
     expect(s.inbox[0]).toContain(`${tag(checking)} [queued: Obeya checks it for merge conflicts] "Login"`);
-    const refused = await s.call('act', { actions: [{ do: 'start', card: tag(behind) }, { do: 'start', card: tag(checking) }], confirm: 'Beide starten.' });
-    expect(refused).toContain(`action 2 (start on ${tag(checking)}): Obeya is still checking the card`);
-    s.call('act', { actions: [{ do: 'start', card: tag(behind) }], confirm: '„Archiv“ startet trotz Überschneidung.' });
+    s.call('act', { actions: [{ do: 'start', card: tag(behind) }, { do: 'start', card: tag(checking) }], confirm: 'Beide starten.' });
     s.emit({ type: 'idle' });
     k.arm((await heard).token!);
     await ran(k);
-    expect(executed).toEqual([{ do: 'force', card: behind.id }]);
+    expect(executed).toEqual([
+      { do: 'force', card: behind.id },
+      { do: 'force', card: checking.id },
+    ]);
   });
 
   test('a queued card is taken out of the queue; one that waits for nothing is not', async () => {
@@ -776,6 +777,24 @@ describe('the usage limit', () => {
     expect(board.snapshot().talk[0]!.reply).toBe('„Export“ startet.');
     await until(() => executed.length);
     expect(executed).toEqual([{ do: 'start', card: board.snapshot().items[0]!.id }]);
+  });
+
+  test('held words are read at once when the limit of the Coordinator’s harness here lifts early, not that of another harness or machine', async () => {
+    board.create({ title: 'Export', x: 0, y: 0 });
+    const k = limited();
+    const heard = k.hear('starte Export', {});
+    await settle();
+    lifts(3_600_000);
+    await heard;
+    expect(runtime.sessions).toHaveLength(1);
+    k.limitLifted('codex', null);
+    k.limitLifted('claude', 'Workhorse');
+    await settle();
+    expect(runtime.sessions).toHaveLength(1);
+    k.limitLifted('claude', null);
+    await until(() => runtime.sessions.length === 2);
+    expect(runtime.last.inbox.at(-1)).toContain("the account's usage limit kept you from reading it until now");
+    k.shutdown();
   });
 
   test('later words try the held ones first and, while the limit holds, wait behind them; on a card the wait is said once', async () => {

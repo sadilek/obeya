@@ -252,8 +252,8 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
 export const CardView = memo(
   function CardView({ item, b, lifted, dragging, pop, lit, repoName, els, onStart, onArchive, dep, onHover, underway }: CardProps) {
     const shape = shapeOf(item);
-    // a card the Coordinator is checking has nothing to start yet
-    const startable = item.state === 'planned' && (!item.queue || 'behind' in item.queue);
+    // queued or still checked by the Coordinator, it starts anyway
+    const startable = item.state === 'planned' && (!item.queue || 'behind' in item.queue || 'checking' in item.queue);
     // as "Archive" in the unfolded card
     const archivable = !item.archivedAt && !archiveRefusal(item);
     const cls = [
