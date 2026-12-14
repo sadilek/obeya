@@ -501,9 +501,10 @@ function responsibleApp(): string | undefined {
 async function silenceSpeech(port: number, source: string) {
   const { webSocketDebuggerUrl } = await http(port, '/json/version');
   const connection = await connect(webSocketDebuggerUrl);
-  // sent without waiting for the answers: a target may be gone before it answers
+  // a target's commands are sent without waiting for the answers: it may be gone before it answers
   const send = (method: string, params: object = {}, sessionId?: string) => void connection.send(method, params, sessionId).catch(() => {});
-  const autoAttach = (sessionId?: string) => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+  const attaching = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+  const autoAttach = (sessionId: string) => send('Target.setAutoAttach', attaching, sessionId);
   connection.on((msg) => {
     if (msg.method !== 'Target.attachedToTarget') return;
     const { sessionId, targetInfo } = msg.params;
@@ -518,7 +519,8 @@ async function silenceSpeech(port: number, source: string) {
       send('Target.detachFromTarget', { sessionId });
     }
   });
-  autoAttach();
+  // answered before `start` says the browser runs: a window a page opens after that waits for the script
+  await connection.send('Target.setAutoAttach', attaching);
 }
 
 async function start(args: string[]) {

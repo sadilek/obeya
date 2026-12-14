@@ -692,7 +692,11 @@ clicks, drags, wheel, held keys, typing, waits and `@selector` targets), with th
 of the owner's earlier private skill `chrome-headless`, so workers' habits carried over. Each Claude
 Code session has its own browser, muted and with the silent `speechSynthesis` (see The demo skill),
 keyed by the session's process (`CLAUDE_PID`); the silencing must be in place before a page's first
-script, in every out-of-process frame and every later document. The browser closes when the session
+script, in every out-of-process frame, every window a page opens and every later document. Chrome
+holds a window a page opens until the browser's own connection has added the script, but not a tab
+`open` creates over CDP: there it went ahead with the navigation, and on Linux the first page's
+scripts ran unsilenced every time (Playwright 1.66, 2026-12-14), so `open` navigates only once the
+blank tab shows the script. The browser closes when the session
 ends, at `stop` or on a signal; on Windows `stop` closes it through CDP, since a signal there kills its
 holder outright, which leaves the browser behind. Chrome there at times closes the connection at
 that close before it answers, without an error (one `stop` in twenty under the CI's load), so a

@@ -193,7 +193,7 @@ describe('browser skill', () => {
     await browser(b, 'stop');
   }, 30_000);
 
-  test("a page's speechSynthesis speaks nothing, from its first script on, in its frames too", async () => {
+  test("a page's speechSynthesis speaks nothing, from its first script on, in its frames and the windows it opens too", async () => {
     const pid = session();
     await browser(pid, 'start');
     // the frame from another site (localhost, not 127.0.0.1) runs in a process of its own
@@ -202,15 +202,21 @@ describe('browser skill', () => {
       hostname: '127.0.0.1',
       fetch: (req) =>
         new Response(
-          new URL(req.url).pathname === '/frame'
-            ? `<script>parent.postMessage('frame ' + !!speechSynthesis.__silent, '*')</script>`
-            : `<button>go</button><script>window.log = ['first ' + !!speechSynthesis.__silent]; addEventListener('message', (e) => log.push(e.data))</script><iframe src="http://localhost:${new URL(req.url).port}/frame"></iframe>`,
+          {
+            '/frame': `<script>parent.postMessage('frame ' + !!speechSynthesis.__silent, '*')</script>`,
+            '/window': `<script>opener.log.push('window ' + !!speechSynthesis.__silent)</script>`,
+          }[new URL(req.url).pathname] ??
+            `<button>go</button><button id="open" onclick="window.open('/window')">open</button><script>window.log = ['first ' + !!speechSynthesis.__silent]; addEventListener('message', (e) => log.push(e.data))</script><iframe src="http://localhost:${new URL(req.url).port}/frame"></iframe>`,
           { headers: { 'content-type': 'text/html' } },
         ),
     });
     const tab = await browser(pid, 'open', `http://127.0.0.1:${server.port}/`);
     await until(async () => (await browser(pid, 'eval', 'log.length')) === '2');
     expect(JSON.parse(await browser(pid, 'eval', 'log'))).toEqual(['first true', 'frame true']);
+    // a window the page opens has it from its first script on too
+    await browser(pid, 'input', 'click:@#open', '--tab', tab);
+    await until(async () => (await browser(pid, 'eval', 'log.length', '--tab', tab)) === '3');
+    expect(await browser(pid, 'eval', 'log[2]', '--tab', tab)).toBe('window true');
     // spoken after a trusted click, it goes on as if said
     const said = await browser(pid, 'input', 'click:@button', `eval:await new Promise((r) => { const u = new SpeechSynthesisUtterance('Lena'); u.onend = () => r('said'); u.onerror = (e) => r(e.error); speechSynthesis.speak(u) })`, '--tab', tab);
     expect(said).toBe('said');
