@@ -3,7 +3,7 @@ import { ANSWERED } from './to-obeya';
 import type { Item } from '../core/types';
 import { agentListens } from '../core/card';
 import { board, canvas, eachTest, restart, runtime, say as tell, settle } from './canvas-fixture';
-import { until } from './testing';
+import { stillClock, until } from './testing';
 
 eachTest({ repo: { git: false }, deps: () => ({ limitMargin: 10 }) });
 
@@ -309,7 +309,7 @@ describe('a proposal reworked by what the owner says', () => {
     const p = proposal();
     canvas.revisions.revise(p.id, 'Excel auch', false);
     const r = reviser()!;
-    r.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => r.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } }));
     r.emit({ type: 'idle' });
     // no error: the proposal waits for its rework, and says until when (read at once, as the limit lifts in a moment)
     expect(board().item(p.id)!.limitedUntil).toBeDefined();

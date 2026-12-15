@@ -9,7 +9,7 @@ import { inform } from './advisor';
 import { answersDir, questionTask } from './answers';
 import { serveAnswerFile } from './serve-files';
 import { board, canvas, dir, eachTest, main, restart, runtime, say, settle } from './canvas-fixture';
-import { type FakeSession, fakeVoicing, until } from './testing';
+import { type FakeSession, fakeVoicing, stillClock, until } from './testing';
 import { BadRequest } from './board';
 
 let notices: Notice[];
@@ -269,7 +269,7 @@ const HIT = "You've hit your session limit · resets 2:40pm (Europe/Berlin)";
 
 /** The usage limit stops the turn of `s`, until `ms` from now. */
 function limit(s: FakeSession, ms: number) {
-  s.emit({ type: 'error', message: HIT, limit: { resetsAt: Date.now() + ms } });
+  stillClock(() => s.emit({ type: 'error', message: HIT, limit: { resetsAt: Date.now() + ms } }));
   s.emit({ type: 'idle' });
 }
 

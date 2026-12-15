@@ -1064,6 +1064,24 @@ export const until = async (done: () => unknown, ms = 3000 * PATIENCE) => {
   for (const end = performance.now() + ms; !(await done()); await Bun.sleep(2)) if (performance.now() > end) throw new Error(`timed out after ${ms} ms: ${done}`);
 };
 
+/**
+ * Runs `fn` with the time of day standing still, until what it returns has settled. For a usage limit
+ * that lifts in a moment: one whose time has passed when Obeya hears of it counts as one that should
+ * have lifted, which is tried again only after a minute, and a busy machine takes that moment easily.
+ */
+export function stillClock<T>(fn: () => T): T {
+  const now = Date.now();
+  const clock = spyOn(Date, 'now').mockReturnValue(now);
+  const on = () => clock.mockRestore();
+  let result: T | undefined;
+  try {
+    result = fn();
+  } finally {
+    if (!(result instanceof Promise)) on();
+  }
+  return result instanceof Promise ? (result.finally(on) as T) : result;
+}
+
 /** Shuts a canvas down (Obeya stopping) and waits for git freeing its workspaces, so their directory can go. */
 export async function ended(canvas: { shutdown(): void; repos: { workers: Workers }[] }) {
   canvas.shutdown();

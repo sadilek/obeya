@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { generic } from '../adapters/generic';
 import type { RepoAdapter } from '../adapters/types';
 import { BadRequest, Board } from './board';
-import { artifact, commit, heard, until, ws } from './testing';
+import { artifact, commit, heard, stillClock, until, ws } from './testing';
 import { board, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setDocs, setWorkers, spaces, state, store, workers } from './workers-fixture';
 import { git, gitOrNull } from './git';
 import { HarnessLimits } from './limits';
@@ -977,7 +977,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
     s.emit({ type: 'idle' });
     await workers.approve(c.id);
     const hit = "You've hit your session limit · resets 2:40pm (Europe/Berlin)";
-    s.emit({ type: 'error', message: hit, limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => s.emit({ type: 'error', message: hit, limit: { resetsAt: Date.now() + 20 } }));
     s.emit({ type: 'idle' });
     const sent = s.inbox.length;
     // no try that runs into the limit again, no question to the owner, and no end of the card either

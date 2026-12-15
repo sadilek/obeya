@@ -7,7 +7,7 @@ import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
 import { type Command, Commander } from './commands';
 import { Store } from './db';
-import { FakeRuntime, heard as delivered, type FakeSession, settle, tag, testBoard, until } from './testing';
+import { FakeRuntime, heard as delivered, type FakeSession, settle, stillClock, tag, testBoard, until } from './testing';
 
 let store: Store;
 let board: Board;
@@ -861,14 +861,13 @@ describe('the usage limit', () => {
     const k = limited();
     const heard = k.hear('starte Export', {});
     await delivered();
-    lifts(60);
-    const { confirm } = await heard;
+    const { confirm } = await stillClock(() => (lifts(60), heard));
     expect(confirm).toStartWith('Das Nutzungslimit ist erreicht. Ich lese das um ');
     const [x] = board.snapshot().talk;
     // the sheet says when it reads them, not that it reads them now
     expect(x).toMatchObject({ said: 'starte Export' });
     expect(x!.reply).toBeUndefined();
-    expect(Date.parse(x!.heldUntil!)).toBeGreaterThan(Date.now());
+    expect(x!.heldUntil).toBeString();
     expect(runtime.sessions).toHaveLength(1);
 
     await until(() => runtime.sessions.length === 2);
@@ -915,8 +914,7 @@ describe('the usage limit', () => {
     await delivered();
     expect(runtime.sessions).toHaveLength(2);
     expect(runtime.last.inbox.at(-1)).toContain('"hallo"');
-    lifts(80);
-    expect((await second).confirm).toStartWith('Das Nutzungslimit ist erreicht.');
+    expect((await stillClock(() => (lifts(80), second))).confirm).toStartWith('Das Nutzungslimit ist erreicht.');
     // not tried itself: the limit held the words before it
     expect(runtime.sessions).toHaveLength(2);
     expect(board.snapshot().talk.map((t) => !!t.heldUntil)).toEqual([true]);

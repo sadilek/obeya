@@ -10,7 +10,7 @@ import { Store } from './db';
 import { Coordinator, overlaps } from './coordinator';
 import { Learner } from './learner';
 import { move, queueOrder, reach } from '../core/queue';
-import { artifact, commit, FakeRuntime, type FakeSession, FakeWorkspaces, gitClone, gitRepo, heard, pass, PATIENCE, removeDir, tag, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, type FakeSession, FakeWorkspaces, gitClone, gitRepo, heard, pass, PATIENCE, removeDir, stillClock, tag, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { type CardWorkspaces, HERE, parseChanges, type WorkspaceOptions, Workspaces } from './workspaces';
 import { git } from './git';
@@ -534,12 +534,12 @@ describe('Coordinator', () => {
     k.request(b.id);
     await settle();
     const s = estimates().at(-1)!;
-    s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } }));
     s.emit({ type: 'idle' });
-    await settle();
-    // it does not start without an estimate: it waits with the Coordinator, and says until when
-    expect(item(b.id)).toMatchObject({ state: 'planned', queue: { checking: true } });
+    // it does not start without an estimate: it waits with the Coordinator, and says until when (read at once, as the limit lifts in a moment)
     expect(item(b.id).limitedUntil).toBeDefined();
+    await settle();
+    expect(item(b.id)).toMatchObject({ state: 'planned', queue: { checking: true } });
     expect(board.events(b.id).some((e) => e.kind === 'error')).toBe(false);
     await until(() => item(b.id).limitedUntil === undefined);
     expect(s.inbox.at(-1)).toContain('usage limit');
@@ -777,11 +777,11 @@ describe('Coordinator names a card the owner left without a title', () => {
     const a = task('Erste Zeile\nmehr');
     const naming = k.name(a.id);
     const s = namings()[0]!;
-    s.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => s.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
     s.emit({ type: 'idle' });
+    expect(item(a.id).limitedUntil).toBeDefined();
     await settle();
     expect(item(a.id).title).toBe('');
-    expect(item(a.id).limitedUntil).toBeDefined();
     await until(() => item(a.id).limitedUntil === undefined);
     s.call('title', { title: 'Zeilen zählen' });
     await naming;

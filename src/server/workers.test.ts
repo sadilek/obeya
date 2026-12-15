@@ -8,7 +8,7 @@ import { BadRequest, Board } from './board';
 import { OBEYA_PLUGIN } from './demo';
 import { Images } from './images';
 import { Restarter } from './self-update';
-import { artifact, commit, heard, until } from './testing';
+import { artifact, commit, heard, stillClock, until } from './testing';
 import { describeTool } from './agent-lines';
 import { board, dir, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
 import { git } from './git';
@@ -804,7 +804,7 @@ describe('workers', () => {
     runtime.last.call('report', { status: 'Exporter steht' });
     runtime.last.emit({ type: 'text', text: 'Ich schreibe die Tests.' });
     const hit = "You've hit your session limit · resets 2:40pm (Europe/Berlin)";
-    runtime.last.emit({ type: 'error', message: hit, limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: hit, limit: { resetsAt: Date.now() + 20 } }));
     runtime.last.emit({ type: 'idle' });
     const sent = runtime.last.inbox.length;
     // no nudge, no question to the owner: the card waits for the limit, and a restart need not wait for it
@@ -884,7 +884,7 @@ describe('workers', () => {
     await workers.start(c.id);
     runtime.last.call('report', { status: 'Exporter steht' });
     const blocked = 'Failed to authenticate. API Error: 403 Attention Required! | Cloudflare';
-    runtime.last.emit({ type: 'error', message: blocked, limit: { resetsAt: Date.now() + 20, outage: true } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: blocked, limit: { resetsAt: Date.now() + 20, outage: true } }));
     runtime.last.emit({ type: 'idle' });
     const sent = runtime.last.inbox.length;
     // no nudge, no question, no error line: the card says what happened and waits
@@ -913,7 +913,7 @@ describe('workers', () => {
     rebuild({ limitMargin: 10 });
     const c = manual();
     await workers.start(c.id);
-    runtime.last.emit({ type: 'error', message: 'API Error: 529 Overloaded', limit: { resetsAt: Date.now() + 10, outage: true } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: 'API Error: 529 Overloaded', limit: { resetsAt: Date.now() + 10, outage: true } }));
     runtime.last.emit({ type: 'idle' });
     await until(() => runtime.last.inbox.at(-1) === OUTAGE_OVER);
     const sent = runtime.last.inbox.length;
@@ -934,7 +934,7 @@ describe('workers', () => {
     runtime.last.call('reply', { text: 'Ich rechne das nach.' });
     runtime.last.call('report', { status: 'Rechne frühes Handeln nach' });
     runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'python3 study.py' } });
-    runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
     runtime.last.emit({ type: 'idle' });
     const sent = runtime.last.inbox.length;
     // the card does not wait for the owner: its worker is still at their words, and says why it rests
@@ -956,7 +956,7 @@ describe('workers', () => {
     await workers.start(c.id);
     runtime.last.call('report', { status: 'Rendere das Demo-Video' });
     runtime.last.emit({ type: 'background', tasks: [{ id: 'render', description: 'node demo.ts' }] });
-    runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
     runtime.last.emit({ type: 'idle', background: 1 });
     const sent = runtime.last.inbox.length;
     expect(state(c.id)).toBe('working');
@@ -988,7 +988,7 @@ describe('workers', () => {
     rebuild({ limitMargin: 10 });
     const c = manual();
     await workers.start(c.id);
-    runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } });
+    stillClock(() => runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
     runtime.last.emit({ type: 'idle' });
     const session = runtime.last;
     const sent = session.inbox.length;
