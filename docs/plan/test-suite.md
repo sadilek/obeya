@@ -186,7 +186,8 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   times, at load averages of 48–79; medians): the five files 75.1 s → 34.1 s, `browser.test.ts`
   57.9 s → 22.4 s, `silent-speech.test.ts` 5.2 s → 2.7 s, `chromium.test.ts` 5.2 s → 0.9 s. In the
   full suite `browser.test.ts` is no longer among the five slowest files (28.7 s; `canvas.test.ts`
-  leads with 47.8 s); wall-clock 92.4 s → 85.4 s in one pair of runs started at a load of 11–12.
+  leads with 47.8 s); wall-clock 92.4 s → 85.4 s in the pair of runs started at a load of 11–12
+  (107.6 s → 113.7 s in another, where the new code started at a load of 78 and the old at 56).
   The projected ~11 s for `browser.test.ts` was not reached under that load: what is left is real
   browsers starting and closing and a Node process per command. `playwright.test.ts`'s WebKit test
   runs only where Playwright's WebKit is installed (neither on a fresh Mac nor in CI).
