@@ -118,8 +118,11 @@ function makeWorkers(adapter: RepoAdapter, workspaces: CardWorkspaces) {
 
 /** Workers built as the setup's, with `options` changed; shut down after the test with the others. */
 export const newWorkers = (options: Partial<WorkerOptions> = {}) => tracked(new Workers({ ...base, ...options }));
-/** Replaces `workers` with `newWorkers(options)`. */
-export const rebuild = (options: Partial<WorkerOptions> = {}) => (workers = newWorkers(options));
+/** Replaces `workers` with `newWorkers(options)`; those it replaces are shut down, as by a restart, and hear of nothing more. */
+export const rebuild = (options: Partial<WorkerOptions> = {}) => {
+  workers.shutdown();
+  return (workers = newWorkers(options));
+};
 
 /**
  * Sets each test in the calling scope up afresh, with `adapter` and `withOrigin` (see `setup`), on real git repositories, and

@@ -2,15 +2,38 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generic } from '../adapters/generic';
+import type { RepoAdapter } from '../adapters/types';
 import { BadRequest, Board } from './board';
 import { artifact, commit, heard, until, ws } from './testing';
-import { board, dir, doc, eachTest, main, manual, newWorkers, rebuild, runtime, setDocs, setup, setWorkers, spaces, state, store, workers } from './workers-fixture';
+import { board, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setDocs, setWorkers, spaces, state, store, workers } from './workers-fixture';
 import { git, gitOrNull } from './git';
 import { HarnessLimits } from './limits';
 
-eachTest({ ...generic, land: 'main', workspaces: 'worktrees' });
+const WORKTREES: RepoAdapter = { ...generic, land: 'main', workspaces: 'worktrees' };
+const CLONES: RepoAdapter = { ...WORKTREES, workspaces: 'clones' };
+
+/** A card whose work landed from the only clone, which another card holds now. */
+async function landedWithoutClone(commitIn: (clone: string, file: string) => unknown) {
+  const c = manual();
+  await workers.start(c.id);
+  const clone = board.row(c.id).workspace!;
+  const branch = board.row(c.id).branch!;
+  commitIn(clone, 'c.ts');
+  const s = runtime.last;
+  s.emit({ type: 'session', id: 'sess-1' });
+  await s.call('ready_for_review', { summary: 'S', demo: artifact() });
+  s.emit({ type: 'idle' });
+  await workers.approve(c.id);
+  s.emit({ type: 'idle' });
+  const d = board.create({ title: 'Andere Karte', x: 0, y: 200 });
+  await workers.start(d.id);
+  expect(board.row(d.id).workspace).toBe(clone);
+  return { c, d, clone, branch };
+}
 
 describe('a worktree per card', () => {
+  eachTest(WORKTREES);
+
   /** A commit of `file` in `path` with `msg` as its text and message. */
   const commitIn = (path: string, file: string, msg: string) => commit(path, file, msg, msg);
 
@@ -45,19 +68,26 @@ describe('a worktree per card', () => {
     expect(board.events(c.id).find((e) => e.text === 'Auch die alten Zählerstände.')!.unread).toBeUndefined();
   });
 
-  test('shut down while git adds a worktree, the workers start nobody once it is there', async () => {
+  /** Git adds worktrees only once let go (`go`; `hold` has it wait again), or after ten seconds, so that a failing test leaves no git behind. */
+  const slowGit = () => {
+    const gate = join(dir, 'go');
     mkdirSync(join(main, '.git/hooks'), { recursive: true });
-    writeFileSync(join(main, '.git/hooks/post-checkout'), '#!/bin/sh\nsleep 0.3\n', { mode: 0o755 });
+    writeFileSync(join(main, '.git/hooks/post-checkout'), `#!/bin/sh\nn=0\nwhile [ ! -e "${gate.replaceAll('\\', '/')}" ] && [ $n -lt 500 ]; do sleep 0.02; n=$((n + 1)); done\n`, { mode: 0o755 });
+    return { go: () => writeFileSync(gate, ''), hold: () => rmSync(gate) };
+  };
+
+  test('shut down while git adds a worktree, the workers start nobody once it is there', async () => {
+    const slow = slowGit();
     const c = manual();
     const started = workers.start(c.id);
     workers.shutdown();
+    slow.go();
     await started;
     expect(runtime.sessions).toHaveLength(0);
   });
 
   test('stopped while git adds its worktree, the card gives it back once git is done; words meanwhile wait for the worker', async () => {
-    mkdirSync(join(main, '.git/hooks'), { recursive: true });
-    writeFileSync(join(main, '.git/hooks/post-checkout'), '#!/bin/sh\nsleep 0.3\n', { mode: 0o755 });
+    const slow = slowGit();
     const c = manual();
     const started = workers.start(c.id);
     expect(board.item(c.id)).toMatchObject({ state: 'working', statusLine: 'Bereitet den Workspace vor …' });
@@ -67,6 +97,7 @@ describe('a worktree per card', () => {
     await workers.stop(c.id);
     expect(board.item(c.id)!.state).toBe('planned');
     expect(board.row(c.id).workspace).toBeNull();
+    slow.go();
     await started;
     expect(runtime.sessions).toHaveLength(0);
     expect(board.item(c.id)!.statusLine).toBeUndefined();
@@ -79,9 +110,11 @@ describe('a worktree per card', () => {
 
     // the owner's words while git works go to the worker that starts
     const d = board.create({ title: 'Ablesung importieren', x: 0, y: 0 });
+    slow.hold();
     const started2 = workers.start(d.id);
     workers.message(d.id, 'Auch die alten Zählerstände.');
     expect(runtime.sessions).toHaveLength(1);
+    slow.go();
     await started2;
     const s = runtime.last;
     expect(s.inbox[0]).toContain('Ablesung importieren');
@@ -295,39 +328,8 @@ describe('a worktree per card', () => {
     expect(sc.inbox.at(-1)).not.toContain('could not land');
   });
 
-  test('an approval while a restart is due that cannot land: the worker leaves the conflict until Obeya resumes it', async () => {
-    const a = manual();
-    const b = board.create({ title: 'Zweite Karte', x: 0, y: 0 });
-    await workers.start(a.id);
-    await workers.start(b.id);
-    commitIn(board.row(a.id).workspace!, 'same.ts', 'A');
-    commitIn(board.row(b.id).workspace!, 'same.ts', 'B');
-    const sa = runtime.sessions.find((s) => s.spec.cwd === board.row(a.id).workspace)!;
-    const sb = runtime.sessions.find((s) => s.spec.cwd === board.row(b.id).workspace)!;
-    await sa.call('ready_for_review', { summary: 'S', demo: artifact() });
-    await workers.approve(a.id);
-    await sb.call('ready_for_review', { summary: 'S', demo: artifact() });
-    sb.emit({ type: 'idle' });
-    // the landing of the first card is about to restart Obeya; the owner approves the second meanwhile
-    workers.restartDue({ reason: 'code', deadline: Date.now() + 12 * 60_000 });
-    expect(board.events(b.id).at(-1)).not.toMatchObject({ kind: 'state', text: expect.stringContaining('Neustart') });
-    await workers.approve(b.id);
-    expect(state(b.id)).toBe('working');
-    expect(sb.inbox.at(-1)).toContain('conflicts in same.ts');
-    expect(sb.inbox.at(-1)).toContain('Obeya is about to restart (new code landed on main)');
-    expect(sb.inbox.at(-1)).toContain('leave the work it asks for until Obeya resumes you, and end your turn, without handing over');
-    expect(sb.inbox.at(-1)).not.toContain('finish the step you are in');
-    expect(board.events(b.id).at(-1)).toMatchObject({ kind: 'state', author: 'obeya', text: 'Obeya wartet auf einen Neustart; der Agent macht danach weiter.' });
-    // it ends the turn at once: paused, the approval still held for the handover after the restart
-    sb.emit({ type: 'idle' });
-    expect(workers.busyCards()).not.toContain(b.id);
-    expect(state(b.id)).toBe('working');
-    expect(board.row(b.id).approved_at).toBeTruthy();
-    expect(board.events(b.id).at(-1)).toMatchObject({ kind: 'state', text: 'Pausiert bis zum Neustart von Obeya.' });
-  });
-
   test('an approval that could not land holds: the worker brings the branch up to date and it lands', async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'worktrees', app: { run: 'bun start' } });
+    rebuild({ adapter: { ...WORKTREES, app: { run: 'bun start' } } });
     const demo = join(dir, 'demo');
     mkdirSync(demo);
     writeFileSync(join(demo, 'demo.mp4'), '0');
@@ -489,12 +491,182 @@ describe('a worktree per card', () => {
     expect(git(main, 'branch', '--list', branch)).toBe('');
   });
 
+  test("an idea's plan doc that lands is remembered for the project it becomes", async () => {
+    const i = board.create({ idea: true, title: 'Groß', x: 0, y: 0 });
+    board.work(i.id, { state: 'planned' });
+    await workers.start(i.id);
+    const wi = board.row(i.id).workspace!;
+    mkdirSync(join(wi, 'docs/plan'), { recursive: true });
+    writeFileSync(join(wi, 'docs/plan/README.md'), 'x');
+    commitIn(wi, 'docs/plan/gross.md', '# Groß');
+    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
+    await workers.approve(i.id);
+    expect(state(i.id)).toBe('live');
+    expect(JSON.parse(board.row(i.id).plan_docs!)).toEqual(['docs/plan/README.md', 'docs/plan/gross.md']);
+    // the project takes the idea's place; the idea goes once its worker is done after the landing
+    setDocs([doc, { file: 'docs/plan/gross.md', title: 'Groß', goal: 'G', workstreams: [ws('W1')], markdown: '' }]);
+    board.docsChanged();
+    expect(board.snapshot().items.find((p) => p.title === 'Groß' && p.kind === 'project')).toMatchObject({ origin: i.id, x: 0, y: 0 });
+    expect(board.item(i.id)).toBeDefined();
+    runtime.last.emit({ type: 'idle' });
+    expect(board.item(i.id)).toMatchObject({ finishing: true });
+    runtime.last.emit({ type: 'idle' });
+    expect(board.item(i.id)).toBeUndefined();
+    expect(board.archived.all().map((a) => a.id)).toContain(i.id);
+  });
+
+  test('a stopped card keeps its worktree and picks it up again', async () => {
+    const a = manual();
+    await workers.start(a.id);
+    const wa = board.row(a.id).workspace!;
+    writeFileSync(join(wa, 'draft.ts'), 'draft');
+    await workers.stop(a.id);
+    await workers.start(a.id);
+    expect(board.row(a.id).workspace).toBe(wa);
+    expect(git(wa, 'status', '--porcelain')).toContain('draft.ts');
+  });
+
+  test('a deleted card loses its worktree once nothing in it is uncommitted; its branch stays, and a restored card starts there again', async () => {
+    const a = manual();
+    await workers.start(a.id);
+    const wa = board.row(a.id).workspace!;
+    const branch = board.row(a.id).branch!;
+    commitIn(wa, 'a.ts', 'A');
+    await workers.stop(a.id);
+    board.remove(a.id);
+    await heard();
+    await workers.freed();
+    expect(existsSync(wa)).toBe(false);
+    expect(spaces.leasedBy(a.id)).toBeNull();
+    expect(git(main, 'branch', '--list', branch)).toContain(branch);
+    board.restore(a.id);
+    workers.restored(a.id);
+    await workers.start(a.id);
+    expect(git(board.row(a.id).workspace!, 'log', '--format=%s', '-1')).toBe('A');
+  });
+
+  test('a deleted card whose worktree holds uncommitted changes keeps it as it is', async () => {
+    const a = manual();
+    await workers.start(a.id);
+    const wa = board.row(a.id).workspace!;
+    writeFileSync(join(wa, 'draft.ts'), 'draft');
+    await workers.stop(a.id);
+    board.remove(a.id);
+    await heard();
+    expect(git(wa, 'status', '--porcelain')).toContain('draft.ts');
+    expect(spaces.leasedBy(a.id)).toBe(wa);
+  });
+});
+
+describe('a finished card while no clone is free', () => {
+  eachTest(CLONES);
+
+  test('asked about a finished card while no clone is free, its worker answers in a temporary worktree at its branch', async () => {
+    const { c, clone, branch } = await landedWithoutClone(commit);
+    workers.message(c.id, 'Wie lade ich das Video hoch?');
+    await workers.prepared();
+    const f = runtime.last;
+    expect(f.spec.resume).toBe('sess-1');
+    const tree = board.row(c.id).workspace!;
+    expect(f.spec.cwd).toBe(tree);
+    expect(tree).toBe(join(dir, 'ws', 'follow-up', c.id.slice(0, 8)));
+    expect(git(tree, 'rev-parse', 'HEAD')).toBe(git(clone, 'rev-parse', branch));
+    // it took no clone
+    expect(spaces.list().map((w) => w.card_id)).not.toContain(c.id);
+    expect(f.inbox[0]).toContain('temporary worktree');
+    expect(f.inbox[0]).toContain('need_clone');
+    expect(f.spec.tools.map((t) => t.name)).toContain('need_clone');
+    expect(board.item(c.id)).toMatchObject({ state: 'live', finishing: true, followUp: true });
+    f.call('reply', { text: 'Mit gh release upload.' });
+    f.emit({ type: 'idle' });
+    expect(f.closed).toBe(true);
+    expect(board.item(c.id)!.finishing).toBeUndefined();
+    expect(board.row(c.id).workspace).toBeNull();
+    // removed in the background, its entry in the clone pruned
+    await until(() => !existsSync(tree) && gitOrNull(clone, 'worktree', 'list')?.split('\n').length === 1);
+  });
+});
+
+describe('a follow-up that needs a clone while none is free', () => {
+  eachStateTest(CLONES);
+
+  test('a follow-up whose agent needs a full clone waits for the next free one and goes on there by itself', async () => {
+    const { c, d, clone } = await landedWithoutClone((clone, file) => fake.commit(clone, file));
+    workers.message(c.id, 'Läuft die Demo noch?');
+    await workers.prepared();
+    const f = runtime.last;
+    const tree = board.row(c.id).workspace!;
+    expect(f.call('need_clone', {})).toContain('Recorded');
+    f.emit({ type: 'idle' });
+    expect(f.closed).toBe(true);
+    await until(() => !existsSync(tree));
+    expect(board.row(c.id).workspace).toBeNull();
+    expect(board.item(c.id)).toMatchObject({ state: 'live', finishing: true, followUp: true, waitsForClone: true, statusLine: 'Wartet auf Workspace' });
+    // the owner's words meanwhile wait for it
+    workers.message(c.id, 'Und die Untertitel?');
+    expect(runtime.last).toBe(f);
+    expect(workers.takeClone(c.id)).toBe(false);
+    await workers.stop(d.id);
+    expect(workers.takeClone(c.id)).toBe(true);
+    await workers.prepared();
+    const g = runtime.last;
+    expect(g).not.toBe(f);
+    expect(g.spec.resume).toBe('sess-1');
+    expect(g.spec.cwd).toBe(clone);
+    expect(g.spec.tools.map((t) => t.name)).not.toContain('need_clone');
+    expect(g.inbox[0]).toContain('A clone is free now');
+    expect(g.inbox[0]).toContain('Und die Untertitel?');
+    expect(board.item(c.id)!.waitsForClone).toBeUndefined();
+    expect(board.item(c.id)!.statusLine).toBeUndefined();
+    g.call('reply', { text: 'Ja.' });
+    g.emit({ type: 'idle' });
+    expect(g.closed).toBe(true);
+    expect(board.item(c.id)!.finishing).toBeUndefined();
+    expect(fake.list().map((w) => w.card_id)).toEqual([null]);
+  });
+
+  test('a follow-up waiting for a clone ends when the owner stops it', async () => {
+    const { c } = await landedWithoutClone((clone, file) => fake.commit(clone, file));
+    workers.message(c.id, 'Läuft die Demo noch?');
+    await workers.prepared();
+    runtime.last.call('need_clone', {});
+    runtime.last.emit({ type: 'idle' });
+    await workers.stop(c.id);
+    expect(board.item(c.id)!.finishing).toBeUndefined();
+    expect(workers.takeClone(c.id)).toBe(false);
+  });
+});
+
+describe('what remains after the landing, and limits and restarts on the way', () => {
+  eachStateTest(WORKTREES);
+
+  test('an approval while a restart is due that cannot land: the worker leaves the conflict until Obeya resumes it', async () => {
+    const { card: b, session: sb } = await handedOver({ commit: 'same.ts' });
+    fake.refuses = { code: 'landConflict', worker: true, detail: 'conflicts in same.ts', files: ['same.ts'] };
+    // another card's landing is about to restart Obeya; the owner approves this one meanwhile
+    workers.restartDue({ reason: 'code', deadline: Date.now() + 12 * 60_000 });
+    expect(board.events(b.id).at(-1)).not.toMatchObject({ kind: 'state', text: expect.stringContaining('Neustart') });
+    await workers.approve(b.id);
+    expect(state(b.id)).toBe('working');
+    expect(sb.inbox.at(-1)).toContain('conflicts in same.ts');
+    expect(sb.inbox.at(-1)).toContain('Obeya is about to restart (new code landed on main)');
+    expect(sb.inbox.at(-1)).toContain('leave the work it asks for until Obeya resumes you, and end your turn, without handing over');
+    expect(sb.inbox.at(-1)).not.toContain('finish the step you are in');
+    expect(board.events(b.id).at(-1)).toMatchObject({ kind: 'state', author: 'obeya', text: 'Obeya wartet auf einen Neustart; der Agent macht danach weiter.' });
+    // it ends the turn at once: paused, the approval still held for the handover after the restart
+    sb.emit({ type: 'idle' });
+    expect(workers.busyCards()).not.toContain(b.id);
+    expect(state(b.id)).toBe('working');
+    expect(board.row(b.id).approved_at).toBeTruthy();
+    expect(board.events(b.id).at(-1)).toMatchObject({ kind: 'state', text: 'Pausiert bis zum Neustart von Obeya.' });
+  });
+
   test('asked about a live card, its worker is resumed in a fresh workspace, answers, and ends again', async () => {
     const ended: string[] = [];
     rebuild({ onWorkEnded: (id) => void ended.push(id) });
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     const s = runtime.last;
     s.emit({ type: 'session', id: 'sess-1' });
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
@@ -556,97 +728,6 @@ describe('a worktree per card', () => {
     expect(board.item(c.id)!.finishing).toBeUndefined();
   });
 
-  /** A card whose work landed from the only clone, which another card holds now. */
-  async function landedWithoutClone() {
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
-    const c = manual();
-    await workers.start(c.id);
-    const clone = board.row(c.id).workspace!;
-    const branch = board.row(c.id).branch!;
-    commitIn(clone, 'c.ts', 'C');
-    const s = runtime.last;
-    s.emit({ type: 'session', id: 'sess-1' });
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
-    await workers.approve(c.id);
-    s.emit({ type: 'idle' });
-    const d = board.create({ title: 'Andere Karte', x: 0, y: 200 });
-    await workers.start(d.id);
-    expect(board.row(d.id).workspace).toBe(clone);
-    return { c, d, clone, branch };
-  }
-
-  test('asked about a finished card while no clone is free, its worker answers in a temporary worktree at its branch', async () => {
-    const { c, clone, branch } = await landedWithoutClone();
-    workers.message(c.id, 'Wie lade ich das Video hoch?');
-    await workers.prepared();
-    const f = runtime.last;
-    expect(f.spec.resume).toBe('sess-1');
-    const tree = board.row(c.id).workspace!;
-    expect(f.spec.cwd).toBe(tree);
-    expect(tree).toBe(join(dir, 'ws', 'follow-up', c.id.slice(0, 8)));
-    expect(git(tree, 'rev-parse', 'HEAD')).toBe(git(clone, 'rev-parse', branch));
-    // it took no clone
-    expect(spaces.list().map((w) => w.card_id)).not.toContain(c.id);
-    expect(f.inbox[0]).toContain('temporary worktree');
-    expect(f.inbox[0]).toContain('need_clone');
-    expect(f.spec.tools.map((t) => t.name)).toContain('need_clone');
-    expect(board.item(c.id)).toMatchObject({ state: 'live', finishing: true, followUp: true });
-    f.call('reply', { text: 'Mit gh release upload.' });
-    f.emit({ type: 'idle' });
-    expect(f.closed).toBe(true);
-    expect(board.item(c.id)!.finishing).toBeUndefined();
-    expect(board.row(c.id).workspace).toBeNull();
-    // removed in the background, its entry in the clone pruned
-    await until(() => !existsSync(tree) && gitOrNull(clone, 'worktree', 'list')?.split('\n').length === 1);
-  });
-
-  test('a follow-up whose agent needs a full clone waits for the next free one and goes on there by itself', async () => {
-    const { c, d, clone } = await landedWithoutClone();
-    workers.message(c.id, 'Läuft die Demo noch?');
-    await workers.prepared();
-    const f = runtime.last;
-    const tree = board.row(c.id).workspace!;
-    expect(f.call('need_clone', {})).toContain('Recorded');
-    f.emit({ type: 'idle' });
-    expect(f.closed).toBe(true);
-    await until(() => !existsSync(tree));
-    expect(board.row(c.id).workspace).toBeNull();
-    expect(board.item(c.id)).toMatchObject({ state: 'live', finishing: true, followUp: true, waitsForClone: true, statusLine: 'Wartet auf Workspace' });
-    // the owner's words meanwhile wait for it
-    workers.message(c.id, 'Und die Untertitel?');
-    expect(runtime.last).toBe(f);
-    expect(workers.takeClone(c.id)).toBe(false);
-    await workers.stop(d.id);
-    expect(workers.takeClone(c.id)).toBe(true);
-    await workers.prepared();
-    const g = runtime.last;
-    expect(g).not.toBe(f);
-    expect(g.spec.resume).toBe('sess-1');
-    expect(g.spec.cwd).toBe(clone);
-    expect(g.spec.tools.map((t) => t.name)).not.toContain('need_clone');
-    expect(g.inbox[0]).toContain('A clone is free now');
-    expect(g.inbox[0]).toContain('Und die Untertitel?');
-    expect(board.item(c.id)!.waitsForClone).toBeUndefined();
-    expect(board.item(c.id)!.statusLine).toBeUndefined();
-    g.call('reply', { text: 'Ja.' });
-    g.emit({ type: 'idle' });
-    expect(g.closed).toBe(true);
-    expect(board.item(c.id)!.finishing).toBeUndefined();
-    expect(spaces.list().map((w) => w.card_id)).toEqual([null]);
-  });
-
-  test('a follow-up waiting for a clone ends when the owner stops it', async () => {
-    const { c } = await landedWithoutClone();
-    workers.message(c.id, 'Läuft die Demo noch?');
-    await workers.prepared();
-    runtime.last.call('need_clone', {});
-    runtime.last.emit({ type: 'idle' });
-    await workers.stop(c.id);
-    expect(board.item(c.id)!.finishing).toBeUndefined();
-    expect(workers.takeClone(c.id)).toBe(false);
-  });
-
   test('a finished card no agent worked on cannot be asked about', () => {
     const c = manual();
     board.work(c.id, { state: 'live' });
@@ -659,7 +740,7 @@ describe('a worktree per card', () => {
     const c = manual();
     await workers.start(c.id);
     const wc = board.row(c.id).workspace!;
-    commitIn(wc, 'c.ts', 'C');
+    fake.commit(wc, 'c.ts');
     const s = runtime.last;
     s.emit({ type: 'session', id: 'sess-1' });
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
@@ -692,7 +773,7 @@ describe('a worktree per card', () => {
   test('stopping a worker that finishes after the landing frees its worktree; the card stays live', async () => {
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
     await workers.approve(c.id);
@@ -701,13 +782,13 @@ describe('a worktree per card', () => {
     expect(runtime.last.closed).toBe(true);
     await workers.freed();
     expect(board.row(c.id).workspace).toBeNull();
-    expect(git(main, 'worktree', 'list').split('\n')).toHaveLength(1);
+    expect(fake.list()).toEqual([]);
   });
 
   test('a turn after the landing that an error cut off is tried once more, then goes to the owner; the card does not finish', async () => {
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     const s = runtime.last;
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
     s.emit({ type: 'idle' });
@@ -737,7 +818,7 @@ describe('a worktree per card', () => {
   test('a worker that works on by itself after its failed turn went to the owner takes the question back, and the card stays live', async () => {
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     const s = runtime.last;
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
     s.emit({ type: 'idle' });
@@ -755,7 +836,7 @@ describe('a worktree per card', () => {
     const c = manual();
     await workers.start(c.id);
     const wc = board.row(c.id).workspace!;
-    commitIn(wc, 'c.ts', 'C');
+    fake.commit(wc, 'c.ts');
     const s = runtime.last;
     s.emit({ type: 'session', id: 'sess-1' });
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
@@ -791,7 +872,7 @@ describe('a worktree per card', () => {
     const c = manual();
     await workers.start(c.id);
     const wc = board.row(c.id).workspace!;
-    commitIn(wc, 'c.ts', 'C');
+    fake.commit(wc, 'c.ts');
     const s = runtime.last;
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
     s.emit({ type: 'idle' });
@@ -817,7 +898,7 @@ describe('a worktree per card', () => {
   test('a turn after the landing that an error cut off while a restart is due waits for the restart, which resumes it', async () => {
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     const s = runtime.last;
     s.emit({ type: 'session', id: 'sess-1' });
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
@@ -890,7 +971,7 @@ describe('a worktree per card', () => {
     rebuild({ limitMargin: 30 });
     const c = manual();
     await workers.start(c.id);
-    commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
+    fake.commit(board.row(c.id).workspace!, 'c.ts');
     const s = runtime.last;
     await s.call('ready_for_review', { summary: 'S', demo: artifact() });
     s.emit({ type: 'idle' });
@@ -915,71 +996,5 @@ describe('a worktree per card', () => {
     s.emit({ type: 'idle' });
     expect(s.closed).toBe(true);
     expect(board.item(c.id)!.finishing).toBeUndefined();
-  });
-
-  test("an idea's plan doc that lands is remembered for the project it becomes", async () => {
-    const i = board.create({ idea: true, title: 'Groß', x: 0, y: 0 });
-    board.work(i.id, { state: 'planned' });
-    await workers.start(i.id);
-    const wi = board.row(i.id).workspace!;
-    mkdirSync(join(wi, 'docs/plan'), { recursive: true });
-    writeFileSync(join(wi, 'docs/plan/README.md'), 'x');
-    commitIn(wi, 'docs/plan/gross.md', '# Groß');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    await workers.approve(i.id);
-    expect(state(i.id)).toBe('live');
-    expect(JSON.parse(board.row(i.id).plan_docs!)).toEqual(['docs/plan/README.md', 'docs/plan/gross.md']);
-    // the project takes the idea's place; the idea goes once its worker is done after the landing
-    setDocs([doc, { file: 'docs/plan/gross.md', title: 'Groß', goal: 'G', workstreams: [ws('W1')], markdown: '' }]);
-    board.docsChanged();
-    expect(board.snapshot().items.find((p) => p.title === 'Groß' && p.kind === 'project')).toMatchObject({ origin: i.id, x: 0, y: 0 });
-    expect(board.item(i.id)).toBeDefined();
-    runtime.last.emit({ type: 'idle' });
-    expect(board.item(i.id)).toMatchObject({ finishing: true });
-    runtime.last.emit({ type: 'idle' });
-    expect(board.item(i.id)).toBeUndefined();
-    expect(board.archived.all().map((a) => a.id)).toContain(i.id);
-  });
-
-  test('a stopped card keeps its worktree and picks it up again', async () => {
-    const a = manual();
-    await workers.start(a.id);
-    const wa = board.row(a.id).workspace!;
-    writeFileSync(join(wa, 'draft.ts'), 'draft');
-    await workers.stop(a.id);
-    await workers.start(a.id);
-    expect(board.row(a.id).workspace).toBe(wa);
-    expect(git(wa, 'status', '--porcelain')).toContain('draft.ts');
-  });
-
-  test('a deleted card loses its worktree once nothing in it is uncommitted; its branch stays, and a restored card starts there again', async () => {
-    const a = manual();
-    await workers.start(a.id);
-    const wa = board.row(a.id).workspace!;
-    const branch = board.row(a.id).branch!;
-    commitIn(wa, 'a.ts', 'A');
-    await workers.stop(a.id);
-    board.remove(a.id);
-    await heard();
-    await workers.freed();
-    expect(existsSync(wa)).toBe(false);
-    expect(spaces.leasedBy(a.id)).toBeNull();
-    expect(git(main, 'branch', '--list', branch)).toContain(branch);
-    board.restore(a.id);
-    workers.restored(a.id);
-    await workers.start(a.id);
-    expect(git(board.row(a.id).workspace!, 'log', '--format=%s', '-1')).toBe('A');
-  });
-
-  test('a deleted card whose worktree holds uncommitted changes keeps it as it is', async () => {
-    const a = manual();
-    await workers.start(a.id);
-    const wa = board.row(a.id).workspace!;
-    writeFileSync(join(wa, 'draft.ts'), 'draft');
-    await workers.stop(a.id);
-    board.remove(a.id);
-    await heard();
-    expect(git(wa, 'status', '--porcelain')).toContain('draft.ts');
-    expect(spaces.leasedBy(a.id)).toBe(wa);
   });
 });

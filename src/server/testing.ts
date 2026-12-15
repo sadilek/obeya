@@ -329,6 +329,8 @@ export class FakeWorkspaces implements CardWorkspaces {
   readonly main: Map<string, string>;
   /** The commits that landed on the main branch, oldest first. */
   readonly landed: { from: string; to: string; files: string[] }[] = [];
+  /** Why the next landing does not go through, as git would find it (a conflict, say); it goes through again after that. */
+  refuses: LandProblem | null = null;
   private head: string;
   private ids = 0;
   private branches = new Map<string, FakeBranch>();
@@ -524,6 +526,9 @@ export class FakeWorkspaces implements CardWorkspaces {
     if (!path || !branch) return { code: 'land', worker: true, detail: 'the card has no workspace' };
     if (this.uncommitted(path).size) return { code: 'landDirty', worker: true, detail: 'uncommitted changes in the workspace' };
     if (!branch.commits.length) return { code: 'landEmpty', worker: true, detail: 'the branch has no commits' };
+    const problem = this.refuses;
+    this.refuses = null;
+    if (problem) return problem;
     const files = this.changed(cardId);
     for (const file of files) {
       const text = branch.files.get(file);
