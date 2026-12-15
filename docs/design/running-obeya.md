@@ -1155,9 +1155,10 @@ beside the scratch dirs.
   the time: with Bun's 5 s, half the suite timed out there. On macOS in CI (where `CI` is set) twice
   the time (2026-12-14): GitHub's macOS runner, mostly a virtual M1 with three cores, ran the suite
   at a load of 20 to 35 with memory four-fifths free, and in about one run in four another test missed
-  its deadline, each passing on its own. Rejected: fewer test files at a time, which left the load
-  nearly as high (it comes from the processes the tests start) and made the run longer. The checks'
-  runner sets that timeout, so a
+  its deadline, each passing on its own. Fewer test files at a time are a workable alternative or
+  addition, compared in a few runs only: with two test processes instead of three, the mean load on
+  the three cores was about 17 instead of 27, the runs took 428 s on average instead of 393 s (313
+  to 484 s against 271 to 481 s), and all four passed. The checks' runner sets that timeout, so a
   `--timeout` given to it still holds. A repository's main branch and its commit are read with
   one `for-each-ref` (2026-10-15), not four to seven calls each time.
 - **Tests run a file per process** (`bun test --parallel`, Bun 1.4+, 2026-10-15): one after the other

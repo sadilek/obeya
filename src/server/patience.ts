@@ -9,7 +9,9 @@
  * the processes the tests start keep its load at 20 to 35 through the run (memory stays four-fifths
  * free): a test that takes half a second on a developer's Mac took up to three and a half there,
  * and a different one failed a deadline in about one run in four (2026-12-14). Fewer test files
- * at a time did not help: the load is the tests' own processes, and the run took longer.
+ * at a time are a workable alternative or addition: with two instead of three, the mean load there
+ * was about 17 instead of 27, the runs took 428 s instead of 393 s on average, and all four passed
+ * (too few runs to tell which of the two helps more).
  * `OBEYA_TEST_PATIENCE` sets it; `bun run test` gives Bun's timeout by it (`scripts/test.ts`).
  */
 export const PATIENCE = Number(process.env.OBEYA_TEST_PATIENCE) || (process.platform === 'win32' ? 5 : process.platform === 'darwin' && !/^(|0|false)$/i.test(process.env.CI ?? '') ? 2 : 1);
