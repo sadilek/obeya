@@ -10,35 +10,51 @@ import { Store } from './db';
 import { Coordinator, overlaps } from './coordinator';
 import { Learner } from './learner';
 import { move, queueOrder, reach } from '../core/queue';
-import { artifact, commit, FakeRuntime, type FakeSession, gitClone, gitRepo, PATIENCE, removeDir, tag, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, type FakeSession, FakeWorkspaces, gitClone, gitRepo, heard, PATIENCE, removeDir, tag, testBoard, until } from './testing';
 import { Workers } from './workers';
-import { HERE, parseChanges, Workspaces } from './workspaces';
+import { type CardWorkspaces, HERE, parseChanges, type WorkspaceOptions, Workspaces } from './workspaces';
 import { git } from './git';
 import { withLimitWait } from './runtime';
 
 let dir: string;
+let main: string;
 let board: Board;
 let runtime: FakeRuntime;
 let workers: Workers;
-let workspaces: Workspaces;
+let workspaces: CardWorkspaces;
 let k: Coordinator;
 let docs: PlanDoc[];
 
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'obeya-k-'));
-  const main = join(dir, 'main');
-  gitRepo(main);
+/** A board with its workers and Coordinator, the cards working in what `make` gives, in place of the ones before. */
+function setup<W extends CardWorkspaces>(make: (store: Store) => W): W {
   const store = new Store(':memory:');
-  docs = [];
   board = testBoard({ store, docs: () => docs, path: main });
-  const adapter = { ...generic, land: 'main' as const, workspaces: 'worktrees' as const, softPaths: ['docs/'] };
-  workspaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'ws') });
-  runtime = new FakeRuntime();
+  const spaces = make(store);
+  workspaces = spaces;
+  const adapter = { ...generic, land: 'main' as const, workspaces: spaces.mode as 'clones' | 'worktrees', softPaths: ['docs/'] };
+  workers?.shutdown();
   workers = new Workers({ board, runtime, workspaces, adapter });
   k = new Coordinator({ board, runtime, home: () => main, repoFor: () => ({ workers, workspaces, adapter, path: main }), holdMs: 0 });
+  return spaces;
+}
+/** The cards work in worktrees without git, as they do unless a test sets up otherwise. */
+let fake: FakeWorkspaces;
+/** The cards work in worktrees of a git repository. */
+const gitWorktrees = (o: Partial<WorkspaceOptions> = {}) => {
+  gitRepo(main);
+  setup((store) => new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'git-ws'), ...o }));
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'obeya-k-'));
+  main = join(dir, 'main');
+  docs = [];
+  runtime = new FakeRuntime();
+  fake = setup((store) => new FakeWorkspaces(store, { mode: 'worktrees', dir: join(dir, 'ws') }));
 });
 afterEach(async () => {
   workers.shutdown();
+  await workers.freed();
   await removeDir(dir);
 });
 
@@ -48,7 +64,7 @@ afterEach(async () => {
  * takes a moment, a few seconds on a busy Windows machine.
  */
 async function settle() {
-  await Bun.sleep(5);
+  await heard();
   const asking = () => runtime.sessions.some((s) => !s.closed && s.spec.tools.some((t) => t.name === 'scope' || t.name === 'schedule'));
   const judging = () => (k.deciding || board.snapshot().items.some((i) => i.queue && 'checking' in i.queue)) && !asking();
   for (const end = Date.now() + 1000 * PATIENCE; judging() && Date.now() < end; ) await Bun.sleep(2);
@@ -106,7 +122,7 @@ describe('Coordinator', () => {
     expect(item(b.id)).toMatchObject({ state: 'planned', queue: { behind: [a.id], reason: 'Beide ändern decide() in src/a.ts.' } });
 
     const wa = board.row(a.id).workspace!;
-    commit(wa, 'a.ts', 'a', 'A');
+    fake.commit(wa, 'a.ts');
     await workerOf(a.id).call('ready_for_review', { summary: 'S', demo: artifact() });
     await workers.approve(a.id);
     await settle();
@@ -125,6 +141,7 @@ describe('Coordinator', () => {
   });
 
   test('the estimate sees where a card in progress has changed its files, without soft paths', async () => {
+    gitWorktrees();
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts', 'docs/plan.md']);
@@ -818,28 +835,31 @@ describe('Coordinator names a card the owner left without a title', () => {
 describe('Coordinator waits for a free workspace', () => {
   let clones: string[];
 
-  /** A pool of `n` clones instead of worktrees: cards wait when all are leased, or with `slots` when that many workers are busy. */
-  async function pool(n: number, slots?: number) {
-    const main = join(dir, 'main');
-    const store = new Store(':memory:');
-    board = testBoard({ store, docs: () => docs, path: main });
-    const adapter = { ...generic, land: 'main' as const, workspaces: 'clones' as const };
-    workspaces = new Workspaces(store, 'c', {
-      mode: 'clones',
-      repoPath: main,
-      dir: join(dir, 'clones'),
-      ...(slots !== undefined ? { machines: [{ host: null, slots }], busy: () => workers.busyOn(null) } : {}),
-    });
-    for (let i = 1; i <= n; i++) gitClone(main, join(dir, 'clones', String(i)));
-    await workspaces.ensureClones(main, n);
+  /** A pool of `n` clones instead of worktrees: cards wait when all are leased. */
+  function pool(n: number) {
+    setup((store) => new FakeWorkspaces(store, { dir: join(dir, 'clones'), clones: n }));
     clones = workspaces.list().map((w) => w.path);
-    workers.shutdown();
-    workers = new Workers({ board, runtime, workspaces, adapter });
-    k = new Coordinator({ board, runtime, home: () => main, repoFor: () => ({ workers, workspaces, adapter, path: main }), holdMs: 0 });
+  }
+  /** The same of real clones, with `slots` also when that many workers are busy. */
+  function gitPool(n: number, slots?: number) {
+    gitRepo(main);
+    for (let i = 1; i <= n; i++) gitClone(main, join(dir, 'clones', String(i)));
+    setup((store) => {
+      const spaces = new Workspaces(store, 'c', {
+        mode: 'clones',
+        repoPath: main,
+        dir: join(dir, 'clones'),
+        ...(slots !== undefined ? { machines: [{ host: null, slots }], busy: () => workers.busyOn(null) } : {}),
+      });
+      // registers those there at once
+      void spaces.ensureClones(main, n);
+      return spaces;
+    });
+    clones = workspaces.list().map((w) => w.path);
   }
 
   test('a card the Coordinator lets start waits for a workspace, and starts once one is free', async () => {
-    await pool(1);
+    pool(1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -881,7 +901,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test("a follow-up whose agent needs a full clone takes the next free one, before a queued card", async () => {
-    await pool(1);
+    pool(1);
     const f = card('F');
     await workers.start(f.id);
     workerOf(f.id).emit({ type: 'session', id: 'sess-f' });
@@ -914,7 +934,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test('a card waits for a slot while the busy workers fill them, and starts once a turn ends', async () => {
-    await pool(3, 1);
+    gitPool(3, 1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -936,14 +956,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test('in worktrees, a card waits for a slot only once the repository has slots', async () => {
-    const main = join(dir, 'main');
-    const store = new Store(':memory:');
-    board = testBoard({ store, docs: () => docs, path: main });
-    workspaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'ws'), machines: [{ host: null, slots: 1 }], busy: () => workers.busyOn(null) });
-    const adapter = { ...generic, land: 'main' as const, workspaces: 'worktrees' as const };
-    workers.shutdown();
-    workers = new Workers({ board, runtime, workspaces, adapter });
-    k = new Coordinator({ board, runtime, home: () => main, repoFor: () => ({ workers, workspaces, adapter, path: main }), holdMs: 0 });
+    gitWorktrees({ machines: [{ host: null, slots: 1 }], busy: () => workers.busyOn(null) });
     expect(workspaces.pooled).toBe(true);
     const a = card('A');
     k.request(a.id);
@@ -977,7 +990,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test('the card waiting longest gets the workspace; a card behind a waiting one waits too', async () => {
-    await pool(1);
+    pool(1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -1004,7 +1017,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test('every free workspace with uncommitted changes: the card waits until one is clean', async () => {
-    await pool(2);
+    gitPool(2);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -1023,7 +1036,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test('taken out of the queue, it no longer starts', async () => {
-    await pool(1);
+    pool(1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -1036,6 +1049,7 @@ describe('Coordinator waits for a free workspace', () => {
     await settle();
     expect(item(b.id).state).toBe('planned');
   });
+
   /** Waits until `done` holds: git keeps a card's work and frees its clone in the background. */
   async function freed(done: () => boolean) {
     await until(done, 5000 * PATIENCE);
@@ -1043,7 +1057,7 @@ describe('Coordinator waits for a free workspace', () => {
   }
 
   test("taking a card's clone gives it to the card waiting; the card it was taken from waits behind and goes on with its work, uncommitted again", async () => {
-    await pool(1);
+    gitPool(1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -1073,7 +1087,7 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test("a card whose clone was taken goes on once one is free, whatever arrows the owner drew meanwhile", async () => {
-    await pool(1);
+    pool(1);
     const a = card('A');
     k.request(a.id);
     await scope(['src/a.ts']);
@@ -1089,8 +1103,8 @@ describe('Coordinator waits for a free workspace', () => {
   });
 
   test("taking a card's clone waits a few seconds, in which the owner takes it back", async () => {
-    await pool(1);
-    k = new Coordinator({ board, runtime, home: () => join(dir, 'main'), repoFor: () => ({ workers, workspaces, adapter: generic, path: join(dir, 'main') }), holdMs: 40 });
+    pool(1);
+    k = new Coordinator({ board, runtime, home: () => main, repoFor: () => ({ workers, workspaces, adapter: generic, path: main }), holdMs: 40 });
     const a = card('A');
     await workers.start(a.id);
     await workers.prepared();
@@ -1304,7 +1318,7 @@ describe('Coordinator starts all workstreams of a project', () => {
   /** Lands a card in progress: a commit in its workspace, handed over and approved. */
   async function land(id: string) {
     const w = board.row(id).workspace!;
-    commit(w, `${id}.ts`, id, id);
+    fake.commit(w, `${id}.ts`);
     await workerOf(id).call('ready_for_review', { summary: 'S', demo: artifact() });
     await workers.approve(id);
     await settle();
