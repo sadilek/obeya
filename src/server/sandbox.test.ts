@@ -51,7 +51,8 @@ describe.skipIf(!works)("this machine's sandbox", () => {
   test('what it starts writes no further than it does', async () => {
     const work = scratch('in');
     const other = scratch('out');
-    await run(`(bash -c 'sleep 0.1; echo x > ${other}/late.txt; echo y > ${work}/late.txt' &) ; sleep 0.5`, [work]);
+    // a process of its own, which it waits for by what that writes
+    await run(`(bash -c 'echo x > ${other}/late.txt; echo y > ${work}/late.txt' &) ; until [ -s ${work}/late.txt ]; do sleep 0.02; done`, [work]);
     expect(existsSync(join(other, 'late.txt'))).toBe(false);
     expect(readFileSync(join(work, 'late.txt'), 'utf8')).toBe('y\n');
   });
@@ -67,7 +68,7 @@ describe.skipIf(!works)("this machine's sandbox", () => {
   test("a start that fails says so", async () => {
     const work = scratch('in');
     const start = osSandbox.start({ argv: ['true'], write: [work], cwd: join(work, 'gone'), env: process.env });
-    expect(start).rejects.toThrow('The sandbox did not start, so the agent did not start');
+    await expect(start).rejects.toThrow('The sandbox did not start, so the agent did not start');
   });
 });
 
@@ -122,12 +123,16 @@ describe.skipIf(process.platform === 'win32')("a host's sandbox", () => {
   }, 20_000);
 
   test('once found, the host counts as having it, for who asked before and finds none as well', async () => {
-    const asked = join(scratch('asked'), 'once');
-    const { host } = fakeHost({ uname: `if mkdir ${sh(asked)} 2>/dev/null; then sleep 1; echo FreeBSD; else echo Darwin; fi` });
+    const dir = scratch('asked');
+    const asked = join(dir, 'once');
+    const go = join(dir, 'go');
+    const { host } = fakeHost({ uname: `if mkdir ${sh(asked)} 2>/dev/null; then until [ -e ${sh(go)} ]; do sleep 0.02; done; echo FreeBSD; else echo Darwin; fi` });
     await host.reachable();
     const first = hostSandbox(host).available();
     await until(() => existsSync(asked));
     expect(await hostSandbox(host).available()).toBe(true);
+    // the first hears its own answer only now
+    writeFileSync(go, '');
     expect(await first).toBe(true);
   }, 20_000);
 

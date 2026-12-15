@@ -14,7 +14,7 @@
 // - `wait`: the turn goes on until steered (`_session/steering`: it says `steered: <text>`) or
 //   cancelled (`session/cancel`, without a word).
 // - `big <chars>`: a request to the model of that size, posted as Obeya's plugin does; says `big done`.
-// - `slow`: the turn takes 300 ms, says `slow done`.
+// - `slow`: the turn goes on until a steer comes too late for it (`FAKE_OPENCODE_LATE_STEER`), says `slow done`.
 // - `fail`: the turn fails with a provider's error.
 // - anything else: says `echo: <text>`.
 //
@@ -27,7 +27,7 @@
 // `FAKE_OPENCODE_SESSION_DIR`, else `/elsewhere`) and moves one, which goes to the log as `move`.
 // `FAKE_OPENCODE_VERSION` is the version it says; `FAKE_OPENCODE_NO_PLUGIN` loads no Obeya plugin.
 // `FAKE_OPENCODE_LOCAL_LATE` has it find the local server's models late, as OpenCode does where that
-// server answers slowly: `models` leaves them out, `serve` lists them only after 600 ms.
+// server answers slowly: `models` leaves them out, `serve` lists them only after as many milliseconds as it says.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -55,7 +55,7 @@ if (args[0] === '--version') {
   console.log(`opencode v${process.env.FAKE_OPENCODE_VERSION ?? '2.4.4'}`);
   process.exit(0);
 }
-const late = !!process.env.FAKE_OPENCODE_LOCAL_LATE;
+const late = Number(process.env.FAKE_OPENCODE_LOCAL_LATE ?? 0);
 const local = (providerID: string) => providerID === 'ollama';
 if (args[0] === 'models') {
   for (const id of ids) if (!late || !local(id.slice(0, id.indexOf('/')))) console.log(id);
@@ -64,7 +64,7 @@ if (args[0] === 'models') {
 if (args[0] === 'serve') {
   const password = process.env.OPENCODE_SERVER_PASSWORD;
   const started = Date.now();
-  const found = (providerID: string) => !late || !local(providerID) || Date.now() - started > 600;
+  const found = (providerID: string) => !late || !local(providerID) || Date.now() - started > late;
   const at = args.indexOf('--port');
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -136,7 +136,7 @@ function acp() {
     ];
   };
   /** The turn under way: how a steer or a cancel reaches it. */
-  let turn: { steer?: (text: string) => void; cancel?: () => void } | undefined;
+  let turn: { steer?: (text: string) => void; cancel?: () => void; tooLate?: () => void } | undefined;
   /** A turn's prompt is under way, settled once it is answered. */
   let running: Promise<void> | undefined;
   /** Steers kept for the next turn. */
@@ -197,7 +197,7 @@ function acp() {
       await post({ event: 'request', session: sessionId, size: Number(arg) });
       say(sessionId, 'big done');
     } else if (verb === 'slow') {
-      await new Promise((done) => setTimeout(done, 300));
+      await new Promise<void>((done) => (turn = { tooLate: done }));
       say(sessionId, 'slow done');
     } else if (verb === 'fail') {
       return { error: 'OpenRouter: 401 User not found.' };
@@ -247,6 +247,7 @@ function acp() {
         const text = (p.prompt as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n');
         if (process.env.FAKE_OPENCODE_LATE_STEER && running) {
           // it found the turn running, which ended before the steer went in: kept for the next turn
+          turn?.tooLate?.();
           await running;
           kept.push(text);
           return answer({ outcome: 'injected' });

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
@@ -28,6 +28,13 @@ const scratch = () => {
   return dir;
 };
 
+/** A directory outside the temporary ones, which agents write to as they do to the workspace. */
+const elsewhere = () => {
+  const dir = realpathSync(mkdtempSync('/var/tmp/obeya-opencode-'));
+  dirs.push(dir);
+  return dir;
+};
+
 // the owner's own OpenCode configuration, for every test of this file: one with a local server's provider
 const own = mkdtempSync(join(tmpdir(), 'obeya-opencode-own-'));
 beforeAll(() => {
@@ -44,7 +51,7 @@ beforeAll(() => {
 const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
 
 /** A session on the stand-in `opencode acp`, with what it reports and what OpenCode was asked. */
-function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean } = {}, first?: string) {
+function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean; pluginWaitMs?: number } = {}, first?: string) {
   const home = o.home ?? scratch();
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
@@ -58,7 +65,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
     ...o,
     env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
   };
-  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: 1000, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: o.pluginWaitMs ?? 10_000, closeMs: 100, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -175,52 +182,31 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
   });
 
   test("an OpenCode that did not load Obeya's plugin runs no agent: nothing would check what it runs", async () => {
-    const s = start({ env: { FAKE_OPENCODE_NO_PLUGIN: '1' } }, 'hello');
+    const s = start({ pluginWaitMs: 100, env: { FAKE_OPENCODE_NO_PLUGIN: '1' } }, 'hello');
     await until(() => s.events.some((e) => e.type === 'error'));
     expect(s.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining("Obeya's plugin did not load in OpenCode") });
     expect(s.requests().some((r) => r.method === 'session/prompt')).toBe(false);
   });
 
-  test('a link in the workspace to a file not there yet, outside, lets no write through', async () => {
-    const home = scratch();
-    const cwd = join(home, 'work');
-    const away = join(homedir(), `.obeya-opencode-dangling-${process.pid}`);
-    dirs.push(away);
-    mkdirSync(away, { recursive: true });
-    mkdirSync(cwd, { recursive: true });
-    symlinkSync(join(away, 'later.txt'), join(cwd, 'later.txt'));
-    const s = start({ home, cwd }, 'write later.txt sneaked');
-    await until(() => s.idles() === 1);
-    expect(s.texts()[0]).toStartWith('denied: Obeya refuses writing outside your workspace');
-    expect(existsSync(join(away, 'later.txt'))).toBe(false);
-  });
-
-  test('a link in the workspace to a directory outside lets no write through', async () => {
-    const home = scratch();
-    const cwd = join(home, 'work');
-    const away = join(homedir(), `.obeya-opencode-link-${process.pid}`);
-    dirs.push(away);
-    mkdirSync(away, { recursive: true });
-    mkdirSync(cwd, { recursive: true });
-    symlinkSync(away, join(cwd, 'out'));
-    const s = start({ home, cwd }, 'write out/x.txt sneaked');
-    await until(() => s.idles() === 1);
-    expect(s.texts()[0]).toStartWith('denied: Obeya refuses writing outside your workspace');
-    expect(existsSync(join(away, 'x.txt'))).toBe(false);
-  });
-
-  test('writing inside the workspace runs, outside it the file tool is refused and the agent reads why', async () => {
+  test('writing inside the workspace runs; outside it, or through a link that leads there, the file tool is refused and the agent reads why', async () => {
     const s = start({}, 'write notes.txt one');
     await until(() => s.idles() === 1);
     expect(readFileSync(join(s.cwd, 'notes.txt'), 'utf8')).toBe('one');
-    // outside the temp directory, which agents write to as they do to the workspace
-    const away = join(homedir(), `.obeya-opencode-test-${process.pid}`);
-    dirs.push(away);
+    const away = elsewhere();
     const outside = join(away, 'elsewhere.txt');
     s.session.send(`write ${outside} two`);
     await until(() => s.idles() === 2);
-    expect(s.texts()[1]).toStartWith(`denied: Obeya refuses writing outside your workspace (${join(outside, '..')}/*)`);
+    expect(s.texts()[1]).toStartWith(`denied: Obeya refuses writing outside your workspace (${away}/*)`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Write', input: { file_path: outside }, by: 'workspace' });
+    // a link to a directory, and one to a file not there yet
+    symlinkSync(away, join(s.cwd, 'out'));
+    symlinkSync(join(away, 'later.txt'), join(s.cwd, 'later.txt'));
+    s.session.send('write out/x.txt sneaked');
+    await until(() => s.idles() === 3);
+    s.session.send('write later.txt sneaked');
+    await until(() => s.idles() === 4);
+    for (const refused of s.texts().slice(2)) expect(refused).toStartWith('denied: Obeya refuses writing outside your workspace');
+    expect(readdirSync(away)).toEqual([]);
   });
 
   test("the demo directory and a worktree's git directory are written to as the workspace is", async () => {
@@ -236,7 +222,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()[1]).toStartWith('wrote ');
   });
 
-  test('commands run, but a long wait in the foreground, which the agent reads why', async () => {
+  test("commands run, but a long wait in the foreground, and OpenCode's own question tool: the agent reads why", async () => {
     const s = start({}, 'run echo fine');
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual(['ran: fine']);
@@ -245,14 +231,15 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     await until(() => s.idles() === 2);
     expect(s.texts()[1]).toBe(`denied: ${WAIT_REFUSED}`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
+    s.session.send('question');
+    await until(() => s.idles() === 3);
+    expect(s.texts()[2]).toContain("Ask the owner through Obeya's ask tool");
   });
 
   test("in the machine's sandbox, a command writes nothing outside the workspace and the places there for it", async () => {
     if (!(await sandboxWorks)) return;
     const home = scratch();
-    // outside the temp directory, which agents write to as they do to the workspace
-    const away = join(homedir(), `.obeya-opencode-sandbox-${process.pid}`);
-    dirs.push(away);
+    const away = join(elsewhere(), 'out.txt');
     const s = start({ home, sandbox: osSandbox }, `run echo in > in.txt; echo demo > ${join(home, 'demos', 'd.txt')}; echo out > ${away}; cat in.txt`);
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual(['ran: in']);
@@ -279,12 +266,6 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const r = start({ readOnly: true, withoutSandbox: () => false }, 'hello');
     await until(() => r.idles() === 1);
     expect(r.texts()).toEqual(['echo: hello']);
-  });
-
-  test('an agent that only reads runs without the sandbox', async () => {
-    const s = start({ readOnly: true, sandbox: { available: async () => true, start: () => Promise.reject(new Error('not wanted')) } }, 'hello');
-    await until(() => s.idles() === 1);
-    expect(s.texts()).toEqual(['echo: hello']);
   });
 
   test('a command the settings ask before waits for the owner’s word, asked for once', async () => {
@@ -314,14 +295,8 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'git push' }, by: 'rule' });
   });
 
-  test("OpenCode's own question tool is refused: the agent asks through Obeya", async () => {
-    const s = start({}, 'question');
-    await until(() => s.idles() === 1);
-    expect(s.texts()[0]).toContain("Ask the owner through Obeya's ask tool");
-  });
-
-  test('a read-only agent runs in plan mode, and is refused what does more than read', async () => {
-    const s = start({ readOnly: true, tools: [] }, 'run echo no');
+  test('a read-only agent runs in plan mode and without the sandbox, and is refused what does more than read', async () => {
+    const s = start({ readOnly: true, tools: [], sandbox: { available: async () => true, start: () => Promise.reject(new Error('not wanted')) } }, 'run echo no');
     await until(() => s.idles() === 1);
     expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('plan');
     expect(s.texts()).toEqual(['denied: This agent only reads: it changes no file and runs no command.']);
@@ -337,13 +312,19 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(seen).toEqual([`before Write ${file}`, `after Write ${file}`]);
   });
 
-  test('a message during a turn steers it, at once rather than at its end', async () => {
+  test("a message during a turn steers it, at once rather than at its end; each turn reports the session's cost as OpenCode counts it, or fails in OpenCode's words", async () => {
     const s = start({}, 'wait');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
     s.session.send('go on');
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual(['steered: go on']);
     expect(s.requests().filter((r) => r.method === '_session/steering')).toHaveLength(1);
+    s.session.send('usage 1000 100000');
+    await until(() => s.idles() === 2);
+    expect(s.events).toContainEqual({ type: 'spend', session: 'opencode:ses_1', usd: 0.0123 });
+    s.session.send('fail');
+    await until(() => s.idles() === 3);
+    expect(s.events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: expect.stringContaining('OpenRouter: 401 User not found.') }]);
   });
 
   test('a message steered in just as the turn ended, which OpenCode keeps for the next turn, starts that turn', async () => {
@@ -362,15 +343,6 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.requests().some((r) => r.method === 'session/cancel')).toBe(true);
     expect(s.events.filter((e) => e.type === 'idle')[0]).toEqual({ type: 'idle', background: 0, more: true });
     expect(s.texts()).toEqual(['echo: go on']);
-  });
-
-  test("reports the session's cost as OpenCode counts it, and a turn's failure in OpenCode's words", async () => {
-    const s = start({}, 'usage 1000 100000');
-    await until(() => s.idles() === 1);
-    expect(s.events).toContainEqual({ type: 'spend', session: 'opencode:ses_1', usd: 0.0123 });
-    s.session.send('fail');
-    await until(() => s.idles() === 2);
-    expect(s.events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: expect.stringContaining('OpenRouter: 401 User not found.') }]);
   });
 
   test("a local server's context nearly full is told once, by the size of the requests, until it has room again; a cloud model's is not", async () => {
@@ -396,7 +368,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
 
 describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
   test('every model it lists, with its name, provider, where it serves from, whether it is free, and the efforts it takes', async () => {
-    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE });
+    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE }, 0);
     expect(models).toEqual([
       { id: 'ollama/qwen3-coder:30b', efforts: [], provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434' } },
       { id: 'openrouter/deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', efforts: ['low', 'high', 'xhigh'], provider: { id: 'openrouter', name: 'OpenRouter' } },
@@ -408,7 +380,7 @@ describe.skipIf(process.platform === 'win32')("OpenCode's models", () => {
   });
 
   test("a local server's models OpenCode finds only after it printed its list are listed too", async () => {
-    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOCAL_LATE: '1' });
+    const models = await opencodeModels(join(scratch(), 'opencode'), { ...process.env, OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOCAL_LATE: '150' }, 300);
     expect(models.find((m) => m.id === 'ollama/qwen3-coder:30b')).toEqual({ id: 'ollama/qwen3-coder:30b', efforts: [], provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434' } });
     expect(models).toHaveLength(5);
   });

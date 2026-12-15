@@ -41,7 +41,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string } = {}, fir
     ...o,
     env: { OBEYA_AGY: FAKE, FAKE_AGY_LOG: log, ...o.env },
   };
-  const runtime = geminiRuntime({ dir: join(home, 'gemini'), own: join(home, 'own-gemini') });
+  const runtime = geminiRuntime({ dir: join(home, 'gemini'), own: join(home, 'own-gemini'), closeMs: 100 });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -97,11 +97,15 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     await until(() => s.idles() === 1);
     expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__obeya__report', input: { status: 'half done' } });
     expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
+    // the arguments are checked against the tool's schema, as on Claude Code
+    s.session.send('tool report {"status":5}');
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toStartWith('tool said: Invalid arguments for report');
   });
 
-  test("Obeya's tools called through agy's call_mcp_tool run without asking the owner, named as on every harness", async () => {
+  test("Obeya's tools called through agy's call_mcp_tool run without asking the owner, named as on every harness; another MCP server's is still the owner's question", async () => {
     const asked: PermissionRequest[] = [];
-    const askOwner = async (r: PermissionRequest): Promise<PermissionAnswer> => (asked.push(r), { allow: false, message: 'no' });
+    const askOwner = async (r: PermissionRequest): Promise<PermissionAnswer> => (asked.push(r), { allow: true });
     const s = start({ askOwner }, 'mcp obeya report {"status":"half done"}');
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual(['tool said: shown: half done']);
@@ -111,21 +115,11 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     await until(() => t.idles() === 1);
     expect(t.texts()).toEqual(['tool said: shown: asked']);
     expect(asked).toEqual([]);
-  });
-
-  test("another MCP server's tool called through call_mcp_tool is still the owner's question", async () => {
-    const asked: PermissionRequest[] = [];
-    const s = start({ askOwner: async (r) => (asked.push(r), { allow: true }) }, 'mcp github create_issue {"title":"x"}');
-    await until(() => s.idles() === 1);
+    t.session.send('mcp github create_issue {"title":"x"}');
+    await until(() => t.idles() === 2);
     expect(asked).toEqual([{ name: 'mcp__github__create_issue', input: { title: 'x' } }]);
-    expect(s.texts()).toEqual(['ran github create_issue']);
-    expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__github__create_issue', input: { title: 'x' } });
-  });
-
-  test("a tool's arguments are checked against its schema, as on Claude Code", async () => {
-    const s = start({}, 'tool report {"status":5}');
-    await until(() => s.idles() === 1);
-    expect(s.texts()[0]).toStartWith('tool said: Invalid arguments for report');
+    expect(t.texts()[1]).toBe('ran github create_issue');
+    expect(t.events.filter((e) => e.type === 'tool').at(-1)).toEqual({ type: 'tool', name: 'mcp__github__create_issue', input: { title: 'x' } });
   });
 
   test('a resumed session gets the tools anew, from a server of its own, and its mode set again', async () => {
@@ -140,16 +134,20 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.events[0]).toMatchObject({ type: 'session', id: 'gemini:session-7' });
   });
 
-  test('a long wait in the foreground is refused before it runs, and the agent reads why', async () => {
+  test('a long wait in the foreground is refused before it runs, and the agent reads why; a short command runs', async () => {
     const s = start({}, 'run sleep 600');
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual([`denied: ${WAIT_REFUSED}`]);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
-    // a short command runs: the hook leaves it to agy
-    const t = start({}, 'run echo fine');
-    await until(() => t.idles() === 1);
-    expect(t.texts()).toEqual(['ran: fine']);
-    expect(t.events).toContainEqual({ type: 'tool', name: 'Bash', input: { command: 'echo fine' } });
+    // the hook leaves it to agy
+    s.session.send('run echo fine');
+    await until(() => s.idles() === 2);
+    expect(s.texts()[1]).toBe('ran: fine');
+    expect(s.events).toContainEqual({ type: 'tool', name: 'Bash', input: { command: 'echo fine' } });
+    // what agy would ask a person is refused without anyone to ask; the next turn tells the agent
+    s.session.send('bypass echo hi');
+    await until(() => s.idles() === 4);
+    expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'echo hi' }, by: 'mode' });
   });
 
   test('a read-only agent runs in the default mode, and is refused every tool that does more than read', async () => {
@@ -202,20 +200,13 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     word({ allow: false, message: 'Not run: the owner did not allow it.' });
     await until(() => s.idles() === 2);
     expect(s.texts().at(-1)).toBe('denied: Not run: the owner did not allow it.');
-  });
-
-  test('a command the owner allowed as the settings asked is not asked about again by agy', async () => {
-    const asked: PermissionRequest[] = [];
-    const s = start({ askBefore: () => ['echo'], askOwner: async (r) => (asked.push(r), { allow: true }) }, 'bypass echo hi');
-    await until(() => s.idles() === 1);
-    expect(s.texts()).toEqual(['ran']);
-    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo hi' }, before: 'echo' }]);
-  });
-
-  test('without anyone to ask, such a request is refused', async () => {
-    const s = start({}, 'bypass echo hi');
-    await until(() => s.idles() === 2);
-    expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'echo hi' }, by: 'mode' });
+    // agy does not ask again about one the owner allowed as the settings asked
+    s.session.send('bypass echo publish');
+    await until(() => asked.length === 3);
+    word({ allow: true });
+    await until(() => s.idles() === 3);
+    expect(s.texts().at(-1)).toBe('ran');
+    expect(asked).toHaveLength(3);
   });
 
   test('a used-up quota stops the turn until the window that ran out resets, as agy reports it', async () => {
@@ -224,28 +215,22 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.events.find((e) => e.type === 'error')).toEqual({ type: 'error', message: expect.stringContaining('RESOURCE_EXHAUSTED'), limit: { resetsAt: Date.parse('2030-01-01T15:00:00Z') } });
   });
 
-  test('a missing login says so, for the card to offer logging in again', async () => {
-    const s = start({}, 'unauthorized');
-    await until(() => s.idles() === 1);
-    const error = s.events.find((e) => e.type === 'error') as { message: string };
-    expect(geminiLoginLost(error.message)).toEqual({ host: null });
-  });
-
-  test("reports the session's cost so far after each turn, its tokens at Google's list prices", async () => {
-    const s = start({}, 'costly');
-    await until(() => s.idles() === 1);
-    const spend = s.events.find((e) => e.type === 'spend') as { usd: number; session: string };
-    expect(spend.session).toBe('gemini:session-1');
-    // 100,000 uncached at $3, 900,000 cached at $0.15, 10,000 out at $15 per million
-    expect(spend.usd).toBeCloseTo(0.585, 6);
-  });
-
-  test('a message during a turn steers it', async () => {
+  test("a message during a turn steers it; each turn reports the session's cost so far, its tokens at Google's list prices; a missing login says so, for the card to offer logging in again", async () => {
     const s = start({}, 'wait');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
     s.session.send('go on');
     await until(() => s.idles() === 1);
     expect(s.texts()).toEqual(['steered: go on']);
+    s.session.send('costly');
+    await until(() => s.idles() === 2);
+    const spend = s.events.filter((e) => e.type === 'spend').at(-1) as { usd: number; session: string };
+    expect(spend.session).toBe('gemini:session-1');
+    // 100,000 uncached at $3, 900,000 cached at $0.15, 10,000 out at $15 per million
+    expect(spend.usd).toBeCloseTo(0.585, 6);
+    s.session.send('unauthorized');
+    await until(() => s.idles() === 3);
+    const error = s.events.find((e) => e.type === 'error') as { message: string };
+    expect(geminiLoginLost(error.message)).toEqual({ host: null });
   });
 
   test("a repository without AGENTS.md or GEMINI.md brings its CLAUDE.md with the instructions; one with them, agy reads itself", async () => {

@@ -4,7 +4,7 @@ import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHere } from './runtime';
 import { AGENT_PRIORITY, endThreads, failureText, forTests, hidden, hideConsoleWindows, lowerAutogroup, NOT_STARTED, onStart, OWN_GROUP, spawnOutput } from './spawn';
-import { PATIENCE, removeDir } from './testing';
+import { alive, PATIENCE, removeDir, until } from './testing';
 
 // first in the file: after other tests have run, Bun no longer shows the wait this test is about (still there in Bun 1.4.4)
 test('what a thread answers settles for expect(…).rejects and .resolves too, not only for await', async () => {
@@ -70,22 +70,23 @@ test('a process on a thread of its own gets what the server gives it: directory,
 }, 30_000);
 
 test('a timeout that ends its tree ends what the process started too, which holds its output open, and returns once it fires', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'obeya-spawn-tree-'));
+  // a program that starts another, which inherits its output, says its process ID and would run on for a minute
+  const inner = 'console.log(process.pid); await Bun.sleep(60_000)';
+  const outer = `console.log('started'); await Bun.spawn([process.execPath, '-e', ${JSON.stringify(inner)}], { stdout: 'inherit', stderr: 'inherit' }).exited`;
+  // sh has both up in milliseconds, so its timeout can be short
+  const windows = process.platform === 'win32';
+  const t = performance.now();
+  const out = await spawnOutput(windows ? [process.execPath, '-e', outer] : ['sh', '-c', 'echo started; sh -c "echo \\$\\$; exec sleep 60" & wait'], { timeout: windows ? 1000 * PATIENCE : 500 * PATIENCE, tree: true });
+  expect(performance.now() - t).toBeLessThan(30_000);
+  const [started, pid] = out.stdout.trim().split(/\s+/);
   try {
-    const late = join(dir, 'late');
-    // a program that starts another, which inherits its output and would write a file seconds later
-    const inner = `await Bun.sleep(3000); require('fs').writeFileSync(${JSON.stringify(late)}, '')`;
-    const outer = `console.log('started'); await Bun.spawn([process.execPath, '-e', ${JSON.stringify(inner)}], { stdout: 'inherit', stderr: 'inherit' }).exited`;
-    const t = performance.now();
-    const out = await spawnOutput([process.execPath, '-e', outer], { timeout: 1000, tree: true });
-    expect(performance.now() - t).toBeLessThan(2500);
-    expect([out.stdout.trim(), out.signal]).toEqual(['started', 'SIGTERM']);
-    await Bun.sleep(3000);
-    expect(existsSync(late)).toBe(false);
+    expect([started, out.signal]).toEqual(['started', 'SIGTERM']);
+    expect(Number(pid)).toBeGreaterThan(0);
+    await until(() => !alive(Number(pid)));
   } finally {
-    removeDir(dir);
+    if (Number(pid) && alive(Number(pid))) process.kill(Number(pid), 'SIGKILL');
   }
-}, 10_000);
+}, 60_000);
 
 test('a process a thread cannot be given starts on the server’s thread, once, and leaves nothing waiting on the thread', async () => {
   const spawn = Bun.spawn;

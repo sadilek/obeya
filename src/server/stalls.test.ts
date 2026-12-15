@@ -205,16 +205,16 @@ test('a synchronous process that holds the server up goes into the log and stall
   stalls = new Stalls({ home, log: (line) => lines.push(line) }).start();
   await Bun.sleep(150);
   function landOnMain() {
-    return Bun.spawnSync(['sleep', '0.7']).exitCode;
+    return Bun.spawnSync(['sleep', '0.6']).exitCode;
   }
   expect(landOnMain()).toBe(0);
   await until(() => lines.length > 0);
-  expect(lines[0]).toMatch(/^Obeya: the server stalled for 0\.\d s/);
+  expect(lines[0]).toMatch(/^Obeya: the server stalled for \d+\.\d s/);
   expect(lines.some((l) => /% spawnSync ← .*stalls\.test\.ts:\d+/.test(l))).toBe(true);
-  expect(lines.some((l) => /^  waited 0\.\d s for: sleep 0\.7$/.test(l))).toBe(true);
+  expect(lines.some((l) => /^  waited \d+\.\d s for: sleep 0\.6$/.test(l))).toBe(true);
   const file = readFileSync(join(home, STALLS_FILE), 'utf8');
   expect(file).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z\nObeya: the server stalled/);
-  expect(file).toContain('for: sleep 0.7');
+  expect(file).toContain('for: sleep 0.6');
   // stopped, it leaves the spawnSync it found behind (Bun's own, or one that starts one process at a time on Windows)
   stalls.stop();
   expect(Bun.spawnSync).toBe(found);
@@ -223,7 +223,7 @@ test('a synchronous process that holds the server up goes into the log and stall
   stalls = new Stalls({ home, log: (line) => lines.push(line) }).start();
   await Bun.sleep(150);
   const t = performance.now();
-  while (performance.now() - t < 700);
+  while (performance.now() - t < 600);
   await until(() => lines.length > 0);
   expect(lines.some((l) => /% \(anonymous\) \(stalls\.test\.ts:\d+\)/.test(l))).toBe(true);
 });

@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endProcessesIn, interactive, listing, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
+import { endLine, endProcessesIn, interactive, listing, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
 import { onHost, registerHost } from './hosts';
+import { spawnOutput } from './spawn';
 import { alive, fakeSsh, leftBehind, removeDir, until } from './testing';
 
 const proc = (o: Partial<Running>): Running => ({ pid: 1, ppid: 0, exe: '', cmd: '', cwd: '', card: '', ...o });
@@ -138,71 +139,64 @@ test('parsePosix reads ps, /proc and lsof', () => {
   ]);
 });
 
-test('ends what runs from the folder, and nothing outside it', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'strays-'));
+test("ends what a card started in the folder, not the owner's or another card's; a folder that goes, what runs from it, whoever started it, and nothing outside it", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cards-')));
   const ws = join(root, 'ws');
-  const other = join(root, 'ws2');
   mkdirSync(join(ws, 'server'), { recursive: true });
-  mkdirSync(other);
-  const inside = await leftBehind(join(ws, 'server'));
-  const outside = await leftBehind(other);
+  mkdirSync(join(root, 'ws2'));
+  // Windows is no host
+  const hosted = process.platform !== 'win32';
+  if (hosted) registerHost({ name: 'cardbox', ssh: 'me@box', home: join(root, 'home'), program: fakeSsh(join(root, 'net')) });
+  const ready = join(ws, 'ready');
+  const [mine, retitled, others, owners, outside] = await Promise.all([
+    leftBehind(join(ws, 'server'), { card: 'card-a' }),
+    // as Next's dev server does: on macOS `ps` then no longer shows its environment
+    leftBehind(ws, { card: 'card-a', code: `process.title = 'next-server (v14)'; require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000)` }),
+    leftBehind(ws, { card: 'card-b' }),
+    leftBehind(ws),
+    leftBehind(join(root, 'ws2')),
+  ]);
+  const all = [mine, retitled, others, owners, outside];
+  const ends = async (path: string, pids: number[], card?: string) => {
+    expect((await endProcessesIn(path, card)).toSorted()).toEqual(pids.toSorted());
+    await until(() => !pids.some(alive), 5000);
+  };
   try {
-    expect(alive(inside)).toBe(true);
-    expect(await endProcessesIn(ws)).toEqual([inside]);
-    await until(() => !alive(inside), 5000);
+    await until(() => existsSync(ready), 5000);
+    await ends(hosted ? onHost('cardbox', ws) : ws, [others], 'card-b');
+    expect([mine, retitled, owners, outside].map(alive)).toEqual([true, true, true, true]);
+    await ends(ws, [mine, retitled], 'card-a');
+    expect([owners, outside].map(alive)).toEqual([true, true]);
+    await ends(ws, [owners]);
     expect(alive(outside)).toBe(true);
   } finally {
     // the run's temp directory goes after the tests: on Windows not while a process works in it
-    for (const pid of [inside, outside]) if (alive(pid)) process.kill(pid, 'SIGKILL');
-    for (let i = 0; i < 50 && (alive(inside) || alive(outside)); i++) await Bun.sleep(100);
+    for (const pid of all) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    for (let i = 0; i < 50 && all.some(alive); i++) await Bun.sleep(100);
     // Windows lets go of a dead process's working directory a moment later
     await removeDir(root);
   }
 }, 30_000);
 
-describe("ends what a card started in the folder, not the owner's or another card's", () => {
-  /** What runs on in a folder, by who started it, its processes ended after `check`. */
-  const inFolder = async (check: (ws: string, pids: Record<'mine' | 'retitled' | 'owners' | 'others', number>) => Promise<void>) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'cards-')));
-    const ws = join(root, 'ws');
-    mkdirSync(ws);
-    const pids = {
-      mine: await leftBehind(ws, { card: 'card-a' }),
-      // as Next's dev server does: on macOS `ps` then no longer shows its environment
-      retitled: await leftBehind(ws, { card: 'card-a', code: "process.title = 'next-server (v14)'; setInterval(() => {}, 1000)" }),
-      owners: await leftBehind(ws),
-      others: await leftBehind(ws, { card: 'card-b' }),
-    };
-    try {
-      await Bun.sleep(300);
-      await check(ws, pids);
-    } finally {
-      const all = Object.values(pids);
-      for (const pid of all) if (alive(pid)) process.kill(pid, 'SIGKILL');
-      for (let i = 0; i < 50 && all.some(alive); i++) await Bun.sleep(100);
-      await removeDir(root);
-    }
-  };
-
-  test('here', async () => {
-    await inFolder(async (ws, { mine, retitled, owners, others }) => {
-      expect((await endProcessesIn(ws, 'card-a')).toSorted()).toEqual([mine, retitled].toSorted());
-      await until(() => !alive(mine) && !alive(retitled), 5000);
-      expect([owners, others].map(alive)).toEqual([true, true]);
-      // a folder that goes: whoever started it
-      expect((await endProcessesIn(ws)).toSorted()).toEqual([owners, others].toSorted());
-    });
-  }, 30_000);
-
-  // Windows is no host
-  test.skipIf(process.platform === 'win32')('on a host', async () => {
-    const net = mkdtempSync(join(tmpdir(), 'cards-net-'));
-    registerHost({ name: 'cardbox', ssh: 'me@box', home: join(net, 'home'), program: fakeSsh(join(net, 'net')) });
-    await inFolder(async (ws, { mine, retitled, owners, others }) => {
-      expect((await endProcessesIn(onHost('cardbox', ws), 'card-a')).toSorted()).toEqual([mine, retitled].toSorted());
-      await until(() => !alive(mine) && !alive(retitled), 5000);
-      expect([owners, others].map(alive)).toEqual([true, true]);
-    });
-    await removeDir(net);
-  }, 30_000);
-});
+test.skipIf(process.platform === 'win32')('a host ends processes as soon as they go, and kills what does not go in time', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ends-')));
+  const ready = join(root, 'ready');
+  const [goes, stays] = await Promise.all([
+    leftBehind(root),
+    leftBehind(root, { code: `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000)` }),
+  ]);
+  try {
+    await until(() => existsSync(ready), 5000);
+    // with the whole minute it would wait for one that stays
+    expect((await spawnOutput(['sh', '-c', endLine([goes], 60_000)], { timeout: 20_000 })).code).toBe(0);
+    expect(alive(goes)).toBe(false);
+    // one of them gone already does not cut the other's time short
+    const start = performance.now();
+    await spawnOutput(['sh', '-c', endLine([goes, stays], 300)], { timeout: 20_000 });
+    expect(performance.now() - start).toBeGreaterThan(300);
+    await until(() => !alive(stays), 5000);
+  } finally {
+    for (const pid of [goes, stays]) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    await removeDir(root);
+  }
+}, 30_000);

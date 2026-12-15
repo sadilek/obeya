@@ -43,7 +43,7 @@ test('runs: a live process whose URL answers; not a dead one, not this one, nor 
     expect(await running(dir, other.pid)).toBeNull();
     server.stop(true);
     // alive but silent past the grace, as when another program got the pid of an Obeya long gone
-    expect(await running(dir, process.pid, 300)).toBeNull();
+    expect(await running(dir, process.pid, 100)).toBeNull();
     other.kill();
     await other.exited;
     claim(dir, entry(other.pid, server.port!));
@@ -65,7 +65,8 @@ test('an Obeya starting again is waited for past the grace, until its server ans
     restarting(dir, other.pid);
     expect(recorded(dir)?.restarting).toBe(true);
     const found = running(dir, process.pid, 100, 5000);
-    await Bun.sleep(400);
+    // past the look a quarter of a second on, when the usual grace is over
+    await Bun.sleep(300);
     // the restarted server answers on another port and writes its own entry
     server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => Response.json([]) });
     claim(dir, entry(other.pid, server.port!));
@@ -73,7 +74,7 @@ test('an Obeya starting again is waited for past the grace, until its server ans
     // one that does not come back counts as gone once the longer grace is over
     server.stop(true);
     restarting(dir, other.pid);
-    expect(await running(dir, process.pid, 100, 300)).toBeNull();
+    expect(await running(dir, process.pid, 100, 200)).toBeNull();
   } finally {
     server?.stop(true);
     other.kill();

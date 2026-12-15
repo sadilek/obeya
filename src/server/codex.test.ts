@@ -49,12 +49,12 @@ function start(o: Partial<AgentSpec> = {}, first?: string) {
 
 describe.skipIf(process.platform === 'win32')('a Codex session through the app server', () => {
   test('starts or resumes its thread only once Codex has listed its remote plugins, whose skills join its list then', async () => {
-    const s = start({ env: { FAKE_CODEX_PLUGINS_MS: '300' } }, 'hello');
+    const s = start({ env: { FAKE_CODEX_PLUGINS_MS: '100' } }, 'hello');
     await until(() => s.idles() === 1);
     const methods = s.requests().map((r) => r.method);
     expect(methods.indexOf('plugin/list answered')).toBeGreaterThan(-1);
     expect(methods.indexOf('plugin/list answered')).toBeLessThan(methods.indexOf('thread/start'));
-    const r = start({ resume: 'codex:thread-1', env: { FAKE_CODEX_PLUGINS_MS: '300' } }, 'again');
+    const r = start({ resume: 'codex:thread-1', env: { FAKE_CODEX_PLUGINS_MS: '100' } }, 'again');
     await until(() => r.idles() === 1);
     const resumed = r.requests().map((q) => q.method);
     expect(resumed.indexOf('plugin/list answered')).toBeLessThan(resumed.indexOf('thread/resume'));
@@ -91,13 +91,21 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     expect(s.events.indexOf(spend!)).toBeLessThan(s.events.findIndex((e) => e.type === 'idle'));
   });
 
+  test('a turn the usage limit stops fails with when the limit lifts, one that lost its login says so, as the card offers to log in', async () => {
+    const s = start({}, 'limit');
+    await until(() => s.idles() === 1);
+    expect(s.events).toContainEqual({ type: 'error', message: "You've hit your usage limit.", limit: { resetsAt: 1_900_000_000_000 } });
+    s.session.send('unauthorized');
+    await until(() => s.idles() === 2);
+    expect(s.events).toContainEqual({ type: 'error', message: notLoggedIn(null, 'unexpected status 401 Unauthorized') });
+  });
+
   test('a message during a turn steers it; one after it starts the next turn, with the effort chosen', async () => {
     const s = start({ effort: 'high', model: 'gpt-#-sol' }, 'wait');
-    await until(() => s.requests().some((r) => r.method === 'turn/start'));
-    await Bun.sleep(50);
+    await until(() => s.texts().includes('waiting'));
     s.session.send('stop waiting');
     await until(() => s.idles() === 1);
-    expect(s.texts()).toEqual(['steered: stop waiting']);
+    expect(s.texts()).toEqual(['waiting', 'steered: stop waiting']);
     s.session.send('next');
     await until(() => s.idles() === 2);
     expect(s.texts().at(-1)).toBe('echo: next');
@@ -152,13 +160,12 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
 
   test('a message that comes as the turn ends starts the next turn, and the end says one follows', async () => {
     const s = start({}, 'late');
-    await until(() => s.requests().some((r) => r.method === 'turn/start'));
-    await Bun.sleep(50);
+    await until(() => s.texts().includes('waiting'));
     s.session.send('too late');
     await until(() => s.idles() === 2);
     const idles = s.events.filter((e) => e.type === 'idle');
     expect(idles).toEqual([{ type: 'idle', background: 0, more: true }, { type: 'idle', background: 0 }]);
-    expect(s.texts()).toEqual(['echo: too late']);
+    expect(s.texts()).toEqual(['waiting', 'echo: too late']);
   });
 
   test('resumes a thread by its id, whose tools Codex keeps, on its family resolved afresh', async () => {
@@ -170,12 +177,6 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     expect(resume.model).toBe('gpt-6-luna');
     expect(resume.dynamicTools).toBeUndefined();
     expect(s.requests().some((r) => r.method === 'thread/start')).toBe(false);
-  });
-
-  test('a turn the usage limit stops fails with when the limit lifts', async () => {
-    const s = start({}, 'limit');
-    await until(() => s.idles() === 1);
-    expect(s.events).toContainEqual({ type: 'error', message: "You've hit your usage limit.", limit: { resetsAt: 1_900_000_000_000 } });
   });
 
   test("a command Codex asks a person about goes to the owner; without anyone to ask it is refused", async () => {
@@ -257,12 +258,6 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     await until(() => s.idles() === 2);
     expect(heard.slice(2)).toEqual([`before Bash {"command":"echo hi > ${file}"} not there`, 'after Bash there']);
     expect(s.requests().find((r) => r.method === 'thread/start')!.params.config['hooks.state']).toHaveProperty(['/<session-flags>/config.toml:post_tool_use:0:0']);
-  });
-
-  test('a turn that fails for a missing login says so, as the card offers to log in', async () => {
-    const s = start({}, 'unauthorized');
-    await until(() => s.idles() === 1);
-    expect(s.events).toContainEqual({ type: 'error', message: notLoggedIn(null, 'unexpected status 401 Unauthorized') });
   });
 
   test('a thread Codex refuses to start ends the session with the error, its app server with it', async () => {

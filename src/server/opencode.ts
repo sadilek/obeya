@@ -208,13 +208,13 @@ export function opencodeModelsOf(ids: string[], details: { models: ListedModel[]
  * Obeya's configuration directory, with what OpenCode's own server (`opencode serve --stdio`, a
  * password of its own, asked once and ended) says of each.
  */
-export async function opencodeModels(dir: string, env: Env = process.env): Promise<HarnessModel[]> {
+export async function opencodeModels(dir: string, env: Env = process.env, settledMs = MODELS_SETTLED_MS): Promise<HarnessModel[]> {
   const bin = opencodeExecutable(env);
   if (!bin) return [];
   await opencodeDir(dir).prepare([]);
   const r = await runOpencode(bin, ['models', '--standalone'], opencodeEnv(dir, env), 60_000);
   if (!r || r.code !== 0) throw new Error(withStderr('OpenCode did not list its models', r?.stderr ?? ''));
-  return modelsListed(r.stdout, serveHere(serveArgv(bin), opencodeEnv(dir, env)));
+  return modelsListed(r.stdout, serveHere(serveArgv(bin), opencodeEnv(dir, env)), settledMs);
 }
 
 /**
@@ -233,9 +233,9 @@ export async function opencodeModelsOn(host: SshHost): Promise<HarnessModel[]> {
 }
 
 /** The models of what `opencode models` printed (`out`), with what OpenCode's server (`serve` starts one) says of each. */
-async function modelsListed(out: string, serve: Serve): Promise<HarnessModel[]> {
+async function modelsListed(out: string, serve: Serve, settledMs = MODELS_SETTLED_MS): Promise<HarnessModel[]> {
   const ids = out.split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l));
-  const details = await serverDetails(serve, ids).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
+  const details = await serverDetails(serve, ids, settledMs).catch((e) => (console.warn(`Obeya: OpenCode's server said nothing of its models: ${messageOf(e)}`), null));
   if (!details) return opencodeModelsOf(ids, { models: [], providers: [] });
   // a local server's models the server found after `opencode models` printed its list
   const local = new Set(details.providers.filter((p) => localAddress(p.settings?.baseURL)).map((p) => p.id));
@@ -272,7 +272,7 @@ const MODELS_SETTLED_MS = 1_500;
  * most: it looks for local servers' models in the background, after the others, so `opencode models`
  * may have printed its list before it found them), then ended.
  */
-async function serverDetails(serve: Serve, ids: string[]): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
+async function serverDetails(serve: Serve, ids: string[], settledMs: number): Promise<{ models: ListedModel[]; providers: ListedProvider[]; default?: { id: string; providerID: string } }> {
   return withServer(serve, async (get) => {
     const until = Date.now() + 30_000;
     const wanted = new Set(ids.map((id) => id.slice(0, id.indexOf('/'))));
@@ -286,8 +286,8 @@ async function serverDetails(serve: Serve, ids: string[]): Promise<{ models: Lis
       const now = [...listed].sort().join('\n');
       if (now !== seen) [seen, since] = [now, Date.now()];
       const all = ids.every((id) => listed.has(id)) && [...wanted].every((w) => providers.some((p) => p.id === w));
-      if ((all && Date.now() - since >= MODELS_SETTLED_MS) || Date.now() > until) break;
-      await Bun.sleep(250);
+      if ((all && Date.now() - since >= settledMs) || Date.now() > until) break;
+      await Bun.sleep(Math.min(250, settledMs / 4));
     }
     const fallback = await get<{ id: string; providerID: string } | null>('/api/model/default').catch(() => null);
     return { models, providers, ...(fallback ? { default: fallback } : {}) };

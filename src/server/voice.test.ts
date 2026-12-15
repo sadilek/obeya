@@ -7,7 +7,7 @@ import { resource } from './resources';
 import { listenBackend, LocalTranscriber, looping, silence, VoiceIn } from './voice';
 import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE } from './voice-cloud';
 import { CHECK_CLIP, VoiceSetup } from './voice-setup';
-import { removeDir } from './testing';
+import { removeDir, silentWav } from './testing';
 
 test('a loop is one word, phrase or syllable six times in a row, whatever the case and punctuation', () => {
   for (const loop of [
@@ -194,12 +194,16 @@ test('a cloud service is tested with the sentence, then hears every recording; a
   }
 });
 
-test('the recognition sidecar ends quietly when Obeya is gone before it has written a recording down', async () => {
-  // a fake mlx-whisper that takes a moment for a recording longer than the warm-up's second
+// it decodes the recording with ffmpeg and runs in uv's Python
+test.skipIf(!Bun.which('uv') || !Bun.which('ffmpeg'))('the recognition sidecar ends quietly when Obeya is gone before it has written a recording down', async () => {
+  // a fake mlx-whisper that hears a recording longer than the warm-up's second only once `go` is there
   const dir = mkdtempSync(join(tmpdir(), 'obeya-sidecar-'));
   try {
-    writeFileSync(join(dir, 'mlx_whisper.py'), 'import time\ndef transcribe(audio, **kw):\n    time.sleep(1 if len(audio) > 16000 else 0)\n    return {"text": "Hallo"}\n');
-    expect(Bun.spawnSync(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', join(dir, 'speech.wav')]).exitCode).toBe(0);
+    writeFileSync(join(dir, 'mlx_whisper.py'), `import os, time\ndef transcribe(audio, **kw):\n    while len(audio) > 16000 and not os.path.exists(${JSON.stringify(join(dir, 'go'))}): time.sleep(0.01)\n    return {"text": "Hallo"}\n`);
+    // a tone, which is not too quiet to transcribe
+    const speech = silentWav(3);
+    for (let at = 44; at < speech.length; at += 2) speech.writeInt16LE(Math.round(8000 * Math.sin(at / 5)), at);
+    writeFileSync(join(dir, 'speech.wav'), speech);
     const p = Bun.spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py'), '--backend', 'mlx'], {
       stdin: 'pipe',
       stdout: 'pipe',
@@ -212,6 +216,7 @@ test('the recognition sidecar ends quietly when Obeya is gone before it has writ
     // Obeya ends the sidecar's stdin as it stops, and is gone before the words are written
     p.stdin.end();
     await out.cancel();
+    writeFileSync(join(dir, 'go'), '');
     expect(await p.exited).toBe(0);
     const log = await new Response(p.stderr).text();
     expect(log).toContain('voice: 3.0 s');

@@ -24,7 +24,7 @@ import { KEY_HEADER, keyOf } from './owner';
 import { Voicing } from './walkthrough';
 import type { Language } from '../core/locale';
 import type { Transcriber } from './voice';
-import { answerTailscale } from './fake-tailscale';
+import { answerTailscale } from './fixtures/fake-tailscale';
 import type { TailscaleCli } from './tailscale';
 
 /** The calls of a forge that only review cards and taking back an approval make, for a fake forge of a test that has none. */
@@ -891,8 +891,8 @@ class Exit extends Error {
  * Runs a deploy line's stand-in (`deployScript`) in this process instead of a Bun of its own, which
  * costs a tenth of a second and up to seconds under load: the script as it lies there, with the
  * arguments, environment and working directory its process would have. Relative paths are the test
- * process's, so a script names its working directory itself (`process.cwd()`). Each test file that
- * deploys this way keeps a few deploys that run for real.
+ * process's, so a script names its working directory itself (`process.cwd()`). `share.test.ts` and
+ * `site.test.ts` keep a few deploys that run for real.
  */
 export const runDeployHere: RunDeploy = async (argv, { cwd, env }) => {
   const [bun, script] = argv;
@@ -971,7 +971,7 @@ export function fakeTailscale(dir: string, status = TAILSCALE): string {
     dir,
     'tailscale',
     `import { existsSync } from 'node:fs';
-import { answerTailscale } from ${JSON.stringify(join(import.meta.dirname, 'fake-tailscale.ts'))};
+import { answerTailscale } from ${JSON.stringify(join(import.meta.dirname, 'fixtures', 'fake-tailscale.ts'))};
 const dir = ${JSON.stringify(dir)};
 const args = process.argv.slice(2);
 if (args[0] === 'status' && existsSync(dir + '/slow')) await Bun.sleep(5000);

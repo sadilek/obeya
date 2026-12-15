@@ -223,13 +223,14 @@ export async function planHistory(repoPath: string, path: string, max = 200): Pr
  * doc, and the directory's own watch reports nothing then, so the nearest directory above it that
  * exists is watched too: the plan directory going or coming re-arms the watches. Every `poll` ms
  * (0: never) the plan directory is also compared with what it was at the last call, which catches
- * the changes the watches miss; `watches: false` leaves only that.
+ * the changes the watches miss; `watches: false` leaves only that. A repository that is gone is
+ * looked for every `back` ms.
  */
 export function watchPlanDocs(
   repoPath: string,
   adapter: RepoAdapter,
   fn: () => void,
-  { watches = true, poll = safetyNetPoll }: { watches?: boolean; poll?: number } = {},
+  { watches = true, poll = safetyNetPoll, back = 2000 }: { watches?: boolean; poll?: number; back?: number } = {},
 ): () => void {
   const { dir, root } = planDirOf(repoPath, adapter);
   /** The open watches, by directory and what of it they report. */
@@ -275,7 +276,7 @@ export function watchPlanDocs(
       );
     // the repository itself is gone (a folder on a network or cloud drive that is not mounted, say):
     // nothing is left to watch, so whether it is back is looked at every few seconds
-    else wanted.set(`${above}?`, () => whenBack(above, fire));
+    else wanted.set(`${above}?`, () => whenBack(above, fire, back));
     for (const [key, stop] of open)
       if (!watchKeepsPath || !wanted.has(key)) {
         stop();
@@ -360,13 +361,13 @@ function watchDir(path: string, onChange: (file?: string) => void): () => void {
   return () => watcher.close();
 }
 
-/** Calls `fn` once `path` exists again, looking every few seconds; returns the stop. */
-function whenBack(path: string, fn: () => void): () => void {
+/** Calls `fn` once `path` exists again, looking every `ms`; returns the stop. */
+function whenBack(path: string, fn: () => void, ms: number): () => void {
   const interval = setInterval(() => {
     if (!existsSync(path)) return;
     clearInterval(interval);
     fn();
-  }, 2000);
+  }, ms);
   return () => clearInterval(interval);
 }
 

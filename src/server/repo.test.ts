@@ -192,11 +192,18 @@ describe('watchPlanDocs', () => {
     await Bun.sleep(300); // past the watches' debounce
   }
 
-  test('sees a doc change', async () => {
-    const { repo, sees } = watched(['docs/plan/a.md']);
+  test('sees a doc change, and a first doc in a repository without a plan directory', async () => {
+    // both watched before the wait for the watches to be live, which they share
+    const one = watched(['docs/plan/a.md']);
+    const none = watched(['README.md']);
     await live();
-    expect(await sees('docs/plan/a.md', () => writeFileSync(join(repo, 'docs/plan/a.md'), `${DOC}- [ ] **W2:** Two.\n`))).toBe(true);
-  }, 2 * budget);
+    expect(await one.sees('docs/plan/a.md', () => writeFileSync(join(one.repo, 'docs/plan/a.md'), `${DOC}- [ ] **W2:** Two.\n`))).toBe(true);
+    const first = () => {
+      mkdirSync(join(none.repo, 'docs/plan'), { recursive: true });
+      writeFileSync(join(none.repo, 'docs/plan/a.md'), DOC);
+    };
+    expect(await none.sees('docs', first, () => rmSync(join(none.repo, 'docs'), { recursive: true }))).toBe(true);
+  }, 3 * budget);
 
   test('sees the last doc go with its directory, as git removes it, and a first one come back', async () => {
     const { repo, sees } = watched(['docs/design.md', 'docs/plan/a.md']);
@@ -223,16 +230,6 @@ describe('watchPlanDocs', () => {
     expect(await sees('docs/plan/b.md', () => writeFileSync(join(plan, 'b.md'), `${DOC}- [ ] **W2:** Two.\n`))).toBe(true);
   }, 4 * budget);
 
-  test('sees a first doc in a repository without a plan directory', async () => {
-    const { repo, sees } = watched(['README.md']);
-    await live();
-    const first = () => {
-      mkdirSync(join(repo, 'docs/plan'), { recursive: true });
-      writeFileSync(join(repo, 'docs/plan/a.md'), DOC);
-    };
-    expect(await sees('docs', first, () => rmSync(join(repo, 'docs'), { recursive: true }))).toBe(true);
-  }, 2 * budget);
-
   test('the safety-net poll alone sees docs change, come and go, and stays quiet otherwise', async () => {
     const { repo, sees, calls } = watched(['README.md'], { watches: false, poll: 50 });
     expect(await sees('docs/plan/a.md', () => {
@@ -255,7 +252,7 @@ describe('watchPlanDocs', () => {
     const parent = mkdtempSync(join(tmpdir(), 'obeya-gone-'));
     const repo = join(parent, 'repo');
     let calls = 0;
-    const stop = watchPlanDocs(repo, generic, () => calls++, { poll: 0 });
+    const stop = watchPlanDocs(repo, generic, () => calls++, { poll: 0, back: 50 });
     cleanup.push(stop, () => rmSync(parent, { recursive: true, force: true }));
     mkdirSync(join(repo, 'docs/plan'), { recursive: true });
     writeFileSync(join(repo, 'docs/plan/a.md'), DOC);
@@ -269,7 +266,7 @@ describe('watchPlanDocs', () => {
     mkdirSync(join(repo, 'docs/plan'), { recursive: true });
     writeFileSync(join(repo, 'docs/plan/a.md'), DOC);
     let calls = 0;
-    const stop = watchPlanDocs(repo, generic, () => calls++, { poll: 50 });
+    const stop = watchPlanDocs(repo, generic, () => calls++, { poll: 50, back: 50 });
     cleanup.push(stop, () => rmSync(parent, { recursive: true, force: true }));
     await live();
     rmSync(repo, { recursive: true });

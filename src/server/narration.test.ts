@@ -11,16 +11,16 @@ import { asOwner, removeDir, until, silent } from './testing';
 
 /**
  * Logs its start, each clip and its end; `dies` as the speaker makes it die at the second clip,
- * `mute` at loading, `stalls` says it loads, then nothing more, `slow` waits 350 ms before it starts,
- * longer than the 300 ms loading deadline the tests give it. A clip whose text says "hangs" gets no answer, as
- * the Qwen3 voice gave none on 2026-10-21; a clip of several sentences reports each after a while.
+ * `mute` at loading, `stalls` says it loads, then nothing more, `slow` takes a moment before it
+ * starts. A clip whose text says "hangs" gets no answer, as the Qwen3 voice gave none on 2026-10-21;
+ * the voice logs that it hangs. A clip of several sentences reports each after a moment.
  * Given the script as written, it says it heard the text as said; given a reference clip, it logs it beside the clip.
  */
 const FAKE_VOICE = `
 import { appendFileSync, writeFileSync } from 'node:fs';
 const [log, who] = process.argv.slice(2);
 // a process start slowed down by a busy machine
-if (who === 'slow') await Bun.sleep(350);
+if (who === 'slow') await Bun.sleep(50);
 appendFileSync(log, 'start ' + who + '\\n');
 console.log('loading weights ...');
 // it logs that it stalls once its diagnostic is out
@@ -32,9 +32,9 @@ for await (const line of console) {
   if (!line.trim()) continue;
   const request = JSON.parse(line);
   if (who === 'dies' && ++asked === 2) { console.error('out of memory'); process.exit(3); }
-  if (request.text.includes('hangs')) { console.error('generating ' + request.text); await new Promise(() => {}); }
+  if (request.text.includes('hangs')) { console.error('generating ' + request.text); appendFileSync(log, 'hangs\\n'); await new Promise(() => {}); }
   const sentences = request.text.split('. ');
-  if (sentences.length > 1) for (const n of sentences.keys()) { await Bun.sleep(150); console.log(JSON.stringify({ sentence: n + 1, of: sentences.length })); }
+  if (sentences.length > 1) for (const n of sentences.keys()) { await Bun.sleep(10); console.log(JSON.stringify({ sentence: n + 1, of: sentences.length })); }
   writeFileSync(request.out, 'RIFF');
   appendFileSync(log, request.language + ':' + request.text + (request.reference ? ' as ' + request.reference : '') + '\\n');
   const heard = request.script ? { heard: [{ script: request.script, heard: request.text }] } : {};
@@ -42,6 +42,22 @@ for await (const line of console) {
 }
 appendFileSync(log, 'end ' + who + '\\n');
 `;
+
+/** The deadlines of the host, which expire only by hand, so no voice is bound by them on a busy machine. */
+interface ByHand {
+  ms: number;
+  expire: () => void;
+  cancelled: boolean;
+}
+const byHand = () => {
+  const deadlines: ByHand[] = [];
+  const deadline: Deadline = (ms, expire) => {
+    const d = { ms, expire, cancelled: false };
+    deadlines.push(d);
+    return () => (d.cancelled = true);
+  };
+  return { deadlines, deadline };
+};
 
 let dir: string;
 let host: NarrationHost;
@@ -76,9 +92,9 @@ describe('the voice Obeya holds', () => {
   });
 
   test('stays loaded for the idle time after the last clip, then ends; the next clip starts it again', async () => {
-    hold(300);
+    hold(150);
     await host.clip(clip('eins'));
-    await Bun.sleep(100);
+    await Bun.sleep(50);
     await host.clip(clip('zwei'));
     expect(log()).toEqual(['start ryan', 'de:eins', 'de:zwei']);
     await until(() => log().includes('end ryan'));
@@ -140,7 +156,8 @@ describe('a voice that stops answering', () => {
   test('fails its clip after a while, and the sample in another language and the renders behind it get their turn', async () => {
     // 2026-10-21: the English voice gave no answer to a clip; the configuration sheet's German
     // sample and every render waited behind it without end
-    hold(60_000, { sentenceMs: 400 });
+    const { deadlines, deadline } = byHand();
+    hold(60_000, { sentenceMs: 400, deadline });
     const replies: string[] = [];
     const render = async (name: string, texts: string[]) => {
       for (const text of texts) {
@@ -152,22 +169,18 @@ describe('a voice that stops answering', () => {
     const b = render('b', ['b1', 'b2']);
     await until(() => log().includes('start ryan'));
     const sample = host.clip(clip('Probe', 'ryan', 'de'));
+    await until(() => log().includes('hangs'));
+    deadlines.findLast((d) => !d.cancelled)!.expire();
     await Promise.all([a, b, sample]);
     expect(await sample).toEqual({ ok: true, seconds: 0.01 });
     expect(replies[0]).toMatch(/^a:a1 hangs the voice said nothing for 0.4 s while making a clip and was ended: .*generating a1 hangs/s);
     expect(replies.slice(1)).toEqual(['b:b1 ok', 'a:a2 ok', 'b:b2 ok']);
     // the stuck voice is gone: a new one took the next clip, the sample (German) and the renders again
-    expect(log().filter((l) => !l.startsWith('end'))).toEqual(['start ryan', 'start ryan', 'en:b1', 'de:Probe', 'en:a2', 'en:b2']);
+    expect(log().filter((l) => !l.startsWith('end'))).toEqual(['start ryan', 'hangs', 'start ryan', 'en:b1', 'de:Probe', 'en:a2', 'en:b2']);
   });
 
   test('loading for too long fails the clip, the time starting anew with each line of output, and the next clip starts the voice anew', async () => {
-    // The loading deadlines expire only by hand, so no real child is bound by them on a busy machine.
-    const deadlines: { ms: number; expire: () => void; cancelled: boolean }[] = [];
-    const deadline: Deadline = (ms, expire) => {
-      const d = { ms, expire, cancelled: false };
-      deadlines.push(d);
-      return () => (d.cancelled = true);
-    };
+    const { deadlines, deadline } = byHand();
     hold(60_000, { loadMs: 300, deadline });
     let settled = false;
     const loading = host.clip(clip('eins', 'stalls')).then((reply) => { settled = true; return reply; });
@@ -187,20 +200,13 @@ describe('a voice that stops answering', () => {
   });
 
   test('is not taken for stuck while it reports each sentence of a long clip', async () => {
-    // The deadlines expire only by hand, so a busy machine that delays a sentence fails nothing: what
-    // counts is that each sentence starts the time anew, none waiting for the end of the clip.
-    const deadlines: { ms: number; cancelled: boolean }[] = [];
-    const deadline: Deadline = (ms) => {
-      const d = { ms, cancelled: false };
-      deadlines.push(d);
-      return () => (d.cancelled = true);
-    };
+    // what counts is that each sentence starts the time anew, none waiting for the end of the clip
+    const { deadlines, deadline } = byHand();
     hold(60_000, { loadMs: 1000, sentenceMs: 300, deadline });
-    // four sentences, 150 ms apart: longer than the limit together, but each reported within it
     expect(await host.clip(clip('Eins. Zwei. Drei. Vier.'))).toEqual({ ok: true, seconds: 0.01 });
     expect(log()).toEqual(['start ryan', 'de:Eins. Zwei. Drei. Vier.']);
     // a deadline for each sentence and one for the clip's reply, each ended by the line it waited for
-    expect(deadlines.filter((d) => d.ms === 300)).toEqual(Array(5).fill({ ms: 300, cancelled: true }));
+    expect(deadlines.filter((d) => d.ms === 300)).toEqual(Array(5).fill({ ms: 300, expire: expect.any(Function), cancelled: true }));
   });
 });
 

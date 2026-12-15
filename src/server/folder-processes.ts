@@ -200,7 +200,7 @@ export async function endProcessesIn(path: string, card?: string): Promise<numbe
     if (!parsed) return [];
     const { real, self, all } = parsed;
     const pids = toEnd(all, [there.path, real], false, ownLine(all, self), card);
-    if (pids.length) await there.host.run(`kill -TERM ${pids.join(' ')} 2>/dev/null; sleep ${GRACE_MS / 1000}; kill -KILL ${pids.join(' ')} 2>/dev/null; true`, { timeout: 30_000 });
+    if (pids.length) await there.host.run(endLine(pids), { timeout: 30_000 });
     return pids;
   }
   const windows = process.platform === 'win32';
@@ -252,6 +252,25 @@ export async function localProcesses(since = 0): Promise<Running[]> {
   if (r.code === NOT_STARTED) throw new Error(failureText(r));
   return parsePosix(r.stdout);
 }
+
+/**
+ * `endPosix` as a shell line for a host. Each process is asked after by itself: a `kill` of several
+ * fails in some shells once one of them is gone. A `sleep` that knows only whole seconds gets one.
+ */
+export const endLine = (pids: number[], grace = GRACE_MS) => {
+  const all = pids.join(' ');
+  return [
+    `kill -TERM ${all} 2>/dev/null`,
+    'waited=0',
+    'while :; do',
+    `  left=; for p in ${all}; do kill -0 "$p" 2>/dev/null && left="$left $p"; done`,
+    `  if [ -z "$left" ] || [ "$waited" -ge ${grace} ]; then break; fi`,
+    '  if sleep 0.1 2>/dev/null; then waited=$((waited + 100)); else sleep 1; waited=$((waited + 1000)); fi',
+    'done',
+    `[ -z "$left" ] || kill -KILL ${all} 2>/dev/null`,
+    'true',
+  ].join('\n');
+};
 
 async function endPosix(pids: number[]) {
   const signal = (pid: number, s: NodeJS.Signals | 0) => {

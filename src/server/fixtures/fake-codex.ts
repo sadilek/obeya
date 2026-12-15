@@ -13,8 +13,8 @@
 // - `unauthorized`: the turn fails for a missing login.
 // - `limit`: the usage limit stops the turn.
 // - `costly`: reports the thread's token usage, then says `done`.
-// - `wait`: the turn goes on until a message steers it.
-// - `late`: the turn goes on until a message comes, then ends before it could take it.
+// - `wait`: says `waiting`, then the turn goes on until a message steers it.
+// - `late`: says `waiting`, then the turn goes on until a message comes, then ends before it could take it.
 // - anything else: says `echo: <text>`.
 //
 // With `FAKE_CODEX_REFUSE_START` set, `thread/start` fails with its text. With `FAKE_CODEX_PLUGINS_MS`,
@@ -177,6 +177,7 @@ async function play(turn: string, text: string) {
   } else if (word === 'wait' || word === 'late') {
     waiting = turn;
     late = word === 'late';
+    say(turn, 'waiting');
   }
   else {
     say(turn, `echo: ${text}`);

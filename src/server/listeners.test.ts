@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { CARD_VAR } from './card-mark';
 import type { Running } from './folder-processes';
 import { containerOfCard, listenerOf, notOwn, ofCard, parseListeners, parseNetstat } from './listeners';
+import { fakeProgram } from './testing';
 
 const running = (pid: number, ppid: number, p: Partial<Running> = {}): Running => ({ pid, ppid, exe: '/usr/bin/node', cmd: 'node', cwd: '/', card: '', ...p });
 
@@ -65,11 +66,16 @@ describe('what listens on a port', () => {
 describe('on this machine', () => {
   let dir: string;
   let spawned: Bun.Subprocess[] = [];
+  const path = process.env.PATH;
   beforeEach(() => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), 'obeya-listeners-')));
     for (const d of ['ws', 'other']) mkdirSync(join(dir, d));
+    // a Docker without containers: the machine's own may take seconds to answer, or not run
+    fakeProgram(join(dir, 'bin'), 'docker', 'exit 0');
+    process.env.PATH = `${join(dir, 'bin')}${delimiter}${path}`;
   });
   afterEach(async () => {
+    process.env.PATH = path;
     for (const p of spawned) p.kill('SIGKILL');
     await Promise.all(spawned.map((p) => p.exited));
     spawned = [];
@@ -92,17 +98,19 @@ describe('on this machine', () => {
   test('a program the card started, or that runs from its workspace, is its own; any other is not', async () => {
     const ws = join(dir, 'ws');
     const [started, from, other] = await Promise.all([listening(join(dir, 'other'), 'card'), listening(ws, ''), listening(join(dir, 'other'), 'another')]);
-    expect(await listenerOf(ws, 'card', started)).toEqual({ state: 'own' });
-    expect(await listenerOf(ws, 'card', from)).toEqual({ state: 'own' });
-    const l = await listenerOf(ws, 'card', other);
-    expect(l).toMatchObject({ state: 'other' });
-    if (l.state === 'other') expect(notOwn(l, other)).toContain(`what listens on port ${other}`);
     // the server of this very test: what runs the check is Obeya
     const own = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
     // Bun reports port 0 once the server is stopped
     const port = own.port!;
-    expect((await listenerOf(process.cwd(), 'card', port)).state).toBe('other');
-    await own.stop(true);
+    try {
+      const [byStart, byFolder, l, ofObeya] = await Promise.all([listenerOf(ws, 'card', started), listenerOf(ws, 'card', from), listenerOf(ws, 'card', other), listenerOf(process.cwd(), 'card', port)]);
+      expect([byStart, byFolder]).toEqual([{ state: 'own' }, { state: 'own' }]);
+      expect(l).toMatchObject({ state: 'other' });
+      if (l.state === 'other') expect(notOwn(l, other)).toContain(`what listens on port ${other}`);
+      expect(ofObeya.state).toBe('other');
+    } finally {
+      await own.stop(true);
+    }
     expect(await listenerOf(ws, 'card', port)).toEqual({ state: 'none' });
   }, 60_000);
 });

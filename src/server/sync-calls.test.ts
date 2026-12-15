@@ -139,7 +139,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
     why: "the stall watcher: its own log, written at most once per stall; spawnSync is the wrapper that times Bun.spawnSync, not a call of its own",
     calls: { appendFileSync: 1, renameSync: 1, spawnSync: 1, statSync: 1 },
   },
-  'tailscale.ts': { why: 'tailscale serve taken back as the server stops; the binary found by a stat', calls: { existsSync: 1, spawnSync: 1 } },
+  'tailscale.ts': { why: 'tailscale serve taken back as the server stops; the binary found by a stat', calls: { existsSync: 1, runSync: 2, spawnSync: 1 } },
   'theme.ts': { why: "a folder's theme, read from the folder's few files (a repository's is read from git without waiting)", calls: { readFileSync: 1 } },
   'transcript.ts': {
     why: "server path, in the background: the work retrospective finds a session's transcript by listing Claude's and Codex's session directories (Gemini's by its path) and reads it whole; a candidate for fs/promises",
