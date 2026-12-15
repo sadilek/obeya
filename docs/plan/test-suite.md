@@ -210,8 +210,8 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   that run (the `--list` test, now split up).
   What differed from the plan: every command of `scratch-obeya.ts` loaded the whole server code, also
   `--list` or `--say`; it now loads it only to stage or restart (0.3–0.6 s → 0.03 s per command).
-  `--restart` and stagings on a given port did not claim that port until the server listened, so
-  another staging could take it; they claim it now. Running a server with `--code` is no longer
+  Two stagings could take the same port: `--restart` and stagings on a given port claimed none, and a
+  staging that ended deleted another's claim of a port it had looked at before; both are fixed. Running a server with `--code` is no longer
   tested end to end, only which files and libraries it takes.
 - [x] **W4:** Speed up and stabilise SSH host tests. Touches `src/server/hosts.ts`, `testing.ts`,
   `hosts.test.ts`, `opencode-hosts.test.ts` and `hosts-openssh.test.ts`; after W1. Allow host tests
