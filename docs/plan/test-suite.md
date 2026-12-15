@@ -328,8 +328,9 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   Not done: `osSandbox.attempt()` is not cached, as each start tries its own directory and write
   places and says why it fails; `machine.test.ts` had nothing to stub, as the suite's preload already
   keeps the real CLIs out, and its time is the machine's load. `sleep 3` in `endProcessesIn` is gone
-  in production too: a host's processes are waited for only until they are gone. On Windows
-  `spawn.test.ts` still takes 37 s, nearly all of it in a Windows-only test.
+  in production too: a host's processes are waited for only until they are gone. Beyond the
+  plan: a Windows-only test of `spawn.test.ts` slept 30 s after it had its answer (37.7 → 7.4 s for
+  the file on GitHub, not yet in the Windows sum above).
 - [ ] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
   `scripts/test.ts`, `src/server/patience.ts`, `.github/workflows/build.yml` and remaining test
   files; after W2–W8. Fix every concrete test bug not yet landed: `await` on `sandbox.test.ts:70`,
