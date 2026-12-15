@@ -358,8 +358,8 @@ describe('a session on a host', () => {
     const pids = join(dir, 'net', 'home', '.obeya', 'remote', 'sessions');
     const pidFile = join(pids, `${join(dir, 'ws').replace(/[^\w.-]+/g, '-')}.pid`);
     mkdirSync(pids, { recursive: true });
-    // the one left running
-    const left = spawn('sh', ['-c', 'sleep 30; echo claude']);
+    // the one left running: waiting in the shell itself, with no process of its own that outlives it
+    const left = spawn('sh', ['-c', 'read line; echo claude']);
     writeFileSync(pidFile, `${left.pid}\n`);
     const ended = new Promise((r) => left.on('exit', r));
     const s = spawnSession({ command: 'sh', args: ['-c', 'echo claude here'], env: {} });
