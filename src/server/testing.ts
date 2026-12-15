@@ -440,7 +440,9 @@ export class FakeWorkspaces implements CardWorkspaces {
     return this.list().find((w) => w.card_id === cardId)?.path ?? null;
   }
 
-  private place(near?: string | null): { path: string } | { short: 'none' | 'dirty' } {
+  /** A free clean clone, as `Workspaces.lease` finds one; all are on this machine, so none on another the owner chose (`on`). */
+  private place(near?: string | null, on?: string | null): { path: string } | { short: 'none' | 'dirty' } {
+    if (on && !near) return { short: 'none' };
     const free = this.list()
       .filter((w) => !w.card_id)
       .map((w) => w.path)
@@ -455,7 +457,7 @@ export class FakeWorkspaces implements CardWorkspaces {
     if (own) return { path: own, ready: null };
     let path = join(this.dir, cardId.slice(0, 8));
     if (this.mode === 'clones') {
-      const at = this.place(o.from);
+      const at = this.place(o.from, o.on);
       if ('short' in at) throw new WorkspaceError(`no workspace free: ${at.short}`, at.short === 'dirty' ? 'dirtyWorkspaces' : 'noWorkspace');
       path = at.path;
     } else this.store.addWorkspace('c', path, this.repo);
@@ -465,8 +467,8 @@ export class FakeWorkspaces implements CardWorkspaces {
     return { path, ready: Promise.resolve(path) };
   }
 
-  leasable(): boolean {
-    return this.mode === 'worktrees' || 'path' in this.place();
+  leasable(_overSlots = false, near: string | null = null, on?: string | null): boolean {
+    return this.mode === 'worktrees' || 'path' in this.place(near, on);
   }
 
   pool(busy: string[]): PoolHost[] {
