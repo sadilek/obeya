@@ -18,7 +18,7 @@ import { loginLink, ownerApi, ownerHeaders } from '../../src/server/owner';
 import { mayRecordInto } from '../../src/server/replay';
 import { ROOT, scratchDir, script, writeFiles } from '../common';
 import { waitUp } from '../wait-up';
-import { currentCheckout, foreignOwnerMessage, freed, ownerOf, pickPort, serverIn, type Staged, stop } from './process';
+import { artifactDir, currentCheckout, foreignOwnerMessage, freed, ownerOf, pickPort, reserve, serverIn, type Staged, stop } from './process';
 
 const { fail, run } = script('scratch-obeya');
 
@@ -271,8 +271,8 @@ export type Staging = {
   force?: boolean;
 };
 
-/** Where the card of `key` keeps its HTML artifact in the scratch Obeya of `d`. */
-export const artifactDir = (d: string, key: string) => join(d, 'artifacts', key);
+/** What a scratch Obeya is staged from: staging afresh from it replaces that one. */
+export const stagedFrom = (o: Staging): Staged['from'] => ({ stage: realpathSync(o.file), ...(o.code || o.binary ? { code: o.code ?? o.binary } : {}) });
 
 const git = (cwd: string, ...args: string[]) => run(['git', ...args], { cwd, quiet: true });
 
@@ -280,13 +280,14 @@ const git = (cwd: string, ...args: string[]) => run(['git', ...args], { cwd, qui
 export async function stageObeya(o: Staging): Promise<Staged> {
   const stage = JSON.parse(readFileSync(o.file, 'utf8')) as Stage;
   for (const k of ['language', 'conversation'] as const) if (stage[k] && !LANGUAGES.includes(stage[k])) fail(`"${k}" is ${LANGUAGES.join(' or ')}, not ${stage[k]}`);
-  // what a scratch Obeya was staged from: staging afresh from it replaces that one
   const checkout = currentCheckout();
-  const from = { stage: realpathSync(o.file), ...(o.code || o.binary ? { code: o.code ?? o.binary } : {}) };
+  const from = stagedFrom(o);
   // scratch Obeyas from code that does not end them by itself, which this one does not wait for
-  spawn(process.execPath, [join(ROOT, 'scripts', 'scratch-obeya.ts'), '--sweep'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  if (!process.env.OBEYA_NO_SWEEP)
+    spawn(process.execPath, [join(ROOT, 'scripts', 'scratch-obeya.ts'), '--sweep'], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   const given = o.port ?? stage.port;
   const port = given !== undefined ? Number(given) : await pickPort(o.dir ?? stage.dir, from);
+  if (given !== undefined) await reserve(port);
   const dir = resolve(o.dir ?? stage.dir ?? scratchDir(port));
   const base = `http://127.0.0.1:${port}`;
   if (serverIn(dir)) {
@@ -533,19 +534,19 @@ function copyOrigin(stage: Stage, dir: string) {
   }
 }
 
-/** The code the server runs: this checkout's, a commit's (--code) or a compiled Obeya (--binary); and whether its agents are idle, recorded or played back. */
-function chooseCode(o: Staging, dir: string) {
-  let code = ROOT;
+/** The code the server runs: the checkout's, a commit's (--code) or a compiled Obeya (--binary); and whether its agents are idle, recorded or played back. */
+export function chooseCode(o: Staging, dir: string, checkout = ROOT) {
+  let code = checkout;
   if (o.code) {
     code = join(dir, 'code');
     mkdirSync(code);
-    const archive = spawnSync('git', ['-C', ROOT, 'archive', o.code], { maxBuffer: 1 << 30 });
+    const archive = spawnSync('git', ['-C', checkout, 'archive', o.code], { maxBuffer: 1 << 30 });
     if (archive.status !== 0) fail(`git archive ${o.code}: ${archive.stderr}`);
     // tar in the directory rather than with -C, whose Windows path (D:\…) Git's MSYS tar takes for host D
     const tar = spawnSync('tar', ['-xf', '-'], { cwd: code, input: archive.stdout });
     if (tar.status !== 0) fail(`tar: ${tar.stderr}`);
     // a junction on Windows, which needs no developer mode; other systems ignore the type
-    symlinkSync(join(ROOT, 'node_modules'), join(code, 'node_modules'), 'junction');
+    symlinkSync(join(checkout, 'node_modules'), join(code, 'node_modules'), 'junction');
   }
   const binary = o.binary && resolve(o.binary);
   if (binary && !existsSync(binary)) fail(`${binary} does not exist`);
@@ -684,6 +685,8 @@ export async function restartObeya(dir: string, staged: Staged): Promise<Staged>
   const home = join(dir, 'home');
   if (!existsSync(join(dir, LAUNCH_FILE))) fail(`the scratch Obeya of ${dir} was staged by a script without --restart; stage it afresh`);
   const launch = JSON.parse(readFileSync(join(dir, LAUNCH_FILE), 'utf8')) as Launch;
+  // the port is free for a moment, which a staging at the same time must not take for its own
+  await reserve(port);
   // the server ends the way it does for a restart: the cards whose worker is in a turn are noted, to be resumed. Asked to
   // stop, it waits for them, and told to restart now, no longer; where none is, it has ended by then
   const post = (path: string) => fetch(`${base}${path}`, { method: 'POST', headers: ownerHeaders(home), signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false);

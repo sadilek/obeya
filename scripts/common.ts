@@ -96,7 +96,13 @@ export const endingIn = (dir: string, end: string) => {
  * and demos name it; on Windows the system temp folder, since Bun reads /tmp there as \tmp on the
  * current drive, which a fresh machine does not have.
  */
-export const scratchBase = (platform: NodeJS.Platform = process.platform, temp = tmpdir()) => (platform === 'win32' ? temp : '/tmp');
+export const machineScratchBase = (platform: NodeJS.Platform = process.platform, temp = tmpdir()) => (platform === 'win32' ? temp : '/tmp');
+
+/**
+ * Where the scratch dirs lie: there, or in OBEYA_SCRATCH_BASE, for tests whose scratch Obeyas are to
+ * see no others. The port claims stay where the machine has them, as its ports are the same.
+ */
+export const scratchBase = () => process.env.OBEYA_SCRATCH_BASE || machineScratchBase();
 
 /** The port of the scratch Obeya a path or command line names (`…/obeya-scratch-<port>…`), if it names one. */
 export const scratchPortIn = (text: string) => {

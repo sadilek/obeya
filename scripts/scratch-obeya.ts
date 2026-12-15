@@ -35,6 +35,8 @@
 // and the other commands then say why. Every staging runs --sweep in the background, which stops the
 // scratch Obeyas whose code does not end them so: those whose working directory is gone, and those
 // running for more than 12 hours (noted in obeya-scratch-sweep.log beside the scratch dirs).
+// For tests: OBEYA_SCRATCH_BASE names another folder for the scratch dirs, OBEYA_NO_SWEEP=1 leaves the
+// sweep out, and OBEYA_STOP_GRACE_MS sets how long a stop waits before it tells the server a second time.
 // `url` signs browsers in (design: Who may talk to it), until the scratch Obeya stops; --login
 // prints it again. --list prints one JSON line per running scratch Obeya (`{ "port", "pid",
 // "stage", "checkout", "mine", "from", "url" }`), skipping dirs whose server is gone and never
@@ -150,9 +152,11 @@ import { basename, join } from 'node:path';
 import type { CanvasSnapshot, CardEvent, Item } from '../src/core/types';
 import { loginLink, ownerHeaders } from '../src/server/owner';
 import { scratchDir, script } from './common';
-import { foreignOwnerMessage, listRunning, pidIn, serverIn, stagedIn, stop, sweep } from './scratch/process';
-import { artifactDir, restartObeya, stageObeya } from './scratch/stage';
+import { artifactDir, foreignOwnerMessage, listRunning, pidIn, serverIn, stagedIn, stop, sweep } from './scratch/process';
 import { outcomeOf, type Outcome } from './scratch/wait';
+
+// what staging needs of the server takes longer to load than most commands take: only those that stage load it
+const staging = () => import('./scratch/stage');
 
 const { fail, args } = script('scratch-obeya');
 const argv = process.argv.slice(2);
@@ -248,12 +252,12 @@ if (options.list) {
   if (!staged || !serverIn(d)) fail(silent(port));
   const refusal = foreignOwnerMessage(d, port, 'restarted', options.force);
   if (refusal) fail(refusal);
-  console.log(JSON.stringify(await restartObeya(d, staged!)));
+  console.log(JSON.stringify(await (await staging()).restartObeya(d, staged!)));
 } else if (options.sweep) await sweep();
 else {
   if (options.mine || positionals.length !== 1)
     fail('usage: bun scripts/scratch-obeya.ts <stage.json> [--port <n>] [--code <commit> | --binary <obeya>] [--real-workers | --record <dir> | --replay <dir>] [--restarts] | --list [--mine] | --stop <port> [--force] | --login <port> | --restart <port> [--force] | --act <port> … | --wait <port> … | --say <port> … | --artifact <port> …');
-  const staged = await stageObeya({ ...options, file: positionals[0]!, realWorkers: options['real-workers'] });
+  const staged = await (await staging()).stageObeya({ ...options, file: positionals[0]!, realWorkers: options['real-workers'] });
   console.log(JSON.stringify(staged));
 }
 process.exit(0);

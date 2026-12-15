@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
-import { alive, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
+import { alive, machineScratchBase, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
 
 const { fail } = script('scratch-obeya');
 
@@ -17,15 +17,7 @@ const { fail } = script('scratch-obeya');
  * server holds and that no other staging has claimed meanwhile (its server does not listen yet).
  */
 export async function pickPort(givenDir: string | undefined, from: unknown): Promise<number> {
-  const me = currentCheckout();
-  const earlier = givenDir
-    ? resolve(givenDir)
-    : scratchDirs().find((d) => {
-        const s = stagedIn(d);
-        if (JSON.stringify(s?.from) !== JSON.stringify(from)) return false;
-        const owner = ownerOf(d, s);
-        return !owner || sameCheckout(owner, me);
-      });
+  const earlier = givenDir ? resolve(givenDir) : stagedBefore(from);
   const was = earlier ? stagedIn(earlier)?.port : undefined;
   if (earlier && !stop(earlier)) console.error(`scratch-obeya: the server of ${earlier} (process ${pidIn(earlier)}) still runs after the stop`);
   for (const p of [...(was ? [was] : []), ...Array.from({ length: 500 }, (_, i) => 4480 + i)]) {
@@ -38,6 +30,17 @@ export async function pickPort(givenDir: string | undefined, from: unknown): Pro
     rmSync(claimOf(p), { force: true });
   }
   return fail('no free port from 4480 to 4979');
+}
+
+/** The scratch dir staged from `from` before by this checkout; another checkout's stays, staged from the same file or not. */
+export function stagedBefore(from: unknown): string | undefined {
+  const me = currentCheckout();
+  return scratchDirs().find((d) => {
+    const s = stagedIn(d);
+    if (JSON.stringify(s?.from) !== JSON.stringify(from)) return false;
+    const owner = ownerOf(d, s);
+    return !owner || sameCheckout(owner, me);
+  });
 }
 
 /** The scratch dirs there are, by their names, ordered by port. */
@@ -102,6 +105,9 @@ export type Listed = {
   from: Staged['from'] | null;
   url: string;
 };
+
+/** Where the card of `key` keeps its HTML artifact in the scratch Obeya of `d`. */
+export const artifactDir = (d: string, key: string) => join(d, 'artifacts', key);
 
 /** The staged.json of the scratch dir `d`, if there is one. */
 export function stagedIn(d: string): Staged | undefined {
@@ -213,8 +219,9 @@ function startOf(pid: number): number | undefined {
 }
 
 
+/** Beside the machine's scratch dirs wherever this one's lie: two stagings must not take one port. */
 function claimOf(p: number) {
-  return `${scratchDir(p)}.claim`;
+  return join(machineScratchBase(), `obeya-scratch-${p}.claim`);
 }
 
 /** Claims port `p` for this staging until it ends, unless another staging that still runs has. */
@@ -238,6 +245,15 @@ function claim(p: number): boolean {
   } finally {
     rmSync(mine, { force: true });
   }
+}
+
+/**
+ * Claims port `p`, known beforehand, so that no staging without a port picks it before this one's
+ * server listens. Another that only looks whether `p` is free holds it for a moment; a claim that
+ * lasts is not waited for longer, as whatever answers on the port is looked for anyway.
+ */
+export async function reserve(p: number) {
+  for (const end = Date.now() + 2000; !claim(p) && Date.now() < end; ) await Bun.sleep(20);
 }
 
 /** Whether port `p` of a server just stopped is free within a few seconds: Windows lets go of it a moment after the process is gone, later on a busy machine. */
@@ -308,7 +324,9 @@ export async function sweep() {
   const all = await localProcesses();
   const isServer = (cmd: string) => commandWords(cmd).some((w) => /(^|[\\/])src[\\/]server[\\/]main\.ts$/.test(w));
   const staged = new Map(scratchDirs().map((d) => [serverIn(d), d] as const).filter(([pid]) => pid !== undefined));
-  const servers = all.filter((p) => staged.has(p.pid) || (isServer(p.cmd) && scratchPortIn(`${p.cmd} ${p.cwd}`) !== undefined));
+  // with a folder of its own for the scratch dirs, only the servers of dirs in it
+  const own = process.env.OBEYA_SCRATCH_BASE;
+  const servers = all.filter((p) => staged.has(p.pid) || (isServer(p.cmd) && scratchPortIn(`${p.cmd} ${p.cwd}`) !== undefined && (!own || `${p.cmd} ${p.cwd}`.includes(own))));
   const lines: string[] = [];
   for (const p of servers) {
     // a supervised server's child goes with its supervisor
@@ -332,9 +350,10 @@ export async function sweep() {
 /**
  * Ends process `pid` as Ctrl-C twice ends Obeya, `target` its group (`-pid`) or itself: SIGTERM,
  * again after 1.5 s (Obeya waits for workers in the middle of a turn, and an idle worker always
- * is), SIGKILL after 4 s; then waits up to 2 s for it to be gone.
+ * is; OBEYA_STOP_GRACE_MS sets another time), SIGKILL after 4 s; then waits up to 2 s for it to be gone.
  */
 function end(target: number, pid = Math.abs(target)) {
+  const STEP_MS = 25;
   const signal = (s: NodeJS.Signals) => {
     try {
       process.kill(target, s);
@@ -343,12 +362,18 @@ function end(target: number, pid = Math.abs(target)) {
       return false;
     }
   };
+  /** Whether it is gone within `ms`. */
+  const goneIn = (ms: number) => {
+    for (const until = performance.now() + ms; alive(pid); Bun.sleepSync(STEP_MS)) if (performance.now() >= until) return false;
+    return true;
+  };
+  const grace = Number(process.env.OBEYA_STOP_GRACE_MS ?? 1500);
   if (!signal('SIGTERM')) return;
-  for (let i = 1; i < 40 && alive(pid); i++) {
-    if (i === 15) signal('SIGTERM');
-    Bun.sleepSync(100);
+  if (!goneIn(grace)) {
+    signal('SIGTERM');
+    goneIn(4000 - grace);
   }
   // a group's other processes too, should its first have ended
   if (target < 0 || alive(pid)) signal('SIGKILL');
-  for (let i = 0; i < 20 && alive(pid); i++) Bun.sleepSync(100);
+  goneIn(2000);
 }
