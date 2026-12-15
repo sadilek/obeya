@@ -6,9 +6,9 @@
 //   bun scripts/check-binary.ts <obeya> [--voice] [--demo] [--worker] [--port <n>] [--keep]
 //
 // Always: the canvas answers, the settings show the version and no checkout, the repository's own
-// settings are read, the demo setup finds Playwright among the resources, and a script run with the
-// binary's Bun (`BUN_BE_BUN`) runs. --voice installs Piper and Whisper through
-// the settings, speaks a sentence in the demo voice (tts.py from the resources) and gives it to
+// settings are read, the demo setup finds Playwright among the resources, a skill's bundled script
+// prints its own output alone, and a script run with the binary's Bun (`BUN_BE_BUN`) runs. --voice
+// installs Piper and Whisper through the settings, speaks a sentence in the demo voice (tts.py from the resources) and gives it to
 // Obeya as a voice command; what Whisper heard must match. --demo renders a short demo of the
 // canvas with the skill's director from the resources (Node, a browser, ffmpeg and uv needed).
 // --worker starts a card with a real agent on the Claude Code `OBEYA_CLAUDE` names, else the
@@ -129,6 +129,15 @@ await check('the demo setup finds Playwright among the resources', async () => {
   const items = Object.fromEntries((setup.items as { id: string; state: string; found?: string }[]).map((i) => [i.id, i]));
   expect(items.playwright?.state === 'ok', `playwright ${JSON.stringify(items.playwright)}`);
   return (setup.items as { id: string; state: string }[]).map((i) => `${i.id} ${i.state}`).join(', ');
+});
+
+await check("the settings skill's script prints only its own output, and the server nothing of the demo skill's", () => {
+  // the server carries the demo skill's modules too, whose command-line parts stay unrun there
+  expect(!/^Demo setup on /m.test(logText()), `the server ran the demo skill's check: ${logText().slice(0, 1000)}`);
+  const p = Bun.spawnSync([binary, join(resources, 'plugin', 'skills', 'settings', 'lib', 'check.ts')], { cwd: repo, env: { ...env, BUN_BE_BUN: '1' }, stdout: 'pipe', stderr: 'pipe' });
+  const out = p.stdout.toString();
+  expect(out.startsWith('settings from '), `it starts with ${JSON.stringify(out.slice(0, 200))} ${p.stderr.toString()}`);
+  return out.split('\n')[0];
 });
 
 await check("the site's deploy script runs on the binary's Bun", async () => {

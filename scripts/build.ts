@@ -16,6 +16,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import pkg from '../package.json';
+import { BUNDLED_SCRIPTS, bundleCommand } from './bundled-scripts';
 import { ROOT, script } from './common';
 import { here, isTarget, type Target, TARGETS, unknownTarget } from './targets';
 
@@ -38,8 +39,7 @@ function resources(dir: string) {
   // the settings and theme skills read the reference up the tree, as in the checkout
   cpSync(join(ROOT, 'docs', 'settings.md'), join(dir, 'docs', 'settings.md'));
   cpSync(join(ROOT, 'docs', 'design', 'sharing-demos.md'), join(dir, 'docs', 'design', 'sharing-demos.md'));
-  for (const file of ['plugin/skills/demo/lib/recipe.ts', 'plugin/skills/settings/lib/check.ts', 'plugin/skills/theme/lib/preview.ts'])
-    run([process.execPath, 'build', file, '--target', 'bun', '--outfile', join(dir, file)], { quiet: true });
+  for (const file of BUNDLED_SCRIPTS) run(bundleCommand(file, join(dir, file)), { quiet: true });
 }
 
 const started = Date.now();

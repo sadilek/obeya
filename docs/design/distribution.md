@@ -21,7 +21,10 @@ The binary is its own Bun for scripts (a site's deploy script runs as `obeya <sc
 never restarts for new code. Constraints of the build: a macOS binary must be signed (ad hoc at
 least), or macOS kills it at start; Bun leaves a copy of its runtime (`.<hex>.bun-build`) in the
 working directory of every compile, so the build compiles in the output directory and removes it;
-the UI bundle needs `NODE_ENV` defined as production, or it ships React's development build.
+the UI bundle needs `NODE_ENV` defined as production, or it ships React's development build. In a
+bundle (the binary, a skill's script bundled with its imports) every module has the file name of
+the bundle, so a module that also runs as a script of its own cannot tell by its file name alone
+whether it is the one started.
 
 `package.json` holds Obeya's version, which the settings show, with the commit beside it when Obeya
 runs from a checkout. `bun scripts/check-binary.ts` checks a binary end to end on the machine it

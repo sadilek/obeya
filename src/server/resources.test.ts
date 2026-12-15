@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { isMain } from '../../plugin/lib/process.ts';
 import { COMPILED, embedded, resourcesDir } from './resources';
 
 test("paths in Bun's embedded file system, on POSIX and Windows", () => {
@@ -28,12 +27,4 @@ test('the resources: the checkout, beside the binary, or in a macOS app bundle',
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("the demo skill's scripts run their own main only when started, never inside the binary", () => {
-  expect(isMain('/$bunfs/root/obeya')).toBe(false);
-  expect(isMain('B:\\~BUN\\root\\obeya.exe')).toBe(false);
-  // a module imported, not the one Bun runs (the test file)
-  expect(isMain(join(import.meta.dir, 'resources.ts'))).toBe(false);
-  expect(isMain(process.argv[1]!)).toBe(true);
 });

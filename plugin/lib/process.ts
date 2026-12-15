@@ -14,11 +14,13 @@ export function alive(pid: number): boolean {
 }
 
 /**
- * Whether the module at `filename` is the script Node runs, not one imported; never inside Obeya's
- * binary, where every module it carries has the binary's name, that of the script it runs.
+ * Whether the module at `filename` is the script Node or Bun runs, not one imported; never where it
+ * is bundled (a skill script of a released Obeya, Obeya's binary). There every module has the
+ * bundle's name, that of the script that runs, and so does this one, which tells it: in a file of
+ * its own it never shares its caller's name.
  */
 export function isMain(filename: string): boolean {
-  if (/^\/\$bunfs\/|^[A-Za-z]:[\\/]~BUN[\\/]/.test(filename)) return false;
+  if (filename === import.meta.filename) return false;
   const script = process.argv[1];
   if (!script) return false;
   // Windows paths are the same file whatever their case
