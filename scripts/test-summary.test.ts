@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { alone, BETWEEN_TESTS, failures, namesFiles, summary } from './test-summary';
+import { patienceAt } from '../src/server/patience';
+import { alone, BETWEEN_TESTS, failures, forRerun, hasOption, namesFiles, summary } from './test-summary';
 
 // as `bun test --parallel` prints it: each file's output in a block under its path
 const OUTPUT = `bun test v1.4.4 (38afee6c8) 14x PARALLEL
@@ -147,4 +148,13 @@ sub/a.test.ts: fails on its own too
     'b.test.ts: did not run on its own (bun test ran no file for it), so whether it fails there is unknown',
   );
   expect(summary(new Map(), new Map())).toContain('names no failing test');
+});
+
+test('a file rerun on its own keeps the args but for those about the whole run', () => {
+  expect(forRerun(['--parallel=2', '--timings', 't.json', '--update-timings', '--reporter=junit', '--reporter-outfile', 'r.xml', '-t', 'lands', '--bail'])).toEqual(['-t', 'lands', '--bail']);
+  expect([hasOption(['--timeout=9'], '--timeout'), hasOption(['--timeout', '9'], '--timeout'), hasOption(['--timeouts'], '--timeout')]).toEqual([true, true, false]);
+});
+
+test('a run on a machine busy with other work is given more time, at most five times as much', () => {
+  expect([0, 14, 15, 40, 260].map((load) => patienceAt(load, 14))).toEqual([1, 1, 2, 3, 5]);
 });

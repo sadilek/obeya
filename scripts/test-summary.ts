@@ -50,8 +50,25 @@ export function failures(output: string): Map<string, string[]> {
 /** `bun test`'s options that take the next arg as their value when not given with `=`. */
 const VALUED = new Set([
   '-t', '--test-name-pattern', '--timeout', '--rerun-each', '--retry', '--seed', '--preload', '-r', '--reporter',
-  '--reporter-outfile', '--coverage-reporter', '--coverage-dir', '--max-concurrency', '--path-ignore-patterns',
+  '--reporter-outfile', '--coverage-reporter', '--coverage-dir', '--max-concurrency', '--path-ignore-patterns', '--timings',
 ]);
+
+/** Whether the args give the option `name`, with or without a value. */
+export const hasOption = (args: string[], name: string) => args.some((a) => a === name || a.startsWith(`${name}=`));
+
+/** Options about the whole run: a file's rerun on its own would write its report over the run's, and has nothing to run side by side. */
+const OF_THE_RUN = ['--parallel', '--timings', '--update-timings', '--reporter', '--reporter-outfile'];
+
+/** The args without the options about the whole run, for the rerun of one file. */
+export function forRerun(args: string[]): string[] {
+  const kept: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!OF_THE_RUN.some((o) => hasOption([a], o))) kept.push(a);
+    else if (VALUED.has(a)) i++;
+  }
+  return kept;
+}
 
 /** Whether the args name test files (or paths to filter them by), as against only options. */
 export function namesFiles(args: string[]): boolean {

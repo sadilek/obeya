@@ -9,8 +9,11 @@
 // (the virus scanner looks at each), and the machine starts only so many at a time whatever the
 // cores: eleven of the slowest test files took 40 minutes in a process each on a 16-core laptop,
 // half their tests timing out, and 14 minutes in 4 processes. So on Windows it is a quarter of the
-// cores (at least 2); elsewhere one per core, as Bun picks. A test and its hooks get Bun's 5 s
-// times `PATIENCE` (five on Windows, two on macOS in CI), unless the args give a `--timeout` of their own. git runs
+// cores (at least 2); elsewhere one per core, as Bun picks; a `--parallel` among the args goes
+// before either. The slowest files start first, by `test-timings.json`, so the run does not end
+// waiting for a single one; `--update-timings` writes it anew (on an idle machine). A test and its hooks get Bun's 5 s
+// times `PATIENCE` (five on Windows, two on macOS in CI), or more where the machine is busy with
+// other work as the run starts (`patienceAt`), unless the args give a `--timeout` of their own. git runs
 // without its automatic maintenance (a git process more after each commit and fetch): set here, in
 // the environment the test processes start with, since what a test or the preload sets in
 // `process.env` reaches no process they start. Nor does git read the machine's system-wide
@@ -31,18 +34,20 @@
 // would only double the time). A rerun that ran no file (a path Bun found nothing at) says so rather
 // than count as failing. A passing run prints nothing more.
 import { realpathSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
-import { resolve } from 'node:path';
-import { PATIENCE } from '../src/server/patience';
-import { type Alone, alone as verdict, failures, namesFiles, summary } from './test-summary';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { PATIENCE, patienceAt } from '../src/server/patience';
+import { type Alone, alone as verdict, failures, forRerun, hasOption, namesFiles, summary } from './test-summary';
 
 /** At most this many failing files run again on their own. */
 const RERUN_AT_MOST = 5;
 
 const args = process.argv.slice(2);
-const parallel = process.platform === 'win32' ? `--parallel=${Math.max(2, Math.floor(availableParallelism() / 4))}` : '--parallel';
-const timeout = PATIENCE !== 1 && !args.some((a) => a === '--timeout' || a.startsWith('--timeout=')) ? [`--timeout=${5000 * PATIENCE}`] : [];
-const env = { ...process.env };
+const parallel = hasOption(args, '--parallel') ? [] : [process.platform === 'win32' ? `--parallel=${Math.max(2, Math.floor(availableParallelism() / 4))}` : '--parallel'];
+const timings = hasOption(args, '--timings') ? [] : [`--timings=${join(import.meta.dir, 'test-timings.json')}`];
+const patience = process.env.OBEYA_TEST_PATIENCE ? PATIENCE : Math.max(PATIENCE, patienceAt(loadavg()[0]!, availableParallelism()));
+const timeout = patience !== 1 && !hasOption(args, '--timeout') ? [`--timeout=${5000 * patience}`] : [];
+const env: NodeJS.ProcessEnv = { ...process.env, OBEYA_TEST_PATIENCE: String(patience) };
 const count = Number(env.GIT_CONFIG_COUNT) || 0;
 for (const [i, [key, value]] of [['maintenance.auto', 'false'], ['gc.auto', '0']].entries()) {
   env[`GIT_CONFIG_KEY_${count + i}`] = key;
@@ -68,7 +73,7 @@ async function bunTest(argv: string[], echo: boolean): Promise<{ code: number | 
   return { code: await child.exited, output: `${out}\n${err}` };
 }
 
-const run = await bunTest([parallel, ...timeout, ...args], true);
+const run = await bunTest([...parallel, ...timings, ...timeout, ...args], true);
 if (run.code !== 0 && run.code !== null) {
   const failed = failures(run.output);
   const files = [...failed.keys()].filter(Boolean);
@@ -81,7 +86,7 @@ if (run.code !== 0 && run.code !== null) {
   if (!skipped && files.length > 0) {
     process.stderr.write(`\nRunning ${files.length === 1 ? 'the failing file again on its own' : `the ${files.length} failing files again, each on its own`}…\n`);
     for (const file of files) {
-      const rerun = await bunTest([...timeout, ...args, resolve(file)], false);
+      const rerun = await bunTest([...timeout, ...forRerun(args), resolve(file)], false);
       alone.set(file, verdict(rerun.code, rerun.output));
     }
   }
