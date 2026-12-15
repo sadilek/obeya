@@ -203,8 +203,8 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   machine at a load of 131 to 291 from other work): the twelve touched files 159.2 s → 76.8 s
   (−82.4 s summed), among them `scratch-obeya.test.ts` 86.5 s → 39.9 s (with the new
   `scratch/process.test.ts`), `tts.test.ts` 33.6 s → 18.6 s, `libraries.test.ts` 16.6 s → 4.3 s. On
-  GitHub, one run each: `scratch-obeya` (with `process`) Ubuntu 28.3 → 13.4 s, macOS 32.0 → 13.8 s,
-  Windows 33.5 → 16.6 s; `tts` 9.1 → 5.2 s, 9.5 → 4.9 s, 12.8 → 6.8 s; `libraries` 1.4 → 0.5 s,
+  GitHub, one run each (the new `scratch-obeya` five): `scratch-obeya` (with `process`) Ubuntu 28.3 →
+  13.8 s, macOS 32.0 → 15.7 s, Windows 33.5 → 21.1 s; `tts` 9.1 → 5.2 s, 9.5 → 4.9 s, 12.8 → 6.8 s; `libraries` 1.4 → 0.5 s,
   3.9 → 0.8 s, 13.6 → 2.5 s. `scratch-obeya` stays above the planned 9 s: it boots five servers
   instead of twelve, and those boots are what is left. Its old version failed on Ubuntu and Windows in
   that run (the `--list` test, now split up).
