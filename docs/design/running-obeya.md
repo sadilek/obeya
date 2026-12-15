@@ -1147,7 +1147,10 @@ beside the scratch dirs.
   machine), so the launcher doubled what each call costs; the real one finds its helpers (sh, ssh,
   the credential manager) by itself. Test repositories are copies of a template committed once, and
   the clones tests set up copies of a clone of it: a clone starts four processes on Windows, a shell
-  among them, and took several seconds. Together they halved the test suite on macOS. Tests run
+  among them, and took several seconds. Where each test of a suite starts with several repositories
+  that belong together (a remote with a contributor's branch, the checkout, a workspace's clone),
+  they are built once and copied together, their remotes pointed at the copies. Direct calls and
+  copied repositories halved the test suite on macOS. Tests run
   without git's automatic maintenance (a process more after each commit and fetch), set by the checks'
   runner in the environment the test processes start with: what a test or the preload sets in Bun's
   `process.env` reaches no process it starts. On Windows,

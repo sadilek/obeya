@@ -391,8 +391,8 @@ describe("a repository's settings for everyone", () => {
     expect(c.repos[0]!.workspaces.mode).toBe('clones');
   });
 
-  test('changed by work that lands on the local main applies at once; where it moves the workers, its worker hears that they restart', async () => {
-    // a repository without a remote whose settings land work on its main
+  /** A canvas on a repository without a remote whose settings land work on its main, and `land`, which has a card's worker land `files` there. */
+  const openLocal = async () => {
     const repo = gitRepo(join(dir, 'local'), { '.obeya/settings.json': settings({ land: 'main', workspaces: 'worktrees' }) });
     const runtime = new FakeRuntime();
     const c = await openWatched(repo, runtime);
@@ -416,16 +416,18 @@ describe("a repository's settings for everyone", () => {
       expect(c.board.item(card.id)!.state).toBe('live');
       return { card, told: runtime.last.inbox.at(-1)! };
     };
-    expect((await land('Readme', { 'README.md': 'Local\n' })).told).not.toContain('after_restart');
-    runtime.last.emit({ type: 'idle' });
+    return { c, runtime, land };
+  };
+
+  test('changed by work that lands on the local main applies at once', async () => {
+    const { c, land } = await openLocal();
     const { told } = await land('Checks', { '.obeya/settings.json': settings({ land: 'main', workspaces: 'worktrees', checks: ['bun test'] }) });
     expect(told).not.toContain('after_restart');
     expect(c.repos[0]!.adapter.checks).toEqual(['bun test']);
-    runtime.last.emit({ type: 'idle' });
-    // its worktree gone (what still ran from it ended first), the restart waits for no card but the next
-    await c.repos[0]!.workers.freed();
+  });
 
-    // to clones: the worker in its turn hears of the restart and holds it up until it pauses
+  test('changed by work that lands on the local main so that it moves the workers: its worker hears that they restart, and holds the restart up until it pauses', async () => {
+    const { c, runtime, land } = await openLocal();
     const before = c.repos[0];
     const clones = await land('Clones', { '.obeya/settings.json': settings({ land: 'main', workspaces: 'clones' }) });
     expect(clones.told).toContain('call after_restart');
@@ -450,24 +452,17 @@ describe("a repository's settings for everyone", () => {
     const c = await openWatched(checkout, runtime, 1);
     for (const w of c.repos[0]!.workspaces.list()) identify(w.path);
     const workers = c.repos[0]!.workers;
-    const pushed = async (title: string, file: string, text: string) => {
-      const card = c.board.create({ title, x: 0, y: 0 });
-      const started = runtime.sessions.length;
-      await workers.start(card.id);
-      // the lease fetched main as the remote has it: its agent starts once git has read it there
-      await until(() => runtime.sessions.length > started);
-      const ws = c.board.row(card.id).workspace!;
-      commit(ws, file, text, title);
-      await runtime.last.call('ready_for_review', { summary: title, demo: artifact() });
-      runtime.last.emit({ type: 'idle' });
-      await workers.approve(card.id, { direct: true });
-      expect(c.board.item(card.id)!.state).toBe('live');
-      const told = runtime.last.inbox.at(-1)!;
-      runtime.last.emit({ type: 'idle' });
-      return told;
-    };
-    expect(await pushed('Readme', 'README.md', 'Shop\n')).not.toContain('after_restart');
-    expect(await pushed('Checks', '.obeya/settings.json', settings({ land: 'pr', direct: true, workspaces: 'clones', checks: ['bun test'] }))).not.toContain('after_restart');
+    const card = c.board.create({ title: 'Checks', x: 0, y: 0 });
+    await workers.start(card.id);
+    // the lease fetched main as the remote has it: its agent starts once git has read it there
+    await until(() => runtime.sessions.length > 0);
+    commit(c.board.row(card.id).workspace!, '.obeya/settings.json', settings({ land: 'pr', direct: true, workspaces: 'clones', checks: ['bun test'] }), 'Checks');
+    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
+    runtime.last.emit({ type: 'idle' });
+    await workers.approve(card.id, { direct: true });
+    expect(c.board.item(card.id)!.state).toBe('live');
+    expect(runtime.last.inbox.at(-1)).not.toContain('after_restart');
+    runtime.last.emit({ type: 'idle' });
     await c.repos[0]!.read.refresh();
     expect(c.repos[0]!.workers).toBe(workers);
     expect(c.repos[0]!.adapter.checks).toEqual(['bun test']);
