@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Group, Item } from '../core/types';
 import { inside, placeAll, seats, titleStrips } from './groups';
+import { addAll, inGroup, markable, movesWith, shifted, toggle, toggleAll } from './selection';
 import { type Claim, type NameSpot, placeName, Territories, type Territory } from './territory';
 
 const card = (id: string, x: number, y: number, w: Record<string, number> = {}): Claim => ({ id, b: { x, y, w: 300, h: 140 }, w });
@@ -304,5 +305,35 @@ describe('the open colour ring', () => {
   test('a group brought back takes the empty seat, and a further one a new seat', () => {
     expect(seats(['a', null, 'c'], ['a', 'c', 'b2'])).toEqual(['a', 'b2', 'c']);
     expect(seats(['a', null, 'c'], ['a', 'c', 'b2', 'd'])).toEqual(['a', 'b2', 'c', 'd']);
+  });
+});
+
+describe('marking cards', () => {
+  test('a workstream is marked as its project', () => {
+    expect(markable({ id: 'w1', parent: 'p' })).toBe('p');
+    expect(markable({ id: 'c' })).toBe('c');
+  });
+
+  test('Shift + click takes a card in and out; a lasso adds what it caught once', () => {
+    expect(toggle(['a'], 'b')).toEqual(['a', 'b']);
+    expect(toggle(['a', 'b'], 'a')).toEqual(['b']);
+    expect(addAll(['a', 'b'], ['b', 'c'])).toEqual(['a', 'b', 'c']);
+  });
+
+  test("a click on a group's name marks its cards, a project once as a whole; Shift adds them, or takes them out when all were in", () => {
+    const placed = [{ item: { id: 'a', group: 'g' } }, { item: { id: 'b', group: 'h' } }, { item: { id: 'p', group: 'g' } }, { item: { id: 'w1', parent: 'p', group: 'g' } }, { item: { id: 'w2', parent: 'p', group: 'g' } }, { item: { id: 'c' } }];
+    expect(inGroup(placed, 'g')).toEqual(['a', 'p']);
+    expect(inGroup(placed, 'x')).toEqual([]);
+    expect(toggleAll(['b'], ['a', 'p'])).toEqual(['b', 'a', 'p']);
+    expect(toggleAll(['b', 'a'], ['a', 'p'])).toEqual(['b', 'a', 'p']);
+    expect(toggleAll(['b', 'a', 'p'], ['a', 'p'])).toEqual(['b']);
+    expect(toggleAll(['b'], [])).toEqual(['b']);
+  });
+
+  test('dragging a marked card moves the others with it, an unmarked one moves alone', () => {
+    expect(movesWith(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
+    expect(movesWith(['a', 'b'], 'x')).toEqual([]);
+    const cards = [{ id: 'a', start: { x: 10, y: 20 } }, { id: 'b', start: { x: -5, y: 0 } }];
+    expect(shifted(cards, { x: 3.4, y: -7.6 })).toEqual({ a: { x: 13, y: 12 }, b: { x: -2, y: -8 } });
   });
 });

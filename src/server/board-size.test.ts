@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { CanvasRuntime } from './canvas';
 import type { Store } from './db';
 import { appCanvas } from './fixtures/history';
-import { removeDir } from './testing';
+import { heard, removeDir } from './testing';
 
 // A canvas the size of a long-used one: hundreds of archived cards, a few hundred of them with a
 // shared page on its repository's site, a hundred on the canvas, ideas with hundreds of prototypes.
@@ -79,6 +79,43 @@ test('an archived card looked up on its own is the card the archive lists, with 
   expect(alone[1]!.ideaTitle).toBe('Idea 3');
   const archive = board.archived.all();
   expect(alone).toEqual([archive.find((i) => i.id === idea), archive.find((i) => i.id === prototype)]);
+});
+
+test('a run of changes costs one rebuild of the canvas view once it is through, not one per write', async () => {
+  const board = canvas.board;
+  // what the writes before set off has run, so that only the run's own rebuilds count
+  board.changed();
+  await heard();
+  const run = onCanvas.slice(0, 30);
+  const moving = new Set(run.map((id) => join(dir, 'demos', id, 'demo.mp4')));
+  const standing = new Set(onCanvas.slice(30).map((id) => join(dir, 'demos', id, 'demo.mp4')));
+  // each build of the view asks once what the canvas's agents cost; the cards alone, read back between the writes, don't
+  const views = spyOn(store, 'spentOn');
+  const looked = spyOn(fs, 'existsSync');
+  const lookedAt = (files: Set<string>) => looked.mock.calls.filter(([path]) => files.has(String(path))).length;
+  try {
+    // a landing: each card moves on, says so, and is read back between the writes, as the workers do
+    for (const [n, id] of run.entries()) {
+      board.work(id, { status_line: 'Landing' });
+      expect(board.item(id)!.statusLine).toBe('Landing');
+      board.log(id, 'state', 'obeya', 'Landed on main.');
+      board.item(id);
+      board.work(id, { landed: JSON.stringify({}) });
+      // its page is looked up among the archived ones
+      board.card(archived[n]!);
+    }
+    expect(views).not.toHaveBeenCalled();
+    // what listens to the board hears of it right after the run, and the view is built for the pages that show the canvas;
+    // a turn of the event loop later, what the canvas still reads since its start (its clones, its site's theme) would count too
+    await Promise.resolve();
+    expect(views).toHaveBeenCalledTimes(1);
+    // reading a card back looks at its own demo, not at the other cards' again
+    expect(lookedAt(moving)).toBeGreaterThan(0);
+    expect(lookedAt(standing)).toBe(0);
+  } finally {
+    views.mockRestore();
+    looked.mockRestore();
+  }
 });
 
 test('a rebuild of the canvas view reads the shared cards again only after one changed, and never looks at their demos’ files', async () => {

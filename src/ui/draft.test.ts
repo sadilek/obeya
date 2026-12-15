@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { appended, cardDraft, dictate, pathWord, wordsOf, draftOf, draftsHome, dropDraft, giveBack, insert, insertFiles, insertPasted, keepDrafts, MIC_DRAFT, markupOf, moveFiles, moveImages, OBEYA_DRAFT, pastedIn, putBack, setMarkup, updateDraft, updateDraftAt, uploaded, withPasted, withoutPasted, withoutWords } from './draft';
 import { api } from './api';
 import { keep, type Kept, leaveSheet, takeKept, takeSheetLeft } from './keep';
+import { hintField } from './pasteHint';
 import { filesTo, textAsFile } from './shots';
 import { memoryStorage } from './testing';
 import { t } from './strings';
@@ -381,4 +382,12 @@ test("Obeya's sheet left open over a draft opens again on its canvas, closed or 
   leaveSheet(s, 'obeya', true);
   leaveSheet(s, 'obeya', false);
   expect(takeSheetLeft(s, 'obeya')).toBe(false);
+});
+
+test('the hint that screenshots may be pasted shows in the field it is due in, or while that is gone in the one that appeared last', () => {
+  expect(hintField('card-a', ['mic', 'card-a', 'sidebar'])).toBe('card-a');
+  expect(hintField('card-a', ['mic', 'sidebar'])).toBe('sidebar');
+  // none is due, or no field takes screenshots
+  expect(hintField(null, ['mic'])).toBeNull();
+  expect(hintField('card-a', [])).toBeNull();
 });

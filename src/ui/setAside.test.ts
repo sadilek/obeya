@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Item } from '../core/types';
+import { goesAside } from './aside';
 import { asideMark, changeAside, forgotten, loadAside, staysAside } from './setAside';
 import { memoryStorage, testItem } from './testing';
 
@@ -47,5 +48,20 @@ describe('changeAside', () => {
     // a second tab that loaded before the first set x aside
     changeAside((a) => ({ ...a, y: { canvas: 'shop', since: null } }));
     expect(Object.keys(loadAside()).sort()).toEqual(['x', 'y']);
+  });
+});
+
+describe('goesAside', () => {
+  test('a card or line pulled past a third of its width goes, either way', () => {
+    expect(goesAside(130, 0, 360)).toBe(true);
+    expect(goesAside(-130, 0, 360)).toBe(true);
+    expect(goesAside(100, 0, 360)).toBe(false);
+  });
+
+  test('a flick the way it was pulled sends it, one back or a nudge does not', () => {
+    expect(goesAside(40, 0.8, 360)).toBe(true);
+    expect(goesAside(-40, -0.8, 360)).toBe(true);
+    expect(goesAside(40, -0.8, 360)).toBe(false);
+    expect(goesAside(16, 0.8, 360)).toBe(false);
   });
 });

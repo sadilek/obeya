@@ -335,7 +335,7 @@ let noThreads = false;
 /**
  * Runs `fn` in a turn of the event loop of its own, from a timer. A promise settled straight from
  * a thread's message stays pending for `expect(…).rejects` and `.resolves` of `bun test` (Bun
- * 1.4.3), which wait for it in an event loop of their own, until the test times out. From
+ * 1.4.4), which wait for it in an event loop of their own, until the test times out. From
  * `setImmediate` it settled on macOS and Linux, but on Windows that loop ran the immediate only
  * once something else woke it, and under load a review test waited past its 25 s for git calls of
  * a few seconds. A timer wakes that loop on every platform.

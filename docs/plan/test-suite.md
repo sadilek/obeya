@@ -162,6 +162,12 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `src/ui/configDraft.test.ts`, and the overlapping `site.test.ts` / `share.test.ts` tests whose
   plan line numbers fell mid-test (only the duplicated whole tests went). The `~` test in
   `config.test.ts` now stubs `homedir()` and runs everywhere.
+  Brought back afterwards, as nothing else tested them directly: that a run of changes rebuilds the
+  canvas view once (`board-size.test.ts`, now a count of rebuilds instead of CPU time), that
+  `spawnOutput` settles for `expect(…).resolves` and `.rejects` (first in `spawn.test.ts`; Bun
+  1.4.4 still hangs without the timer in `spawn.ts`), and the cases of `selection`, `aside`,
+  `pasteHint` and `tell`, folded into `territory`, `setAside`, `draft` and `voice.test.ts`.
+  `barFit` stays without a test: whether the bar's buttons fit is decided by the measured page.
   Line numbers in the later workstreams refer to `d527effe`; W1 shifted some by a few lines.
 - [ ] **W2:** Cut the 55.8 s browser and Playwright critical path. Touches `plugin/skills/browser/`,
   `plugin/lib/` and `plugin/skills/demo/lib/overlay.test.ts`; after W1. Add an optional

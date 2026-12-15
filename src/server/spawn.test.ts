@@ -6,6 +6,14 @@ import { startHere } from './runtime';
 import { AGENT_PRIORITY, endThreads, failureText, forTests, hidden, hideConsoleWindows, lowerAutogroup, NOT_STARTED, onStart, OWN_GROUP, spawnOutput } from './spawn';
 import { PATIENCE, removeDir } from './testing';
 
+// first in the file: after other tests have run, Bun no longer shows the wait this test is about (still there in Bun 1.4.4)
+test('what a thread answers settles for expect(…).rejects and .resolves too, not only for await', async () => {
+  await spawnOutput([process.execPath, '--version']);
+  await expect(spawnOutput([process.execPath, '-e', 'process.exit(4)']).then((r) => r.code)).resolves.toBe(4);
+  await expect(spawnOutput([process.execPath, '--version']).then(() => Promise.reject(new Error('expected')))).rejects.toThrow('expected');
+  await expect(spawnOutput(['obeya-no-such-program'])).rejects.toThrow();
+}, 10_000);
+
 test("processes start on threads of their own: the server's thread starts none of them", async () => {
   const spawn = Bun.spawn;
   let started = 0;

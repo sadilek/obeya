@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
-import { MIC_RECHECK_MS, micHolder, stillOpen } from './voice';
+import { ACK_MS, confirmShownMs, showNotice, undoShownMs } from './tell';
+import { MIC_RECHECK_MS, micHolder, stillOpen, type useTold } from './voice';
 
 const mic = (tracks: { readyState: string; muted: boolean }[], state = 'running') => ({
   stream: { getAudioTracks: () => tracks } as unknown as MediaStream,
@@ -127,5 +128,24 @@ describe('micHolder while the page plays sound', () => {
     h.release();
     jest.advanceTimersByTime(10_000);
     expect(log).toEqual(['open', 'close']);
+  });
+});
+
+describe('the line above the microphone', () => {
+  test('a confirmation stays while its "Undo" shows, also when the action waits longer than a confirmation stays', () => {
+    expect(confirmShownMs()).toBe(ACK_MS);
+    // a wait longer than that: the owner still sees the action go ahead
+    expect(confirmShownMs(ACK_MS + 1000)).toBeGreaterThan(ACK_MS + 1000);
+    // a shorter one takes "Undo" away early; the line stays as long as any confirmation
+    expect(undoShownMs(3000)).toBeLessThan(3000);
+    expect(confirmShownMs(3000)).toBe(ACK_MS);
+  });
+
+  test('an answer in Markdown shows plain, on one line, cut short', () => {
+    const shown: string[] = [];
+    const told = { show: (_, h) => shown.push(h.confirm!) } as Partial<ReturnType<typeof useTold>> as ReturnType<typeof useTold>;
+    showNotice(told, undefined, { text: "**Start W2 (Price API) next.** The plan doc says so.\n\n- **W3 (Cart page)** can't start yet.\n- W4 waits for it." });
+    showNotice(told, undefined, { text: `**${'a'.repeat(400)}**` });
+    expect(shown).toEqual(["Start W2 (Price API) next. The plan doc says so. W3 (Cart page) can't start yet. W4 waits for it.", `${'a'.repeat(299)}…`]);
   });
 });
