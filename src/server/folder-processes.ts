@@ -22,6 +22,8 @@ export interface Running {
    * user's; null where macOS keeps it to itself, as it does for its own programs (`/bin/sh`).
    */
   card: string | null;
+  /** On Windows, when it started (ms since the epoch), where that is told: which of two with the same ID a process is (`startedBy`). */
+  started?: number;
 }
 
 /**
@@ -129,17 +131,25 @@ export function runsFrom(p: Running, dirs: string[], windows: boolean): boolean 
   return RUNTIMES.has(programName(program)) && args.some((a) => there(a.replace(/^-[^=]*=/, '')));
 }
 
+/**
+ * Whether `parent` started `p`, which names its ID as its parent's: on Windows a process keeps that
+ * ID once its parent is gone, and Windows gives the ID to another, which is then younger than `p`.
+ */
+const startedBy = (p: Running, parent: Running | undefined) => p.started === undefined || parent?.started === undefined || p.started >= parent.started;
+
 /** The processes `pids` started, and what those started, down the line (`all` tells who started whom). */
 export function descendants(all: Running[], pids: Iterable<number>): Set<number> {
-  const children = new Map<number, number[]>();
-  for (const p of all) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p.pid]);
+  const byId = new Map(all.map((p) => [p.pid, p]));
+  const children = new Map<number, Running[]>();
+  for (const p of all) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p]);
   const found = new Set<number>();
   const next = [...pids];
   while (next.length) {
-    for (const c of children.get(next.pop()!) ?? []) {
-      if (found.has(c)) continue;
-      found.add(c);
-      next.push(c);
+    const pid = next.pop()!;
+    for (const c of children.get(pid) ?? []) {
+      if (found.has(c.pid) || !startedBy(c, byId.get(pid))) continue;
+      found.add(c.pid);
+      next.push(c.pid);
     }
   }
   return found;
@@ -150,10 +160,10 @@ export function descendants(all: Running[], pids: Iterable<number>): Set<number>
  * a worker's agent, whose session has ended by the time a folder goes): never ended here.
  */
 export function ownLine(all: Running[], self: number): Set<number> {
-  const parent = new Map(all.map((p) => [p.pid, p.ppid]));
+  const byId = new Map(all.map((p) => [p.pid, p]));
   const own = new Set<number>([self]);
-  for (let p = parent.get(self); p && !own.has(p); p = parent.get(p)) own.add(p);
-  for (const p of all) if (p.ppid === self) own.add(p.pid);
+  for (let p = byId.get(self); p?.ppid && !own.has(p.ppid) && startedBy(p, byId.get(p.ppid)); p = byId.get(p.ppid)) own.add(p.ppid);
+  for (const p of all) if (p.ppid === self && startedBy(p, byId.get(self))) own.add(p.pid);
   return own;
 }
 
@@ -216,8 +226,9 @@ export async function endProcessesIn(path: string, card?: string): Promise<numbe
   const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid), card);
   if (!pids.length) return [];
   if (windows) {
-    // its exit code stays unread (a process ended meanwhile fails it); one that never ran ended none
-    const r = await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/T', '/F'], { stdin: 'ignore', timeout: 30_000 });
+    // its exit code stays unread (a process ended meanwhile fails it); one that never ran ended none.
+    // Without /T, which goes by the parent's ID alone (`startedBy`): what each started is among `pids`
+    const r = await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/F'], { stdin: 'ignore', timeout: 30_000 });
     if (r.code === NOT_STARTED) throw new Error(failureText(r));
   } else await endPosix(pids);
   return pids;

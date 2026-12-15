@@ -904,7 +904,9 @@ runs something there (its program, or what a runtime is given: `node /ws/node_mo
 A command line that only names a file there is not enough (an editor with one of the folder's files
 open, an `ssh` session naming the path), nor is a working directory there for a shell that waits for
 input (a terminal opened in the folder): those are someone's, not the app's. The folder is matched by
-its path and by the one its links lead to (macOS reports `/var/…` as `/private/var/…`). Obeya's own
+its path and by the one its links lead to (macOS reports `/var/…` as `/private/var/…`). On
+Windows a process keeps the ID of a parent long gone, and Windows gives that ID to another process:
+only one no older than its parent counts as started by it, or the owner's programs would end too. Obeya's own
 process, those that started it and those it started itself are spared (on another machine, the
 shell that lists the processes there); a card's agent has ended before its folder goes. A clone
 that left the pool is looked at for files that would be lost once its app has been stopped and its

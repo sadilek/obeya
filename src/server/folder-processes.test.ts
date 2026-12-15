@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { endLine, endProcessesIn, interactive, listing, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
+import { endLine, endProcessesIn, interactive, listing, localProcesses, ownLine, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
 import { onHost, registerHost } from './hosts';
 import { spawnOutput } from './spawn';
 import { alive, fakeSsh, leftBehind, removeDir, until } from './testing';
@@ -88,6 +88,23 @@ test('what a process from the folder started ends with it, wherever it works; Ob
   expect(toEnd(all, [ws], false, new Set([10, 11])).toSorted()).toEqual([20, 21, 22]);
 });
 
+test('a process older than the one whose ID its parent had is no child of that one: Windows gave the ID to another', () => {
+  const ws = 'C:\\ws\\1';
+  const all = [
+    proc({ pid: 4, ppid: 12, cmd: 'obeya', started: 300 }),
+    // what Obeya's own ID and its parent's belonged to before
+    proc({ pid: 8, ppid: 4, cmd: 'node server.js', cwd: ws, started: 200 }),
+    proc({ pid: 12, cmd: 'node server.js', cwd: ws, started: 400 }),
+    proc({ pid: 16, ppid: 12, cmd: 'esbuild', started: 400 }),
+    proc({ pid: 20, ppid: 12, cmd: "the owner's", started: 100 }),
+    // one Windows does not tell of
+    proc({ pid: 24, ppid: 16, cmd: 'cmd /c' }),
+  ];
+  const own = ownLine(all, 4);
+  expect([...own]).toEqual([4]);
+  expect(toEnd(all, [ws], true, own).toSorted((a, b) => a - b)).toEqual([8, 12, 16, 24]);
+});
+
 test("with a card: what it started there ends, the owner's and another card's stay", () => {
   const ws = '/home/me/ws/1';
   const all = [
@@ -163,6 +180,12 @@ test("ends what a card started in the folder, not the owner's or another card's;
   };
   try {
     await until(() => existsSync(ready), 5000);
+    // on Windows each is told apart from an earlier process of its ID by its start
+    if (!hosted) {
+      const now = Date.now();
+      const started = (await localProcesses()).filter((p) => all.includes(p.pid)).map((p) => Math.abs(now - (p.started ?? 0)) < 60_000);
+      expect(started).toEqual(all.map(() => true));
+    }
     await ends(hosted ? onHost('cardbox', ws) : ws, [others], 'card-b');
     expect([mine, retitled, owners, outside].map(alive)).toEqual([true, true, true, true]);
     await ends(ws, [mine, retitled], 'card-a');

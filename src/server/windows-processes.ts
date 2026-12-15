@@ -31,7 +31,7 @@ function loadKernel() {
 }
 
 /** A FILETIME (100 ns since 1601) in ms since the epoch. */
-const fileTimeMs = (t: bigint) => Number(t / 10_000n) - 11_644_473_600_000;
+const fileTimeMs = (t: bigint) => Number(t - 116_444_736_000_000_000n) / 10_000;
 
 const INVALID_HANDLE = 0xffffffffffffffffn;
 /** PROCESS_QUERY_LIMITED_INFORMATION */
@@ -65,14 +65,14 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
       const pid = entry.readUInt32LE(ENTRY.pid);
       const ppid = entry.readUInt32LE(ENTRY.ppid);
       if (pid === 0) continue;
-      all.push({ pid, ppid, exe: '', cmd: '', cwd: '', card: '' });
+      all.push({ pid, ppid, exe: '', cmd: '', cwd: '', card: '', started: startedMs(k, pid) });
     }
   } finally {
     k.CloseHandle(snap);
   }
   const older: Running[] = [];
   for (const p of all) {
-    if (since && startedMs(k, p.pid) < since) older.push(p);
+    if (since && p.started !== undefined && p.started < since) older.push(p);
     else Object.assign(p, readParams(k, p.pid));
   }
   for (const p of older) {
@@ -82,19 +82,19 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
   return all;
 }
 
-/** When the process `pid` started (ms since the epoch); Infinity where Windows does not tell. */
-function startedMs(k: Kernel, pid: number): number {
+/** When the process `pid` started (ms since the epoch); undefined where Windows does not tell. */
+function startedMs(k: Kernel, pid: number): number | undefined {
   const h = k.OpenProcess(QUERY_LIMITED, 0, pid) as bigint;
-  if (!h) return Infinity;
+  if (!h) return undefined;
   try {
     const times = Buffer.alloc(32);
-    return k.GetProcessTimes(h, ptr(times), ptr(times, 8), ptr(times, 16), ptr(times, 24)) ? fileTimeMs(times.readBigUInt64LE(0)) : Infinity;
+    return k.GetProcessTimes(h, ptr(times), ptr(times, 8), ptr(times, 16), ptr(times, 24)) ? fileTimeMs(times.readBigUInt64LE(0)) : undefined;
   } finally {
     k.CloseHandle(h);
   }
 }
 
-function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid'> {
+function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'started'> {
   const none = { exe: '', cmd: '', cwd: '', card: '' };
   const h = k.OpenProcess(QUERY_AND_READ, 0, pid) as bigint;
   if (!h) return none;
