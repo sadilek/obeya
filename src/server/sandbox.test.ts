@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { registerHost, sh } from './hosts';
 import { cachesIn, hostSandbox, osSandbox, seatbeltProfile } from './sandbox';
 import { spawnOutput } from './spawn';
-import { fakeSsh, until } from './testing';
+import { executable, fakeSsh, until } from './testing';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -78,9 +78,7 @@ test("package managers' caches all lie in the directory given", () => {
 /** A host that is this machine (`fakeSsh`), with programs of its own there first on its PATH. */
 function fakeHost(programs: Record<string, string> = {}) {
   const dir = scratch('host');
-  const bin = join(dir, 'home', '.local', 'bin');
-  mkdirSync(bin, { recursive: true });
-  for (const [name, script] of Object.entries(programs)) writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  for (const [name, script] of Object.entries(programs)) executable(join(dir, 'home', '.local', 'bin', name), `#!/bin/sh\n${script}\n`);
   const name = `box${Math.random().toString(36).slice(2, 8)}`;
   return { name, dir, host: registerHost({ name, ssh: 'me@box', home: join(dir, 'obeya'), program: fakeSsh(dir) }) };
 }
@@ -107,7 +105,7 @@ describe.skipIf(process.platform === 'win32')("a host's sandbox", () => {
     const log = join(scratch('log'), 'bwrap');
     const { host, dir } = fakeHost({ uname: 'echo Linux', bwrap: bwrap(log) });
     // what a start-up file there prints is not taken for it
-    writeFileSync(join(dir, 'ssh'), readFileSync(join(dir, 'ssh'), 'utf8').replace('#!/bin/sh', '#!/bin/sh\necho Welcome'));
+    executable(join(dir, 'ssh'), readFileSync(join(dir, 'ssh'), 'utf8').replace('#!/bin/sh', '#!/bin/sh\necho Welcome'));
     expect(await hostSandbox(host).available()).toBe(true);
     const { argv } = await hostSandbox(host).start({ argv: ['opencode', 'acp'], write: ['/w s', '/tmp'], cwd: '/', env: {} });
     // beside the graphics cards' devices

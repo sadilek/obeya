@@ -3,7 +3,7 @@
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
-import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Forge } from './forge';
@@ -304,6 +304,7 @@ export function removeTemplates() {
   templates.clear();
   copies.clear();
   clones.clear();
+  programs.clear();
 }
 
 /**
@@ -389,6 +390,30 @@ export async function removeDir(path: string) {
   }
 }
 
+/** The programs `executable` has written, by their text. */
+const programs = new Map<string, string>();
+
+/**
+ * The program `script` (a `#!` text) at `path`, in place of what is there, for a stand-in of a CLI.
+ * macOS looks at a program whose text it has not seen before it starts it the first time (130 ms,
+ * one after the other), so each text is written once and `path` is a link to it. A script finds
+ * what lies beside it by `$0`, the link's path, rather than with that path in its text. To
+ * change a program, call this again: writing to `path` would change it wherever it is linked.
+ */
+export function executable(path: string, script: string): string {
+  let file = programs.get(script);
+  if (!file) {
+    templateDir ??= mkdtempSync(join(tmpdir(), 'obeya-template-'));
+    file = join(templateDir, `program-${programs.size}`);
+    writeFileSync(file, script, { mode: 0o755 });
+    programs.set(script, file);
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  rmSync(path, { force: true });
+  symlinkSync(file, path);
+  return path;
+}
+
 let launcher: string | undefined;
 
 /**
@@ -400,11 +425,7 @@ let launcher: string | undefined;
 function bunProgram(dir: string, name: string, script: string): string {
   const source = join(dir, `${name}.ts`);
   writeFileSync(source, script);
-  if (process.platform !== 'win32') {
-    const program = join(dir, name);
-    writeFileSync(program, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(source)} "$@"\n`, { mode: 0o755 });
-    return program;
-  }
+  if (process.platform !== 'win32') return executable(join(dir, name), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$0.ts" "$@"\n`);
   if (!launcher || !existsSync(launcher)) {
     templateDir ??= mkdtempSync(join(tmpdir(), 'obeya-template-'));
     const main = join(templateDir, 'launcher.ts');
@@ -606,20 +627,16 @@ export function syncGitCalls() {
  */
 export function fakeSsh(dir: string): string {
   mkdirSync(dir, { recursive: true });
-  const program = join(dir, 'ssh');
-  const proxy = join(dir, 'forward.ts');
-  const shell = join(dir, 'login-shell');
-  writeFileSync(
-    shell,
+  executable(
+    join(dir, 'login-shell'),
     `#!/bin/sh
 while [ $# -gt 0 ] && [ "$1" != -c ]; do shift; done
-[ -f ${JSON.stringify(join(dir, 'profile'))} ] && . ${JSON.stringify(join(dir, 'profile'))}
+[ -f "\${0%/*}/profile" ] && . "\${0%/*}/profile"
 exec sh -c "$2"
 `,
-    { mode: 0o755 },
   );
   writeFileSync(
-    proxy,
+    join(dir, 'forward.ts'),
     `import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 for (const f of process.argv.slice(2)) {
@@ -640,31 +657,32 @@ console.log('listening');
 `,
   );
   mkdirSync(join(dir, 'home'), { recursive: true });
-  writeFileSync(
-    program,
+  return executable(
+    join(dir, 'ssh'),
     `#!/bin/sh
+dir="\${0%/*}"
 fwd=
 while [ $# -gt 1 ]; do
   case "$1" in -L|-R) fwd="$fwd $2"; shift 2 ;; -o) shift 2 ;; -T|-n) shift ;; *) break ;; esac
 done
 target="$1"; shift
-echo x >> ${JSON.stringify(join(dir, 'tries'))}
-[ -e ${JSON.stringify(join(dir, 'down'))} ] && { echo "ssh: connect to host $target: Connection refused" >&2; exit 255; }
-printf '%s %s\\n' "$target" "$*" >> ${JSON.stringify(join(dir, 'log'))}
-HOME=${JSON.stringify(join(dir, 'home'))}; export HOME
-SHELL=${JSON.stringify(shell)}; export SHELL
+echo x >> "$dir/tries"
+[ -e "$dir/down" ] && { echo "ssh: connect to host $target: Connection refused" >&2; exit 255; }
+printf '%s %s\\n' "$target" "$*" >> "$dir/log"
+HOME="$dir/home"; export HOME
+SHELL="$dir/login-shell"; export SHELL
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 [ -z "$fwd" ] && exec sh -c "$*"
-echo $$ >> ${JSON.stringify(join(dir, 'forwards'))}
+echo $$ >> "$dir/forwards"
 proxy=
 command=
 trap 'kill $proxy $command 2>/dev/null; exit 255' TERM INT
 # as ssh with ExitOnForwardFailure: the command runs once every forward is made, or not at all. The
 # proxy says so through a pipe, whose end comes with the proxy's own where one cannot be made
-ready=${JSON.stringify(join(dir, 'ready'))}-$$
+ready="$dir/ready-$$"
 mkfifo "$ready"
-${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} $fwd > "$ready" & proxy=$!
-echo $proxy >> ${JSON.stringify(join(dir, 'proxies'))}
+${JSON.stringify(process.execPath)} "$dir/forward.ts" $fwd > "$ready" & proxy=$!
+echo $proxy >> "$dir/proxies"
 listening=
 read listening < "$ready"
 rm -f "$ready"
@@ -677,9 +695,7 @@ kill $proxy 2>/dev/null
 # as ssh does: the command's exit code
 exit $code
 `,
-    { mode: 0o755 },
   );
-  return program;
 }
 
 /**

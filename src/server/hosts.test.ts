@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { claudeModels } from './harnesses';
 import { sdkRuntime } from './claude';
 import type { AgentEvent } from './runtime';
-import { FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, smallPlaywright, syncGitCalls, testBoard, until } from './testing';
+import { executable, FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, smallPlaywright, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { HERE, RECHECK_MS, Workspaces } from './workspaces';
 import { git, gitAsync, githubToken } from './git';
@@ -56,6 +56,11 @@ async function hostClones(spaces: Workspaces, origin: string, n: number) {
   for (let i = 1; i <= n; i++) gitClone(origin, join(dir, 'far', String(i)));
   expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, n, () => undefined)).toBeNull();
 }
+
+/** A stand-in for an agent's CLI among `fixtures`, as a program's text; `env`: what it runs with. */
+const fixture = (name: string, env = '') => `#!/bin/sh\n${env}exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'fixtures', name))} "$@"\n`;
+/** What a shell says of a program it does not find: the stand-in's host is this machine, which may have one on its PATH. */
+const MISSING = '#!/bin/sh\nexit 127\n';
 
 describe('a workspace on a host', () => {
   test('is named by its host, and found again by that name', () => {
@@ -180,8 +185,7 @@ describe('a workspace on a host', () => {
   overSsh('finds the programs a terminal there finds, after the installers\' directories, with no more of its environment', async () => {
     // a program the system's directories have (on a Mac `/etc/paths.d`), one under `~` there, one the installer put in `~/.local/bin`
     const program = (at: string, name: string, says: string) => {
-      mkdirSync(at, { recursive: true });
-      writeFileSync(join(at, name), `#!/bin/sh\necho ${says}\n`, { mode: 0o755 });
+      executable(join(at, name), `#!/bin/sh\necho ${says}\n`);
     };
     const home = join(dir, 'net', 'home');
     program(join(dir, 'dotnet'), 'dotnet', 'dotnet 9');
@@ -240,8 +244,7 @@ describe('a workspace on a host', () => {
   });
 
   overSsh('reads the PATH before the first command that finds the host back', async () => {
-    mkdirSync(join(dir, 'dotnet'));
-    writeFileSync(join(dir, 'dotnet', 'dotnet'), '#!/bin/sh\necho dotnet 9\n', { mode: 0o755 });
+    executable(join(dir, 'dotnet', 'dotnet'), '#!/bin/sh\necho dotnet 9\n');
     writeFileSync(join(dir, 'net', 'profile'), `PATH="${join(dir, 'dotnet')}:$PATH"; export PATH\n`);
     writeFileSync(join(dir, 'net', 'down'), '');
     const r = await host.run('dotnet');
@@ -336,8 +339,7 @@ describe('a session on a host', () => {
   });
 
   overSsh('finds the programs a terminal there finds', async () => {
-    mkdirSync(join(dir, 'dotnet'));
-    writeFileSync(join(dir, 'dotnet', 'dotnet'), '#!/bin/sh\necho dotnet 9\n', { mode: 0o755 });
+    executable(join(dir, 'dotnet', 'dotnet'), '#!/bin/sh\necho dotnet 9\n');
     writeFileSync(join(dir, 'net', 'profile'), `PATH="${join(dir, 'dotnet')}:$PATH"; export PATH\n`);
     const s = spawnSession({ command: 'dotnet', args: [], env: {} });
     expect(await s.exited).toBe(0);
@@ -533,8 +535,8 @@ describe('clones on a host', () => {
     expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 0, () => undefined)).toBeNull();
     expect(spaces.list().map((w) => w.path)).toEqual([onHost(name, join(dir, 'far', '1'))]);
     // a free clean one goes from the host's disk; one with work not landed stays, and the pool says so. Each is
-    // looked at through git over ssh, twice: a second here, over three on a busy CI runner
-    await until(() => !existsSync(join(dir, 'far', '2')) && spaces.pool([]).some((h) => h.kept?.length), 10_000);
+    // looked at through git over ssh, twice: a second or two here, ten times that on a busy machine
+    await until(() => !existsSync(join(dir, 'far', '2')) && spaces.pool([]).some((h) => h.kept?.length), 30_000);
     expect(spaces.pool([]).find((h) => h.name === name)?.kept?.map((k) => k.path)).toEqual([join(dir, 'far', '3')]);
     // while the host does not answer, the clone a card gives back stays; the next start looks again
     writeFileSync(join(dir, 'net', 'down'), '');
@@ -545,8 +547,8 @@ describe('clones on a host', () => {
     rmSync(join(dir, 'net', 'down'));
     rmSync(join(dir, 'far', '3', 'notes.txt'));
     expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 0, () => undefined)).toBeNull();
-    await until(() => !existsSync(join(dir, 'far', '1')) && !existsSync(join(dir, 'far', '3')) && !spaces.pool([]).some((h) => h.kept), 10_000);
-  }, 30_000);
+    await until(() => !existsSync(join(dir, 'far', '1')) && !existsSync(join(dir, 'far', '3')) && !spaces.pool([]).some((h) => h.kept), 30_000);
+  }, 60_000);
 
   overSsh('wait for a host that cannot be reached, and say why', async () => {
     writeFileSync(join(dir, 'net', 'down'), '');
@@ -560,7 +562,7 @@ describe('a Codex session on a host', () => {
     // the host's Codex: the stand-in for its app server, where the installers put programs
     const bin = join(dir, 'net', 'home', '.local', 'bin');
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, 'codex'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'fixtures', 'fake-codex.ts'))} "$@"\n`, { mode: 0o755 });
+    executable(join(bin, 'codex'), fixture('fake-codex.ts'));
     mkdirSync(join(dir, 'ws'));
     mkdirSync(join(dir, 'plugin', 'skills'), { recursive: true });
   });
@@ -619,7 +621,7 @@ describe('a Gemini session on a host', () => {
     // the host's agy: the stand-in for Antigravity's CLI, where its installer puts it
     const bin = join(dir, 'net', 'home', '.local', 'bin');
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, 'agy'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'fixtures', 'fake-agy.ts'))} "$@"\n`, { mode: 0o755 });
+    executable(join(bin, 'agy'), fixture('fake-agy.ts'));
     mkdirSync(join(dir, 'ws'));
     mkdirSync(join(dir, 'plugin', 'skills'), { recursive: true });
     requests = join(dir, 'requests.jsonl');
@@ -697,9 +699,7 @@ describe('a Gemini session on a host', () => {
   });
 
   overSsh('a host without agy says so', async () => {
-    rmSync(join(dir, 'net', 'home', '.local', 'bin', 'agy'));
-    // the stand-in's host is this machine: an agy on its PATH would be found
-    writeFileSync(join(dir, 'net', 'home', '.local', 'bin', 'agy'), '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    executable(join(dir, 'net', 'home', '.local', 'bin', 'agy'), MISSING);
     const s = start('hello');
     await s.session.done;
     expect(s.events.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining(`not installed on ${name}`) });
@@ -707,9 +707,9 @@ describe('a Gemini session on a host', () => {
 
   overSsh("is looked at there: its version and whether it is logged in there; null where it is not installed", async () => {
     expect(await geminiOn(host)).toEqual({ version: '1.5.13', loggedIn: true, how: 'Google' });
-    writeFileSync(join(dir, 'net', 'home', '.local', 'bin', 'agy'), `#!/bin/sh\nFAKE_AGY_QUOTA=loggedout exec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'fixtures', 'fake-agy.ts'))} "$@"\n`);
+    executable(join(dir, 'net', 'home', '.local', 'bin', 'agy'), fixture('fake-agy.ts', 'FAKE_AGY_QUOTA=loggedout '));
     expect(await geminiOn(host)).toEqual({ version: '1.5.13', loggedIn: false });
-    writeFileSync(join(dir, 'net', 'home', '.local', 'bin', 'agy'), '#!/bin/sh\nexit 127\n');
+    executable(join(dir, 'net', 'home', '.local', 'bin', 'agy'), MISSING);
     expect(await geminiOn(host)).toBeNull();
     writeFileSync(join(dir, 'net', 'down'), '');
     await expect(geminiOn(host)).rejects.toThrow('Connection refused');
@@ -733,7 +733,7 @@ describe("Claude Code on a host", () => {
     state = join(dir, 'net', 'home', '.fake-claude');
     mkdirSync(bin, { recursive: true });
     mkdirSync(state, { recursive: true });
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(import.meta.dir, 'fixtures', 'fake-claude.ts'))} "$@"\n`, { mode: 0o755 });
+    executable(join(bin, 'claude'), fixture('fake-claude.ts'));
     writeFileSync(join(state, 'version'), '2.1.300\n');
   });
 
@@ -744,8 +744,7 @@ describe("Claude Code on a host", () => {
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, 'settings.json'), JSON.stringify({ autoUpdatesChannel: 'stable' }));
     expect(await host.claude()).toEqual({ version: '2.1.300', channel: 'stable' });
-    // as a shell says of a program it does not find (this machine, the stand-in's host, may have one on its PATH)
-    writeFileSync(join(dir, 'net', 'home', '.local', 'bin', 'claude'), '#!/bin/sh\nexit 127\n');
+    executable(join(dir, 'net', 'home', '.local', 'bin', 'claude'), MISSING);
     expect(await host.claude()).toBeNull();
     writeFileSync(join(dir, 'net', 'down'), '');
     await expect(host.claude()).rejects.toThrow('Connection refused');
@@ -770,19 +769,18 @@ describe('Codex on a host', () => {
   /** The stand-in's state there (`fixtures/fake-codex.ts`). */
   let state: string;
   let bin: string;
-  const fake = join(import.meta.dir, 'fixtures', 'fake-codex.ts');
   beforeEach(() => {
     bin = join(dir, 'net', 'home', '.local', 'bin');
     state = join(dir, 'net', 'home', '.fake-codex');
     mkdirSync(bin, { recursive: true });
     mkdirSync(state, { recursive: true });
-    writeFileSync(join(bin, 'codex'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fake)} "$@"\n`, { mode: 0o755 });
+    executable(join(bin, 'codex'), fixture('fake-codex.ts'));
     writeFileSync(join(state, 'version'), '0.159.2\n');
   });
 
   overSsh('says its version there; null where it is not installed', async () => {
     expect(await host.codex()).toEqual({ version: '0.159.2' });
-    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 127\n');
+    executable(join(bin, 'codex'), MISSING);
     expect(await host.codex()).toBeNull();
     writeFileSync(join(dir, 'net', 'down'), '');
     await expect(host.codex()).rejects.toThrow('Connection refused');
@@ -801,7 +799,8 @@ describe('Codex on a host', () => {
     // installed by npm: its package's script, linked onto the PATH
     const pkg = join(dir, 'net', 'home', 'lib', 'node_modules', '@openai', 'codex', 'bin');
     mkdirSync(pkg, { recursive: true });
-    renameSync(join(bin, 'codex'), join(pkg, 'codex.js'));
+    writeFileSync(join(pkg, 'codex.js'), fixture('fake-codex.ts'), { mode: 0o755 });
+    rmSync(join(bin, 'codex'));
     symlinkSync(join(pkg, 'codex.js'), join(bin, 'codex'));
     writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "$@" > ${JSON.stringify(join(state, 'npm'))}\n`, { mode: 0o755 });
     await host.updateCodex();

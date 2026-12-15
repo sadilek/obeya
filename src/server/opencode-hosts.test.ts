@@ -14,7 +14,7 @@ import { onHost, registerHost, type SshHost } from './hosts';
 import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
 import type { AgentEvent, AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
-import { fakeSsh, gitRepo, removeDir, smallPlaywright, until } from './testing';
+import { executable, fakeSsh, gitRepo, removeDir, smallPlaywright, until } from './testing';
 import { git } from './git';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
@@ -39,9 +39,7 @@ let xdg: string | undefined;
 
 /** Puts the stand-in for OpenCode on the host, where an installer puts programs; `env`: what it runs with there. */
 function install(env = '') {
-  const bin = join(home, '.local', 'bin');
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, 'opencode'), `#!/bin/sh\n${env}exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`, { mode: 0o755 });
+  executable(join(home, '.local', 'bin', 'opencode'), `#!/bin/sh\n${env}exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`);
 }
 
 /** A host without a sandbox: what most of these tests run on. */
@@ -282,7 +280,7 @@ describe('an OpenCode session on a host', () => {
 
   overSsh('a host without OpenCode, or with one too old, says so', async () => {
     // the stand-in's host is this machine: an opencode on its PATH would be found
-    writeFileSync(join(home, '.local', 'bin', 'opencode'), '#!/bin/sh\nexit 127\n', { mode: 0o755 });
+    executable(join(home, '.local', 'bin', 'opencode'), '#!/bin/sh\nexit 127\n');
     const s = start('hello');
     await s.session.done;
     expect(s.events.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining(`OpenCode is not installed on ${name}`) });
@@ -299,7 +297,7 @@ describe('OpenCode on a host for the menus', () => {
     expect(await opencodeOn(host)).toEqual({ version: '2.4.4', loggedIn: true });
     install('FAKE_OPENCODE_VERSION=1.19.6 ');
     expect(await opencodeOn(host)).toBeNull();
-    writeFileSync(join(home, '.local', 'bin', 'opencode'), '#!/bin/sh\nexit 127\n');
+    executable(join(home, '.local', 'bin', 'opencode'), '#!/bin/sh\nexit 127\n');
     expect(await opencodeOn(host)).toBeNull();
     writeFileSync(join(dir, 'net', 'down'), '');
     await expect(opencodeOn(host)).rejects.toThrow('Connection refused');
@@ -316,7 +314,7 @@ describe('OpenCode on a host for the menus', () => {
 
   overSsh('the Configuration offers them beside this machine’s once the host was looked at, and says whether it has a sandbox', async () => {
     // a system without one
-    writeFileSync(join(home, '.local', 'bin', 'uname'), '#!/bin/sh\necho FreeBSD\n', { mode: 0o755 });
+    executable(join(home, '.local', 'bin', 'uname'), '#!/bin/sh\necho FreeBSD\n');
     const harnesses = new Harnesses({
       cwd: '/tmp',
       claude: async () => null,
