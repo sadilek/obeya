@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { board, canvas, type CanvasSetup, dir, eachTest, item, main, restart, runtime, settle } from './canvas-fixture';
 import { ANSWERED } from './to-obeya';
 import { Explorers } from './explorers';
-import { commit, type FakeSession, heard, identify, until } from './testing';
+import { commit, type FakeSession, heard, identify, stillClock, until } from './testing';
 import { git } from './git';
 
 const deps = () => ({ permissionMode: 'acceptEdits' as const, limitMargin: 10 });
@@ -769,8 +769,11 @@ describe('an idea', () => {
     canvas.act(i.id, { action: 'discuss', text: 'Erstens.' });
     const s = explorer();
     s.emit({ type: 'session', id: 'sess-1' });
-    const resetsAt = Date.now() + 20;
-    s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt } });
+    const resetsAt = stillClock(() => {
+      const at = Date.now() + 20;
+      s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: at } });
+      return at;
+    });
     s.emit({ type: 'idle' });
     // no error in its conversation: the card says when it goes on, and the agent still works on its reply
     expect(board().events(i.id).some((e) => e.kind === 'error' || e.text.includes('hit your'))).toBe(false);
