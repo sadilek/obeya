@@ -182,7 +182,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   fixed sleeps in `plugin/lib/playwright.test.ts`; fix `overlay.test.ts`'s screenshot clock window
   and `waitForTimeout(300)` (`requestAnimationFrame`). Expected win: `browser.test.ts` 55.8 s →
   ~11 s (−50+ s summed, removes the #1 wall-clock floor).
-- [ ] **W3:** Speed up scratch-Obeya, demo-voice and script tests. Touches `scripts/`,
+- [x] **W3:** Speed up scratch-Obeya, demo-voice and script tests. Touches `scripts/`,
   `plugin/skills/demo/lib/{tts,kokoro}.test.ts` and `plugin/skills/{settings,theme}/`; after W1. In
   `scripts/scratch/`, add `OBEYA_NO_SWEEP=1` (eliminating 10+ background `ps`/`lsof` `--sweep`
   storms per test run), `OBEYA_SCRATCH_BASE` (isolating tests from global `/tmp` and port 49998)
@@ -199,6 +199,20 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `android-phone.test.ts`'s leaked temp dir, and run CLI parser/check helpers in-process where one
   smoke spawn suffices (`build`, `check-app`, `settings/check`, `theme/preview`). Expected win:
   `scratch-obeya.test.ts` 33.1 s → ~9 s, −38 to −42 s summed, and far lower runner contention.
+  Done (measured 2026-12-15, each file on its own, old and new in turn, median of three rounds on a
+  machine at a load of 131 to 291 from other work): the twelve touched files 159.2 s → 76.8 s
+  (−82.4 s summed), among them `scratch-obeya.test.ts` 86.5 s → 39.9 s (with the new
+  `scratch/process.test.ts`), `tts.test.ts` 33.6 s → 18.6 s, `libraries.test.ts` 16.6 s → 4.3 s. On
+  GitHub, one run each: `scratch-obeya` (with `process`) Ubuntu 28.3 → 13.4 s, macOS 32.0 → 13.8 s,
+  Windows 33.5 → 16.6 s; `tts` 9.1 → 5.2 s, 9.5 → 4.9 s, 12.8 → 6.8 s; `libraries` 1.4 → 0.5 s,
+  3.9 → 0.8 s, 13.6 → 2.5 s. `scratch-obeya` stays above the planned 9 s: it boots five servers
+  instead of twelve, and those boots are what is left. Its old version failed on Ubuntu and Windows in
+  that run (the `--list` test, now split up).
+  What differed from the plan: every command of `scratch-obeya.ts` loaded the whole server code, also
+  `--list` or `--say`; it now loads it only to stage or restart (0.3–0.6 s → 0.03 s per command).
+  `--restart` and stagings on a given port did not claim that port until the server listened, so
+  another staging could take it; they claim it now. Running a server with `--code` is no longer
+  tested end to end, only which files and libraries it takes.
 - [x] **W4:** Speed up and stabilise SSH host tests. Touches `src/server/hosts.ts`, `testing.ts`,
   `hosts.test.ts`, `opencode-hosts.test.ts` and `hosts-openssh.test.ts`; after W1. Allow host tests
   to omit the 14 MB / 125-file `node_modules/playwright-core` bundle from `sessionFiles()` while
