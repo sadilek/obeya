@@ -10,7 +10,7 @@ import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
-import { gitRepo, until } from './testing';
+import { gitRepo, PATIENCE, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
 /** Whether this machine's sandbox starts here: not within another (an agent's, running these tests). */
@@ -65,7 +65,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
     ...o,
     env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
   };
-  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: o.pluginWaitMs ?? 10_000, closeMs: 100, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
+  const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: o.pluginWaitMs ?? 10_000 * PATIENCE, closeMs: 100, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -80,13 +80,18 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
   };
   const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
   const idles = () => events.filter((e) => e.type === 'idle').length;
-  return { session, events, requests, texts, idles, home, cwd };
+  /** Waits for the session to have gone idle `times` times; where it does not, fails with how far it came. */
+  const idle = (times: number) =>
+    until(() => idles() === times).catch((e) => {
+      throw new Error(`idle ${idles()} times, not ${times}: heard ${JSON.stringify(events)}, asked ${requests().map((r) => r.method).join(', ')}`, { cause: e });
+    });
+  return { session, events, requests, texts, idles, idle, home, cwd };
 }
 
 describe.skipIf(process.platform === 'win32')('an OpenCode session through opencode acp', () => {
   test("starts with Obeya's instructions on the model chosen, with the nearest effort its variants take, in build mode", async () => {
     const s = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash', effort: 'max' }, 'hello');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()).toEqual(['echo: hello']);
     const opened = s.requests().find((r) => r.method === 'session/new')!.params;
     expect(opened.cwd).toBe(s.cwd);
@@ -110,7 +115,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const plugin = join(home, 'plugin');
     mkdirSync(join(plugin, 'skills', 'demo'), { recursive: true });
     const s = start({ home, plugins: [plugin], env: { OPENCODE_CONFIG: join(home, 'repo-config.json'), OPENCODE_CONFIG_PROJECT_DISABLE: '0' } }, 'hello');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     const env = s.requests().find((r) => r.method === 'env')!.params;
     expect(env.configDir).toBe(join(home, 'opencode'));
     expect(env.projectConfig).toBe('1');
@@ -130,11 +135,11 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
 
   test("OpenCode's own default runs a group that chose none, a model without variants with no effort", async () => {
     const s = start({ effort: 'high' }, 'hello');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.requests().filter((r) => r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value])).toEqual([['effort', 'high']]);
     expect(s.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'opencode/big-pickle', effort: 'high' });
     const t = start({ model: 'ollama/qwen3-coder:30b', effort: 'high' }, 'hello');
-    await until(() => t.idles() === 1);
+    await t.idle(1);
     expect(t.requests().filter((r) => r.method === 'session/set_config_option').map((r) => r.params.configId)).toEqual(['model']);
     expect(t.events[0]).toEqual({ type: 'session', id: 'opencode:ses_1', model: 'ollama/qwen3-coder:30b' });
   });
@@ -149,14 +154,14 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
   test("calls Obeya's tools through their MCP server, named as on every harness, with what changed meanwhile", async () => {
     let updates = 0;
     const s = start({ contextUpdate: () => (updates++ === 0 ? 'The owner wrote meanwhile.' : undefined) }, 'tool report {"status":"half done"}');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.events.find((e) => e.type === 'tool')).toEqual({ type: 'tool', name: 'mcp__obeya__report', input: { status: 'half done' } });
     expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
   });
 
   test('a resumed session goes on by its id, with its mode set again, moved to the workspace it resumes in', async () => {
     const s = start({ resume: 'opencode:ses_7' }, 'hello');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.requests().find((r) => r.method === 'session/resume')!.params.sessionId).toBe('ses_7');
     // it lived elsewhere: its commands would have run there
     expect(s.requests().filter((r) => r.method === 'move')).toEqual([{ method: 'move', params: { sessionID: 'ses_7', directory: s.cwd } }]);
@@ -170,7 +175,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const home = scratch();
     const cwd = join(home, 'work');
     const s = start({ home, cwd, resume: 'opencode:ses_8', env: { FAKE_OPENCODE_SESSION_DIR: cwd } }, 'hello');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.requests().some((r) => r.method === 'move')).toBe(false);
   });
 
@@ -190,21 +195,21 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
 
   test('writing inside the workspace runs; outside it, or through a link that leads there, the file tool is refused and the agent reads why', async () => {
     const s = start({}, 'write notes.txt one');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(readFileSync(join(s.cwd, 'notes.txt'), 'utf8')).toBe('one');
     const away = elsewhere();
     const outside = join(away, 'elsewhere.txt');
     s.session.send(`write ${outside} two`);
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.texts()[1]).toStartWith(`denied: Obeya refuses writing outside your workspace (${away}/*)`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Write', input: { file_path: outside }, by: 'workspace' });
     // a link to a directory, and one to a file not there yet
     symlinkSync(away, join(s.cwd, 'out'));
     symlinkSync(join(away, 'later.txt'), join(s.cwd, 'later.txt'));
     s.session.send('write out/x.txt sneaked');
-    await until(() => s.idles() === 3);
+    await s.idle(3);
     s.session.send('write later.txt sneaked');
-    await until(() => s.idles() === 4);
+    await s.idle(4);
     for (const refused of s.texts().slice(2)) expect(refused).toStartWith('denied: Obeya refuses writing outside your workspace');
     expect(readdirSync(away)).toEqual([]);
   });
@@ -215,24 +220,24 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const worktree = join(home, 'wt');
     git(repo, 'worktree', 'add', '-q', '-b', 'card', worktree);
     const s = start({ home, cwd: worktree }, `write ${join(home, 'demos', 'demo.txt')} take`);
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()).toEqual([`wrote ${join(home, 'demos', 'demo.txt')}`]);
     s.session.send(`write ${join(realpathSync(repo), '.git', 'obeya-probe')} x`);
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.texts()[1]).toStartWith('wrote ');
   });
 
   test("commands run, but a long wait in the foreground, and OpenCode's own question tool: the agent reads why", async () => {
     const s = start({}, 'run echo fine');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()).toEqual(['ran: fine']);
     expect(s.events).toContainEqual({ type: 'tool', name: 'Bash', input: { command: 'echo fine' } });
     s.session.send('run sleep 600');
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.texts()[1]).toBe(`denied: ${WAIT_REFUSED}`);
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'sleep 600' }, by: 'obeya' });
     s.session.send('question');
-    await until(() => s.idles() === 3);
+    await s.idle(3);
     expect(s.texts()[2]).toContain("Ask the owner through Obeya's ask tool");
   });
 
@@ -241,7 +246,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const home = scratch();
     const away = join(elsewhere(), 'out.txt');
     const s = start({ home, sandbox: osSandbox }, `run echo in > in.txt; echo demo > ${join(home, 'demos', 'd.txt')}; echo out > ${away}; cat in.txt`);
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()).toEqual(['ran: in']);
     expect(readFileSync(join(home, 'demos', 'd.txt'), 'utf8')).toBe('demo\n');
     expect(existsSync(away)).toBe(false);
@@ -264,7 +269,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.requests()).toEqual([]);
     // one that only reads needs no sandbox
     const r = start({ readOnly: true, withoutSandbox: () => false }, 'hello');
-    await until(() => r.idles() === 1);
+    await r.idle(1);
     expect(r.texts()).toEqual(['echo: hello']);
   });
 
@@ -276,28 +281,28 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo a && echo git push; true git push || git push --dry-run' }, before: 'git push' }]);
     expect(s.idles()).toBe(0);
     word({ allow: true });
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()[0]).toStartWith('ran: a');
     s.session.send('run git push');
     await until(() => asked.length === 2);
     word({ allow: false, message: 'Not run: the owner did not allow it.' });
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.texts()[1]).toBe('denied: Not run: the owner did not allow it.');
     s.session.send('run git status');
-    await until(() => s.idles() === 3);
+    await s.idle(3);
     expect(asked.length).toBe(2);
   });
 
   test('a command the settings ask before is refused where nobody can be asked', async () => {
     const s = start({ askBefore: () => ['git push'] }, 'run git push');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()[0]).toContain("denied: Not run: the repository's settings ask the owner before `git push`");
     expect(s.events).toContainEqual({ type: 'denied', name: 'Bash', input: { command: 'git push' }, by: 'rule' });
   });
 
   test('a read-only agent runs in plan mode and without the sandbox, and is refused what does more than read', async () => {
     const s = start({ readOnly: true, tools: [], sandbox: { available: async () => true, start: () => Promise.reject(new Error('not wanted')) } }, 'run echo no');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('plan');
     expect(s.texts()).toEqual(['denied: This agent only reads: it changes no file and runs no command.']);
   });
@@ -308,7 +313,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const home = scratch();
     const file = join(home, 'work', 'notes.txt');
     const s = start({ home, watch }, `write ${file} one`);
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(seen).toEqual([`before Write ${file}`, `after Write ${file}`]);
   });
 
@@ -316,14 +321,14 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const s = start({}, 'wait');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
     s.session.send('go on');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     expect(s.texts()).toEqual(['steered: go on']);
     expect(s.requests().filter((r) => r.method === '_session/steering')).toHaveLength(1);
     s.session.send('usage 1000 100000');
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.events).toContainEqual({ type: 'spend', session: 'opencode:ses_1', usd: 0.0123 });
     s.session.send('fail');
-    await until(() => s.idles() === 3);
+    await s.idle(3);
     expect(s.events.filter((e) => e.type === 'error')).toEqual([{ type: 'error', message: expect.stringContaining('OpenRouter: 401 User not found.') }]);
   });
 
@@ -331,7 +336,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const s = start({ env: { FAKE_OPENCODE_LATE_STEER: '1' } }, 'slow');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
     s.session.send('go on');
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.texts()).toEqual(['slow done', 'echo: go on\nYour turn ended just as the message above came in: go on with it.']);
   });
 
@@ -339,7 +344,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     const s = start({ env: { FAKE_OPENCODE_NO_STEERING: '1' } }, 'wait');
     await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 1);
     s.session.send('go on');
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     expect(s.requests().some((r) => r.method === 'session/cancel')).toBe(true);
     expect(s.events.filter((e) => e.type === 'idle')[0]).toEqual({ type: 'idle', background: 0, more: true });
     expect(s.texts()).toEqual(['echo: go on']);
@@ -348,20 +353,20 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
   test("a local server's context nearly full is told once, by the size of the requests, until it has room again; a cloud model's is not", async () => {
     // about four characters to a token
     const s = start({ model: 'ollama/qwen3-coder:30b', context: 32768 }, 'big 80000');
-    await until(() => s.idles() === 1);
+    await s.idle(1);
     s.session.send('big 108000');
-    await until(() => s.idles() === 2);
+    await s.idle(2);
     s.session.send('big 120000');
-    await until(() => s.idles() === 3);
+    await s.idle(3);
     expect(s.events.filter((e) => e.type === 'context')).toEqual([{ type: 'context', used: 27000, size: 32768, model: 'ollama/qwen3-coder:30b' }]);
     // compacted: room again, and told again once it nears the end
     s.session.send('big 40000');
-    await until(() => s.idles() === 4);
+    await s.idle(4);
     s.session.send('big 110000');
-    await until(() => s.idles() === 5);
+    await s.idle(5);
     expect(s.events.filter((e) => e.type === 'context')).toHaveLength(2);
     const t = start({ model: 'openrouter/deepseek/deepseek-v4.1-flash' }, 'big 990000');
-    await until(() => t.idles() === 1);
+    await t.idle(1);
     expect(t.events.some((e) => e.type === 'context')).toBe(false);
   });
 });
