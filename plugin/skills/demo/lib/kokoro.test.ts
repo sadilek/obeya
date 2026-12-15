@@ -1,7 +1,7 @@
 // `kokoro.py`'s copy of espeak-ng's data for a package under a path too long for espeak-ng, against
 // fake data: made complete, and made complete again once files of it are gone, as macOS's cleaner
 // of its temporary directory leaves it after three days (the directories without their files).
-// Python through uv, as a render runs it, with a temporary directory of the test's own.
+// The Python a render runs (uv's), with a temporary directory of the test's own.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
@@ -10,13 +10,16 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
 const LIB = import.meta.dirname;
-const UV = ['uv', 'run', '--quiet', '--no-project', 'python'];
 /** Calls `espeak_data` on the package's data and prints the path espeak-ng is to read. */
 const CALL = `import sys; sys.path.insert(0, sys.argv[1]); import kokoro; print(kokoro.espeak_data(sys.argv[2]))`;
 
+/** The Python `uv run` starts, asked of it once: run directly, it starts in a fraction of the time. */
+let python: string;
 // uv's first run on a machine finds its Python: done here, outside the time limit of any test
 beforeAll(() => {
-  expect(spawnSync(UV[0]!, [...UV.slice(1), '-c', 'pass'], { timeout: 600_000 }).status).toBe(0);
+  const r = spawnSync('uv', ['run', '--quiet', '--no-project', 'python', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 600_000 });
+  expect(r).toMatchObject({ status: 0, stderr: '' });
+  python = r.stdout.trim();
 }, 600_000);
 
 let dir: string;
@@ -55,7 +58,7 @@ const files = (root: string): string[] =>
     .sort();
 
 function espeakData() {
-  const r = spawnSync(UV[0]!, [...UV.slice(1), '-c', CALL, LIB, data], { env, encoding: 'utf8', timeout: 60_000 });
+  const r = spawnSync(python, ['-c', CALL, LIB, data], { env, encoding: 'utf8', timeout: 60_000 });
   expect(r.stderr).toBe('');
   expect(r.status).toBe(0);
   return r.stdout.trim();
@@ -103,7 +106,7 @@ describe('espeak_data', () => {
         { length: 6 },
         () =>
           new Promise<{ code: number | null; out: string }>((done) => {
-            const p = spawn(UV[0]!, [...UV.slice(1), '-c', CALL, LIB, data], { env });
+            const p = spawn(python, ['-c', CALL, LIB, data], { env });
             let out = '';
             p.stdout.on('data', (b) => (out += b));
             p.stderr.on('data', (b) => (out += b));

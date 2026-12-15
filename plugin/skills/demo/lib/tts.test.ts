@@ -1,13 +1,14 @@
 // The line protocol between `tts.py` and a voice that stays loaded (`qwen3.py --serve`), against
 // fake voices: one that counts its starts, one that dies, and Qwen3's own server with a fake
 // mlx-audio that prints where the protocol runs; and the same voice held by Obeya across renders
-// (`src/server/narration.ts`). Python through uv, as a render runs it.
+// (`src/server/narration.ts`). With the Python a render runs (uv's).
 
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { NarrationHost } from '../../../../src/server/narration';
 import { serveNarration } from '../../../../src/server/server';
 import { untagged } from './timeline';
@@ -16,24 +17,17 @@ import { voiceSpec } from './voices';
 const LIB = import.meta.dirname;
 /** `uv run` as a render runs `tts.py` (`ttsArgs` in `voices.ts`): no packages. */
 const UV = ['uv', 'run', '--quiet', '--no-project', 'python'];
-/**
- * As `qwen3.py` runs, with numpy. Each run lays numpy out in an environment of its own, from uv's
- * cache; the first on a machine downloads it into the cache first (CI starts with an empty one),
- * which once took a test on a Windows runner past its 25 s. So `qwen3.py`'s tests have it in the
- * cache before they start, and the others go without it, as a render does.
- */
-const UV_NUMPY = ['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python'];
-const run =
-  (uv: string[], timeout = 60_000) =>
-  (args: string[], env: Record<string, string> = {}, input?: string) =>
-    spawnSync(uv[0]!, [...uv.slice(1), ...args], { env: { ...process.env, ...env }, input, encoding: 'utf8', timeout });
-const python = run(UV);
-const withNumpy = run(UV_NUMPY);
+/** The Python `uv run` starts, asked of it once: run directly, it starts in a fraction of the time. */
+let python: string;
+const run = (cmd: string[], env: Record<string, string> = {}, input?: string) =>
+  spawnSync(cmd[0]!, cmd.slice(1), { env: { ...process.env, ...env }, input, encoding: 'utf8', timeout: 60_000 });
 
 // uv's first run on a machine finds its Python, which took the first test on a Windows runner past
 // its 25 s: done here, outside the time limit of any test
 beforeAll(() => {
-  expect(run(UV, 600_000)(['-c', 'pass']).status).toBe(0);
+  const r = spawnSync(UV[0]!, [...UV.slice(1), '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 600_000 });
+  expect(r).toMatchObject({ status: 0, stderr: '' });
+  python = r.stdout.trim();
 }, 600_000);
 
 /**
@@ -81,19 +75,19 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-tts-'));
   writeFileSync(join(dir, 'voice.py'), FAKE_VOICE);
-  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ kind: 'command', serve: ['python', join(dir, 'voice.py')], tag: 'fake', heavy: true }));
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify({ kind: 'command', serve: [python, join(dir, 'voice.py')], tag: 'fake', heavy: true }));
   writeFileSync(join(dir, 'jobs.json'), JSON.stringify(['Eins.', 'Zwei.', 'Drei.'].map((text, i) => ({ id: `s${i}`, text }))));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const narrate = (env: Record<string, string> = {}) =>
-  python([join(LIB, 'tts.py'), join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, 'out')], { FAKE_LOG: join(dir, 'log'), ...env });
+  run([python, join(LIB, 'tts.py'), join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, 'out')], { FAKE_LOG: join(dir, 'log'), ...env });
 // Python writes its lines with \r\n on Windows
 const log = () => readFileSync(join(dir, 'log'), 'utf8').trim().split(/\r?\n/);
 /** tts.py's render with its time limits for a voice's answers cut to a fraction of a second. */
 const impatient = (env: Record<string, string>) =>
-  python(
-    ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(LIB)}); import tts; tts.ANSWER_LIMITS = {"load": 5, "sentence": 0.5}; sys.argv[1:] = ${JSON.stringify([join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, 'out')])}; tts.main()`],
+  run(
+    [python, '-c', `import sys; sys.path.insert(0, ${JSON.stringify(LIB)}); import tts; tts.ANSWER_LIMITS = {"load": 5, "sentence": 0.5}; sys.argv[1:] = ${JSON.stringify([join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, 'out')])}; tts.main()`],
     { FAKE_LOG: join(dir, 'log'), ...env },
   );
 
@@ -134,7 +128,10 @@ describe('a voice that stays loaded', () => {
   });
 
   test('a sample starts it once and ends it', () => {
-    const r = python([join(LIB, 'tts.py'), '--sample', join(dir, 'spec.json'), 'en', 'Hello.', join(dir, 'sample.wav')], { FAKE_LOG: join(dir, 'log') });
+    // through uv as a render runs it, with the `python` uv puts on the PATH for the voice
+    const spec = JSON.parse(readFileSync(join(dir, 'spec.json'), 'utf8'));
+    writeFileSync(join(dir, 'spec.json'), JSON.stringify({ ...spec, serve: ['python', join(dir, 'voice.py')] }));
+    const r = run([...UV, join(LIB, 'tts.py'), '--sample', join(dir, 'spec.json'), 'en', 'Hello.', join(dir, 'sample.wav')], { FAKE_LOG: join(dir, 'log') });
     expect(r.status).toBe(0);
     expect(log()).toEqual(['start', 'en:Hello.', 'end']);
     expect(existsSync(join(dir, 'sample.wav'))).toBe(true);
@@ -160,6 +157,39 @@ describe('a voice that stays loaded', () => {
   });
 });
 
+test('a WAV as the pipeline expects it is taken as it is, anything else goes through ffmpeg', () => {
+  // 0.1 s each: mono and 16-bit, the same with the length of a stream in its header (as OpenAI sends it), stereo, 8-bit
+  const script = String.raw`
+import json, struct, sys, wave
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import tts
+dir = Path(sys.argv[2])
+def write(name, channels, width):
+    with wave.open(str(dir / name), "wb") as fh:
+        fh.setnchannels(channels); fh.setsampwidth(width); fh.setframerate(24000); fh.writeframes(b"\1" * 2400 * channels * width)
+    return (dir / name).read_bytes()
+wav = write("mono.wav", 1, 2)
+(dir / "streamed.wav").write_bytes(wav[:4] + struct.pack("<I", 0xFFFFFFFF) + wav[8:40] + struct.pack("<I", 0xFFFFFFFF) + wav[44:])
+write("stereo.wav", 2, 2)
+write("bytes.wav", 1, 1)
+calls, run = [], tts.subprocess.run
+tts.subprocess.run = lambda cmd, **kw: (calls.append(cmd[0]), run(cmd, **kw))[1]
+out = {}
+for name in ("mono", "streamed", "stereo", "bytes"):
+    calls.clear()
+    tts.to_wav(dir / f"{name}.wav", dir / "out.wav")
+    with wave.open(str(dir / "out.wav")) as fh:
+        out[name] = [*calls, *fh.getparams()[:4]]
+        if name == "mono":
+            assert fh.readframes(2400) == b"\1" * 4800
+print(json.dumps(out))
+`;
+  const r = run([python, '-c', script, LIB, dir]);
+  expect(r.stderr).toBe('');
+  expect(JSON.parse(r.stdout)).toEqual({ mono: [1, 2, 24000, 2400], streamed: ['ffmpeg', 1, 2, 24000, 2400], stereo: ['ffmpeg', 1, 2, 24000, 2400], bytes: ['ffmpeg', 1, 2, 24000, 2400] });
+});
+
 describe('a hosted voice', () => {
   test('whose daily quota is spent ends a sample with what to do, as it ends a render, not with a traceback', async () => {
     // a rate limit "per day", as Gemini answers it once the free tier is used up
@@ -169,7 +199,7 @@ describe('a hosted voice', () => {
       writeFileSync(join(dir, 'jobs.json'), JSON.stringify([{ id: 's0', text: 'Hello.' }]));
       // not spawnSync: the server in this process answers while tts.py waits
       const tts = async (...args: string[]) => {
-        const p = Bun.spawn([...UV, join(LIB, 'tts.py'), ...args], { stdout: 'pipe', stderr: 'pipe' });
+        const p = Bun.spawn([python, join(LIB, 'tts.py'), ...args], { stdout: 'pipe', stderr: 'pipe' });
         const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
         return { err, code };
       };
@@ -259,7 +289,7 @@ describe('English terms in German narration', () => {
 
   test('a sample is respelt too, and captions show the term as written', () => {
     spec(true);
-    const r = python([join(LIB, 'tts.py'), '--sample', join(dir, 'spec.json'), 'de', 'Ein Feature auf dem {Canvas|Kännwes}.', join(dir, 'sample.wav')], { FAKE_LOG: join(dir, 'log') });
+    const r = run([python, join(LIB, 'tts.py'), '--sample', join(dir, 'spec.json'), 'de', 'Ein Feature auf dem {Canvas|Kännwes}.', join(dir, 'sample.wav')], { FAKE_LOG: join(dir, 'log') });
     expect(r.status).toBe(0);
     expect(said()).toEqual([`Ein ${lexicon.Feature} auf dem Kännwes.`]);
     expect(untagged('Ein Feature auf dem {Canvas|Kännwes}. [short pause] Fertig.')).toBe('Ein Feature auf dem Canvas. Fertig.');
@@ -270,7 +300,7 @@ describe('a voice Obeya holds', () => {
   /** A render while this process serves Obeya's narration: spawned, not spawnSync, which would block the server. */
   const render = (out: string, env: Record<string, string>, extra: string[] = []) =>
     new Promise<{ status: number | null; stderr: string }>((resolve) => {
-      const child = spawn(UV[0]!, [...UV.slice(1), join(LIB, 'tts.py'), ...extra, join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, out)], {
+      const child = spawn(python, [join(LIB, 'tts.py'), ...extra, join(dir, 'spec.json'), 'de', join(dir, 'jobs.json'), join(dir, out)], {
         env: { ...process.env, ...env },
       });
       let stderr = '';
@@ -283,7 +313,7 @@ describe('a voice Obeya holds', () => {
   beforeEach(() => {
     // the voice loads at once; a test that removes `go` holds it
     writeFileSync(go(), '');
-    host = new NarrationHost({ argv: () => [...UV, join(dir, 'voice.py'), join(dir, 'log'), go()] });
+    host = new NarrationHost({ argv: () => [python, join(dir, 'voice.py'), join(dir, 'log'), go()] });
     // the narration server, as Obeya gives its workers in `OBEYA_URL`
     server = serveNarration(host);
     const spec = JSON.parse(readFileSync(join(dir, 'spec.json'), 'utf8'));
@@ -318,7 +348,7 @@ describe('a voice Obeya holds', () => {
   test('hears back each clip its voice did not hear itself, once, for the times of its words; one Obeya cannot hear goes without', async () => {
     const asked: string[] = [];
     const hearing = new NarrationHost({
-      argv: () => [...UV, join(dir, 'voice.py'), join(dir, 'log'), go()],
+      argv: () => [python, join(dir, 'voice.py'), join(dir, 'log'), go()],
       hear: async (wav, language) => (asked.push(`${language}:${readFileSync(wav).subarray(0, 4).toString()}`), [[' Eins', 0.05]]),
     });
     const hears = serveNarration(hearing);
@@ -345,14 +375,17 @@ describe('a voice Obeya holds', () => {
   test.skipIf(process.platform === 'win32')('a render does not wait for the machine to synthesise through Obeya, and falls back to its own voice without Obeya', async () => {
     // another render holds the lock, as one with a model of its own does
     const lock = join(dir, 'tts.lock');
-    const holder = spawn(UV[0]!, [...UV.slice(1), '-c', `import fcntl, sys, time\nf = open(${JSON.stringify(lock)}, "a+b")\nfcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(60)`]);
-    await new Promise((resolve) => holder.stdout.once('data', resolve));
+    const holder = spawn(python, ['-c', `import fcntl, sys\nf = open(${JSON.stringify(lock)}, "a+b")\nfcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\nsys.stdin.read()`]);
+    const ended = once(holder, 'exit');
+    expect((await Promise.race([once(holder.stdout, 'data'), ended])).toString().trim()).toBe('held');
     try {
       const held = await render('a', { OBEYA_URL: server.url.href }, ['--lock', lock]);
       expect(held.status).toBe(0);
       expect(held.stderr).not.toContain('waiting for it');
     } finally {
-      holder.kill();
+      // its stdin ends, and with it the holder
+      holder.stdin.end();
+      await ended;
     }
     const alone = await render('b', { OBEYA_URL: 'http://127.0.0.1:9', FAKE_LOG: join(dir, 'log') });
     expect(alone.status).toBe(0);
@@ -363,12 +396,16 @@ describe('a voice Obeya holds', () => {
 });
 
 describe('qwen3.py --serve', () => {
-  // numpy into uv's cache, outside the time limit of any test
+  // numpy once for all of them, from uv's cache, or downloaded into it first (CI starts with an empty one): outside the time limit of any test
+  let numpy: string;
   beforeAll(() => {
-    const r = run(UV_NUMPY, 600_000)(['-c', 'import numpy']);
-    expect(r.stderr).toBe('');
-    expect(r.status).toBe(0);
+    numpy = mkdtempSync(join(tmpdir(), 'obeya-numpy-'));
+    const r = spawnSync('uv', ['pip', 'install', '--quiet', '--python', python, '--target', numpy, 'numpy'], { encoding: 'utf8', timeout: 600_000 });
+    expect(r).toMatchObject({ status: 0, stderr: '' });
   }, 600_000);
+  afterAll(() => rmSync(numpy, { recursive: true, force: true }));
+  /** Where Python looks for modules: the fakes of a test, then numpy. */
+  const modules = (...fakes: string[]) => ({ PYTHONPATH: [...fakes, numpy].join(delimiter) });
 
   test('loads once, answers line by line, keeps library output off the protocol, and survives a bad request', async () => {
     // A fake mlx-audio that prints on stdout from Python and from C level, as the real one does.
@@ -402,9 +439,9 @@ def load_model(repo):
       { text: '   ', out: join(dir, 'b.wav'), id: 2 },
       { text: 'Third.', out: join(dir, 'c.wav'), language: 'en' },
     ];
-    const r = withNumpy(
-      [join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'de', '--reference', join(dir, 'ref.wav'), '--serve'],
-      { PYTHONPATH: join(dir, 'fake'), FAKE_LOG: join(dir, 'log') },
+    const r = run(
+      [python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'de', '--reference', join(dir, 'ref.wav'), '--serve'],
+      { ...modules(join(dir, 'fake')), FAKE_LOG: join(dir, 'log') },
       requests.map((q) => JSON.stringify(q)).join('\n') + '\n',
     );
     expect(r.status).toBe(0);
@@ -449,9 +486,9 @@ def load_model(repo):
     writeFileSync(join(dir, 'ref.wav'), '');
     writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
     const serve = (runOn: number) =>
-      withNumpy(
-        [join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
-        { PYTHONPATH: join(dir, 'fake'), FAKE_LOG: join(dir, 'log'), FAKE_RUNON: String(runOn) },
+      run(
+        [python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
+        { ...modules(join(dir, 'fake')), FAKE_LOG: join(dir, 'log'), FAKE_RUNON: String(runOn) },
         `${JSON.stringify({ text: 'Click Reauthenticate.', out: join(dir, 'a.wav'), id: 1 })}\n`,
       );
     const once = serve(1);
@@ -523,9 +560,9 @@ def load_model(name, quantization, sess_options, providers):
     const script = 'Before the fix, the error showed in the Last failed box with a Reauthenticate button.';
     const serve = (heard: (string | null)[], env: Record<string, string> = {}, fake = join(dir, 'fake')) => {
       rmSync(join(dir, 'log'), { force: true });
-      const r = withNumpy(
-        [join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
-        { PYTHONPATH: fake, FAKE_LOG: join(dir, 'log'), FAKE_HEARD: JSON.stringify(heard), ...env },
+      const r = run(
+        [python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
+        { ...modules(fake), FAKE_LOG: join(dir, 'log'), FAKE_HEARD: JSON.stringify(heard), ...env },
         `${JSON.stringify({ text: script.replace('Reauthenticate', 'Reauthentikayt'), script, out: join(dir, 'a.wav') })}\n`,
       );
       expect(r.status).toBe(0);
@@ -560,9 +597,9 @@ def load_model(name, quantization, sess_options, providers):
     expect(failing.reply).toMatchObject({ ok: true, heard: [{ heard: stumbled, stumbled: true }] });
     // the clip in timed pieces, the kept take's: each sentence's from where it starts in the clip
     expect(again.reply.timed.slice(0, 2)).toEqual([[' Before', 0], [' the', 0.1]]);
-    const two = withNumpy(
-      [join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
-      { PYTHONPATH: join(dir, 'fake'), FAKE_LOG: join(dir, 'log'), FAKE_HEARD: JSON.stringify(['One two.', 'Three four.']) },
+    const two = run(
+      [python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
+      { ...modules(join(dir, 'fake')), FAKE_LOG: join(dir, 'log'), FAKE_HEARD: JSON.stringify(['One two.', 'Three four.']) },
       `${JSON.stringify({ text: 'One two. Three four.', out: join(dir, 'b.wav') })}\n`,
     );
     // a take of 0.1 s, then the gap of 0.28 s between sentences
@@ -590,14 +627,15 @@ def load_model(name, quantization, sess_options, providers):
       // a short sentence not said at all
       ['en', 'Click save.', ''],
     ];
-    const r = withNumpy(
+    const r = run(
       [
+        python,
         '-c',
         `import sys, json; sys.path.insert(0, ${JSON.stringify(LIB)}); import qwen3
 print(json.dumps([[qwen3.differing(s, h, l), qwen3.misheard(s, h, l)] for l, s, h in json.loads(sys.argv[1])]))`,
         JSON.stringify(cases),
       ],
-      {},
+      modules(),
     );
     expect(r.stderr).toBe('');
     expect(JSON.parse(r.stdout)).toEqual([
@@ -621,13 +659,14 @@ print(json.dumps([[qwen3.differing(s, h, l), qwen3.misheard(s, h, l)] for l, s, 
     writeFileSync(
       join(pkg, 'utils.py'),
       String.raw`
-import time, numpy
+import os, time, numpy
 class Segment:
     def __init__(self, n): self.audio = numpy.zeros(n, dtype=numpy.float32)
 class Model:
     sample_rate = 24000
     def generate(self, text, **kwargs):
-        time.sleep(1)
+        while not os.path.exists(os.environ["FAKE_GONE"]):
+            time.sleep(0.01)
         yield Segment(2400)
 def load_model(repo):
     return Model()
@@ -635,11 +674,11 @@ def load_model(repo):
     );
     writeFileSync(join(dir, 'ref.wav'), '');
     writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
-    const p = Bun.spawn([...UV_NUMPY, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'de', '--reference', join(dir, 'ref.wav'), '--serve'], {
+    const p = Bun.spawn([python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'de', '--reference', join(dir, 'ref.wav'), '--serve'], {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
-      env: { ...process.env, PYTHONPATH: join(dir, 'fake') },
+      env: { ...process.env, ...modules(join(dir, 'fake')), FAKE_GONE: join(dir, 'gone') },
     });
     const out = (p.stdout as ReadableStream<Uint8Array>).getReader();
     expect(new TextDecoder().decode((await out.read()).value)).toContain('"ready": true');
@@ -647,6 +686,7 @@ def load_model(repo):
     p.stdin.end();
     // Obeya stops while the clip is made: nobody reads the answer
     await out.cancel();
+    writeFileSync(join(dir, 'gone'), '');
     expect(await p.exited).toBe(0);
     expect(await new Response(p.stderr).text()).not.toContain('BrokenPipeError');
   }, 60_000);

@@ -18,7 +18,7 @@ The voice comes as a spec from `voices.ts`, one of two kinds:
   endpoint (`http`: POST `{"text", "language"}` as JSON, audio back). The key comes from the
   service's environment variable, else from the key file in the spec.
 
-Whatever comes back is made a mono 16-bit WAV with ffmpeg:
+Whatever comes back is made a mono 16-bit WAV, with ffmpeg where it is none yet:
 
     uv run --no-project python tts.py [--lock <file>] <spec.json> <language> <jobs.json> <out_dir>
 
@@ -108,8 +108,26 @@ def write_pcm(path: Path, pcm: bytes, rate: int) -> None:
         fh.writeframes(pcm)
 
 
+def expected_pcm(source: Path) -> tuple[bytes, int] | None:
+    """The samples and rate of a WAV that is mono and 16-bit already; None for any other audio, and
+    for one whose header says more than the file holds (a streamed WAV does not know its length)."""
+    try:
+        with wave.open(str(source), "rb") as fh:
+            size = fh.getnframes() * 2
+            if fh.getnchannels() != 1 or fh.getsampwidth() != 2 or not 0 < size <= source.stat().st_size:
+                return None
+            pcm = fh.readframes(fh.getnframes())
+            return (pcm, fh.getframerate()) if len(pcm) == size else None
+    except (wave.Error, EOFError, OSError):
+        return None
+
+
 def to_wav(source: Path, target: Path) -> None:
     """Any audio ffmpeg reads, as the mono 16-bit WAV the rest of the pipeline expects."""
+    # what Qwen3, Kokoro and Piper write is that already, and starting ffmpeg takes longer than copying it
+    if ready := expected_pcm(source):
+        write_pcm(target, *ready)
+        return
     done = subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-ac", "1", "-c:a", "pcm_s16le", str(target)],
         capture_output=True, text=True,
