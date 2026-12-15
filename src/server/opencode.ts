@@ -849,25 +849,25 @@ function contextIn(ps: unknown, model: string): number | undefined {
 const HOST_CONTEXT_MS = 30_000;
 
 /**
- * Asks the Ollama its environment there names for its loaded models, giving up after 3 s: with curl
+ * Asks the Ollama its environment there names for its loaded models, giving up after `seconds`: with curl
  * where there is one, else with wget, which GNU's would otherwise try up to 20 times (BusyBox's
  * tries once and knows no `-t`).
  */
-const OLLAMA_PS_THERE =
+const ollamaPsThere = (seconds: number) =>
   'h=${OLLAMA_HOST:-127.0.0.1:11434}; case "$h" in http://*|https://*) ;; *) h="http://$h" ;; esac; u="${h%/}/api/ps"; ' +
-  'if command -v curl >/dev/null 2>&1; then curl -sf --max-time 3 "$u" 2>/dev/null; ' +
-  'else case "$(wget -V 2>&1)" in *GNU*) t=-t1 ;; *) t= ;; esac; wget -qO- -T 3 $t "$u" 2>/dev/null; fi';
+  `if command -v curl >/dev/null 2>&1; then curl -sf --max-time ${seconds} "$u" 2>/dev/null; ` +
+  `else case "$(wget -V 2>&1)" in *GNU*) t=-t1 ;; *) t= ;; esac; wget -qO- -T ${seconds} $t "$u" 2>/dev/null; fi`;
 
 /**
- * `ollamaContext` for the Ollama of a host, asked there (`OLLAMA_PS_THERE`), kept a while per model,
+ * `ollamaContext` for the Ollama of a host, asked there (`ollamaPsThere`), kept a while per model,
  * an answer that did not come as well: an Ollama that takes connections but does not answer holds a
- * request to the model a few seconds, not each one. Requests at the same time share one asking.
+ * request to the model `seconds`, not each one. Requests at the same time share one asking.
  */
-export function ollamaContextOn(host: SshHost): LocalContext {
+export function ollamaContextOn(host: SshHost, seconds = 3): LocalContext {
   const kept = new Map<string, { at: number; size: number | undefined }>();
   const asking = new Map<string, Promise<number | undefined>>();
   const ask = async (model: string) => {
-    const r = await host.run(OLLAMA_PS_THERE, { timeout: 15_000 });
+    const r = await host.run(ollamaPsThere(seconds), { timeout: 15_000 });
     let size: number | undefined;
     try {
       size = r.code === 0 ? contextIn(JSON.parse(r.stdout), model) : undefined;
@@ -974,7 +974,8 @@ async function moveSession(serve: Serve, real: (paths: string[]) => Promise<stri
  * How OpenCode's agents run (`opencodeRuntime`). `withoutSandbox`: whether the owner lets agents that
  * may write run on a machine without a sandbox (this one, null, or a host by name), asked at each
  * start; without it, they do not start there. `pluginWaitMs`, how long a session waits for Obeya's
- * plugin, and the sandboxes, this machine's (`sandbox`) and a host's (`hostSandbox`), are for tests.
+ * plugin, `closeMs`, how long OpenCode has to close a session before it is ended, and the sandboxes,
+ * this machine's (`sandbox`) and a host's (`hostSandbox`), are for tests.
  */
 interface RuntimeOptions {
   dir: string;
@@ -982,6 +983,7 @@ interface RuntimeOptions {
   withoutSandbox?: (host: string | null) => boolean;
   localContext?: LocalContext;
   pluginWaitMs?: number;
+  closeMs?: number;
   sandbox?: Sandbox;
   hostSandbox?: (host: SshHost) => Sandbox;
 }
@@ -1194,7 +1196,7 @@ class OpencodeSession implements AgentSession {
     const acp = this.acp;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
-    setTimeout(() => acp?.close(), 1500).unref?.();
+    setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref?.();
   }
 
   private emit(e: AgentEvent) {

@@ -2,9 +2,9 @@
 // on this machine (`fakeSsh`): git and files over the connection, a session's process, clones
 // there, and a session that resumes once a dropped connection is back.
 
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { claudeModels } from './harnesses';
 import { sdkRuntime } from './claude';
 import type { AgentEvent } from './runtime';
-import { FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, syncGitCalls, testBoard, until } from './testing';
+import { FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, smallPlaywright, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { HERE, RECHECK_MS, Workspaces } from './workspaces';
 import { git, gitAsync, githubToken } from './git';
@@ -33,6 +33,9 @@ let name: string;
  * on this one: on Windows, which is no host, the tests that go over the connection are skipped.
  */
 const overSsh = process.platform === 'win32' ? test.skip : test;
+const withPlaywright = smallPlaywright();
+// a test here starts tens of processes one after the other, which take ten times as long on a busy machine
+setDefaultTimeout(30_000);
 const log = () => (existsSync(join(dir, 'net', 'log')) ? readFileSync(join(dir, 'net', 'log'), 'utf8') : '');
 
 beforeEach(() => {
@@ -44,6 +47,15 @@ beforeEach(() => {
   host = registerHost({ name, ssh: 'me@box', home: join(dir, 'home'), program: ssh, claudeToken: () => 'sk-claude' });
 });
 afterEach(() => removeDir(dir));
+
+/**
+ * `n` clones of `origin` on the host, under `<dir>/far`, in the pool of `spaces`: copied there before
+ * the pool looks rather than cloned over the connection, for the tests that are not about that.
+ */
+async function hostClones(spaces: Workspaces, origin: string, n: number) {
+  for (let i = 1; i <= n; i++) gitClone(origin, join(dir, 'far', String(i)));
+  expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, n, () => undefined)).toBeNull();
+}
 
 describe('a workspace on a host', () => {
   test('is named by its host, and found again by that name', () => {
@@ -66,6 +78,17 @@ describe('a workspace on a host', () => {
     expect(Math.min(...ports)).toBeGreaterThanOrEqual(10_000);
     expect(Math.max(...ports)).toBeLessThan(32_768);
     expect(ports).not.toContain(20_000);
+    // nor one something here holds, where the host is this machine
+    const held = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    const random = Math.random;
+    const draws = [held.port, 23_456].map((p) => (p + 0.5 - 10_000) / 20_000);
+    try {
+      Math.random = () => draws.shift() ?? random();
+      expect(portThere()).not.toBe(held.port);
+    } finally {
+      Math.random = random;
+      held.stop(true);
+    }
   });
 
   overSsh('the stand-in for ssh starts a command once its forwards listen, and not where one cannot be made, as ssh does', async () => {
@@ -200,6 +223,20 @@ describe('a workspace on a host', () => {
         return true;
       }
     });
+  });
+
+  overSsh('leaves nothing running there that waited for its login shell', async () => {
+    // a patience no other test has names its `sleep`
+    const seconds = 10_000 + (process.pid % 100_000);
+    const patient = registerHost({ name: `${name}-patient`, ssh: 'me@box', home: join(dir, 'home'), program: ssh, patience: seconds * 1000 });
+    const waiting = async () => (await new Response(Bun.spawn(['ps', '-Ao', 'args='], { stdout: 'pipe' }).stdout).text()).split('\n').filter((l) => l.trim() === `sleep ${seconds}`).length;
+    // the shell there holds until it is let go
+    writeFileSync(join(dir, 'net', 'profile'), `while [ ! -e ${join(dir, 'go')} ]; do sleep 0.05; done\n`);
+    const ran = patient.run('echo ran');
+    await until(async () => (await waiting()) === 1, 10_000);
+    writeFileSync(join(dir, 'go'), '');
+    expect((await ran).stdout).toBe('ran\n');
+    await until(async () => (await waiting()) === 0, 10_000);
   });
 
   overSsh('reads the PATH before the first command that finds the host back', async () => {
@@ -346,6 +383,14 @@ describe('a session on a host', () => {
     expect(copies()).toBe(before);
   });
 
+  overSsh('gets the playwright-core the demo skill imports, where the plugin there finds it', async () => {
+    const there = await withPlaywright(() => host.prepare(sessionFiles(join(dir, 'home'), [join(dir, 'plugin')])));
+    const found = Bun.resolveSync('playwright-core', join(there, 'plugin', 'skills'));
+    expect(found).toStartWith(join(there, 'node_modules', 'playwright-core'));
+    const files = (d: string) => (readdirSync(d, { recursive: true }) as string[]).sort();
+    expect(files(join(there, 'node_modules', 'playwright-core'))).toEqual(files(join(import.meta.dir, '..', '..', 'node_modules', 'playwright-core')));
+  });
+
   test("the owner's demo settings go there with the voice references as paths here, without a key file or the demo directory", () => {
     mkdirSync(join(dir, 'home'), { recursive: true });
     writeFileSync(join(dir, 'home', 'demo.json'), JSON.stringify({ language: 'de', voice: 'qwen3', references: { de: '~/voice/me.wav', en: '/voice/me-en.wav' }, keyFile: '~/.voice/key', directory: '/opt/work/demos' }));
@@ -414,8 +459,9 @@ describe('clones on a host', () => {
       machines: [{ host: null, slots: 1 }, { host: name, slots: 1 }],
       busy: (h) => workers.busyOn(h),
     });
+    for (const k of ['1', '2']) gitClone(origin, join(dir, 'ws', k));
     await spaces.ensureClones(origin, 2);
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 2, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 2);
     const runtime = new FakeRuntime();
     workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
     const [a, b, c] = ['A', 'B', 'C'].map((title) => board.create({ title, x: 0, y: 0 }).id) as [string, string, string];
@@ -443,10 +489,11 @@ describe('clones on a host', () => {
     expect(lease.path).toBe(onHost(name, join(dir, 'far', '2')));
     await lease.ready;
     workers.shutdown();
+    await workers.freed();
   }, 30_000);
 
   overSsh('of a host that stops answering are looked at in the background, and again only a while later', async () => {
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 2, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 2);
     let back = 0;
     const stop = host.onBack(() => back++);
     const tries = () => (existsSync(join(dir, 'net', 'tries')) ? readFileSync(join(dir, 'net', 'tries'), 'utf8').split('\n').length - 1 : 0);
@@ -479,7 +526,7 @@ describe('clones on a host', () => {
   });
 
   overSsh('fewer of them in the configuration: the others leave the pool once a card no longer holds them, and their folders go', async () => {
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 3, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 3);
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     await spaces.lease(a, 'obeya/a').ready;
     writeFileSync(join(dir, 'far', '3', 'notes.txt'), 'mine\n');
@@ -579,7 +626,7 @@ describe('a Gemini session on a host', () => {
   });
   const start = (first: string, o: { tools?: boolean; env?: Record<string, string> } = {}) => {
     const events: AgentEvent[] = [];
-    const runtime = geminiRuntime({ dir: join(dir, 'home', 'gemini') });
+    const runtime = geminiRuntime({ dir: join(dir, 'home', 'gemini'), closeMs: 50 });
     const tools = o.tools ? [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }] : [];
     const session = runtime.start({ cwd: onHost(name, join(dir, 'ws')), system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], model: 'gemini-#-neon', env: { FAKE_AGY_LOG: requests, ...o.env }, onEvent: (e) => events.push(e) }, first);
     const idles = () => events.filter((e) => e.type === 'idle').length;
@@ -639,6 +686,7 @@ describe('a Gemini session on a host', () => {
     await until(() => s.events.filter((e) => e.type === 'error').length === 2, 30_000);
     expect(s.events.filter((e) => e.type === 'error')[1]).toMatchObject({ message: expect.stringMatching(new RegExp(`^Gemini is not logged in on ${name}\\. \\(`)) });
     s.session.close();
+    await s.session.done;
   }, 90_000);
 
   overSsh('a host unreachable before agy starts there loses the connection rather than failing the session', async () => {
@@ -773,7 +821,7 @@ describe('a worker on a host', () => {
     const store = new Store(':memory:');
     const board = testBoard({ store, path: join(dir, 'main') });
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 1, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 1);
     const runtime = new FakeRuntime();
     const workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' }, reconnectMs: 20 });
     const card = board.create({ title: 'Weit weg', x: 0, y: 0 });
@@ -824,6 +872,7 @@ describe('a worker on a host', () => {
     await until(() => runtime.sessions.length === 5);
     expect(runtime.last.inbox[0]).toContain('dropped');
     workers.shutdown();
+    await workers.freed();
   }, 20_000);
 
   overSsh('that could not start there, as the host did not answer, starts once it does, with its task', async () => {
@@ -833,7 +882,7 @@ describe('a worker on a host', () => {
     const store = new Store(':memory:');
     const board = testBoard({ store, path: join(dir, 'main') });
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 1, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 1);
     const runtime = new FakeRuntime();
     const workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' }, reconnectMs: 20 });
     const card = board.create({ title: 'Weit weg', body: 'Eine Wochenansicht.', x: 0, y: 0 });
@@ -849,6 +898,7 @@ describe('a worker on a host', () => {
     expect(runtime.last.spec.resume).toBeUndefined();
     expect(runtime.last.inbox[0]).toContain('Eine Wochenansicht.');
     workers.shutdown();
+    await workers.freed();
   }, 20_000);
 });
 
@@ -877,12 +927,13 @@ describe('the app of a card on a host', () => {
     const store = new Store(':memory:');
     board = testBoard({ store, path: join(dir, 'main') });
     spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, 1, () => undefined)).toBeNull();
+    await hostClones(spaces, origin, 1);
     runtime = new FakeRuntime();
     workers = new Workers({ board, runtime, workspaces: spaces, listener: async () => ({ state: 'own' }), adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
   });
-  afterEach(() => {
+  afterEach(async () => {
     workers.shutdown();
+    await workers.freed();
     for (const a of apps) a.stop(true);
   });
 

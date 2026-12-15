@@ -59,13 +59,14 @@ export const PATH_PREFIX = '$HOME/.local/bin:$HOME/.bun/bin';
  * running would keep open (and the connection with it), and at most as long as here: a shell that
  * takes longer is killed with what it started, as a group of its own (`setsid` where there is one,
  * as on Linux, whose dash makes no group for `set -m` without a terminal; job control elsewhere).
- * Says nothing where the shell fails or takes longer.
+ * What waits for that ends its `sleep` as it is ended itself: killed alone, it would leave the
+ * `sleep` running there until the time is up. Says nothing where the shell fails or takes longer.
  */
 const terminalPath = (patience: number) => [
   'f=$(mktemp) || exit 1',
   'if command -v setsid >/dev/null 2>&1; then own=setsid; else own=; set -m 2>/dev/null; fi',
   `$own "\${SHELL:-/bin/sh}" -l -i -c "printenv PATH > '$f'" </dev/null >/dev/null 2>&1 & p=$!`,
-  `(sleep ${Math.ceil(patience / 1000)}; kill -9 -$p 2>/dev/null || kill -9 $p) </dev/null >/dev/null 2>&1 & w=$!`,
+  `(trap 'kill $! 2>/dev/null; exit' TERM; sleep ${Math.ceil(patience / 1000)} & wait $!; kill -9 -$p 2>/dev/null || kill -9 $p) </dev/null >/dev/null 2>&1 & w=$!`,
   `wait $p && { printf '%s\\n' "$HOME"; cat "$f"; }`,
   'kill $w 2>/dev/null; rm -f "$f"; exit 0',
 ].join('\n');
@@ -115,6 +116,8 @@ export interface HostOptions {
   program?: string;
   /** How long the login shell there may take to say its PATH, as here unless a test says otherwise. */
   patience?: number;
+  /** The directory of the shared connection's socket, this user's alone: `socketDir` unless a test says otherwise. */
+  sockets?: string;
 }
 
 /** A machine reached over SSH. */
@@ -145,7 +148,7 @@ export class SshHost {
    * config shares connections to that machine).
    */
   private options(own = false): string[] {
-    const sockets = own || process.platform === 'win32' ? null : socketDir();
+    const sockets = own || process.platform === 'win32' ? null : (this.o.sockets ?? socketDir());
     const shared = sockets
       ? ['-o', 'ControlMaster=auto', '-o', `ControlPath=${sockets}/%C`, '-o', 'ControlPersist=300']
       : own && process.platform !== 'win32'
@@ -637,13 +640,24 @@ export function freePort(port: number): Promise<number | null> {
  * A port on a host for a server here (or there) to be reached at: one of its own, none of `taken`'s
  * (forwards given as `<bind>:<port>:…`). Below the ports a system gives out by itself (from 32768 on
  * Linux, 49152 on a Mac): one of those may be some program's by now, and a forward that cannot be
- * made ends the session as a lost connection.
+ * made ends the session as a lost connection. Nor one taken here: the host may share this machine's
+ * loopback (a container on its network, a second account on it, the tests' stand-in).
  */
 export function portThere(taken: string[] = []): number {
   const used = new Set(taken.map((f) => Number(f.split(':')[1])));
   let port = 0;
-  while (!port || used.has(port)) port = 10_000 + Math.floor(Math.random() * 20_000);
+  while (!port || used.has(port) || takenHere(port)) port = 10_000 + Math.floor(Math.random() * 20_000);
   return port;
+}
+
+/** Whether something here listens on `port` on the loopback. */
+function takenHere(port: number): boolean {
+  try {
+    Bun.listen({ hostname: '127.0.0.1', port, socket: { data() {} } }).stop(true);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** Whether something here takes connections on `port`. */

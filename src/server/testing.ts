@@ -2,7 +2,7 @@
 
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { afterAll, afterEach, beforeEach } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -596,11 +596,11 @@ export function syncGitCalls() {
  * `<dir>/home`. As with a real ssh, this machine's GitHub login in the environment (Obeya hands
  * its workers one in `GH_TOKEN`) does not reach the host. Each command it ran is appended to `<dir>/log`, with the target first; each
  * connection it tried, reachable or not, adds a line to `<dir>/tries`. A forward (`-L` from here,
- * `-R` from there, the same on one machine) is a proxy on this machine for as long as the command
- * runs; the command starts once every proxy takes connections, as with `ExitOnForwardFailure=yes`,
- * which Obeya gives every command with forwards, and a forward that cannot be made (its port taken)
- * ends the connection with 255 instead. The command's pid goes to `<dir>/forwards`, each proxy's to
- * `<dir>/proxies`. The host's
+ * `-R` from there, the same on one machine) goes through a proxy on this machine for as long as the
+ * command runs, one process for all of a command's forwards; the command starts once every forward
+ * takes connections, as with `ExitOnForwardFailure=yes`, which Obeya gives every command with
+ * forwards, and one that cannot be made (its port taken) ends the connection with 255 instead. The
+ * command's pid goes to `<dir>/forwards`, its proxy's to `<dir>/proxies`. The host's
  * login shell (`SHELL` there) is a stand-in too, not this machine's: it reads `<dir>/profile` where
  * that exists, as a login shell reads the owner's profile, then runs its command.
  */
@@ -620,20 +620,26 @@ exec sh -c "$2"
   );
   writeFileSync(
     proxy,
-    `import { connect, createServer } from 'node:net';
-import { writeFileSync } from 'node:fs';
-const [, port, host, to] = /^(?:.*?:)?(\\d+):(\\[[^\\]]*\\]|[^:]*):(\\d+)$/.exec(process.argv[2]!)!;
-createServer((c) => {
-  const t = connect(Number(to), host!.replace(/^\\[|\\]$/g, ''));
-  c.pipe(t).pipe(c);
-  t.on('error', () => c.destroy());
-  c.on('error', () => t.destroy());
-})
-  .on('error', () => process.exit(1))
-  // the file the stand-in waits for before it runs the command
-  .listen(Number(port), '127.0.0.1', () => writeFileSync(process.argv[3]!, ''));
+    `import { once } from 'node:events';
+import { connect, createServer } from 'node:net';
+for (const f of process.argv.slice(2)) {
+  const [, port, host, to] = /^(?:.*?:)?(\\d+):(\\[[^\\]]*\\]|[^:]*):(\\d+)$/.exec(f)!;
+  const server = createServer((c) => {
+    const t = connect(Number(to), host!.replace(/^\\[|\\]$/g, ''));
+    c.pipe(t).pipe(c);
+    t.on('error', () => c.destroy());
+    c.on('error', () => t.destroy());
+  }).listen(Number(port), '127.0.0.1');
+  await once(server, 'listening').catch(() => {
+    console.error('Error: port forwarding failed for ' + f);
+    process.exit(1);
+  });
+}
+// what the stand-in waits for before it runs the command
+console.log('listening');
 `,
   );
+  mkdirSync(join(dir, 'home'), { recursive: true });
   writeFileSync(
     program,
     `#!/bin/sh
@@ -645,7 +651,7 @@ target="$1"; shift
 echo x >> ${JSON.stringify(join(dir, 'tries'))}
 [ -e ${JSON.stringify(join(dir, 'down'))} ] && { echo "ssh: connect to host $target: Connection refused" >&2; exit 255; }
 printf '%s %s\\n' "$target" "$*" >> ${JSON.stringify(join(dir, 'log'))}
-HOME=${JSON.stringify(join(dir, 'home'))}; export HOME; mkdir -p "$HOME"
+HOME=${JSON.stringify(join(dir, 'home'))}; export HOME
 SHELL=${JSON.stringify(shell)}; export SHELL
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 [ -z "$fwd" ] && exec sh -c "$*"
@@ -653,18 +659,16 @@ echo $$ >> ${JSON.stringify(join(dir, 'forwards'))}
 proxy=
 command=
 trap 'kill $proxy $command 2>/dev/null; exit 255' TERM INT
-n=0
-for f in $fwd; do
-  n=$((n + 1)); ready=${JSON.stringify(join(dir, 'ready'))}-$$-$n
-  ${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} "$f" "$ready" & proxy="$proxy $!"
-  echo $! >> ${JSON.stringify(join(dir, 'proxies'))}
-  # as ssh with ExitOnForwardFailure: the command runs once the forward is made, or not at all
-  while [ ! -e "$ready" ]; do
-    kill -0 $! 2>/dev/null || { kill $proxy 2>/dev/null; echo "Error: port forwarding failed for $f" >&2; exit 255; }
-    sleep 0.01
-  done
-  rm -f "$ready"
-done
+# as ssh with ExitOnForwardFailure: the command runs once every forward is made, or not at all. The
+# proxy says so through a pipe, whose end comes with the proxy's own where one cannot be made
+ready=${JSON.stringify(join(dir, 'ready'))}-$$
+mkfifo "$ready"
+${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} $fwd > "$ready" & proxy=$!
+echo $proxy >> ${JSON.stringify(join(dir, 'proxies'))}
+listening=
+read listening < "$ready"
+rm -f "$ready"
+[ -n "$listening" ] || exit 255
 # a command in the background reads /dev/null in dash, even with <&0: stdin goes by another fd
 exec 3<&0
 sh -c "$*" <&3 3<&- & command=$!
@@ -676,6 +680,39 @@ exit $code
     { mode: 0o755 },
   );
   return program;
+}
+
+/**
+ * For the tests of a file whose sessions run on hosts: each host gets a `playwright-core` of one
+ * small file rather than the real one (14 MB in 125 files), which every test would pack, unpack
+ * and delete again. Returns what runs `f` with the real one.
+ */
+export function smallPlaywright(): <T>(f: () => Promise<T>) => Promise<T> {
+  let before: string | undefined;
+  let dir = '';
+  const set = (value: string | undefined) => {
+    if (value === undefined) delete process.env.OBEYA_RESOURCES;
+    else process.env.OBEYA_RESOURCES = value;
+  };
+  beforeAll(() => {
+    before = process.env.OBEYA_RESOURCES;
+    dir = mkdtempSync(join(tmpdir(), 'obeya-resources-'));
+    mkdirSync(join(dir, 'node_modules', 'playwright-core'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', 'playwright-core', 'package.json'), '{ "name": "playwright-core" }\n');
+    set(dir);
+  });
+  afterAll(async () => {
+    set(before);
+    await removeDir(dir);
+  });
+  return async (f) => {
+    set(before);
+    try {
+      return await f();
+    } finally {
+      set(dir);
+    }
+  };
 }
 
 /** A demo for a handover in a test that is not about demos: an HTML artifact in a directory of its own. */

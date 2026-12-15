@@ -798,12 +798,12 @@ export function geminiTranscripts(session: string): string[] {
  * `dir` as Obeya's own Gemini directory, or a host's over SSH, with Obeya's Gemini directory there.
  * `writable`: directories outside every workspace here that agents which act write to as well (the
  * demo directory, where their demos and artifacts go), asked at each start; on a host, demos go
- * into its `~/demos`.
+ * into its `~/demos`. `closeMs`, how long agy has to close a session before it is ended, is for tests.
  */
-export function geminiRuntime(o: { dir: string; own?: string; writable?: () => string[] }): AgentRuntime {
+export function geminiRuntime(o: { dir: string; own?: string; writable?: () => string[]; closeMs?: number }): AgentRuntime {
   runtimeDirs.add(o.dir);
   const dir = new GeminiDir(o.dir, o.own);
-  return { start: (spec, firstMessage, images) => new GeminiSession(spec, dir, firstMessage, images, o.writable) };
+  return { start: (spec, firstMessage, images) => new GeminiSession(spec, dir, firstMessage, images, o.writable, o.closeMs) };
 }
 
 /** What a session on a host without agy fails with. */
@@ -864,6 +864,7 @@ class GeminiSession implements AgentSession {
     firstMessage: string | undefined,
     images: string[] | undefined,
     private writable: () => string[] = () => [],
+    private closeMs = 1500,
   ) {
     this.effort = spec.effort;
     this.carrying = new Promise((r) => (this.carryable = r));
@@ -916,7 +917,7 @@ class GeminiSession implements AgentSession {
     const acp = this.acp;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
-    setTimeout(() => acp?.close(), 1500).unref?.();
+    setTimeout(() => acp?.close(), this.closeMs).unref?.();
   }
 
   private emit(e: AgentEvent) {

@@ -3,9 +3,9 @@
 // (`fixtures/fake-opencode.ts`): the session there with its plugin and Obeya's tools reaching Obeya
 // here, the same checks as on this machine, and the host's models for the menus.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
@@ -14,13 +14,17 @@ import { onHost, registerHost, type SshHost } from './hosts';
 import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
 import type { AgentEvent, AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
-import { fakeSsh, gitRepo, removeDir, until } from './testing';
+import { fakeSsh, gitRepo, removeDir, smallPlaywright, until } from './testing';
 import { git } from './git';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
 
 /** A host is a macOS or Linux machine, and the stand-in for `ssh` runs its commands here: not on Windows. */
 const overSsh = process.platform === 'win32' ? test.skip : test;
+
+smallPlaywright();
+// a test here starts tens of processes one after the other, which take ten times as long on a busy machine
+setDefaultTimeout(30_000);
 
 let dir: string;
 let host: SshHost;
@@ -61,16 +65,15 @@ beforeEach(() => {
 /** Directories made outside `dir` for one test, removed after it. */
 const elsewhere: string[] = [];
 const afterThis = (d: string) => elsewhere.push(d);
-afterEach(() => {
+afterEach(async () => {
   if (xdg !== undefined) process.env.XDG_CONFIG_HOME = xdg;
-  removeDir(dir);
-  for (const d of elsewhere.splice(0)) removeDir(d);
+  for (const d of [dir, ...elsewhere.splice(0)]) await removeDir(d);
 });
 
 /** A session on OpenCode there, in the workspace `ws` there (`cwd`: another), with what it reports. */
 function start(first: string, o: Partial<AgentSpec> & { cwd?: string; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean } = {}) {
   const events: AgentEvent[] = [];
-  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, hostSandbox: () => o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
+  const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, closeMs: 50, hostSandbox: () => o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const tools = [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }];
   const spec: AgentSpec = { system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], onEvent: (e) => events.push(e), ...o, cwd: onHost(name, o.cwd ?? join(dir, 'ws')), env: { FAKE_OPENCODE_LOG: requests, ...o.env } };
   const session = runtime.start(spec, first);
@@ -138,9 +141,8 @@ describe('an OpenCode session on a host', () => {
   }, 120_000);
 
   overSsh('writes inside the workspace and the places there agents write to; the file tool outside them is refused, a link there included', async () => {
-    // outside the temporary directory, which agents write to as they do to the workspace
-    const away = join(homedir(), `.obeya-opencode-hosts-${process.pid}-${name}`);
-    mkdirSync(away);
+    // outside the temporary directory and /tmp, which agents write to as they do to the workspace
+    const away = realpathSync(mkdtempSync('/var/tmp/obeya-opencode-hosts-'));
     afterThis(away);
     symlinkSync(away, join(dir, 'ws', 'out'));
     const s = start('write notes.txt one');
@@ -200,26 +202,23 @@ describe('an OpenCode session on a host', () => {
     }
   }, 60_000);
 
-  overSsh("an Ollama there that takes connections but never answers holds the agent's requests a few seconds, once, and leaves the host reachable", async () => {
+  overSsh("an Ollama there that takes connections but never answers holds the agent's requests until it is given up on, once, and leaves the host reachable", async () => {
     // it accepts each connection and says nothing
     let connections = 0;
     const silent = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { open: () => void connections++, data: () => {} } });
     const before = process.env.OLLAMA_HOST;
     process.env.OLLAMA_HOST = `127.0.0.1:${silent.port}`;
     try {
-      const context = ollamaContextOn(host);
-      const t0 = Date.now();
+      const context = ollamaContextOn(host, 1);
       // two requests to the model at once ask there once
       expect(await Promise.all([context('ollama/qwen3-coder:30b'), context('ollama/qwen3-coder:30b')])).toEqual([undefined, undefined]);
-      expect(Date.now() - t0).toBeLessThan(6000);
+      // given up on there: a command Obeya gives up on here counts as a lost connection
       expect(host.unreachable).toBe(false);
-      const asked = connections;
-      expect(asked).toBeGreaterThan(0);
+      const asked = () => sshLog().split('\n').filter((l) => l.includes('/api/ps')).length;
+      expect([connections, asked()]).toEqual([1, 1]);
       // the next request goes by what it found
-      const t1 = Date.now();
       expect(await context('ollama/qwen3-coder:30b')).toBeUndefined();
-      expect(Date.now() - t1).toBeLessThan(100);
-      expect(connections).toBe(asked);
+      expect([connections, asked()]).toEqual([1, 1]);
     } finally {
       if (before === undefined) delete process.env.OLLAMA_HOST;
       else process.env.OLLAMA_HOST = before;
