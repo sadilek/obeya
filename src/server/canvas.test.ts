@@ -1151,13 +1151,13 @@ describe('the configuration changed while the canvas runs', async () => {
   test('clones the configuration no longer names leave the pool: a free one at once, one a card holds once it gives it back', async () => {
     const own = join(dir, 'x-own');
     gitClone(web, own);
-    // the two it makes are in the pool from the start, beside the listed one, and the card takes the first
+    // the two it makes are in the pool from the start, beside the listed one; the card takes whichever was first found clean
     await open([{ path: web, settings: { land: 'pr' }, clones: 2, workspaces: [own] }]);
     expect(canvas.repos[0]!.workspaces.list()).toHaveLength(3);
     const w = await atWork('web', 'W');
     const held = canvas.repos[0]!.workspaces.leasedBy(w.card.id)!;
-    const [made1, made2] = canvas.repos[0]!.workspaces.list().map((x) => x.path);
-    expect(held).toBe(made1!);
+    expect(held).not.toBe(own);
+    const free = canvas.repos[0]!.workspaces.list().map((x) => x.path).find((path) => path !== held && path !== own)!;
     const before = canvas.repos[0]!;
     await canvas.apply({ name: 'Produkt', repos: [{ path: web, settings: { land: 'pr' }, workspaces: [own] }] });
     w.session.emit({ type: 'idle' });
@@ -1165,7 +1165,7 @@ describe('the configuration changed while the canvas runs', async () => {
     const spaces = canvas.repos[0]!.workspaces;
     expect(spaces.list().map((x) => x.path)).toEqual([held, own]);
     // the free clone Obeya made goes from disk at once, the one the card holds once it gives it back; the owner's stays
-    await until(() => !existsSync(made2!));
+    await until(() => !existsSync(free));
     expect(existsSync(held)).toBe(true);
     spaces.release(w.card.id);
     expect(spaces.list().map((x) => x.path)).toEqual([own]);
@@ -1192,9 +1192,11 @@ describe('the configuration changed while the canvas runs', async () => {
 
   test('a card deleted after the restart gives its clone back to the pool as the configuration has it now, not to the one before', async () => {
     await open([{ path: web, settings: { land: 'pr' }, clones: 2 }]);
-    const v = await atWork('web', 'V');
-    const w = await atWork('web', 'W');
-    const held = canvas.repos[0]!.workspaces.leasedBy(w.card.id)!;
+    // W is the one in the second clone, which the configuration will no longer name
+    const both = [await atWork('web', 'V'), await atWork('web', 'W')];
+    const held = canvas.repos[0]!.workspaces.list()[1]!.path;
+    const w = both.find((x) => canvas.repos[0]!.workspaces.leasedBy(x.card.id) === held)!;
+    const v = both.find((x) => x !== w)!;
     const before = canvas.repos[0]!;
     await canvas.apply({ name: 'Produkt', repos: [{ path: web, settings: { land: 'pr' }, clones: 1 }] });
     v.session.emit({ type: 'idle' });
@@ -1214,7 +1216,9 @@ describe('the configuration changed while the canvas runs', async () => {
   test('with no clones to create and none listed the pool is empty; gone over to worktrees, a card keeps its clone until it gives it back', async () => {
     await open([{ path: web, settings: { land: 'pr' }, clones: 2 }]);
     const w = await atWork('web', 'W');
-    const [held, free] = canvas.repos[0]!.workspaces.list().map((x) => x.path) as [string, string];
+    // the card takes whichever clone was first found clean
+    const held = canvas.repos[0]!.workspaces.leasedBy(w.card.id)!;
+    const free = canvas.repos[0]!.workspaces.list().map((x) => x.path).find((path) => path !== held)!;
     const before = canvas.repos[0]!;
     // the number emptied: the repository's settings say nothing, so it goes over to worktrees
     await canvas.apply({ name: 'Produkt', repos: [{ path: web, settings: { land: 'pr' } }] });
