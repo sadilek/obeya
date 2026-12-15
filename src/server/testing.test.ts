@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './db';
 import { git } from './git';
-import { commit, FakeWorkspaces, gitClone, gitRepo, identify, primedClones, removeDir, testBoard } from './testing';
+import { commit, FakeWorkspaces, gitClone, gitRepo, identify, PATIENCE, primedClones, removeDir, testBoard } from './testing';
 import { type CardWorkspaces, Workspaces } from './workspaces';
 
 let dir: string;
@@ -109,5 +109,5 @@ describe('FakeWorkspaces, which the tests of cards run on, answers as the real w
       const said = await lives(fake.at, (path, file) => void fake.spaces.commit(path, file));
       expect(said).toEqual(await lives(real.at, (path, file) => void commit(path, file)));
       expect(said).toContainEqual(['docs/plan/a.md', 'draft.ts']);
-    });
+    }, 20_000 * PATIENCE);
 });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { generic } from '../adapters/generic';
 import type { Board } from './board';
 import { Store } from './db';
-import { artifact, FakeRuntime, type FakeSession, FakeWorkspaces, heard, removeDir, tag, testBoard } from './testing';
+import { artifact, FakeRuntime, type FakeSession, FakeWorkspaces, removeDir, settle, tag, testBoard } from './testing';
 import { WorkRetro } from './work-retro';
 import { Workers } from './workers';
 
@@ -44,21 +44,21 @@ function ran(title: string, ...sessions: string[]) {
   return c;
 }
 
-/** Answers the open notes session with these notes. */
+/** Answers the open notes session with these notes; `settle` keeps them out of the millisecond in which a retrospective before them read its own. */
 async function note(...notes: { what: string; cost?: string; fix?: string; setting?: string }[]) {
-  await heard();
+  await settle();
   const s = noteSessions().at(-1)! as FakeSession;
   for (const n of notes) s.call('note', { cost: 'a few steps', fix: 'a script', ...n });
   s.call('done', {});
   s.emit({ type: 'idle' });
-  await heard();
+  await settle();
 }
 
 describe('work retrospective', () => {
   test('a finished card’s runs become friction notes, written as a small job from the excerpt', async () => {
     files = { s1: SAMPLE };
     const a = ran('A', 's1', 's2');
-    await heard();
+    await settle();
     const s = noteSessions()[0]!;
     expect(s.spec).toMatchObject({ readOnly: true, role: 'chores', cwd: main });
     // the earlier run's transcript is read too; the later one has none
@@ -75,14 +75,14 @@ describe('work retrospective', () => {
   test("a card whose earlier run was on Codex has that thread's excerpt read too", async () => {
     files = { 'codex:01a1a634-1526-77c0-b3ba-30c136b024f5': join(import.meta.dir, 'fixtures', 'codex-thread.jsonl') };
     ran('On Codex', 'codex:01a1a634-1526-77c0-b3ba-30c136b024f5', 's2');
-    await heard();
+    await settle();
     expect(noteSessions()[0]!.inbox[0]).toContain('The script fails; I write it anew.');
   });
 
   test('a run without a transcript, or without anything gone wrong, gets no session; a card that never ran does not count', async () => {
     ran('Never ran');
     ran('No transcript', 's9');
-    await heard();
+    await settle();
     expect(noteSessions()).toHaveLength(0);
     expect(board.setting('work_retro_cards:home')).toBe('1');
   });
@@ -95,7 +95,7 @@ describe('work retrospective', () => {
     await note({ what: 'wrong flag for the dev server again' });
     expect(retroSessions()).toHaveLength(0);
     ran('C', 'c');
-    await heard();
+    await settle();
     const s = retroSessions()[0]! as FakeSession;
     expect(s.spec).toMatchObject({ readOnly: true, cwd: main });
     expect(s.spec.model).toBeUndefined();
@@ -123,11 +123,11 @@ describe('work retrospective', () => {
     const a = ran('A', 'a');
     await note({ what: 'old friction' });
     retro.now('home');
-    await heard();
+    await settle();
     const first = retroSessions()[0]! as FakeSession;
     first.call('card', { title: 'Skill für Demos', body: '…', basis: 'Demos scheitern.', cards: [tag(a), tag(a)] });
     first.emit({ type: 'idle' });
-    await heard();
+    await settle();
     // a proposal needs two different cards
     expect(board.snapshot().items.filter((i) => i.retro)).toHaveLength(0);
     const p = board.proposeRetro('home', { title: 'Skill für Demos', body: '…', basis: 'Demos scheitern auf A und B.' });
@@ -138,7 +138,7 @@ describe('work retrospective', () => {
     ran('B', 'b');
     await note({ what: 'new friction' });
     retro.now('home');
-    await heard();
+    await settle();
     const second = retroSessions()[1]!;
     expect(second.inbox[0]).toContain('new friction');
     expect(second.inbox[0]).not.toContain('old friction');
@@ -152,13 +152,13 @@ describe('work retrospective', () => {
     board.showSettings(() => now);
     files = { a: SAMPLE, b: SAMPLE };
     const a = ran('Login-Seite', 'a');
-    await heard();
+    await settle();
     // the notes see what the repository's settings say, so a recipe worked out shows as friction with its value
     expect(noteSessions()[0]!.inbox[0]).toContain('- run ("How to run the app": the recipe every worker reads, in prose: how to start the app, what to do after which kind of change, where it gives its address, the login and test data for a demo): (empty)');
     await note({ what: 'searched how to start the app', fix: 'set run: bun run dev -p 4500' });
     const b = ran('Warenkorb', 'b');
     await note({ what: 'tried three ways to start the app', fix: 'set run: bun run dev -p 4500, log in as demo' });
-    await heard();
+    await settle();
     const s = retroSessions()[0]! as FakeSession;
     expect(s.inbox[0]).toContain("The repository's settings in Obeya now");
     expect(s.inbox[0]).toContain('- checks (the commands a worker runs before it hands its work over): "bun test"');
@@ -197,7 +197,7 @@ describe('work retrospective', () => {
     ran('Suche', 'a');
     await note({ what: 'again' });
     retro.now('home');
-    await heard();
+    await settle();
     const next = retroSessions()[1]!;
     expect(next.inbox[0]).toContain(`- setting run = ${JSON.stringify(recipe)} (Auf „Login-Seite“ und „Warenkorb“ suchten die Agenten, wie die App startet.)`);
     expect(next.inbox[0]).toContain('- setting checks = ["bun test","bun run typecheck"] (taken)');
@@ -259,7 +259,7 @@ describe('work retrospective', () => {
     const first = retroSessions()[0]! as FakeSession;
     expect(first.call('setting', { field: 'run', value: 'bun run dev', basis: 'Login and Cart searched how to start the app.', cards: [tag(a), tag(b)] })).toBe('Proposed.');
     first.emit({ type: 'idle' });
-    await heard();
+    await settle();
     const waiting = board.snapshot().settingProposals![0]!;
     // the owner edits it in the sheet; the retrospective sees the edit, the snapshot does not carry it
     board.draftSetting(waiting.id, 'bun run dev -p 4500');
@@ -268,7 +268,7 @@ describe('work retrospective', () => {
     const c = ran('Search', 'c');
     await note({ what: 'the app needs a fake box to talk to', fix: 'start dev/fake_box.py first', setting: 'run' });
     retro.now('home');
-    await heard();
+    await settle();
     const second = retroSessions()[1]! as FakeSession;
     expect(second.inbox[0]).toContain(
       'Setting values waiting for the owner (a new value for one of these settings replaces the waiting one: build on it, keep what the owner edited in it):\n- setting run = "bun run dev -p 4500" (as the owner has edited it in the sheet). Basis: Login and Cart searched how to start the app. Cards: "Login", "Cart"',
@@ -354,7 +354,7 @@ describe('work retrospective', () => {
       // approved without a change: nothing lands, and the card is done once its worker's turn ends
       await workers.approve(c.id);
       worker.emit({ type: 'idle' });
-      await heard();
+      await settle();
       const s = noteSessions()[0]!;
       expect(s.inbox[0]).toContain("The excerpt of its worker's 2 runs");
       expect(s.inbox[0]).toContain('Run 1 of 2');

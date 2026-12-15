@@ -59,13 +59,13 @@ afterEach(async () => {
 });
 
 /**
- * Lets the Coordinator go on until it waits for an estimate or has decided, and the cards it started
+ * Lets the Coordinator go on until it waits for a name or an estimate or has decided, and the cards it started
  * have their workspace: before an estimate, git reads the branches of the cards in progress, which
  * takes a moment, a few seconds on a busy Windows machine.
  */
 async function settle() {
   await heard();
-  const asking = () => runtime.sessions.some((s) => !s.closed && s.spec.tools.some((t) => t.name === 'scope' || t.name === 'schedule'));
+  const asking = () => runtime.sessions.some((s) => !s.closed && s.spec.tools.some((t) => ['title', 'scope', 'schedule'].includes(t.name)));
   const judging = () => (k.deciding || board.snapshot().items.some((i) => i.queue && 'checking' in i.queue)) && !asking();
   for (const end = Date.now() + 1000 * PATIENCE; judging() && Date.now() < end; ) await Bun.sleep(2);
   // the workers it started at work in their workspaces
@@ -1690,6 +1690,8 @@ describe('retrospective', () => {
     await settle();
     // nothing on the canvas since: no session
     expect(reviews()).toHaveLength(0);
+    // what comes next counts as since then only in a later millisecond
+    await Bun.sleep(2);
     board.log(card('A').id, 'hint', 'owner', 'X.');
     for (let n = 0; n < 4; n++) l1.noticed();
     await settle();
