@@ -289,7 +289,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   (two fetches a handover), and none lists the machine's processes as a clone is given back, which
   took seconds under load; `read-tree`'s two longest tests, which timed out under load, land one
   card each. No test deleted; the one of the `upstream` setting moved to `src/adapters/index.test.ts`.
-- [ ] **W7:** Add `FakeWorkspaces` for worker, coordinator and PR state tests. Touches
+- [x] **W7:** Add `FakeWorkspaces` for worker, coordinator and PR state tests. Touches
   `src/server/testing.ts`, `workers.test.ts`, `workers-demo.test.ts`, `workers-landing.test.ts`,
   `workers-worktrees.test.ts`, `coordinator.test.ts`, `pr-watcher.test.ts`, `work-retro.test.ts`
   and `commands.test.ts`; after W1 (coordinates minor `testing.ts` additions with W5). Implement an
@@ -306,6 +306,19 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `Bun.sleep(5)`/`delayMs: 20` to `heard()`/`delayMs: 0` (except undo tests), and move
   `describeTool` (`workers.test.ts:2130`) outside `eachTest()`. Expected win: −85 to −105 s summed
   (>1,500 git spawns eliminated).
+
+  Done (measured 2026-12-15 on GitHub's runners, each file on its own, old and new in turn, mean of
+  two rounds, the eight files and `testing.test.ts` summed): Ubuntu 39.4 s → 19.7 s, macOS 117.0 s →
+  49.4 s, Windows 367.2 s → 142.6 s. On this Mac in the full parallel run: 137.2 s → 69.6 s. The
+  eight files start 3,600 git processes instead of 10,000. No test deleted; in
+  `workers-landing.test.ts` one that handed over two cards became two, and `testing.test.ts` got one
+  (in clones, in worktrees) that takes cards through their lives on `FakeWorkspaces` and on git and
+  compares every answer.
+  More is left on git than the plan named in `workers-landing.test.ts` and
+  `workers-worktrees.test.ts`: what lands, pushes, merges or takes a branch back is git's work.
+  `work-retro.test.ts` and one retrospective test of `coordinator.test.ts` keep a pause of 5 and 2 ms:
+  a retrospective reads the notes of a later millisecond than its last. The test of a `gh` that never
+  answers no longer tells slow from hung by the clock, which took 10 s on macOS and Windows in CI.
 - [x] **W8:** Speed up sharing, remote, harness and OS/process tests. Touches
   `src/server/share.test.ts`, `site.test.ts`, `personal-site.test.ts`, `site-stalls.test.ts`,
   `demo.test.ts`, `demo-space.test.ts`, `git-setup.test.ts`, `remote.test.ts`, `opencode.test.ts`,
