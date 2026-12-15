@@ -10,8 +10,9 @@ import { dirname, join, relative, resolve } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
 
-/** The scripts run with `node`, by the build workflow, their READMEs, skills and docs. */
+/** The scripts run with `node`, by the workflows, their READMEs, skills and docs. */
 const NODE_ENTRIES = [
+  'scripts/build-again.ts',
   'scripts/release.ts',
   'scripts/sign-mac.ts',
   'scripts/sign-packages.ts',

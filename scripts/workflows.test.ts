@@ -4,6 +4,7 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BRANCH } from './libraries-land';
 import { SIGNING } from './release-status';
 
 type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string> };
@@ -96,6 +97,18 @@ test('the Libraries workflow runs the updated libraries only where its token may
   expect(checkouts.map((s) => (s as { with?: Record<string, unknown> }).with?.ref)).toEqual(['${{ github.sha }}', '${{ github.sha }}']);
 });
 
+test('a failed build starts again from the code on main, unless it is the library update\'s, which does that itself', () => {
+  const w = workflow('workflows/build-again.yml');
+  expect((w.on as { workflow_run: unknown }).workflow_run).toEqual({ workflows: [build.name], types: ['completed'] });
+  expect(w.permissions).toEqual({});
+  const job = w.jobs.again!;
+  expect(job.permissions).toEqual({ contents: 'read', actions: 'write' });
+  expect(job.if).toBe(`github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch != '${BRANCH}'`);
+  // the token may start runs: the build's own code, from whatever branch, stays out
+  expect(job.steps.map((s) => s.run ?? s.uses!.split('@')[0])).toEqual(['actions/checkout', 'actions/setup-node', 'node scripts/build-again.ts']);
+  expect((job.steps[0] as { with?: unknown }).with).toEqual({ 'persist-credentials': false });
+});
+
 type With = Record<string, unknown>;
 /** What restores from the Actions cache in a step, or undefined where nothing does. */
 function restoresCache(step: Step & { with?: With }): string | undefined {
@@ -135,7 +148,7 @@ test('a job that may write or publish, or sees a key, restores nothing from the 
     }
   }
   expect(trusted.sort()).toEqual([
-    'workflows/build.yml: release', 'workflows/build.yml: sign', 'workflows/build.yml: sign-mac',
+    'workflows/build-again.yml: again', 'workflows/build.yml: release', 'workflows/build.yml: sign', 'workflows/build.yml: sign-mac',
     'workflows/libraries.yml: land', 'workflows/pages.yml: deploy',
   ]);
   // and it would see one: the jobs that only build do restore

@@ -22,7 +22,7 @@ export type Kind = 'security' | 'all';
 
 export const BRANCH = 'libraries';
 const MAIN = 'main';
-const BUILD = 'build.yml';
+export const BUILD = 'build.yml';
 const THIS = 'libraries.yml';
 /** What an update may change: the manifests and lockfiles, and the version of Bun. Nothing else lands. */
 export const FILES = ['package.json', 'bun.lock', '.bun-version', 'app/Cargo.toml', 'app/Cargo.lock'];

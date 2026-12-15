@@ -1,0 +1,40 @@
+# Starts a build again that failed only because GitHub found no runner for some of its jobs, which
+# it gives up on after 15 to 40 minutes, mostly on the Macs (docs/design/distribution.md, Builds).
+# It runs whenever a build ends, the ones it started again included, so a build gets attempt after
+# attempt up to the limit in scripts/build-again.ts. A build that failed on anything else is left
+# alone, as is one of the Libraries workflow, which starts its builds again by itself.
+#
+# GitHub takes this file and the script from main, whatever branch or tag the build ran for; the
+# job fetches and runs nothing of the build's.
+name: Build again
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+# The job names what its token may do.
+permissions: {}
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.head_branch != 'libraries'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # runs the failed jobs again
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          REF: ${{ github.event.workflow_run.head_branch }}
+        run: node scripts/build-again.ts

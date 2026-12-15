@@ -68,8 +68,9 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    the updates and the packages, and makes a draft release with the installers, the updates, the
    signatures, `SHA256SUMS`, `latest.json` and notes from the commits since the tag before.
 7. The run and the draft: the run of the build workflow for the tag (`bun scripts/gh.ts run list
-   --workflow build.yml --branch v<version>`, then `bun scripts/gh.ts run watch <id>`; a job that
-   failed on something flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`), then
+   --workflow build.yml --branch v<version>`, then `bun scripts/gh.ts run watch <id>`; a run that
+   only found no Mac runner starts again by itself within a minute or two, so watch it again; a job
+   that failed on something flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`), then
    `bun scripts/release-status.ts draft v<version>`, which checks that the draft holds every
    installer, update and signature, and a `latest.json` of the version that names every platform,
    and prints the notes. A run that fails on the Macs with HTTP 403 needs the owner to accept

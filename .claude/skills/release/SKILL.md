@@ -64,12 +64,14 @@ it runs your change.
 **Steps 5 and 6.** Push `main`, then tag its tip, not your workspace's `HEAD`, so what landed
 since goes out too; check first that `package.json` there has the version. Then push the tag.
 
-**Step 7, the build.** Watch the run in the background and end the turn. When it fails, read the
-failed steps (`bun scripts/gh.ts run view <id> --log-failed`); a job that failed on something
-flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`. An HTTP 403 from Apple
-needs the owner's acceptance of Apple's agreement: `ask`. A fault in the code goes to
-`propose_card`; the release waits for it. Once the draft check passes, read the notes as a user
-of the app will: a line that makes no sense to them is worth mentioning in step 9.
+**Step 7, the build.** Watch the run in the background and end the turn. When it fails with jobs
+cancelled without a step and no other failure, GitHub found no Mac for them: the Build again
+workflow starts them again within a minute or two, up to ten attempts in all, so watch the run
+again. Otherwise read the failed steps (`bun scripts/gh.ts run view <id> --log-failed`); a job
+that failed on something flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`. An
+HTTP 403 from Apple needs the owner's acceptance of Apple's agreement: `ask`. A fault in the code
+goes to `propose_card`; the release waits for it. Once the draft check passes, read the notes as a
+user of the app will: a line that makes no sense to them is worth mentioning in step 9.
 
 **Step 8, the video.** Upload the copy in `<demos>/obeya-v<version>/`.
 
