@@ -15,11 +15,11 @@ interface Price {
 
 /**
  * OpenAI's standard-tier list prices for prompts up to 272K tokens, as
- * https://developers.openai.com/api/docs/pricing listed them on 2026-12-01 (cache writes at the
- * default 30-minute lifetime). gpt-5.6-sol's was a promotion until 2026-11-30 that the page still
- * lists, naming no price after it. gpt-reserve and codex-auto-review have no list price.
+ * https://developers.openai.com/api/docs/pricing listed them on 2026-12-15 (cache writes at the
+ * default 30-minute lifetime). gpt-reserve and codex-auto-review have no list price.
  */
 const PRICES: Record<string, Price> = {
+  'gpt-6.3-astra': { input: 8, cached: 0.4, cacheWrite: 10, output: 40 },
   'gpt-6.2-sol': { input: 2, cached: 0.1, cacheWrite: 2.5, output: 10 },
   'gpt-6.2-astra': { input: 8, cached: 0.4, cacheWrite: 10, output: 40 },
   'gpt-6.1-sol': { input: 2, cached: 0.1, cacheWrite: 2.5, output: 10 },
@@ -27,7 +27,7 @@ const PRICES: Record<string, Price> = {
   'gpt-6.1-terra': { input: 1, cached: 0.05, cacheWrite: 1.25, output: 5 },
   'gpt-6-sol': { input: 2, cached: 0.2, cacheWrite: 2.5, output: 10 },
   'gpt-6-luna': { input: 0.1, cached: 0.01, cacheWrite: 0.125, output: 0.5 },
-  'gpt-5.6-sol': { input: 4, cached: 0.4, cacheWrite: 5, output: 20 },
+  'gpt-5.6-sol': { input: 5, cached: 0.5, cacheWrite: 6.25, output: 30 },
   'gpt-5.6-terra': { input: 2, cached: 0.2, cacheWrite: 2.5, output: 12 },
   'gpt-5.6-luna': { input: 0.2, cached: 0.02, cacheWrite: 0.25, output: 1.2 },
 };
