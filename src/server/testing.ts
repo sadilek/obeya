@@ -5,7 +5,7 @@ import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Forge } from './forge';
 import type { AgentEvent, AgentRuntime, AgentSession, AgentSpec, PermissionAnswer } from './runtime';
 import { PATIENCE } from './patience';
@@ -174,10 +174,60 @@ export function gitClone(source: string, path: string, { bare = false } = {}): s
   const text = readFileSync(config, 'utf8');
   const url = /(\[remote "origin"\]\n(?:\t.*\n)*?)\turl = .*\n/;
   if (!url.test(text)) throw new Error(`gitClone: no origin url in ${config}`);
-  const quoted = `"${source.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n')}"`;
-  writeFileSync(config, text.replace(url, (_, section: string) => `${section}\turl = ${quoted}\n`));
+  writeFileSync(config, text.replace(url, (_, section: string) => `${section}\turl = ${quoted(source)}\n`));
   copies.set(resolve(path), clone);
   return path;
+}
+
+/** A value as git's configuration holds it between quotes. */
+const quoted = (value: string) => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n')}"`;
+
+/**
+ * Several repositories that belong together, as each test of a suite starts with them (a remote
+ * with its branches, the checkout, the workspaces' clones): `build` makes them in the folder it is
+ * given, once per suite, and returns what the tests need to know of them (a commit, say). The
+ * function this returns copies them into a test's folder, without a git process, and gives back
+ * what `build` returned; a remote that is one of them is the copy beside it. They hold no linked
+ * worktrees, which name their repository by its path.
+ */
+export function gitTemplate<T>(build: (dir: string) => T): (dir: string) => T {
+  let made: { at: string; repos: string[]; value: T } | undefined;
+  const make = () => {
+    templateDir ??= mkdtempSync(join(tmpdir(), 'obeya-template-'));
+    const at = mkdtempSync(join(templateDir, 'repos-'));
+    const value = build(at);
+    const repos = reposIn(at);
+    for (const repo of repos) {
+      const dir = gitDir(repo);
+      // one git itself cloned, its source's branches having moved
+      if (!readFileSync(join(dir, 'config'), 'utf8').includes('checkStat')) trustCopies(dir);
+      // git's sample hooks, which never run, are half the files of a clone
+      if (existsSync(join(dir, 'hooks'))) for (const f of readdirSync(join(dir, 'hooks'))) if (f.endsWith('.sample')) rmSync(join(dir, 'hooks', f));
+    }
+    return { at, repos: repos.map((r) => relative(at, r)), value };
+  };
+  return (dir) => {
+    const { at, repos, value } = (made ??= make());
+    cpSync(at, dir, { recursive: true, preserveTimestamps: true });
+    for (const repo of repos) {
+      const config = join(gitDir(join(dir, repo)), 'config');
+      const text = readFileSync(config, 'utf8').replace(/^\turl = (.*)$/gm, (line, url: string) => {
+        const there = relative(at, url.replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1'));
+        return there.startsWith('..') || isAbsolute(there) ? line : `\turl = ${quoted(join(dir, there))}`;
+      });
+      // a copy that still named the template would fetch from it and push into it
+      if (text.includes(basename(at))) throw new Error(`gitTemplate: ${config} names the template`);
+      writeFileSync(config, text);
+      copies.set(resolve(dir, repo), join(at, repo));
+    }
+    return value;
+  };
+}
+
+/** The repositories in `dir`, whatever depth. */
+function reposIn(dir: string): string[] {
+  if (existsSync(join(gitDir(dir), 'HEAD'))) return [dir];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? reposIn(join(dir, e.name)) : []));
 }
 
 /**
@@ -240,11 +290,12 @@ export function testBoard({
 
 /**
  * The workspaces of the test canvas `c` for `repo`, with `n` clones under `<dir>/ws` registered,
- * cloned from `source`, as `ensureClones` makes them but through `gitClone`, which is quicker.
+ * cloned from `source`, as `ensureClones` makes them but through `gitClone`, which is quicker;
+ * those there already (a `gitTemplate`'s) stay as they are.
  */
 export async function primedClones(store: Store, repo: string, dir: string, { n = 1, source = repo } = {}): Promise<Workspaces> {
   const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws') });
-  for (let k = 1; k <= n; k++) gitClone(source, join(dir, 'ws', String(k)));
+  for (const path of spaces.clonePaths(n)) if (!existsSync(path)) gitClone(source, path);
   await spaces.ensureClones(source, n);
   return spaces;
 }
@@ -307,12 +358,21 @@ export function removeTemplates() {
   programs.clear();
 }
 
-/**
- * Removes `path` with all in it, as a test's cleanup does. On Windows a file a process still has
- * open cannot go (EBUSY): git freeing a workspace, a program the test started and stopped, may
- * hold one for a moment after the test is through. So it tries again for a while; Bun ignores
- * `rmSync`'s own `maxRetries`.
- */
+let certificate: { cert: string; key: string } | null | undefined;
+
+/** A certificate for 127.0.0.1 of its own, made once per test process; null where the machine has no `openssl`. */
+function ownCertificate() {
+  if (certificate !== undefined) return certificate;
+  if (!Bun.which('openssl')) return (certificate = null);
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-https-'));
+  try {
+    const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stderr: 'pipe' });
+    return (certificate = made.exitCode === 0 ? { cert: readFileSync(join(dir, 'cert.pem'), 'utf8'), key: readFileSync(join(dir, 'key.pem'), 'utf8') } : null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * A git server over HTTPS for the repositories under `root` (`<url>/<path in root>`), with a
  * certificate of its own (git takes it with `GIT_SSL_NO_VERIFY`), through git's `http-backend`. It
@@ -320,15 +380,13 @@ export function removeTemplates() {
  * as `user:password`). Null where the machine has no `openssl` to make the certificate.
  */
 export async function gitHttpsServer(root: string): Promise<{ url: string; host: string; logins: string[]; stop: () => void } | null> {
-  if (!Bun.which('openssl')) return null;
-  const dir = mkdtempSync(join(tmpdir(), 'obeya-https-'));
-  const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stderr: 'pipe' });
-  if (made.exitCode !== 0) return null;
+  const tls = ownCertificate();
+  if (!tls) return null;
   const logins: string[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
-    tls: { cert: readFileSync(join(dir, 'cert.pem'), 'utf8'), key: readFileSync(join(dir, 'key.pem'), 'utf8') },
+    tls,
     async fetch(req) {
       const auth = req.headers.get('authorization');
       if (!auth?.startsWith('Basic ')) return new Response('log in\n', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="git"' } });
@@ -372,13 +430,16 @@ export async function gitHttpsServer(root: string): Promise<{ url: string; host:
     url: `https://127.0.0.1:${server.port}`,
     host: `127.0.0.1:${server.port}`,
     logins,
-    stop: () => {
-      void server.stop(true);
-      rmSync(dir, { recursive: true, force: true });
-    },
+    stop: () => void server.stop(true),
   };
 }
 
+/**
+ * Removes `path` with all in it, as a test's cleanup does. On Windows a file a process still has
+ * open cannot go (EBUSY): git freeing a workspace, a program the test started and stopped, may
+ * hold one for a moment after the test is through. So it tries again for a while; Bun ignores
+ * `rmSync`'s own `maxRetries`.
+ */
 export async function removeDir(path: string) {
   for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
     try {

@@ -3,7 +3,7 @@
 // Obeya on approval, pinned to the head the worker reviewed.
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generic } from '../adapters/generic';
@@ -15,7 +15,7 @@ import { CanvasRuntime } from './canvas';
 import { Store } from './db';
 import type { ContributionInfo, Forge, PrStatus } from './forge';
 import { PrWatcher } from './pr-watcher';
-import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, identify, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 import { git, gitRun, useGitLogin } from './git';
@@ -74,40 +74,61 @@ let followed: [string, string][];
 let landed: string[];
 let prHead: string;
 
-/** A commit on the contributor's side, published as the PR's head in `origin`. */
-function push(file: string) {
-  git(origin, 'checkout', '--quiet', '-B', 'contrib', prHead || 'main');
-  commit(origin, file);
-  prHead = git(origin, 'rev-parse', 'HEAD').trim();
-  git(origin, 'update-ref', 'refs/pull/5/head', prHead);
-  git(origin, 'checkout', '--quiet', 'main');
+/** A commit on the contributor's side in `repo`, published there as the PR's head, which it returns. */
+function pushTo(repo: string, file: string, onto: string) {
+  git(repo, 'checkout', '--quiet', '-B', 'contrib', onto);
+  const head = commit(repo, file);
+  git(repo, 'update-ref', 'refs/pull/5/head', head);
+  git(repo, 'checkout', '--quiet', 'main');
+  return head;
 }
+const push = (file: string) => void (prHead = pushTo(origin, file, prHead));
 
-beforeEach(async () => {
+/** The remote with the PR's first commit (which is returned), the checkout, and the clone its workers work in. */
+const repos = gitTemplate((d) => {
+  const remote = gitRepo(join(d, 'acme', 'app'));
+  const checkout = gitClone(remote, join(d, 'main'));
+  const clone = gitClone(checkout, join(d, 'ws', '1'));
+  const head = pushTo(remote, 'poll.ts', 'main');
+  // both have the PR's commit already, as after an earlier look at it
+  for (const repo of [checkout, clone]) git(repo, 'fetch', '--quiet', '--no-write-fetch-head', remote, 'refs/pull/5/head');
+  return head;
+});
+
+beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-review-'));
-  origin = gitRepo(join(dir, 'acme', 'app'));
+  prHead = repos(dir);
+  origin = join(dir, 'acme', 'app');
   main = join(dir, 'main');
-  gitClone(origin, main);
-  prHead = '';
-  push('poll.ts');
-  const store = new Store(':memory:');
-  board = testBoard({ store, path: main });
-  const workspaces = await primedClones(store, main, dir);
   runtime = new FakeRuntime();
-  // the PR's branch in the contributor's repository, where Obeya pushes the worker's own commits
-  fake = fakeForge(() => git(origin, 'rev-parse', 'contrib'));
-  approvals = [];
-  followed = [];
-  landed = [];
-  const settings: RepoAdapter = { ...generic, land: 'main', workspaces: 'clones', checks: ['bun test'] };
-  makeWorkers = () => new Workers({ board, runtime, workspaces, adapter: settings, forge: fake.forge, repoPath: main, remote: origin, pulls: workspaces, pushHold: 10, pushSettle: 1, onApproval: (id) => (approvals.push(id), null), onFollowUpTask: (task, review) => followed.push([task, review]), onLanded: (id) => landed.push(id) });
-  workers = makeWorkers();
-  watcher = new PrWatcher(board, workers, fake.forge, () => main, () => settings);
+  // the PR's branch in the contributor's repository, where Obeya pushes the worker's own commits: its ref as git wrote it, read without a git process
+  fake = fakeForge(() => readFileSync(join(origin, '.git', 'refs', 'heads', 'contrib'), 'utf8').trim());
 });
-afterEach(async () => {
-  workers.shutdown();
-  await removeDir(dir);
-});
+afterEach(() => removeDir(dir));
+
+/**
+ * Gives each test of the describe this is called in the repository's workers. `pulls`: those of a
+ * repository whose work lands on the local main, which look there for a collision with the PR
+ * before the merge and pull after it.
+ */
+function withWorkers({ pulls = false } = {}) {
+  beforeEach(async () => {
+    const store = new Store(':memory:');
+    board = testBoard({ store, path: main });
+    const workspaces = await primedClones(store, main, dir);
+    approvals = [];
+    followed = [];
+    landed = [];
+    const settings: RepoAdapter = { ...generic, land: 'main', workspaces: 'clones', checks: ['bun test'] };
+    makeWorkers = () => new Workers({ board, runtime, workspaces, adapter: settings, forge: fake.forge, repoPath: main, remote: origin, ...(pulls ? { pulls: workspaces } : {}), pushHold: 10, pushSettle: 1, onApproval: (id) => (approvals.push(id), null), onFollowUpTask: (task, review) => followed.push([task, review]), onLanded: (id) => landed.push(id) });
+    workers = makeWorkers();
+    watcher = new PrWatcher(board, workers, fake.forge, () => main, () => settings);
+  });
+  afterEach(async () => {
+    workers.shutdown();
+    await workers.freed();
+  });
+}
 
 /** A review card for PR #5, as „Review PR #5“ makes it, started and on the PR's head. */
 async function reviewCard(canModify = true, headRepo = origin) {
@@ -158,6 +179,8 @@ function landedLocally(file: string, subject: string) {
 const probed = (id: string) => (workers as unknown as { reviews: { probeClash(id: string): Promise<unknown> } }).reviews.probeClash(id);
 
 describe('a review card', () => {
+  withWorkers();
+
   test('starts on the PR head, its worker told to read the diff before running any of it', async () => {
     const id = await reviewCard();
     const ws = board.row(id).workspace!;
@@ -786,6 +809,10 @@ describe('a review card', () => {
     await watcher.poll();
     expect(runtime.last.inbox.length).toBe(n);
   });
+});
+
+describe('approving a review card where work lands on the local main', () => {
+  withWorkers({ pulls: true });
 
   test('approval publishes the demo and merges the reviewed head; the card is live', async () => {
     const id = await reviewCard();
@@ -1265,10 +1292,15 @@ describe('"Review PR #5" on a canvas', () => {
   beforeEach(async () => {
     const store = new Store(':memory:');
     const home = join(dir, 'home');
-    mkdirSync(home);
+    // the clone the canvas would have git make
+    gitClone(main, join(home, 'workspaces', 'produkt', '1'));
     canvas = await CanvasRuntime.start({ name: 'Produkt', repos: [{ path: main, clones: 1, settings: { land: 'main' } }] }, { store, home, runtime, forge: fake.forge });
   });
-  afterEach(() => canvas.shutdown());
+  afterEach(async () => {
+    const all = canvas.repos.map((r) => r.workers);
+    canvas.shutdown();
+    await Promise.all(all.map((w) => w.freed()));
+  });
 
   test('makes a review card with the owner’s words and starts it; asked again, the card it has gets the words', async () => {
     const id = (await canvas.reviewPr({ do: 'reviewPr', pr: '5', text: 'Look at security especially.' }))!;

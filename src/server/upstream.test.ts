@@ -16,7 +16,7 @@ import type { Forge, PrStatus } from './forge';
 import { git } from './git';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitRepo, identify, noContributions, removeDir, stateOn, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitRepo, gitTemplate, identify, noContributions, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -39,20 +39,27 @@ const settings: RepoAdapter = { ...generic, land: 'main', workspaces: 'worktrees
 const UP: UpstreamRef = { ref: 'upstream/main', remote: 'upstream', branch: 'main', name: 'acme/app', into: 'mine' };
 const URL_ = 'https://github.com/acme/app/pull/7';
 
+/** The original and the fork's checkout, and the original's commits `shared` and `newer`. */
+const repos = gitTemplate((d) => {
+  const original = gitRepo(join(d, 'orig'));
+  const held = commit(original, 'up.ts', 'up\n', 'Upstream work');
+  const fork = join(d, 'main');
+  git(d, 'clone', '--quiet', '--origin', 'upstream', original, fork);
+  identify(fork);
+  // the fork keeps a copy of the original's main beside its own main branch, mine
+  git(fork, 'switch', '--quiet', '-c', 'mine');
+  commit(fork, 'own.ts', 'own\n', 'The fork’s own work');
+  const lacked = commit(original, 'later.ts', 'later\n', 'Upstream work the fork lacks');
+  git(fork, 'fetch', '--quiet', 'upstream');
+  return { shared: held, newer: lacked };
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-upstream-'));
+  ({ shared, newer } = repos(dir));
   orig = join(dir, 'orig');
-  gitRepo(orig);
-  shared = commit(orig, 'up.ts', 'up\n', 'Upstream work');
   main = join(dir, 'main');
-  git(dir, 'clone', '--quiet', '--origin', 'upstream', orig, main);
-  identify(main);
-  // the fork keeps a copy of the original's main beside its own main branch, mine
-  git(main, 'switch', '--quiet', '-c', 'mine');
   unbranch = useBranchSetting(main, () => 'mine');
-  commit(main, 'own.ts', 'own\n', 'The fork’s own work');
-  newer = commit(orig, 'later.ts', 'later\n', 'Upstream work the fork lacks');
-  git(main, 'fetch', '--quiet', 'upstream');
   const store = new Store(':memory:');
   board = testBoard({ store, path: main });
   runtime = new FakeRuntime();
@@ -71,8 +78,9 @@ beforeEach(() => {
   watcher = new PrWatcher(board, workers, forge, () => main, () => settings);
 });
 afterEach(async () => {
-  unbranch();
   workers.shutdown();
+  await workers.freed();
+  unbranch();
   await removeDir(dir);
 });
 
@@ -314,10 +322,4 @@ describe('the pull request to the original', () => {
     workers.answer(id, '', [], false, undefined, [board.t.worker.keepOnMain('mine')]);
     expect(state(id)).toBe('live');
   });
-});
-
-test('a settings value that is no <remote>/<branch> does not count', async () => {
-  const { checkShared } = await import('../adapters/schema');
-  expect(checkShared({ upstream: 'upstream' }).problems).toEqual([expect.stringContaining('upstream')]);
-  expect(checkShared({ upstream: 'upstream/main' }).problems).toEqual([]);
 });

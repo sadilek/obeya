@@ -17,7 +17,7 @@ import { git } from './git';
 import type { Forge, PrStatus } from './forge';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, identify, noContributions, removeDir, stateOn, testBoard } from './testing';
+import { artifact, commit, FakeRuntime, gitRepo, noContributions, removeDir, stateOn, testBoard } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -59,10 +59,7 @@ const forgeFake = (): Forge => ({
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-follows-'));
-  const seed = gitRepo(join(dir, 'seed'));
-  const origin = gitClone(seed, join(dir, 'origin.git'), { bare: true });
-  main = gitClone(origin, join(dir, 'main'));
-  identify(main);
+  main = gitRepo(join(dir, 'main'));
   store = new Store(':memory:');
   board = testBoard({ store, path: main });
   runtime = new FakeRuntime();

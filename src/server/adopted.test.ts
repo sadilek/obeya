@@ -16,7 +16,7 @@ import type { Forge, PrStatus } from './forge';
 import { git } from './git';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, identify, noContributions, primedClones, removeDir, stateOn, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, gitTemplate, identify, noContributions, primedClones, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -58,20 +58,28 @@ const forgeFake = (): Forge => ({
   branchPr: async (_cwd, branch) => (branch === BRANCH ? found : null),
 });
 
+/** The owner's repository, its two clones, and the branch pushed from `elsewhere`: its commit there. */
+const repos = gitTemplate((d) => {
+  const bare = gitClone(gitRepo(join(d, 'seed')), join(d, 'origin.git'), { bare: true });
+  const other = gitClone(bare, join(d, 'elsewhere'));
+  identify(other);
+  git(other, 'switch', '--quiet', '-c', BRANCH);
+  commit(other, 'counter.ts', 'monotonic\n', 'Keep the energy counter monotonic');
+  const head = commit(other, 'counter.test.ts', 'test\n', 'Test the counter');
+  git(other, 'push', '--quiet', 'origin', BRANCH);
+  const checkout = gitClone(bare, join(d, 'main'));
+  identify(checkout);
+  // a branch of the owner's that never went to origin
+  git(checkout, 'branch', 'local-try');
+  return head;
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-adopted-'));
-  const seed = gitRepo(join(dir, 'seed'));
-  origin = gitClone(seed, join(dir, 'origin.git'), { bare: true });
-  elsewhere = gitClone(origin, join(dir, 'elsewhere'));
-  identify(elsewhere);
-  git(elsewhere, 'switch', '--quiet', '-c', BRANCH);
-  commit(elsewhere, 'counter.ts', 'monotonic\n', 'Keep the energy counter monotonic');
-  pushed = commit(elsewhere, 'counter.test.ts', 'test\n', 'Test the counter');
-  git(elsewhere, 'push', '--quiet', 'origin', BRANCH);
-  main = gitClone(origin, join(dir, 'main'));
-  identify(main);
-  // a branch of the owner's that never went to origin
-  git(main, 'branch', 'local-try');
+  pushed = repos(dir);
+  origin = join(dir, 'origin.git');
+  elsewhere = join(dir, 'elsewhere');
+  main = join(dir, 'main');
   store = new Store(':memory:');
   board = testBoard({ store, path: main });
   runtime = new FakeRuntime();
@@ -83,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   workers.shutdown();
+  await workers.freed();
   await removeDir(dir);
 });
 

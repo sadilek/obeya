@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SourceUpdates } from './source-update';
-import { commit, gitClone, gitRepo, identify, removeDir } from './testing';
+import { commit, gitClone, gitRepo, gitTemplate, identify, removeDir } from './testing';
 import { git } from './git';
 
 let dir: string;
@@ -14,12 +14,16 @@ let clone: string;
 /** A commit in `repo` that writes `file`, as "change <file>". */
 const change = (repo: string, file: string, text: string) => commit(repo, file, text, `change ${file}`);
 
+const repos = gitTemplate((d) => {
+  gitRepo(join(d, 'up'), { 'src/a.ts': 'a\n', 'docs/design.md': 'design\n' });
+  identify(gitClone(join(d, 'up'), join(d, 'clone')));
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-source-'));
-  up = gitRepo(join(dir, 'up'), { 'src/a.ts': 'a\n', 'docs/design.md': 'design\n' });
+  repos(dir);
+  up = join(dir, 'up');
   clone = join(dir, 'clone');
-  gitClone(up, clone);
-  identify(clone);
 });
 
 afterEach(() => removeDir(dir));

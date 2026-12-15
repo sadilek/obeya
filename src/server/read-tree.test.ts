@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { CanvasRuntime } from './canvas';
 import { Store } from './db';
 import { ReadTree, refsSeal } from './read-tree';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, identify, noForge, removeDir, syncGitCalls, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, gitTemplate, identify, noForge, removeDir, syncGitCalls, until } from './testing';
 import { git } from './git';
 
 const doc = (title: string, ticked = '') =>
@@ -15,40 +15,42 @@ let dir: string;
 let origin: string;
 /** The configured checkout: a pool clone, which cards lease. */
 let checkout: string;
-/** Another clone, from which work reaches `origin`. */
-let other: string;
 let canvas: CanvasRuntime | undefined;
 
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'obeya-read-'));
-  origin = gitRepo(join(dir, 'origin'), { 'docs/plan/export.md': doc('Export') });
-  git(origin, 'config', 'receive.denyCurrentBranch', 'ignore');
-  checkout = join(dir, 'checkout');
-  other = join(dir, 'other');
-  for (const c of [checkout, other]) {
-    gitClone(origin, c);
-    identify(c);
-  }
-});
-afterEach(async () => {
-  canvas?.shutdown();
-  canvas = undefined;
-  await removeDir(dir);
+const repos = gitTemplate((d) => {
+  const remote = gitRepo(join(d, 'origin'), { 'docs/plan/export.md': doc('Export') });
+  git(remote, 'config', 'receive.denyCurrentBranch', 'ignore');
+  identify(gitClone(remote, join(d, 'checkout')));
 });
 
-/** A commit pushed to `origin`'s main from the other clone. */
+/** Gives each test of the describe this is called in both repositories, afresh. */
+function withRepos() {
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'obeya-read-'));
+    repos(dir);
+    origin = join(dir, 'origin');
+    checkout = join(dir, 'checkout');
+  });
+  afterEach(async () => {
+    const workers = canvas?.repos.map((r) => r.workers) ?? [];
+    canvas?.shutdown();
+    canvas = undefined;
+    await Promise.all(workers.map((w) => w.freed()));
+    await removeDir(dir);
+  });
+}
+
+/** A new commit on `origin`'s main, as one pushed there from elsewhere. */
 function push(files: Record<string, string | null>) {
-  git(other, 'pull', '--quiet', '--ff-only');
   for (const [f, text] of Object.entries(files)) {
-    if (text === null) rmSync(join(other, f));
+    if (text === null) rmSync(join(origin, f));
     else {
-      mkdirSync(join(other, f, '..'), { recursive: true });
-      writeFileSync(join(other, f), text);
+      mkdirSync(join(origin, f, '..'), { recursive: true });
+      writeFileSync(join(origin, f), text);
     }
   }
-  git(other, 'add', '-A');
-  git(other, 'commit', '--quiet', '-m', 'change');
-  git(other, 'push', '--quiet', 'origin', 'main');
+  git(origin, 'add', '-A');
+  git(origin, 'commit', '--quiet', '-m', 'change');
 }
 
 // its `origin` stands in for one on GitHub, where work goes out as pull requests
@@ -65,6 +67,8 @@ const projects = (c: CanvasRuntime) =>
     .sort();
 
 describe('the read tree', () => {
+  withRepos();
+
   test("is a worktree on the default branch: a card's branch in the checkout without the plan doc leaves the project on the canvas", async () => {
     git(checkout, 'checkout', '--quiet', '-b', 'obeya/card');
     git(checkout, 'rm', '--quiet', 'docs/plan/export.md');
@@ -299,6 +303,8 @@ describe('the read tree', () => {
 });
 
 describe("the seal of a repository's refs", () => {
+  withRepos();
+
   test("stays while only the cards' branches move, and breaks once main or origin's main moves, or the refs are packed", () => {
     const seal = () => refsSeal(checkout);
     // the checkout on a card's branch, as a lease leaves it
@@ -341,13 +347,17 @@ describe("the seal of a repository's refs", () => {
     git(checkout, 'symbolic-ref', 'refs/heads/trunk', 'refs/heads/obeya/source-c3xxxxxxxxx');
     expect(refsSeal(checkout)).toBeNull();
   });
+});
 
-  test('is none where there is no git repository', () => {
-    expect(refsSeal(dir)).toBeNull();
-  });
+test("the seal of a repository's refs is none where there is no git repository", () => {
+  const none = mkdtempSync(join(tmpdir(), 'obeya-read-'));
+  expect(refsSeal(none)).toBeNull();
+  rmSync(none, { recursive: true });
 });
 
 describe("a repository's settings for everyone", () => {
+  withRepos();
+
   const settings = (o: object) => `${JSON.stringify(o)}\n`;
   const openWatched = async (repo: string, runtime = new FakeRuntime(), clones?: number) => {
     canvas = await CanvasRuntime.start(
