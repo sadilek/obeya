@@ -12,7 +12,7 @@ import { DemoSettingsDialog } from './demo-settings';
 import { Store } from './db';
 import { serve } from './server';
 import { ownerLanguage } from './settings';
-import { asOwner, commit, FakeRuntime, gitClone, gitRepo, identify, noForge, removeDir, silentWav, syncGitCalls, until, silent } from './testing';
+import { asOwner, commit, ended, FakeRuntime, gitClone, gitRepo, identify, noForge, removeDir, silentWav, syncGitCalls, until, silent } from './testing';
 import { git } from './git';
 
 let dir: string;
@@ -707,9 +707,9 @@ describe('the configuration over HTTP', () => {
     canvas = undefined;
     served();
   });
-  afterEach(() => {
+  afterEach(async () => {
     server.stop(true);
-    canvas?.shutdown();
+    if (canvas) await ended(canvas);
   });
   const { fetch } = asOwner(() => server);
   const call = async (method: string, path: string, body?: unknown) => {
@@ -870,7 +870,7 @@ describe('the configuration over HTTP', () => {
       expect(await post(`/api/c/web/setting-proposals/${setup}/take`, { where: 'machine' })).toMatchObject({ status: 400, body: { code: 'unknownSetting' } });
     } finally {
       at.stop(true);
-      live.shutdown();
+      await ended(live);
     }
   });
 
@@ -907,7 +907,7 @@ describe('a change the Coordinator makes', () => {
       await until(() => readConfigFile(file).length === 2 && readConfigFile(file)[0]!.repos.length === 2);
       expect(readConfigFile(file)).toEqual([{ repos: [{ path: web }, { path: api }] }, { repos: [{ path: docs, git: false }] }]);
     } finally {
-      canvas.shutdown();
+      await ended(canvas);
     }
   });
 });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { CanvasRuntime } from './canvas';
 import { Store } from './db';
 import type { FolderWorkspaces } from './folder';
-import { artifact, bytes, FakeRuntime, noForge, removeDir, until } from './testing';
+import { artifact, bytes, ended, FakeRuntime, noForge, removeDir, until } from './testing';
 
 let dir: string;
 let docs: string;
@@ -26,7 +26,7 @@ beforeEach(async () => {
   await (canvas.repos[0]!.workspaces as FolderWorkspaces).read;
 });
 afterEach(async () => {
-  canvas.shutdown();
+  await ended(canvas);
   await removeDir(dir);
 });
 
@@ -85,31 +85,30 @@ describe('a canvas over a folder without git', () => {
   });
 
   test('the Coordinator holds a card that would touch what one in progress changed, until the owner starts it anyway', async () => {
-    const settle = () => new Promise((r) => setTimeout(r, 10));
     const estimates = () => runtime.withTool('scope');
     const sort = canvas.board.create({ title: 'Sort the scans', x: 0, y: 0 });
     canvas.coordinator.request(sort.id);
-    await settle();
-    expect(item(sort.id).state).toBe('working');
+    await until(() => item(sort.id).state === 'working');
     // its scope, estimated once it runs
+    await until(() => estimates().length === 1);
     estimates()[0]!.call('scope', { files: ['Scans/'], conflicts_with: [], reason: '.' });
     estimates()[0]!.emit({ type: 'idle' });
-    await settle();
-    const worker = runtime.sessions.find((s) => s.spec.cwd === docs && s.spec.role === 'worker')!;
+    const atWork = () => runtime.sessions.find((s) => s.spec.cwd === docs && s.spec.role === 'worker');
+    await until(atWork);
+    const worker = atWork()!;
     await worker.use('Bash', { command: 'mv' }, () => renameSync(join(docs, 'Scans', 'scan-1.pdf'), join(docs, 'Scans', '2026-10-02 Bill.pdf')));
     const rename = canvas.board.create({ title: 'Rename the scans', x: 400, y: 0 });
     canvas.coordinator.request(rename.id);
-    await settle();
+    await until(() => estimates().length === 2);
     const judge = estimates().at(-1)!;
     expect(judge.spec.system).toContain('all directly in one folder that is not a git repository');
     expect(judge.inbox[0]).toContain('changed so far: Scans/2026-10-02 Bill.pdf (moved from Scans/scan-1.pdf)');
     judge.call('scope', { files: ['Scans/'], conflicts_with: ['K1'], reason: 'Both rename the scans.' });
     judge.emit({ type: 'idle' });
-    await settle();
+    await until(() => { const q = item(rename.id).queue; return q && 'behind' in q; });
     expect(item(rename.id)).toMatchObject({ state: 'planned', queue: { behind: [sort.id] } });
     canvas.act(rename.id, { action: 'force' });
-    await settle();
-    expect(item(rename.id).state).toBe('working');
+    await until(() => item(rename.id).state === 'working');
   });
 
   test('“Approve” with an answer picked for the demo report’s question: the worker hears it first, and the card is done after its reply', async () => {
@@ -238,7 +237,7 @@ describe('a canvas over a folder without git', () => {
 
     canvas.repoOf(waiting).workers.resumeAll();
     const files = (id: string) => canvas.board.card(id)!.files;
-    for (let n = 0; n < 100 && !files(archived); n++) await new Promise((r) => setTimeout(r, 10));
+    await until(() => files(waiting) && files(done) && files(archived));
     expect(files(waiting)).toEqual([]);
     expect(files(done)).toEqual([]);
     expect(files(archived)).toEqual([]);

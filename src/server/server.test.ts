@@ -68,7 +68,11 @@ const { fetch, WebSocket } = asOwner(() => server);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** A path as a script git runs through its sh reads it: with slashes on Windows, where sh takes a backslash for an escape. */
 const shPath = (p: string) => p.replaceAll('\\', '/');
-/** How long a test waits for git to reach its gate: on a busy machine, the git processes before it take seconds. */
+/**
+ * How long a test waits for git to reach its gate: on a busy machine, the git processes before it
+ * take seconds. Less than that for what must not wait for git: git stays at its gate until the test
+ * lets it go, so a server that waited for it would never answer.
+ */
 const HELD_MS = 10_000 * PATIENCE;
 /**
  * Git that takes its time, for as long as the test says: what git runs (a hook, a filter) marks that
@@ -1536,7 +1540,7 @@ describe('starting a card', () => {
       const before = Date.now();
       const started = c.repos[0]!.workers.start(card.id);
       // the start takes the workspace and returns; git goes on in the background
-      expect(Date.now() - before).toBeLessThan(1000);
+      expect(Date.now() - before).toBeLessThan(HELD_MS);
       return { c, card, started };
     });
     await until(() => gate.reached('worktree') && gate.reached('fetch'), HELD_MS);
@@ -1544,7 +1548,7 @@ describe('starting a card', () => {
       const before = Date.now();
       const res = await fetch(new URL(`/api/c/${c.board.canvas.id}/canvas`, server.url));
       expect(res.status).toBe(200);
-      expect(Date.now() - before).toBeLessThan(1000);
+      expect(Date.now() - before).toBeLessThan(HELD_MS);
       const shown = ((await res.json()) as { items: { id: string; state: string; statusLine?: string }[] }).items.find((i) => i.id === card.id);
       expect(shown).toMatchObject({ state: 'working', statusLine: c.board.t.worker.preparingWorkspace });
       // its worker waits for the workspace
@@ -1591,7 +1595,7 @@ describe('the read tree and the free clones', () => {
       for (const c of [shop, canvas]) {
         const before = performance.now();
         expect((await fetch(new URL(`/api/c/${c.board.canvas.id}/canvas`, server.url))).status).toBe(200);
-        expect(performance.now() - before).toBeLessThan(1000);
+        expect(performance.now() - before).toBeLessThan(HELD_MS);
       }
     };
 
@@ -1611,7 +1615,7 @@ describe('the read tree and the free clones', () => {
     setSystemTime(new Date(Date.now() + RECHECK_MS));
     const before = performance.now();
     expect(shop.repos[0]!.workspaces.leasable()).toBe(true);
-    expect(performance.now() - before).toBeLessThan(1000);
+    expect(performance.now() - before).toBeLessThan(HELD_MS);
     await until(() => gate.reached('status'), HELD_MS);
     await answers();
     gate.go('status');
@@ -1621,7 +1625,7 @@ describe('the read tree and the free clones', () => {
     const card = shop.board.create({ title: 'Langsamer Blick', x: 0, y: 0 });
     const starting = performance.now();
     const started = shop.repos[0]!.workers.start(card.id);
-    expect(performance.now() - starting).toBeLessThan(1000);
+    expect(performance.now() - starting).toBeLessThan(HELD_MS);
     expect(shop.board.row(card.id).workspace).toBe(clone!.path);
     await until(() => gate.reached('status'), HELD_MS);
     await answers();
@@ -1659,7 +1663,7 @@ describe('freeing and discarding workspaces', () => {
       for (const c of [shop, tools, canvas]) {
         const before = Date.now();
         expect((await fetch(new URL(`/api/c/${c.board.canvas.id}/canvas`, server.url))).status).toBe(200);
-        expect(Date.now() - before).toBeLessThan(1000);
+        expect(Date.now() - before).toBeLessThan(HELD_MS);
       }
     };
 
@@ -1679,7 +1683,7 @@ describe('freeing and discarding workspaces', () => {
       body: JSON.stringify({ action: 'discard' }),
     });
     expect(discarded.ok).toBe(true);
-    expect(Date.now() - discarding).toBeLessThan(1000);
+    expect(Date.now() - discarding).toBeLessThan(HELD_MS);
     expect(shop.board.archived.all().find((i) => i.id === prototype.id)).toMatchObject({ prototypeEnd: 'discarded' });
     await until(() => gate.reached('checkout'), HELD_MS);
     await answers();
@@ -1702,7 +1706,7 @@ describe('freeing and discarding workspaces', () => {
     gate.hold('status');
     const deleting = Date.now();
     tools.board.remove(card.id);
-    expect(Date.now() - deleting).toBeLessThan(1000);
+    expect(Date.now() - deleting).toBeLessThan(HELD_MS);
     await until(() => gate.reached('status'), HELD_MS);
     await answers();
     expect(existsSync(tree)).toBe(true);

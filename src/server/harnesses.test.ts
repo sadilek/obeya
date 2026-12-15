@@ -1,6 +1,7 @@
 import { expect, setSystemTime, test } from 'bun:test';
 import type { HarnessHost } from '../core/agents';
 import { aliasesOf, type HostHarness, type ClaudeListed, Harnesses } from './harnesses';
+import { heard, until } from './testing';
 
 test('a group without a harness of its own runs on Claude Code, unless only Codex is ready; Codex counts once a look says so', async () => {
   let claude: { version: string; loggedIn: boolean } | null = { version: '2.1.300', loggedIn: true };
@@ -53,14 +54,14 @@ test("Claude Code's aliases go with the model each stands for, asked in the back
   });
   h.set({ claude: { version: '2.1.300', loggedIn: true }, codex: null });
   // the menus do not wait for Claude Code: the first answer comes with a later look
-  await Bun.sleep(0);
+  await until(async () => (await h.view())[0]!.models[1]!.resolved);
   const [claude] = await h.view();
   expect(claude!.models).toEqual([{ id: 'fable' }, { id: 'opus', resolved: 'claude-opus-5-5' }, { id: 'sonnet' }, { id: 'haiku', resolved: 'claude-haiku-4-5-20251001' }]);
   await h.view();
   expect(asked).toBe(1);
   opus = 'claude-opus-5-6';
   h.set({ claude: { version: '2.1.301', loggedIn: true } });
-  await Bun.sleep(0);
+  await until(async () => (await h.view())[0]!.models[1]!.resolved !== 'claude-opus-5-5');
   expect((await h.view())[0]!.models[1]).toEqual({ id: 'opus', resolved: 'claude-opus-5-6' });
   expect(asked).toBe(2);
 });
@@ -92,7 +93,7 @@ test("an agent on an alias is given the newer model of its family that Claude Co
   // before Claude Code has said, every alias goes as it is
   expect(h.claudeModel('fable')).toBe('fable');
   h.set({ claude: { version: '2.1.318', loggedIn: true }, codex: null });
-  await Bun.sleep(0);
+  await until(() => h.claudeModel('fable') !== 'fable');
   expect([h.claudeModel('fable'), h.claudeModel('opus'), h.claudeModel('sonnet'), h.claudeModel('haiku'), h.claudeModel('default')]).toEqual([
     'claude-fable-5-2',
     'opus',
@@ -118,14 +119,14 @@ test('a newer Claude Code that is out is offered as an update, which runs in the
   });
   // npm is asked in the background as Claude Code is first looked at: no view waits for it
   await h.refresh();
-  await Bun.sleep(0);
+  await until(async () => (await h.view())[0]!.update);
   expect((await h.view())[0]!.update).toEqual({ version: '2.1.322' });
   h.update('claude');
   // a second click while it runs starts no second update
   h.update('claude');
   expect((await h.view())[0]!.update).toEqual({ version: '2.1.322', running: true });
   finish();
-  for (let i = 0; i < 20 && (await h.view())[0]!.update; i++) await Bun.sleep(1);
+  await until(async () => !(await h.view())[0]!.update);
   const [claude] = await h.view();
   expect([claude!.version, claude!.update, claude!.models[0]]).toEqual(['2.1.322', undefined, { id: 'fable', resolved: 'claude-fable-5-2' }]);
   expect(updates).toBe(1);
@@ -142,10 +143,9 @@ test('an update that fails says why, and is offered again', async () => {
     },
   });
   await h.refresh();
-  await h.view();
-  await Bun.sleep(0);
+  await until(async () => (await h.view())[0]!.update);
   h.update('claude');
-  for (let i = 0; i < 20 && (await h.view())[0]!.update?.running; i++) await Bun.sleep(1);
+  await until(async () => !(await h.view())[0]!.update?.running);
   expect((await h.view())[0]!.update).toEqual({ version: '2.1.322', error: 'claude update exited with 1: no network' });
 });
 
@@ -163,7 +163,7 @@ test('a newer Codex that is out is offered as an update, after which the menus h
     updateCodex: () => (updates++, new Promise<void>((done) => (finish = () => ((version = '0.167.0'), done())))),
   });
   await h.refresh();
-  await Bun.sleep(0);
+  await until(async () => (await h.view())[1]!.update);
   const [claude, codex] = await h.view();
   // only Codex is behind
   expect([claude!.update, codex!.update, codex!.models.map((m) => m.id)]).toEqual([undefined, { version: '0.167.0' }, ['gpt-6.1-sol']]);
@@ -171,7 +171,7 @@ test('a newer Codex that is out is offered as an update, after which the menus h
   h.update('codex');
   expect((await h.view())[1]!.update).toEqual({ version: '0.167.0', running: true });
   finish();
-  for (let i = 0; i < 20 && (await h.view())[1]!.update; i++) await Bun.sleep(1);
+  await until(async () => !(await h.view())[1]!.update);
   const after = (await h.view())[1]!;
   expect([after.version, after.update, after.models.map((m) => m.id)]).toEqual(['0.167.0', undefined, ['gpt-6.2-sol']]);
   expect(updates).toBe(1);
@@ -181,10 +181,10 @@ test('Codex is not asked about updates where it is not installed, and a Codex at
   let asked = 0;
   const h = new Harnesses({ cwd: '/tmp', claude: async () => null, codex: async () => null, codexNewest: async () => (asked++, '0.167.0') });
   await h.refresh();
-  await Bun.sleep(0);
+  await heard();
   expect([(await h.view())[1]!.update, asked]).toEqual([undefined, 0]);
   h.set({ codex: { version: '0.167.0', loggedIn: true } });
-  await Bun.sleep(0);
+  await until(() => asked);
   expect([(await h.view())[1]!.update, asked]).toEqual([undefined, 1]);
 });
 
@@ -210,11 +210,11 @@ test("a host's Codex that is behind gets a line of its own and is updated there;
   });
   await h.refresh();
   const codexOf = async () => (await h.view())[1]!.hosts ?? [];
-  for (let i = 0; i < 50 && !(await codexOf())[0]?.update; i++) await Bun.sleep(1);
+  await until(async () => (await codexOf())[0]?.update);
   expect(await codexOf()).toEqual([{ name: 'box', version: '0.159.2', update: { version: '0.167.0' } }]);
   expect((await h.view())[0]!.hosts).toEqual([{ name: 'box', version: '2.1.338' }]);
   h.update('codex', 'box');
-  for (let i = 0; i < 50 && (await codexOf())[0]?.update; i++) await Bun.sleep(1);
+  await until(async () => !(await codexOf())[0]?.update);
   expect([await codexOf(), updated, claudeHost.updates]).toEqual([[{ name: 'box', version: '0.167.0' }], 1, 0]);
 });
 
@@ -225,14 +225,14 @@ test("a host's Gemini is listed with its version, says where it is not logged in
   const h = new Harnesses({ cwd: '/tmp', claude: async () => ({ version: '2.1.338', loggedIn: true }), codex: async () => null, gemini: async () => ({ version: '1.5.14', loggedIn: true }), geminiModels: async () => [], codexNewest: async () => '99.0.0', hosts: () => [geminiHost] });
   await h.refresh();
   const geminiOf = async () => (await h.view())[2]!.hosts ?? [];
-  for (let i = 0; i < 50 && !(await geminiOf()).length; i++) await Bun.sleep(1);
+  await until(async () => (await geminiOf()).length);
   expect(await geminiOf()).toEqual([{ name: 'box', version: '1.5.14', loggedIn: false }]);
   // logged in there meanwhile: a host not logged in is looked at again within half a minute, not ten
   loggedIn = true;
   const now = Date.now();
   setSystemTime(new Date(now + 25_000));
   try {
-    for (let i = 0; i < 50 && (await geminiOf())[0]?.loggedIn === false; i++) await Bun.sleep(1);
+    await until(async () => (await geminiOf())[0]?.loggedIn !== false);
   } finally {
     setSystemTime();
   }
@@ -265,14 +265,11 @@ function fakeHost(name: string, o: { version: string | null; channel?: 'latest' 
   return host;
 }
 
-/** Until the view's hosts satisfy `ok`, a millisecond at a time. */
+/** The view's hosts once they satisfy `ok`. */
 async function viewUntil(h: Harnesses, ok: (hosts: HarnessHost[]) => boolean) {
-  for (let i = 0; i < 50; i++) {
-    const hosts = (await h.view())[0]!.hosts ?? [];
-    if (ok(hosts)) return hosts;
-    await Bun.sleep(1);
-  }
-  throw new Error(`the view's hosts: ${JSON.stringify((await h.view())[0]!.hosts)}`);
+  let hosts: HarnessHost[] = [];
+  await until(async () => ok((hosts = (await h.view())[0]!.hosts ?? [])));
+  return hosts;
 }
 
 test("a host whose Claude Code is behind its channel's newest says so in the view, and is updated there at a click", async () => {
@@ -330,6 +327,6 @@ test("an agent on a host is given the newest of its alias's family that the host
     hosts: () => [box.claude, old.claude],
   });
   await h.refresh();
-  for (let i = 0; i < 50 && h.claudeModel('fable', 'box') === 'fable'; i++) await (h.view(), Bun.sleep(1));
+  await until(async () => (await h.view(), h.claudeModel('fable', 'box') !== 'fable'));
   expect([h.claudeModel('fable', 'box'), h.claudeModel('fable', 'old'), h.claudeModel('fable'), h.claudeModel('fable', 'unknown')]).toEqual(['claude-fable-5-2', 'fable', 'fable', 'fable']);
 });

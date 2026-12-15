@@ -2,7 +2,7 @@
 
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { afterAll, afterEach, beforeAll, beforeEach, type Mock, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, jest, type Mock, spyOn } from 'bun:test';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -973,6 +973,16 @@ export const heard = () => Bun.sleep(0);
 /** A few milliseconds: what timers set a moment ahead (a command's `delayMs: 1`, say) has run. */
 export const settle = () => Bun.sleep(5);
 
+/**
+ * On the faked timers (`jest.useFakeTimers()`, which fakes `Date` too), moves the clock `ms` on: the
+ * timers due by then have run, and what follows from them in promises has happened.
+ */
+export async function pass(ms: number) {
+  jest.advanceTimersByTime(ms);
+  // not faked
+  await new Promise((r) => setImmediate(r));
+}
+
 /** The code of the `BadRequest` that `act` throws, if it throws one: why the action was refused. */
 export function refusal(act: () => unknown): string | undefined {
   try {
@@ -1053,6 +1063,12 @@ export const until = async (done: () => unknown, ms = 3000 * PATIENCE) => {
   // on a clock `setSystemTime` leaves running: Date.now() stands still after it
   for (const end = performance.now() + ms; !(await done()); await Bun.sleep(2)) if (performance.now() > end) throw new Error(`timed out after ${ms} ms: ${done}`);
 };
+
+/** Shuts a canvas down (Obeya stopping) and waits for git freeing its workspaces, so their directory can go. */
+export async function ended(canvas: { shutdown(): void; repos: { workers: Workers }[] }) {
+  canvas.shutdown();
+  await Promise.all(canvas.repos.map((r) => r.workers.freed()));
+}
 
 /**
  * Records the git calls the server waits for (git through `Bun.spawnSync`, as `git` makes them),

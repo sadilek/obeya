@@ -13,7 +13,7 @@ import { MANIFEST, type SharePage, siteKey, siteTarget } from './site';
 import { cloudflareAccounts, type Exec, exec, githubPagesDeploy, setupCloudflare, setupGithub, SetupRefused } from './site-hosts';
 import { SiteSetup } from './site-setup';
 import { CanvasRuntime } from './canvas';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, identify, noForge, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
+import { deployScript, ended, FakeRuntime, fakeSiteHost, gitRepo, identify, noForge, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
 
 let dir: string;
 let home: string;
@@ -148,7 +148,7 @@ describe('sharing without a site of the repository', () => {
     return c.id;
   };
   const settled = async (id: string, state: string | undefined) => {
-    for (let i = 0; i < 300 && board.item(id)!.share?.state !== state; i++) await Bun.sleep(10);
+    await until(() => board.item(id)!.share?.state === state);
     return board.item(id)!.share;
   };
 
@@ -318,7 +318,7 @@ describe('setting up at GitHub', () => {
     answers[0] = ['api user', { code: 0, out: JSON.stringify({ login: 'ada', plan: { name: 'free' } }) }];
     const setup = new SiteSetup({ home, changed: () => {}, x, wait: [] });
     setup.setupPersonal({ host: 'github', public: true });
-    for (let i = 0; i < 100 && setup.view().job?.running; i++) await Bun.sleep(5);
+    await until(() => !setup.view().job?.running);
     expect(setup.view().site).toMatchObject({ host: 'github', listed: true });
     expect(calls.find((c) => c[2] === 'create')).toContain('--public');
     expect(readPersonal(home)!.secret).toBeUndefined();
@@ -327,7 +327,7 @@ describe('setting up at GitHub', () => {
   test('every setup through the configuration without the public choice makes the personal site private', async () => {
     const setup = new SiteSetup({ home, changed: () => {}, x, wait: [] });
     setup.setupPersonal({ host: 'github' });
-    for (let i = 0; i < 100 && setup.view().job?.running; i++) await Bun.sleep(5);
+    await until(() => !setup.view().job?.running);
     expect(setup.view().site).toMatchObject({ host: 'github', url: 'https://ada.github.io/obeya-demos/' });
     expect(calls.find((c) => c[2] === 'create')).toContain('--private');
     expect(readPersonal(home)!.secret).toMatch(/^[a-z0-9]{25,}$/);
@@ -478,13 +478,13 @@ test('the canvas says where a repository without a site shares: nowhere without 
     visibility = 'public';
     const again = await CanvasRuntime.start({ repos: [{ path: shop }] }, { store: new Store(':memory:'), home, runtime: new FakeRuntime(), forge: { ...noForge, visibility: async () => visibility } });
     try {
-      for (let i = 0; i < 100 && !again.board.canvas.repos[0]!.share; i++) await Bun.sleep(5);
+      await until(() => again.board.canvas.repos[0]!.share);
       expect(again.board.canvas.repos[0]).toMatchObject({ share: true, shareUnlisted: true });
     } finally {
-      again.shutdown();
+      await ended(again);
     }
   } finally {
-    canvas.shutdown();
+    await ended(canvas);
   }
 });
 
@@ -509,7 +509,7 @@ test("a worker resumed after a restart on a public repository writes the page, t
     expect(page(before)).toBeDefined();
     before.last.emit({ type: 'session', id: 'sess-a' });
   } finally {
-    canvas.shutdown();
+    await ended(canvas);
   }
   // after the restart the forge takes its time to answer
   let answer!: (v: 'public') => void;
@@ -522,7 +522,7 @@ test("a worker resumed after a restart on a public repository writes the page, t
     expect(again.board.canvas.repos[0]).toMatchObject({ share: true, shareOnPersonal: true });
     answer('public');
   } finally {
-    again.shutdown();
+    await ended(again);
   }
 });
 

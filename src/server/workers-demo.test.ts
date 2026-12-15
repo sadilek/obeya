@@ -135,13 +135,16 @@ describe('parking: the app of a card that waits for the owner', () => {
   });
 
   test('a message while the stop runs reaches the worker once the app is stopped', async () => {
-    // as sh and cmd.exe (Windows) both read it
-    parking({ stop: `"${process.execPath}" -e "setTimeout(() => {}, 300)" && echo stopped>> parked.log` });
+    // as sh and cmd.exe (Windows) both read it: it goes on once the test lets it
+    const wait = `const { existsSync, writeFileSync } = require('fs'); writeFileSync('stopping', ''); setInterval(() => existsSync('go') && process.exit(), 10)`;
+    parking({ stop: `"${process.execPath}" -e "${wait}" && echo stopped>> parked.log` });
     const c = await handOver();
-    await Bun.sleep(80);
+    const at = (file: string) => join(board.row(c.id).workspace!, file);
+    await until(() => existsSync(at('stopping')));
     const before = runtime.last.inbox.length;
     workers.message(c.id, 'Noch etwas.');
     expect(runtime.last.inbox.length).toBe(before);
+    writeFileSync(at('go'), '');
     await until(() => runtime.last.inbox.length > before);
     expect(stopped(c.id)).toBe(true);
     expect(runtime.last.inbox.at(-1)).toContain('Noch etwas.');
@@ -200,10 +203,11 @@ describe('parking: the app of a card that waits for the owner', () => {
     await runtime.last.call('app_running', { url: 'http://localhost:5173/' });
     await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
+    const opened = performance.now();
     expect(await workers.openApp(c.id)).toBe('http://localhost:5173/');
-    await Bun.sleep(80);
-    expect(stopped(c.id)).toBe(false);
     await until(() => board.row(c.id).parked);
+    // not after the 10 ms a waiting card's app has (a timer may fire a millisecond early)
+    expect(performance.now() - opened).toBeGreaterThan(148);
     expect(stopped(c.id)).toBe(true);
   });
 
@@ -213,9 +217,12 @@ describe('parking: the app of a card that waits for the owner', () => {
     await workers.start(c.id);
     expect(await workers.appUp(c.id)).toBe(false);
     const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('nicht gefunden', { status: 404 }) });
-    await runtime.last.call('app_running', { url: `http://localhost:${app.port}/` });
-    expect(await workers.appUp(c.id)).toBe(true);
-    await app.stop(true);
+    try {
+      await runtime.last.call('app_running', { url: `http://localhost:${app.port}/` });
+      expect(await workers.appUp(c.id)).toBe(true);
+    } finally {
+      await app.stop(true);
+    }
     expect(await workers.appUp(c.id)).toBe(false);
   });
 

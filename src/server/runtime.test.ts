@@ -1,10 +1,14 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { z } from 'zod';
 import { type AgentEvent, type AgentTool, claudeUnreachable, cleanEnv, failureReason, limitedRuntime, OUTAGE_OVER, outageRetry, withLimitWait, withRepoTrust, withRest, withSpend, withToolNews } from './runtime';
 import { Store } from './db';
 import { MESSAGES } from '../core/messages';
-import { FakeRuntime } from './testing';
+import { FakeRuntime, pass } from './testing';
 import { HarnessLimits } from './limits';
+
+// the clock moves only as `pass` moves it: on a busy machine real timers fire late and run into each other
+beforeEach(() => void jest.useFakeTimers());
+afterEach(() => void jest.useRealTimers());
 
 test('an agent with onLimit waits for the usage limit and goes on where it stopped once it lifts; one without fails on it', async () => {
   const fake = new FakeRuntime();
@@ -21,8 +25,11 @@ test('an agent with onLimit waits for the usage limit and goes on where it stopp
   // neither the error nor the end of the turn it stopped
   expect(events).toEqual([]);
   expect(waits).toHaveLength(1);
-  expect(waits[0]! - Date.now()).toBeGreaterThan(20);
-  await new Promise((r) => setTimeout(r, 50));
+  // the margin after it lifts too
+  expect(waits[0]! - Date.now()).toBe(30);
+  await pass(29);
+  expect(s.inbox).toHaveLength(1);
+  await pass(1);
   expect(waits.at(-1)).toBeUndefined();
   expect(s.inbox).toEqual(['Los.', 'The usage limit that stopped your last turn has reset. Go on where you stopped.']);
   // a turn after it ends as ever; another error is one
@@ -36,7 +43,7 @@ test('an agent with onLimit waits for the usage limit and goes on where it stopp
   expect(waits).toHaveLength(4);
   expect(waits.at(-1)).toBeUndefined();
   expect(s.closed).toBe(true);
-  await new Promise((r) => setTimeout(r, 30));
+  await pass(20_000);
   expect(s.inbox).toHaveLength(2);
 
   // without onLimit, the limit is the agent's to handle
@@ -57,7 +64,7 @@ test('an agent with onLimit waits out an outage the same way, told so, and tries
   s.emit({ type: 'idle' });
   expect(events).toEqual([]);
   expect(waits[0]![1]).toBe(true);
-  await new Promise((r) => setTimeout(r, 50));
+  await pass(30);
   expect(waits.at(-1)).toEqual([undefined, undefined]);
   expect(s.inbox.at(-1)).toBe(OUTAGE_OVER);
 });
@@ -89,7 +96,9 @@ test('an agent waiting for the usage limit goes on at once when its harness lift
   limits.hit('claude', Date.now() + 3_600_000);
   limits.lifted('claude');
   expect(s.inbox).toHaveLength(2);
-  await new Promise((r) => setTimeout(r, 60));
+  await pass(29);
+  expect(s.inbox).toHaveLength(2);
+  await pass(1);
   expect(s.inbox).toHaveLength(3);
 });
 
@@ -119,11 +128,11 @@ test('a try after a lift that meets the limit again says it waits anew without n
     // news of the next lift waits for the gap, and the limit holds again before then: it is not told
     limits.lifted('claude');
     limits.hit('claude', resetsAt ?? Date.now() + 3_600_000);
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(60);
     expect(s.inbox).toHaveLength(2);
     // a lift after the gap: it tries again, works, and its wait is over
     limits.lifted('claude');
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(60);
     expect(s.inbox).toHaveLength(3);
     s.emit({ type: 'text', text: 'Weiter.' });
     expect(waits.at(-1)).toEqual([undefined, undefined]);
@@ -135,19 +144,19 @@ test('a session started at a faked limit that lifts early hears, in order, all i
   const runtime = limitedRuntime(Date.now() + 3_600_000, { at: Date.now() + 400, runtime: fake });
   const events: string[] = [];
   const s = runtime.start({ cwd: '/r', system: '', tools: [], onEvent: (e) => events.push(e.type) }, 'Die Aufgabe.');
-  await new Promise((r) => setTimeout(r, 250));
+  await pass(250);
   expect(events).toContain('error');
-  await new Promise((r) => setTimeout(r, 100));
+  await pass(100);
   // sent just before the lift: its turn fails at the limit only after the lift
   s.send('Eine Notiz.');
   expect(fake.sessions).toHaveLength(0);
-  await new Promise((r) => setTimeout(r, 100));
+  await pass(100);
   const failed = events.filter((e) => e === 'error').length;
   s.send('Es geht weiter.', ['/tmp/shot.png']);
   expect(fake.sessions).toHaveLength(1);
   expect(fake.last.inbox).toEqual(['Die Aufgabe.', 'Eine Notiz.', 'Es geht weiter.']);
   // the turn still pending from before the lift fails no more: the real session goes on
-  await new Promise((r) => setTimeout(r, 250));
+  await pass(250);
   expect(events.filter((e) => e === 'error')).toHaveLength(failed);
   s.close();
 });
@@ -157,7 +166,7 @@ test('a limit whose time came lifts without telling the agents waiting for it', 
   const heard: string[] = [];
   limits.onLift((h) => heard.push(h));
   limits.hit('claude', Date.now() + 10);
-  await new Promise((r) => setTimeout(r, 30));
+  await pass(10);
   expect(limits.of('claude')).toBeUndefined();
   limits.lifted('claude');
   expect(heard).toEqual([]);
@@ -208,9 +217,9 @@ test('a session switched to another model resumes on it once it gave up its proc
   session.switchModel!('claude-opus-4-8');
   expect(fake.last.models).toEqual(['claude-opus-4-8']);
   fake.last.emit({ type: 'idle' });
-  await Bun.sleep(40);
+  await pass(40);
   session.send('Go on.');
-  await Bun.sleep(0);
+  await pass(0);
   expect(fake.sessions).toHaveLength(2);
   expect(fake.last.spec).toMatchObject({ resume: 's1', model: 'claude-opus-4-8' });
 });
@@ -225,13 +234,13 @@ test('a session waiting past the prompt cache gives up its process, and the next
   const first = fake.last;
   first.emit({ type: 'session', id: 's1' });
   // in a turn, and waiting for its background work, it keeps its process
-  await Bun.sleep(60);
+  await pass(60);
   first.emit({ type: 'idle', background: 1 });
-  await Bun.sleep(60);
+  await pass(60);
   expect(first.closed).toBe(false);
   // the work ends without a turn after it: now it only waits
   first.emit({ type: 'background', tasks: [] });
-  await Bun.sleep(60);
+  await pass(60);
   expect(first.closed).toBe(true);
   expect(fake.sessions).toHaveLength(1);
   expect(ended).toBe(false);
@@ -239,7 +248,7 @@ test('a session waiting past the prompt cache gives up its process, and the next
   first.emit({ type: 'text', text: 'late' });
   expect(events.map((e) => e.type)).toEqual(['session', 'idle', 'background']);
   session.send('Feedback.');
-  await Bun.sleep(0);
+  await pass(0);
   const second = fake.last;
   expect(fake.sessions).toHaveLength(2);
   expect(second.spec.resume).toBe('s1');
@@ -249,12 +258,11 @@ test('a session waiting past the prompt cache gives up its process, and the next
   expect(events.at(-1)).toEqual({ type: 'text', text: 'On it.' });
   // a message after the turn's end keeps it awake; the turn's end with another to follow too
   second.emit({ type: 'idle', more: true });
-  await Bun.sleep(60);
+  await pass(60);
   expect(second.closed).toBe(false);
-  // (sent in the same tick: a pause before it outlasted the rest on a busy machine)
   second.emit({ type: 'idle' });
   session.send('More.');
-  await Bun.sleep(60);
+  await pass(60);
   expect(second.closed).toBe(false);
   expect(second.inbox).toEqual(['Feedback.', 'More.']);
   // closed, the session ends; and one closed while resting ends at once
@@ -264,7 +272,7 @@ test('a session waiting past the prompt cache gives up its process, and the next
   const other = runtime.start({ cwd: '/r', system: '', tools: [], onEvent: () => {} }, 'Go.');
   fake.last.emit({ type: 'session', id: 's2' });
   fake.last.emit({ type: 'idle' });
-  await Bun.sleep(60);
+  await pass(60);
   other.close();
   await other.done;
   expect(fake.sessions).toHaveLength(3);
@@ -274,7 +282,7 @@ test('a session that never said its id keeps its process: it could not be resume
   const fake = new FakeRuntime();
   withRest(fake, 10).start({ cwd: '/r', system: '', tools: [], onEvent: () => {} }, 'Go.');
   fake.last.emit({ type: 'idle' });
-  await Bun.sleep(40);
+  await pass(40);
   expect(fake.last.closed).toBe(false);
 });
 
@@ -287,7 +295,7 @@ test("an agent whose repository's trust takes git to tell starts once it is told
   session.send('And this.');
   expect(fake.sessions).toHaveLength(0);
   tell(true);
-  await Bun.sleep(0);
+  await pass(0);
   expect(fake.last.spec.untrusted).toBe(true);
   expect(fake.last.inbox).toEqual(['Start.', 'And this.']);
   session.close();

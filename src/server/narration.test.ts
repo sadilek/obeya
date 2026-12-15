@@ -93,8 +93,8 @@ describe('the voice Obeya holds', () => {
 
   test('stays loaded for the idle time after the last clip, then ends; the next clip starts it again', async () => {
     hold(150);
+    // without a pause between them: on a busy machine one may outlast the idle time
     await host.clip(clip('eins'));
-    await Bun.sleep(50);
     await host.clip(clip('zwei'));
     expect(log()).toEqual(['start ryan', 'de:eins', 'de:zwei']);
     await until(() => log().includes('end ryan'));

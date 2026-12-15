@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { Store } from './db';
 import { Coordinator, overlaps } from './coordinator';
 import { Learner } from './learner';
 import { move, queueOrder, reach } from '../core/queue';
-import { artifact, commit, FakeRuntime, type FakeSession, FakeWorkspaces, gitClone, gitRepo, heard, PATIENCE, removeDir, tag, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, type FakeSession, FakeWorkspaces, gitClone, gitRepo, heard, pass, PATIENCE, removeDir, tag, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { type CardWorkspaces, HERE, parseChanges, type WorkspaceOptions, Workspaces } from './workspaces';
 import { git } from './git';
@@ -53,6 +53,7 @@ beforeEach(() => {
   fake = setup((store) => new FakeWorkspaces(store, { mode: 'worktrees', dir: join(dir, 'ws') }));
 });
 afterEach(async () => {
+  jest.useRealTimers();
   workers.shutdown();
   await workers.freed();
   await removeDir(dir);
@@ -1392,19 +1393,22 @@ describe('Coordinator starts all workstreams of a project', () => {
   test('the start waits a few seconds, in which the owner can take it back', async () => {
     k = new Coordinator({ board, runtime, home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 40 });
     const { p, w2, w3, w4 } = project();
+    jest.useFakeTimers();
     k.request(p.id);
-    await Bun.sleep(5);
+    await pass(39);
     expect(schedules()).toHaveLength(0);
     k.dequeue(p.id);
     expect([w2, w3, w4].map((w) => item(w.id).queue)).toEqual([undefined, undefined, undefined]);
     expect(board.events(p.id).at(-1)!.text).toBe('Start zurückgenommen: W2, W3, W4.');
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(60);
     expect(schedules()).toHaveLength(0);
     expect(() => k.dequeue(p.id)).toThrow(expect.objectContaining({ code: 'notQueued' }));
 
     // once the Coordinator has planned them, it is too late
     k.request(p.id);
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(40);
+    jest.useRealTimers();
+    await until(() => schedules().length);
     await schedule([
       [tag(w2), [], [], [], ''],
       [tag(w3), [], [], [], ''],

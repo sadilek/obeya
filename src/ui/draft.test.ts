@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeEach, expect, test } from 'bun:test';
 import { appended, cardDraft, dictate, pathWord, wordsOf, draftOf, draftsHome, dropDraft, giveBack, insert, insertFiles, insertPasted, keepDrafts, MIC_DRAFT, markupOf, moveFiles, moveImages, OBEYA_DRAFT, pastedIn, putBack, setMarkup, updateDraft, updateDraftAt, uploaded, withPasted, withoutPasted, withoutWords } from './draft';
 import { api } from './api';
 import { keep, type Kept, leaveSheet, takeKept, takeSheetLeft } from './keep';
@@ -7,11 +7,16 @@ import { filesTo, textAsFile } from './shots';
 import { memoryStorage } from './testing';
 import { t } from './strings';
 
-
-// `keepDrafts` holds its store for the rest of the page
-const s = memoryStorage();
+/** Where the drafts are written down, empty before each test. */
+let s: Storage;
+beforeEach(() => {
+  s = memoryStorage();
+  // another store in the same page: what a test before left in a field goes with its own
+  keepDrafts(s, 'shop');
+});
 
 test("a card's draft outlives the page: written down per canvas as it changes, taken back by the next page", () => {
+  s = memoryStorage();
   const picks = { of: '[{"text":"Farbe?"}]', picks: [['Blau']] };
   s.setItem('obeya-drafts-shop', JSON.stringify({ [cardDraft('c9')]: { text: 'vom letzten Mal', images: ['img1'] }, [cardDraft('c5')]: { text: '', images: [], picks } }));
   const markup = { original: 'img0', marks: [{ kind: 'frame', x: 1, y: 2, w: 30, h: 40 }] };
@@ -20,7 +25,6 @@ test("a card's draft outlives the page: written down per canvas as it changes, t
   expect(draftOf(cardDraft('c9'))).toMatchObject({ text: 'vom letzten Mal', images: ['img1'], uploading: 0, dictation: '' });
   // the marks on its screenshot come back too, apart from the original
   expect(markupOf('img1')).toEqual(markup as never);
-  setMarkup('img1', null);
   // the options picked come back too, also without words beside them
   expect(draftOf(cardDraft('c5')).picks).toEqual(picks);
   updateDraft(cardDraft('c5'), { picks: { of: picks.of, picks: [[]] } });

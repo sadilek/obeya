@@ -6,7 +6,6 @@ import { runAppCommand } from './app-command';
 import { spawnOutput } from './spawn';
 
 const WINDOWS = process.platform === 'win32';
-const ROOT = join(import.meta.dir, '../..');
 
 let ws: string;
 beforeEach(() => {
@@ -48,8 +47,8 @@ const boxed = !WINDOWS && (await spawnOutput(process.platform === 'darwin' ? ['/
 
 describe.skipIf(!boxed)("an app command in this machine's sandbox", () => {
   test('writes in the workspace and the temporary directory, nowhere else', async () => {
-    // the temporary directory is open: what is not lies in this checkout
-    const closed = mkdtempSync(join(ROOT, '.obeya-app-test-'));
+    // the temporary directories are open to it, but not /var/tmp, which macOS and Linux both have
+    const closed = realpathSync(mkdtempSync('/var/tmp/obeya-app-test-'));
     try {
       mkdirSync(join(closed, 'ws'));
       const r = await runAppCommand(join(closed, 'ws'), 'echo in > in.txt; f=$(mktemp) && echo tmp > "$f" && cat in.txt "$f" && rm "$f"; echo out > ../out.txt');

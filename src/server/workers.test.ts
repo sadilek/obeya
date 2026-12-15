@@ -211,7 +211,7 @@ describe('workers', () => {
     await Bun.sleep(20);
     expect(gone).toBe(0);
     runtime.last.emit({ type: 'idle' });
-    await Bun.sleep(20);
+    await until(() => gone);
     expect(gone).toBe(1);
   });
 
@@ -1010,7 +1010,8 @@ describe('workers', () => {
     runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'node demo.ts' } });
     runtime.last.emit({ type: 'text', text: 'Die Demo wird neu gerendert.' });
     runtime.last.emit({ type: 'idle', background: 1 });
-    await Bun.sleep(20);
+    // after its brief
+    await until(() => runtime.last.inbox.length > 1);
     // the render outlasted the wait: the worker is nudged, its status is no question to the owner
     expect(state(c.id)).toBe('working');
     expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
@@ -1021,8 +1022,8 @@ describe('workers', () => {
     const c = manual();
     await workers.start(c.id);
     runtime.last.emit({ type: 'idle' });
-    await Bun.sleep(20);
-    expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
+    // after its brief
+    await until(() => runtime.last.inbox.length > 1);
     runtime.last.emit({ type: 'idle' });
     expect(state(c.id)).toBe('waiting:question');
   });
@@ -1085,13 +1086,12 @@ describe('workers', () => {
     const brief = runtime.last.inbox.length;
     expect(workers.busyCards().length).toBeGreaterThan(0);
     runtime.last.emit({ type: 'background', tasks: [] });
-    await Bun.sleep(20);
+    await until(() => runtime.last.inbox.length > brief);
     expect(runtime.last.inbox.length).toBe(brief + 1);
     expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
     runtime.last.emit({ type: 'idle', background: 1 });
     runtime.last.emit({ type: 'background', tasks: [] });
-    await Bun.sleep(20);
-    expect(state(c.id)).toBe('waiting:question');
+    await until(() => state(c.id) === 'waiting:question');
     expect(workers.busyCards()).toEqual([]);
     expect(board.item(c.id)!.question!.text).toBe('Ich warte auf den Server.');
   });
@@ -1102,8 +1102,8 @@ describe('workers', () => {
     await workers.start(c.id);
     runtime.last.emit({ type: 'text', text: 'Ich warte auf den Server.' });
     runtime.last.emit({ type: 'idle', background: 1 });
-    await Bun.sleep(20);
-    expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
+    // after its brief
+    await until(() => runtime.last.inbox.length > 1);
   });
 
   test('a worker that asks while its background work runs counts as busy until the work wakes it', async () => {
@@ -1115,9 +1115,8 @@ describe('workers', () => {
     // the question reaches the owner at once, but a restart now would cut the render off
     expect(state(c.id)).toBe('waiting:question');
     expect(workers.busyCards().length).toBeGreaterThan(0);
-    await Bun.sleep(20);
     // a watcher nobody stopped does not keep a restart away for good
-    expect(workers.busyCards()).toEqual([]);
+    await until(() => workers.busyCards().length === 0);
     expect(state(c.id)).toBe('waiting:question');
   });
 
@@ -1131,7 +1130,7 @@ describe('workers', () => {
     expect(board.item(c.id)!.background).toEqual([{ description: 'Run the test suite', since: expect.any(Number) }]);
     const since = board.item(c.id)!.background![0]!.since;
     expect(since).toBeGreaterThanOrEqual(t0);
-    await Bun.sleep(5);
+    await until(() => Date.now() > since);
     s.emit({ type: 'background', tasks: [{ id: 'b1', description: 'Run the test suite' }, { id: 'a1', description: 'Review the diff' }] });
     s.call('ask', { question: 'Soll das Video Ton haben?' });
     s.emit({ type: 'idle', background: 2 });

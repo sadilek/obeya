@@ -14,7 +14,7 @@ import { MANIFEST, type PageDemo, repoMark, type RunDeploy, type SharePage, type
 import { NOT_FOUND, pagesHash } from './site-pages';
 import { parseEnv } from './site-hosts';
 import { PAGES_HASH } from '../core/page-changes';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noForge, removeDir, runDeployHere, testBoard, videoDemo } from './testing';
+import { deployScript, ended, FakeRuntime, fakeSiteHost, gitRepo, noForge, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
 
 let dir: string;
 let home: string;
@@ -1048,7 +1048,7 @@ describe('sharing to a site', () => {
     return c.id;
   };
   const settled = async (id: string, state: string | undefined) => {
-    for (let i = 0; i < 300 && board.item(id)!.share?.state !== state; i++) await Bun.sleep(10);
+    await until(() => board.item(id)!.share?.state === state);
     return board.item(id)!.share;
   };
 
@@ -1115,6 +1115,6 @@ test("a repository whose settings name a site: the canvas says the env file it l
     expect(canvas.board.canvas.repos[0]!.share).toBe(true);
     expect(canvas.board.canvas.repos[0]!.shareNeeds).toBeUndefined();
   } finally {
-    canvas.shutdown();
+    await ended(canvas);
   }
 });

@@ -1,9 +1,13 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { SDKControlGetUsageResponse } from '@anthropic-ai/claude-agent-sdk';
 import { type PlanLimits, UsageMeter, UsageMeters, type UsageSource, usageOf } from './usage';
-import { settle } from './testing';
+import { pass } from './testing';
 import type { Harness } from '../core/agents';
 import type { UsageLimit } from '../core/types';
+
+// the clock moves only as `pass` moves it: on a busy machine real timers fire late and run into each other
+beforeEach(() => void jest.useFakeTimers());
+afterEach(() => void jest.useRealTimers());
 
 const AT = new Date('2026-10-28T08:00:00Z');
 const answer = (rateLimits: Record<string, unknown> | null, available = true) =>
@@ -80,10 +84,10 @@ test('fetched only while the bar shows them and a page is open; closed and forgo
   const meter = new UsageMeter(f.open, { on: true, everyMs: 60_000, lingerMs: 0 });
   let changes = 0;
   meter.onChange(() => changes++);
-  await settle();
+  await pass(0);
   expect(f.counts.opened).toBe(0);
   const page = meter.watch();
-  await settle();
+  await pass(0);
   expect(meter.current()!.limits[0]!.percent).toBe(4);
   expect(changes).toBe(1);
   // a second page asks the same session, not a new one
@@ -93,17 +97,17 @@ test('fetched only while the bar shows them and a page is open; closed and forgo
   page();
   page();
   other();
-  await settle();
+  await pass(0);
   expect(f.counts.closed).toBe(1);
   expect(meter.current()).toBeNull();
   // turned off, an open page fetches nothing
   meter.setOn(false);
   const again = meter.watch();
-  await settle();
+  await pass(0);
   expect(f.counts.opened).toBe(1);
   expect(meter.current()).toBeNull();
   meter.setOn(true);
-  await settle();
+  await pass(0);
   expect(meter.current()!.limits[0]!.percent).toBe(4);
   again();
   meter.stop();
@@ -114,18 +118,20 @@ test('a page that reloads or goes to another canvas finds the session and its nu
   f.answers.push(usage(4));
   const meter = new UsageMeter(f.open, { on: true, everyMs: 60_000, lingerMs: 30 });
   const page = meter.watch();
-  await settle();
+  await pass(0);
   page();
-  await settle();
+  await pass(0);
   expect(meter.current()!.limits[0]!.percent).toBe(4);
   const next = meter.watch();
-  await new Promise((r) => setTimeout(r, 50));
+  await pass(60);
   expect(meter.current()!.limits[0]!.percent).toBe(4);
   expect(f.counts.opened).toBe(1);
   expect(f.counts.closed).toBe(0);
   // with no page left after the while, the session closes and the numbers are forgotten
   next();
-  await new Promise((r) => setTimeout(r, 50));
+  await pass(29);
+  expect(f.counts.closed).toBe(0);
+  await pass(1);
   expect(f.counts.closed).toBe(1);
   expect(meter.current()).toBeNull();
   meter.stop();
@@ -136,7 +142,7 @@ test('a source that fails is closed and a new one asked next round; what it fetc
   f.answers.push(usage(4), new Error('gone'), usage(6, new Date(Date.now() - 10 * 60_000).toISOString()), new Error('gone again'));
   const meter = new UsageMeter(f.open, { on: true, everyMs: 60_000 });
   const page = meter.watch();
-  await settle();
+  await pass(0);
   await meter.refresh();
   expect(f.counts.closed).toBe(1);
   expect(meter.current()!.limits[0]!.percent).toBe(4);
@@ -155,12 +161,16 @@ test('a source that keeps failing is tried after more and more rounds', async ()
   f.answers.push(new Error('unknown control request'));
   const meter = new UsageMeter(f.open, { on: true, everyMs: 5 });
   const page = meter.watch();
-  await new Promise((r) => setTimeout(r, 120));
+  const tried: number[] = [];
+  for (let round = 0; round <= 24; round++) {
+    const before = f.counts.fetched;
+    // the first as the page opens
+    await pass(round ? 5 : 0);
+    if (f.counts.fetched > before || !round) tried.push(round);
+  }
   page();
   meter.stop();
-  // about two dozen rounds: tried in the first two, the fourth, the eighth, the sixteenth
-  expect(f.counts.fetched).toBeGreaterThanOrEqual(2);
-  expect(f.counts.fetched).toBeLessThanOrEqual(6);
+  expect(tried).toEqual([0, 1, 3, 7, 15]);
 });
 
 test("the meters of the harnesses: each runs while its harness has a login, and its plan is shown then", async () => {
@@ -177,13 +187,13 @@ test("the meters of the harnesses: each runs while its harness has a login, and 
     { on: true, ready: (h) => ready[h] },
   );
   const unwatch = meters.watch();
-  await settle();
+  await pass(0);
   expect(codex.counts.opened).toBe(0);
   expect(meters.current()?.plans.map((p) => [p.harness, p.limits[0]!.percent])).toEqual([['claude', 30]]);
   // Codex logged in: its meter starts
   ready.codex = true;
   meters.update();
-  await settle();
+  await pass(0);
   // whether agents run on it or not
   expect(meters.current()?.plans.map((p) => [p.harness, p.limits[0]!.percent])).toEqual([
     ['claude', 30],
@@ -204,7 +214,7 @@ test("each plan shows its session above its weeks, whichever its harness reports
   gemini.answers.push({ at: AT.toISOString(), limits: [limit('weekly_all', 'weekly'), limit('session', 'session'), limit('weekly_scoped', 'weekly', 'Argon')] });
   const meters = new UsageMeters([{ harness: 'gemini', meter: new UsageMeter(gemini.open, { everyMs: 60_000, lingerMs: 0 }) }], { on: true, ready: () => true });
   const unwatch = meters.watch();
-  await settle();
+  await pass(0);
   expect(meters.current()?.plans[0]!.limits.map((l) => l.kind)).toEqual(['session', 'weekly_all', 'weekly_scoped']);
   unwatch();
   meters.stop();

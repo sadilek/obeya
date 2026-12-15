@@ -1,28 +1,40 @@
-import { beforeEach, expect, test } from 'bun:test';
+import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { api } from './api';
 import { closeWish, keepWish, openWish, wishNow } from './wish';
 import { memoryStorage } from './testing';
 
-const store = memoryStorage();
 const KEY = 'obeya-wish-shop';
-(globalThis as { window?: object }).window ??= {};
+/** Where the drafts of wishes are written down, empty before each test. */
+let store: Storage;
 
+const page = globalThis as { window?: object };
+const was = { window: page.window, writeWish: api.writeWish };
 const calls: Parameters<typeof api.writeWish>[0][] = [];
-api.writeWish = async (w) => {
-  calls.push(w);
-  return { title: `Issue: ${w.said}`, body: `${w.said}\n\nObeya 0.4.0 · macOS · app` };
-};
 const written = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
+  page.window ??= {};
+  api.writeWish = async (w) => {
+    calls.push(w);
+    return { title: `Issue: ${w.said}`, body: `${w.said}\n\nObeya 0.4.0 · macOS · app` };
+  };
   calls.length = 0;
   closeWish();
+  store = memoryStorage();
+  keepWish(store, 'shop');
+  wishNow().issue = null;
+});
+// the files after this one in the same process find neither
+afterAll(() => {
+  api.writeWish = was.writeWish;
+  if (!was.window) delete page.window;
 });
 
 const misaligned = { said: 'Die Zeile „Wunsch oder Fehler melden“ ist nicht horizontal ausgerichtet.' };
 
 test('a draft with only a title gives way to the wish Obeya drafted, which is written from its words alone', async () => {
   // the draft the page kept, back after a reload
+  store = memoryStorage();
   store.setItem(KEY, JSON.stringify({ title: 'Archive filter loses focus', body: '', images: [] }));
   keepWish(store, 'shop');
   openWish(misaligned);
@@ -51,7 +63,6 @@ test('a draft with text or screenshots stays, and the new wish waits for the own
 });
 
 test("another canvas in the same page brings its own draft of a wish, and closes the dialog", () => {
-  wishNow().issue = null;
   openWish({ said: 'x' });
   closeWish();
   store.setItem('obeya-wish-web', JSON.stringify({ title: 'On the website', body: '', images: [] }));
@@ -64,11 +75,6 @@ test("another canvas in the same page brings its own draft of a wish, and closes
 });
 
 test('a wish still being written when the page switches canvas goes into the draft of the canvas it was asked on', async () => {
-  keepWish(store, 'shop');
-  wishNow().issue = null;
-  store.removeItem(KEY);
-  store.removeItem('obeya-wish-web');
-  const write = api.writeWish;
   let answer: (v: Awaited<ReturnType<typeof api.writeWish>>) => void = () => {};
   api.writeWish = () => new Promise((r) => (answer = r));
   openWish({ said: 'Late wish' });
@@ -80,5 +86,4 @@ test('a wish still being written when the page switches canvas goes into the dra
   expect(JSON.parse(store.getItem(KEY)!).title).toBe('Issue: Late wish');
   keepWish(store, 'shop');
   expect(wishNow().issue?.title).toBe('Issue: Late wish');
-  api.writeWish = write;
 });

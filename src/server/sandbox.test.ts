@@ -60,9 +60,12 @@ describe.skipIf(!works)("this machine's sandbox", () => {
   test('its network and the temporary directory its environment names are the machine’s', async () => {
     const work = scratch('in');
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('reached') });
-    const r = await run(`curl -s http://127.0.0.1:${server.port}; printf ' %s' "\${TMPDIR:-none}"`, [work]);
-    void server.stop(true);
-    expect(r.stdout).toBe(`reached ${process.env.TMPDIR ?? 'none'}`);
+    try {
+      const r = await run(`curl -s http://127.0.0.1:${server.port}; printf ' %s' "\${TMPDIR:-none}"`, [work]);
+      expect(r.stdout).toBe(`reached ${process.env.TMPDIR ?? 'none'}`);
+    } finally {
+      await server.stop(true);
+    }
   });
 
   test("a start that fails says so", async () => {

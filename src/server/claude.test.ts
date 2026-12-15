@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
 import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
+import { PATIENCE, until } from './testing';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT } from './shell';
 import { AGENT_PRIORITY } from './spawn';
 
@@ -197,7 +198,7 @@ test("a resumed session's first message waits for its MCP servers to connect, at
   await Bun.sleep(10);
   expect(got).toBeUndefined();
   connect();
-  await Bun.sleep(0);
+  await until(() => got);
   expect((got as { message: { content: string } }).message.content).toBe('Feedback.');
 
   // the claude.ai connectors are listed only after a moment, before Obeya's own server, then connect
@@ -218,7 +219,7 @@ test("a resumed session's first message waits for its MCP servers to connect, at
   asked = 0;
   await mcpSettled(listed(Infinity), 'obeya', 300);
   await mcpSettled({ mcpServerStatus: () => new Promise(() => {}) }, 'obeya', 100);
-  expect(Date.now() - started).toBeLessThan(1500);
+  expect(Date.now() - started).toBeLessThan(1500 * PATIENCE);
 });
 
 test('a message sent while a turn ends is still to come; one the turn took mid-way is not', async () => {
@@ -247,7 +248,7 @@ test.skipIf(process.platform === 'win32')("Claude Code here runs out of the term
   const p = spawnHere((t) => (stderr += t))({ command: 'sh', args: ['-c', 'echo "$(ps -o pgid= -p $$) $$"; sh -c \'echo "$(ps -o pgid= -p $$)"; sleep 30\' & echo "not logged in" >&2; wait'], env: { PATH: process.env.PATH }, cwd: process.cwd(), signal: new AbortController().signal });
   const out: string[] = [];
   p.stdout.setEncoding('utf8').on('data', (d: string) => out.push(...d.split('\n').filter(Boolean)));
-  while (out.length < 2) await Bun.sleep(20);
+  await until(() => out.length >= 2, 10_000 * PATIENCE);
   const [group = '', pid] = out[0]!.trim().split(/\s+/);
   expect(group).toBe(pid!);
   expect(group).not.toBe(Bun.spawnSync(['ps', '-o', 'pgid=', '-p', String(process.pid)]).stdout.toString().trim());
@@ -264,8 +265,7 @@ test.skipIf(process.platform === 'win32')("Claude Code here runs out of the term
       return false;
     }
   };
-  for (const end = Date.now() + 2000; alive() && Date.now() < end; ) await Bun.sleep(20);
-  expect(alive()).toBe(false);
+  await until(() => !alive());
   expect(withStderr('Claude Code process exited with code 1', stderr)).toBe('Claude Code process exited with code 1. stderr: not logged in');
   expect(withStderr('x. stderr: not logged in', stderr)).toBe('x. stderr: not logged in');
 });

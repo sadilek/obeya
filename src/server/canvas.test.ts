@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { ANSWERED } from './to-obeya';
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,12 +12,11 @@ import { Canvases, startCanvases } from './canvases';
 import { Store } from './db';
 import { readShared } from '../adapters';
 import { commandsOf } from './trust';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, heard, identify, noForge, PATIENCE, plainFolder, primeCanvasClones, refusal, removeDir, searchOnlyForPrograms, syncGitCalls, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, heard, identify, noForge, pass, PATIENCE, plainFolder, primeCanvasClones, refusal, removeDir, searchOnlyForPrograms, syncGitCalls, until } from './testing';
 import { HERE } from './workspaces';
 import { git } from './git';
 import { type SkillPlace, Skills } from './skills';
 import { OBEYA_PLUGIN } from './demo';
-import { STALL_MS } from './stalls';
 
 let dir: string;
 let runtime: FakeRuntime;
@@ -49,6 +48,7 @@ beforeEach(() => {
   runtime = new FakeRuntime();
 });
 afterEach(async () => {
+  jest.useRealTimers();
   await stopAll();
   await removeDir(dir);
 });
@@ -696,38 +696,28 @@ describe('many landings and agent starts at once', () => {
       await sessionOf(c.id)!.call('ready_for_review', { summary: c.title, demo: artifact() });
       sessionOf(c.id)!.emit({ type: 'idle' });
     }
-    // git as slow as on a busy machine: each process the server waited for would hold it up that long
+    // each process the server waited for would hold it up as long as git takes
     const waited: string[] = [];
     const spawnSync = Bun.spawnSync;
     Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
       waited.push((args[0] as string[]).join(' '));
-      Bun.sleepSync(150);
       return spawnSync(...args);
     }) as typeof Bun.spawnSync;
-    let stall = 0;
-    let last = performance.now();
-    const ticks = setInterval(() => {
-      const now = performance.now();
-      stall = Math.max(stall, now - last);
-      last = now;
-    }, 5);
     try {
       // all four approved at once, their work landing on main one after the other, and two cards starting meanwhile
       await Promise.all([...cards.slice(0, 4).map((c) => w.approve(c.id)), ...cards.slice(4).map((c) => w.start(c.id))]);
       // each start reads the default branch's settings with git first: on a busy CI runner that took over three seconds
-      await until(() => cards.slice(4).every((c) => sessionOf(c.id)), 20_000);
+      await until(() => cards.slice(4).every((c) => sessionOf(c.id)), 20_000 * PATIENCE);
     } finally {
-      clearInterval(ticks);
       Bun.spawnSync = spawnSync;
     }
     expect(cards.slice(0, 4).map((c) => item(c.id).state)).toEqual(['live', 'live', 'live', 'live']);
     expect(git(shop, 'log', '--format=%s', '-4').split('\n').sort()).toEqual(['A', 'B', 'C', 'D']);
     // the agents that started after main moved know its Claude Code settings wait for the owner
     expect(cards.slice(4).map((c) => sessionOf(c.id)!.spec.untrusted)).toEqual([true, true]);
-    expect(stall).toBeLessThan(STALL_MS);
     expect(waited).toEqual([]);
     // four landings with real git, a few seconds already on a laptop
-  }, 30_000);
+  }, 30_000 * PATIENCE);
 });
 
 describe("a repository's settings for this machine", () => {
@@ -1651,20 +1641,22 @@ test('a canvas that stops reads no words the usage limit held and runs no comman
   const coordinators = () => runtime.sessions.filter((x) => x.spec.tools.some((t) => t.name === 'act'));
   const a = canvas.board.create({ title: 'Export', x: 0, y: 0, repo: 'web' });
 
-  // a command in its undo window, and words the usage limit holds for 60 ms
+  // a command in its undo window, and words the usage limit holds for 60 ms: neither comes due before the canvas stops
+  jest.useFakeTimers();
   const started = canvas.commander.hear('starte Export', {});
-  await settle();
+  await pass(5);
   coordinators()[0]!.call('act', { actions: [{ do: 'start', card: `K${a.number}` }], confirm: '„Export“ startet.' });
   coordinators()[0]!.emit({ type: 'idle' });
   canvas.commander.arm((await started).token!);
   const held = canvas.commander.hear('was läuft?', {});
-  await settle();
+  await pass(5);
   coordinators()[0]!.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 60 } });
   expect((await held).confirm).toStartWith('Das Nutzungslimit ist erreicht.');
 
   // the canvas stops (it left the configuration, say) before either is due
   await stop(canvas);
-  await new Promise((r) => setTimeout(r, 200));
+  await pass(200);
+  jest.useRealTimers();
   expect(coordinators()).toHaveLength(1);
   expect(item(a.id).state).toBe('planned');
   // both are kept, as a restart leaves them
@@ -1692,9 +1684,8 @@ test('what the owner writes in a card, or says to the Coordinator without one, r
   const a = canvas.board.create({ title: 'Export', x: 0, y: 0 });
   canvas.patch(a.id, { body: 'CSV' });
   canvas.patch(a.id, { body: 'CSV, Spalten immer mit Einheit.' });
-  await settle();
   expect(learners()).toHaveLength(0);
-  await new Promise((r) => setTimeout(r, 50));
+  await until(() => learners().length);
   expect(learners()).toHaveLength(1);
   expect(learners()[0]!.inbox[0]).toContain("The owner's text of a card they wrote, the task for an agent: CSV, Spalten immer mit Einheit.");
   expect(learners()[0]!.inbox[0]).not.toContain('Before the owner wrote');

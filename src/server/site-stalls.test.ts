@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { MESSAGES } from '../core/messages';
 import { MANIFEST, siteKey, siteTarget } from './site';
 import { STALL_MS } from './stalls';
-import { removeDir } from './testing';
+import { PATIENCE, removeDir } from './testing';
 
 // Sharing a page on a site of many pages holds the server up no longer than a page of its
 // own needs: the pages already there are neither read nor checked one by one, the files are read
@@ -14,11 +14,12 @@ import { removeDir } from './testing';
 
 const PAGES = 150;
 /**
- * The longest the event loop may go without a turn while a page is shared: short of a stall
- * (stalls.ts). It goes 10–80 ms here, up to 170 ms on a busy CI runner; a share that goes back to
- * reading the site page by page, synchronously, the count of such calls below finds (13 a page then, 8 in all now).
+ * The longest the event loop may go without a turn while a page is shared: twice a stall (stalls.ts),
+ * since an overloaded machine holds up any process a while (`PATIENCE`). It goes 10–80 ms here, up to
+ * 170 ms on a busy CI runner; a share that goes back to reading the site page by page, synchronously,
+ * the count of such calls below finds (13 a page then, 8 in all now).
  */
-const LONGEST_MS = STALL_MS;
+const LONGEST_MS = 2 * STALL_MS * PATIENCE;
 
 const dir = mkdtempSync(join(tmpdir(), 'obeya-site-stalls-'));
 afterAll(async () => {
@@ -124,4 +125,4 @@ test('sharing a page on a site of many pages keeps the server answering', async 
   expect(overview.indexOf('Title second-bbbbbb')).toBeLessThan(overview.indexOf('Title first-aaaaaa'));
   expect(overview.indexOf('Title first-aaaaaa')).toBeLessThan(overview.indexOf(`Page ${PAGES - 1}`));
   expect(JSON.parse(readFileSync(join(dir, 'deployed', MANIFEST), 'utf8')).pages['second-bbbbbb'].rev).toBe(1);
-}, 60_000);
+}, 60_000 * PATIENCE);

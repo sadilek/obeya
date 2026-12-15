@@ -153,10 +153,14 @@ describe('through Tailscale', () => {
     const home = mkdtempSync(join(tmpdir(), 'obeya-remote-home-'));
     writeFileSync(join(home, 'tailscale-serve.json'), JSON.stringify({ https: 8443, target, name: renamed }));
     const other = new Access({ store, home, tailscale: new Tailscale(tailscaleHere(ts, { state: 'Running', name: renamed, https: true })) });
-    await other.start(4417, () => {});
-    expect((await other.save({ remote: { via: 'tailscale' } })).address).toBe(`https://${renamed}`);
-    expect(JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8'))).toEqual({ TCP: { 443: { HTTPS: true } }, Web: { [`${renamed}:443`]: handler(target) } });
-    rmSync(home, { recursive: true, force: true });
+    try {
+      await other.start(4417, () => {});
+      expect((await other.save({ remote: { via: 'tailscale' } })).address).toBe(`https://${renamed}`);
+      expect(JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8'))).toEqual({ TCP: { 443: { HTTPS: true } }, Web: { [`${renamed}:443`]: handler(target) } });
+    } finally {
+      other.stop();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test('says what the network lacks: Tailscale logged out, HTTPS off in the tailnet, missing', async () => {
@@ -409,11 +413,14 @@ describe("a card's app on this machine", () => {
   test('follows the app to another port', async () => {
     const { url } = await opened();
     const other = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('anew') });
-    canvas.board.work(cardId, { app: `http://localhost:${other.port}/` });
-    const again = (await opened()).url;
-    expect(again.host).toBe(url.host);
-    expect(await (await ask(url, '/')).text()).toBe('anew');
-    await other.stop(true);
+    try {
+      canvas.board.work(cardId, { app: `http://localhost:${other.port}/` });
+      const again = (await opened()).url;
+      expect(again.host).toBe(url.host);
+      expect(await (await ask(url, '/')).text()).toBe('anew');
+    } finally {
+      await other.stop(true);
+    }
   });
 
   test('stands again at the same address after Obeya starts anew, for a tab still open', async () => {

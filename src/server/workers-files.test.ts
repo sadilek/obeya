@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pagePolicy } from '../core/frame';
 import { serveCardFile } from './serve-files';
-import { artifact, commit } from './testing';
+import { artifact, commit, until } from './testing';
 import { board, eachTest, main, manual, runtime, spaces, workers } from './workers-fixture';
 
 eachTest();
@@ -49,7 +49,7 @@ describe('the files a card names as its result', () => {
     expect(board.item(c.id)!.changeSize).toBeUndefined();
     expect(await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() })).toContain('Recorded');
     // read beside the handover, so the page has it from the first time it opens the card
-    for (let i = 0; i < 100 && !board.item(c.id)!.changeSize; i++) await Bun.sleep(20);
+    await until(() => board.item(c.id)!.changeSize);
     expect(board.item(c.id)!.changeSize).toEqual({ files: 2, added: 4, removed: 1 });
     writeFileSync(join(ws, 'docs', 'more.md'), 'more\n');
     await workers.diff(c.id, false);

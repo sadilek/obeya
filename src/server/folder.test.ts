@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './db';
 import { compare, FolderWorkspaces, merge, type Manifest, type ToolCall, walk } from './folder';
-import { bytes } from './testing';
+import { bytes, removeDir, until } from './testing';
 
 let dir: string;
 let folder: string;
@@ -25,6 +25,20 @@ beforeEach(async () => {
   ws = new FolderWorkspaces(store, { path: folder, dir: join(dir, 'undo') });
   await ws.read;
 });
+
+afterEach(() => removeDir(dir));
+
+/**
+ * Until the file system stamps a change later than every one before. Whose a change is goes by its
+ * ctime, which no program can set (`utimes` moves the mtime alone); to the millisecond, and on Linux
+ * by a clock up to 10 ms behind.
+ */
+async function later() {
+  const file = join(dir, 'clock');
+  const stamp = () => (writeFileSync(file, `${Math.random()}`), Math.floor(statSync(file).ctimeMs));
+  const now = stamp();
+  await until(() => stamp() > now);
+}
 
 let calls = 0;
 /** A tool call of the card's agent: the hooks around it, and what it does in between. */
@@ -76,7 +90,7 @@ describe('two cards at once', () => {
     // the owner, between the cards' calls
     writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'Konten und Depots\n');
     // not within the millisecond the next call starts in, which counts as the call's
-    await Bun.sleep(3);
+    await later();
     await call('b', 'Bash', { command: 'touch Nachlass/Brief.docx' }, () => writeFileSync(join(folder, 'Nachlass', 'Brief.docx'), bytes(100, 2)));
     expect(await kinds('a')).toEqual(['moved Scan.pdf → Steuer/Scan.pdf']);
     expect(await kinds('b')).toEqual(['modified Sortierung.md', 'added Nachlass/Brief.docx']);
@@ -98,7 +112,7 @@ describe('undo', () => {
       writeFileSync(join(folder, 'Neu', 'Brief.txt'), 'Hallo\n');
     });
     // the owner edits one of them afterwards
-    await Bun.sleep(5);
+    await later();
     writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'vom Owner\n');
     const view = (await ws.diff('a', false))!.folder!;
     const undo = Object.fromEntries(view.changes.map((c) => [c.path, c.undo]));
@@ -123,7 +137,7 @@ describe('undo', () => {
     await ws.read;
     ws.lease('a');
     writeFileSync(join(folder, 'Brief.docx'), bytes(800, 13));
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Write', { file_path: 'Brief.docx' }, () => writeFileSync(join(folder, 'Brief.docx'), bytes(900, 17)));
     await call('a', 'Bash', { command: 'mv Nachlass Erbe' }, () => {
       renameSync(join(folder, 'Nachlass'), join(folder, 'Erbe'));
@@ -179,7 +193,7 @@ describe('undo', () => {
     await call('a', 'Bash', { command: 'true' }, () => {});
     // the owner edits the list, then the card's script appends to it
     writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'vom Owner\n');
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Bash', { command: 'echo mehr >> Nachlass/Liste.txt' }, () => writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'vom Owner\nmehr\n'));
     const report = await ws.undo('a');
     // its copy from the start is older than what the card changed: nothing to put back from
@@ -191,7 +205,7 @@ describe('undo', () => {
     ws.lease('a');
     await call('a', 'Bash', { command: 'edit' }, () => writeFileSync(join(folder, 'Sortierung.md'), 'AAAA\n'));
     const { mtime } = statSync(join(folder, 'Sortierung.md'));
-    await Bun.sleep(3);
+    await later();
     writeFileSync(join(folder, 'Sortierung.md'), 'BBBB\n');
     utimesSync(join(folder, 'Sortierung.md'), mtime, mtime);
     const report = await ws.undo('a');
@@ -248,7 +262,7 @@ describe('another program writing during a call that writes nothing', () => {
   test('a file the card then writes itself becomes its change, from as the other program left it', async () => {
     ws.lease('a');
     await call('a', 'Bash', { command: 'sleep 30' }, () => writeFileSync(join(folder, 'export.csv'), 'row,1\n'));
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Bash', { command: "sed -i '' s/row/line/ export.csv" }, () => writeFileSync(join(folder, 'export.csv'), 'line,1\n'));
     expect(await kinds('a')).toEqual(['modified export.csv']);
     expect(await uncertain('a')).toEqual([]);
@@ -261,7 +275,7 @@ describe('another program writing during a call that writes nothing', () => {
   test('another program changing what the card wrote leaves the card’s change as it was: undo finds it changed since', async () => {
     ws.lease('a');
     await call('a', 'Bash', { command: 'echo eins > notes.txt' }, () => writeFileSync(join(folder, 'notes.txt'), 'eins\n'));
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Bash', { command: 'sleep 30' }, () => writeFileSync(join(folder, 'notes.txt'), 'eins\nzwei\n'));
     expect(await kinds('a')).toEqual(['added notes.txt']);
     expect(await uncertain('a')).toEqual([]);
@@ -273,7 +287,7 @@ describe('another program writing during a call that writes nothing', () => {
     writeFileSync(join(folder, 'Nachlass', 'Konto.txt'), 'Bank\n');
     await call('x', 'Bash', { command: 'true' }, () => {});
     await call('a', 'Bash', { command: 'sleep 30' }, () => rmSync(join(folder, 'Nachlass'), { recursive: true }));
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Bash', { command: 'mkdir Nachlass && echo neu > Nachlass/Liste.txt' }, () => {
       mkdirSync(join(folder, 'Nachlass'));
       writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'neu\n');
@@ -285,7 +299,7 @@ describe('another program writing during a call that writes nothing', () => {
   test("another program moving a directory the card changed something in is listed apart, the card's change kept", async () => {
     ws.lease('a');
     await call('a', 'Edit', { file_path: 'Nachlass/Liste.txt' }, () => writeFileSync(join(folder, 'Nachlass', 'Liste.txt'), 'Konten und Depots\n'));
-    await Bun.sleep(3);
+    await later();
     await call('a', 'Bash', { command: 'sleep 30' }, () => renameSync(join(folder, 'Nachlass'), join(folder, 'Erbe')));
     expect(await kinds('a')).toEqual(['modified Nachlass/Liste.txt']);
     expect((await ws.diff('a', false))!.folder!.uncertain!.map((c) => `${c.kind} ${c.from} → ${c.path}`)).toEqual(['moved Nachlass → Erbe']);

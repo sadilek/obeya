@@ -21,9 +21,13 @@ test('the minimap colours a card as the canvas does: a Question card as a questi
   const side = { left: 0, right: 0 } as never;
   // the window the minimap's frame stands for
   Object.assign(globalThis, { innerWidth: 1600, innerHeight: 1000 });
-  const html = renderToStaticMarkup(createElement(Minimap, { cam, side, all: { x: 0, y: 0, w: 1000, h: 600 }, placed: items.map((item, n) => ({ item, b: { x: n * 250, y: 0, w: 200, h: 100 } })), territories: [], onJump: () => {}, onFollow: () => {} }));
-  delete (globalThis as Record<string, unknown>).innerWidth;
-  delete (globalThis as Record<string, unknown>).innerHeight;
+  let html: string;
+  try {
+    html = renderToStaticMarkup(createElement(Minimap, { cam, side, all: { x: 0, y: 0, w: 1000, h: 600 }, placed: items.map((item, n) => ({ item, b: { x: n * 250, y: 0, w: 200, h: 100 } })), territories: [], onJump: () => {}, onFollow: () => {} }));
+  } finally {
+    delete (globalThis as Record<string, unknown>).innerWidth;
+    delete (globalThis as Record<string, unknown>).innerHeight;
+  }
   expect(html.match(/fill:var\(--[a-z]+\)/g)).toEqual(['fill:var(--question)', 'fill:var(--working)', 'fill:var(--muted)', 'fill:var(--working)']);
 });
 
