@@ -320,7 +320,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `voice.test.ts` (and guard `voice.test.ts:197` with `skipIf(!uv || !ffmpeg)`). Expected win:
   −65 to −80 s summed.
   Done (measured 2026-12-15): the touched files, run together, old and new in turn (median of three
-  rounds at a load of about 20), 80.1 s → 43.9 s summed, 452 → 439 tests; in the full suite at a load
+  rounds at a load of about 20), 80.1 s → 43.9 s summed, 452 → 440 tests; in the full suite at a load
   above 300, 273 s → 149 s and no failure among them. In the full suite on GitHub, one run each:
   Ubuntu 65.6 → 37.3 s, macOS 103.7 → 67.3 s, Windows 201.3 → 138.5 s. Less than the −65 to −80 s
   expected, since these files took only 80 s to begin with at that load. Real processes stay where
@@ -330,7 +330,8 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   keeps the real CLIs out, and its time is the machine's load. `sleep 3` in `endProcessesIn` is gone
   in production too: a host's processes are waited for only until they are gone. Beyond the
   plan: a Windows-only test of `spawn.test.ts` slept 30 s after it had its answer (37.7 → 7.4 s for
-  the file on GitHub, not yet in the Windows sum above).
+  the file on GitHub, not yet in the Windows sum above), and `endProcessesIn` could end strangers on
+  Windows, where a dead parent's ID goes to another process: it now compares when the two started.
 - [ ] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
   `scripts/test.ts`, `src/server/patience.ts`, `.github/workflows/build.yml` and remaining test
   files; after W2–W8. Fix every concrete test bug not yet landed: `await` on `sandbox.test.ts:70`,
