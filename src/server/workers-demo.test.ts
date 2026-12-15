@@ -11,9 +11,9 @@ import { Images } from './images';
 import type { Listener } from './listeners';
 import { artifact, until } from './testing';
 import { ANSWERED } from './to-obeya';
-import { board, dir, eachTest, handedOver, manual, rebuild, runtime, setup, state, workers } from './workers-fixture';
+import { board, dir, eachStateTest, handedOver, manual, rebuild, runtime, state, workers } from './workers-fixture';
 
-eachTest();
+eachStateTest();
 
 describe('parking: the app of a card that waits for the owner', () => {
   /** Workers whose settings stop the app by writing `parked.log` in the workspace, after a grace of `grace` ms. */
@@ -227,9 +227,12 @@ describe('parking: the app of a card that waits for the owner', () => {
 });
 
 describe('handing over with a demo', () => {
+  /** A repository whose settings say nothing but where work lands; one that shares its demos on a site. */
+  const BARE = { ...generic, land: 'main', workspaces: 'clones' } as const;
+  const SHARING = { ...BARE, app: { run: 'bun start' }, demo: { site: { title: 'Demos', url: 'https://demos.example.dev', deploy: 'deploy {dir}' } } };
   const demoDir = () => {
     const d = join(dir, 'demo');
-    Bun.spawnSync(['mkdir', '-p', d]);
+    mkdirSync(d, { recursive: true });
     writeFileSync(join(d, 'demo.mp4'), 'x');
     writeFileSync(join(d, 'poster.jpg'), 'x');
     writeFileSync(join(d, 'captions.vtt'), 'WEBVTT\n\n00:00:00.350 --> 00:00:05.000\nA.\n\n00:00:06.350 --> 00:00:09.000\nB.\n');
@@ -238,7 +241,7 @@ describe('handing over with a demo', () => {
   const demo = (d: string, chapters = ['Vorher', 'Nachher']) => ({ dir: d, chapters, question: { text: 'Semikolon oder Komma?' } });
 
   test('the worker gets the demo skill from the plugin that comes with Obeya, its brief names it, and it knows where Obeya is', async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' } });
+    rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.spec.plugins).toEqual([OBEYA_PLUGIN]);
@@ -250,11 +253,10 @@ describe('handing over with a demo', () => {
   });
 
   test("the GitHub account set for the repository: the worker's session starts once its token is read, with it in its environment", async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
     let token: string | undefined;
     let release!: () => void;
     const read = new Promise<void>((r) => (release = r));
-    rebuild({ githubLogin: { env: () => (token ? { GH_TOKEN: token } : undefined), ready: () => read } });
+    rebuild({ adapter: BARE, githubLogin: { env: () => (token ? { GH_TOKEN: token } : undefined), ready: () => read } });
     const before = runtime.sessions.length;
     const c = manual();
     await workers.start(c.id);
@@ -267,7 +269,7 @@ describe('handing over with a demo', () => {
   });
 
   test("a repository that names the language of its demos gives it to the worker's demo skill", async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones', demo: { language: 'en' } });
+    rebuild({ adapter: { ...BARE, demo: { language: 'en' } } });
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id, DEMO_LANGUAGE: 'en' });
@@ -277,19 +279,21 @@ describe('handing over with a demo', () => {
   });
 
   test("a repository that names no language for its demos has its worker demo in the demo settings' narration language, else the conversation's", async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
-    await workers.start(manual().id);
+    rebuild({ adapter: BARE });
+    const c = manual();
+    await workers.start(c.id);
     expect(runtime.last.spec.system).toContain("A demo (its narration, report, or an HTML artifact's words) is in German, whatever language the owner talks in.");
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
-    rebuild({ demoLanguage: () => 'en' });
+    await workers.stop(c.id);
+    rebuild({ adapter: BARE, demoLanguage: () => 'en' });
     await workers.start(manual().id);
     expect(runtime.last.spec.system).toContain("A demo (its narration, report, or an HTML artifact's words) is in English, whatever language the owner talks in.");
   });
 
   test('the brief names the demo directory of the demo settings, else ~/demos', async () => {
-    await workers.start(manual().id);
+    const c = manual();
+    await workers.start(c.id);
     expect(runtime.last.inbox[0]).toContain('an index.html in a new directory under ~/demos (never in git)');
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
+    await workers.stop(c.id);
     rebuild({ demoDirectory: () => '/opt/work/demos' });
     await workers.start(manual().id);
     expect(runtime.last.inbox[0]).toContain('an index.html in a new directory under /opt/work/demos (never in git)');
@@ -650,7 +654,7 @@ describe('handing over with a demo', () => {
   });
 
   test('after feedback, the worker may hand over again without a new demo: the one on the card stands', async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' } });
+    rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
     const { card: c } = await handedOver({ demo: demo(demoDir()), idle: false });
     workers.message(c.id, 'Nur den Text ändern.');
     expect(await runtime.last.call('ready_for_review', { summary: 'Text geändert.' })).toContain('End your turn');
@@ -748,7 +752,7 @@ describe('handing over with a demo', () => {
   });
 
   test("a question's demo that shows the result comes with its page where demos are shared, and stands for the handover's demo", async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' }, demo: { site: { title: 'Demos', url: 'https://demos.example.dev', deploy: 'deploy {dir}' } } });
+    rebuild({ adapter: SHARING });
     const c = manual();
     await workers.start(c.id);
     const d = demoDir();
@@ -769,7 +773,7 @@ describe('handing over with a demo', () => {
   });
 
   test("a new demo after a round on the pull request comes with its page where demos are shared, and is the card's demo to share", async () => {
-    await setup({ ...generic, land: 'pr', workspaces: 'clones', app: { run: 'bun start' }, demo: { site: { title: 'Demos', url: 'https://demos.example.dev', deploy: 'deploy {dir}' } } });
+    rebuild({ adapter: { ...SHARING, land: 'pr' } });
     const page = { title: 'Zählerstände als CSV', text: 'Vermieter laden die Zählerstände jetzt als CSV herunter.' };
     const { card: c, session } = await handedOver({ commit: 'export.ts', demo: { ...demo(demoDir()), page }, idle: false });
     await workers.approve(c.id);
@@ -792,7 +796,7 @@ describe('handing over with a demo', () => {
   });
 
   test('where demos are shared, a video or an artifact comes with its page for colleagues, kept with the demo', async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' }, demo: { site: { title: 'Demos', url: 'https://demos.example.dev', deploy: 'deploy {dir}' } } });
+    rebuild({ adapter: SHARING });
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.inbox[0]).toContain('share the demo, a video or an HTML artifact, with colleagues');
@@ -804,7 +808,7 @@ describe('handing over with a demo', () => {
     expect(board.item(c.id)!.demo!.page).toEqual(page);
 
     const a = join(dir, 'auswertung');
-    Bun.spawnSync(['mkdir', '-p', a]);
+    mkdirSync(a);
     writeFileSync(join(a, 'index.html'), '<h2>Graph</h2>');
     const html = { kind: 'html', dir: a };
     workers.message(c.id, 'Bitte als Auswertung.');
@@ -831,7 +835,7 @@ describe('handing over with a demo', () => {
 
   test("where the site names tags, the page comes with them, each dimension's from its values alone", async () => {
     const tags = { Area: ['Billing', 'Reports'], Audience: ['Admins', 'Customers'] };
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' }, demo: { site: { title: 'Demos', url: 'https://demos.example.dev', deploy: 'deploy {dir}', tags } } });
+    rebuild({ adapter: { ...SHARING, demo: { site: { ...SHARING.demo.site, tags } } } });
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.inbox[0]).toContain('hand it over with that page (title, text, tags)');
@@ -854,7 +858,8 @@ describe('handing over with a demo', () => {
     await workers.start(c.id);
     expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(demoDir(), ['Nur eins']) })).toContain('Not handed over');
     expect(state(c.id)).toBe('working');
-    await setup({ ...generic, land: 'main', workspaces: 'clones', app: { run: 'bun start' } });
+    await workers.stop(c.id);
+    rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
     const d = manual();
     await workers.start(d.id);
     expect(runtime.last.inbox[0]).toContain('How to run the app: bun start');
@@ -866,7 +871,7 @@ describe('handing over with a demo', () => {
     const c = manual();
     await workers.start(c.id);
     const d = join(dir, 'logos');
-    Bun.spawnSync(['mkdir', '-p', join(d, 'img')]);
+    mkdirSync(join(d, 'img'), { recursive: true });
     const html = { kind: 'html', dir: d };
     expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: html })).toContain('index.html is missing');
     expect(state(c.id)).toBe('working');
@@ -879,7 +884,7 @@ describe('handing over with a demo', () => {
   });
 
   test('every handover brings a demo: one without is refused; without a recipe the worker finds out how to run the app', async () => {
-    await setup({ ...generic, land: 'main', workspaces: 'clones' });
+    rebuild({ adapter: BARE });
     const c = manual();
     await workers.start(c.id);
     expect(runtime.last.inbox[0]).toContain('Then show the owner the result with a demo');

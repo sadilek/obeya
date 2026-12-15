@@ -10,14 +10,14 @@ import { Images } from './images';
 import { Restarter } from './self-update';
 import { artifact, commit, heard, until } from './testing';
 import { describeTool } from './agent-lines';
-import { board, dir, eachTest, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
+import { board, dir, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
 import { git } from './git';
 import { type AgentEvent, OUTAGE_OVER } from './runtime';
 import { HarnessLimits } from './limits';
 
-eachTest();
-
 describe('workers', () => {
+  eachStateTest();
+
   test("a follow-up's worker hears which card it comes from and that card's summary", async () => {
     const src = manual();
     board.work(src.id, { state: 'live', detail: JSON.stringify({ summary: 'CSV-Export gebaut; Excel fehlt noch.' }) });
@@ -60,25 +60,6 @@ describe('workers', () => {
     await workers.start(manual().id);
     expect(runtime.last.spec.system).toContain('until they have said anything, English.');
     expect(runtime.last.spec.system).toContain('What you commit (code, comments, commit messages, docs, plan docs, CLAUDE.md) is in German');
-  });
-
-  test('start leases a clean clone, branches and briefs the worker', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const row = board.row(c.id);
-    expect(state(c.id)).toBe('working');
-    expect(row.branch).toMatch(/^obeya\/zahlerstande-exportieren-/);
-    expect(git(row.workspace!, 'branch', '--show-current')).toBe(row.branch!);
-    expect(runtime.last.spec.cwd).toBe(row.workspace!);
-    expect(runtime.last.inbox[0]).toContain('Zählerstände exportieren');
-    expect(runtime.last.inbox[0]).toContain('`bun install`');
-    expect(runtime.last.inbox[0]).toContain('How to run the app: Start it with `bun run stack`; after an API change, `bun run api:restart`. The URL is in `.stack.env` under WEB_URL.');
-    expect(runtime.last.inbox[0]).toContain('Run the app for it as the recipe above says.');
-    // a repository without demos gets Obeya's skills all the same: the one that writes its settings among them
-    expect(runtime.last.spec.plugins).toEqual([OBEYA_PLUGIN]);
-    // the only clone is taken
-    const d = manual();
-    expect(() => workers.start(d.id)).toThrow(BadRequest);
   });
 
   test('what the workers keep by card goes once the card is deleted', async () => {
@@ -1228,36 +1209,6 @@ describe('workers', () => {
     expect(runtime.last.inbox.length).toBe(before);
   });
 
-  test('review, feedback, approval: the work lands on main and the clone is free again', async () => {
-    const { card: c, workspace: clone } = await handedOver({ commit: 'export.ts', summary: 'Export gebaut.' });
-    expect(state(c.id)).toBe('waiting:demo');
-    expect(board.item(c.id)!.summary).toBe('Export gebaut.');
-
-    // feedback: the work still waits for approval while the worker takes it in, and is at work meanwhile
-    workers.message(c.id, 'Bitte mit Kopfzeile.');
-    expect(state(c.id)).toBe('waiting:demo');
-    expect(board.item(c.id)!.answering).toBe(true);
-    expect(needsYou(board.item(c.id)!)).toBe(false);
-    expect(runtime.last.inbox.at(-1)).toContain('The owner wrote on your handover');
-    expect(runtime.last.inbox.at(-1)).toContain('still waits for their approval');
-    expect(runtime.last.inbox.at(-1)).toContain('Bitte mit Kopfzeile.');
-
-    await runtime.last.call('ready_for_review', { summary: 'Mit Kopfzeile.', demo: artifact() });
-    expect(board.item(c.id)!.answering).toBeUndefined();
-    runtime.last.emit({ type: 'idle' });
-    await workers.approve(c.id);
-    expect(state(c.id)).toBe('live');
-    expect(git(main, 'log', '--format=%s', '-1')).toBe('export.ts');
-    // the worker hears that its work is on main; its session ends with that turn
-    expect(runtime.last.inbox.at(-1)).toContain('is on main now');
-    expect(runtime.last.closed).toBe(false);
-    runtime.last.emit({ type: 'idle' });
-    expect(runtime.last.closed).toBe(true);
-    const d = manual();
-    await workers.start(d.id);
-    expect(board.row(d.id).workspace).toBe(clone);
-  });
-
   test('a session that ends by itself after the landing tells the owner what was left undone', async () => {
     const { card: c } = await handedOver({ commit: 'export.ts', summary: 'CSV-Export gebaut.' });
     await workers.approve(c.id);
@@ -1273,7 +1224,7 @@ describe('workers', () => {
     const c = manual();
     await workers.start(c.id);
     const clone = board.row(c.id).workspace!;
-    commit(clone, 'export.ts', 'export {}\n', 'Export');
+    fake.commit(clone, 'export.ts', 'export {}\n');
     expect(runtime.last.spec.tools.find((x) => x.name === 'ready_for_review')!.description).toContain('on a later one, only what your last handover and your replies since have not said yet');
     await runtime.last.call('ready_for_review', { summary: 'CSV-Export gebaut.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
@@ -1294,52 +1245,6 @@ describe('workers', () => {
     expect(board.summary(c.id)).toBe('CSV- und Excel-Export gebaut.');
   });
 
-  test('the diff: the branch so far, committed or not, with new files; once landed, what the landing put on main', async () => {
-    const c = manual();
-    expect(await workers.diff(c.id, false)).toBeNull();
-    await workers.start(c.id);
-    expect(await workers.diff(c.id, false)).toEqual({ source: 'branch', files: [] });
-    const clone = board.row(c.id).workspace!;
-    commit(clone, 'export.ts', 'export {}\n', 'Export');
-    writeFileSync(join(clone, 'README.md'), 'hello\nworld\n');
-    writeFileSync(join(clone, 'notes über.txt'), 'eins\nzwei\n');
-    // main moving on is not the card's change
-    commit(main, 'other.ts', 'x\n', 'Other');
-    git(clone, 'fetch', '--quiet', 'origin');
-    expect((await workers.diff(c.id, false))!.files).toEqual([
-      { file: 'README.md', status: 'modified', added: 1, removed: 0 },
-      { file: 'export.ts', status: 'added', added: 1, removed: 0 },
-      { file: 'notes über.txt', status: 'added', added: 2, removed: 0 },
-    ]);
-    const full = (await workers.diff(c.id, true))!;
-    expect(full.patch).toContain('+world');
-    expect(full.patch).toContain('+zwei');
-
-    git(clone, 'add', '.');
-    git(clone, 'commit', '--quiet', '-m', 'More');
-    await runtime.last.call('ready_for_review', { summary: 'Export gebaut.', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
-    await workers.approve(c.id);
-    expect(state(c.id)).toBe('live');
-    // while the worker finishes and after: what landed, without what main had before
-    const landed = (await workers.diff(c.id, false))!;
-    expect(landed.source).toBe('landed');
-    expect(landed.files.map((f) => f.file)).toEqual(['README.md', 'export.ts', 'notes über.txt']);
-    runtime.last.emit({ type: 'idle' });
-    expect(board.row(c.id).workspace).toBeNull();
-    expect((await workers.diff(c.id, false))!.files).toHaveLength(3);
-  });
-
-  test('approval with uncommitted work sends the worker back', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    writeFileSync(join(board.row(c.id).workspace!, 'loose.ts'), '');
-    await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
-    await workers.approve(c.id);
-    expect(state(c.id)).toBe('working');
-    expect(runtime.last.inbox.at(-1)).toContain('uncommitted changes');
-  });
-
   test('stop releases the clone and plans the card again', async () => {
     const c = manual();
     await workers.start(c.id);
@@ -1348,20 +1253,6 @@ describe('workers', () => {
     expect(runtime.last.closed).toBe(true);
     const d = manual();
     expect(() => workers.start(d.id)).not.toThrow();
-  });
-
-  test('stopping keeps committed work: the clone stays with the card, starting again goes on on the same branch', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const { workspace, branch } = board.row(c.id);
-    commit(workspace!, 'work.ts', 'x', 'Work');
-    await workers.stop(c.id);
-    expect(board.row(c.id).workspace).toBe(workspace);
-    board.patch(c.id, { title: 'Neuer Titel' });
-    await workers.start(c.id);
-    expect(board.row(c.id)).toMatchObject({ workspace, branch });
-    expect(git(workspace!, 'log', '--format=%s', '-1')).toBe('Work');
-    expect(runtime.last.inbox[0]).toContain('already holds earlier work');
   });
 
   test("a stopped session's tool call changes nothing", async () => {
@@ -1615,7 +1506,122 @@ describe('workers', () => {
   });
 });
 
+describe('workers on git', () => {
+  eachTest();
+
+  test('start leases a clean clone, branches and briefs the worker', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const row = board.row(c.id);
+    expect(state(c.id)).toBe('working');
+    expect(row.branch).toMatch(/^obeya\/zahlerstande-exportieren-/);
+    expect(git(row.workspace!, 'branch', '--show-current')).toBe(row.branch!);
+    expect(runtime.last.spec.cwd).toBe(row.workspace!);
+    expect(runtime.last.inbox[0]).toContain('Zählerstände exportieren');
+    expect(runtime.last.inbox[0]).toContain('`bun install`');
+    expect(runtime.last.inbox[0]).toContain('How to run the app: Start it with `bun run stack`; after an API change, `bun run api:restart`. The URL is in `.stack.env` under WEB_URL.');
+    expect(runtime.last.inbox[0]).toContain('Run the app for it as the recipe above says.');
+    // a repository without demos gets Obeya's skills all the same: the one that writes its settings among them
+    expect(runtime.last.spec.plugins).toEqual([OBEYA_PLUGIN]);
+    // the only clone is taken
+    const d = manual();
+    expect(() => workers.start(d.id)).toThrow(BadRequest);
+  });
+
+  test('review, feedback, approval: the work lands on main and the clone is free again', async () => {
+    const { card: c, workspace: clone } = await handedOver({ commit: 'export.ts', summary: 'Export gebaut.' });
+    expect(state(c.id)).toBe('waiting:demo');
+    expect(board.item(c.id)!.summary).toBe('Export gebaut.');
+
+    // feedback: the work still waits for approval while the worker takes it in, and is at work meanwhile
+    workers.message(c.id, 'Bitte mit Kopfzeile.');
+    expect(state(c.id)).toBe('waiting:demo');
+    expect(board.item(c.id)!.answering).toBe(true);
+    expect(needsYou(board.item(c.id)!)).toBe(false);
+    expect(runtime.last.inbox.at(-1)).toContain('The owner wrote on your handover');
+    expect(runtime.last.inbox.at(-1)).toContain('still waits for their approval');
+    expect(runtime.last.inbox.at(-1)).toContain('Bitte mit Kopfzeile.');
+
+    await runtime.last.call('ready_for_review', { summary: 'Mit Kopfzeile.', demo: artifact() });
+    expect(board.item(c.id)!.answering).toBeUndefined();
+    runtime.last.emit({ type: 'idle' });
+    await workers.approve(c.id);
+    expect(state(c.id)).toBe('live');
+    expect(git(main, 'log', '--format=%s', '-1')).toBe('export.ts');
+    // the worker hears that its work is on main; its session ends with that turn
+    expect(runtime.last.inbox.at(-1)).toContain('is on main now');
+    expect(runtime.last.closed).toBe(false);
+    runtime.last.emit({ type: 'idle' });
+    expect(runtime.last.closed).toBe(true);
+    const d = manual();
+    await workers.start(d.id);
+    expect(board.row(d.id).workspace).toBe(clone);
+  });
+
+  test('the diff: the branch so far, committed or not, with new files; once landed, what the landing put on main', async () => {
+    const c = manual();
+    expect(await workers.diff(c.id, false)).toBeNull();
+    await workers.start(c.id);
+    expect(await workers.diff(c.id, false)).toEqual({ source: 'branch', files: [] });
+    const clone = board.row(c.id).workspace!;
+    commit(clone, 'export.ts', 'export {}\n', 'Export');
+    writeFileSync(join(clone, 'README.md'), 'hello\nworld\n');
+    writeFileSync(join(clone, 'notes über.txt'), 'eins\nzwei\n');
+    // main moving on is not the card's change
+    commit(main, 'other.ts', 'x\n', 'Other');
+    git(clone, 'fetch', '--quiet', 'origin');
+    expect((await workers.diff(c.id, false))!.files).toEqual([
+      { file: 'README.md', status: 'modified', added: 1, removed: 0 },
+      { file: 'export.ts', status: 'added', added: 1, removed: 0 },
+      { file: 'notes über.txt', status: 'added', added: 2, removed: 0 },
+    ]);
+    const full = (await workers.diff(c.id, true))!;
+    expect(full.patch).toContain('+world');
+    expect(full.patch).toContain('+zwei');
+
+    git(clone, 'add', '.');
+    git(clone, 'commit', '--quiet', '-m', 'More');
+    await runtime.last.call('ready_for_review', { summary: 'Export gebaut.', demo: artifact() });
+    runtime.last.emit({ type: 'idle' });
+    await workers.approve(c.id);
+    expect(state(c.id)).toBe('live');
+    // while the worker finishes and after: what landed, without what main had before
+    const landed = (await workers.diff(c.id, false))!;
+    expect(landed.source).toBe('landed');
+    expect(landed.files.map((f) => f.file)).toEqual(['README.md', 'export.ts', 'notes über.txt']);
+    runtime.last.emit({ type: 'idle' });
+    expect(board.row(c.id).workspace).toBeNull();
+    expect((await workers.diff(c.id, false))!.files).toHaveLength(3);
+  });
+
+  test('approval with uncommitted work sends the worker back', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    writeFileSync(join(board.row(c.id).workspace!, 'loose.ts'), '');
+    await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
+    await workers.approve(c.id);
+    expect(state(c.id)).toBe('working');
+    expect(runtime.last.inbox.at(-1)).toContain('uncommitted changes');
+  });
+
+  test('stopping keeps committed work: the clone stays with the card, starting again goes on on the same branch', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const { workspace, branch } = board.row(c.id);
+    commit(workspace!, 'work.ts', 'x', 'Work');
+    await workers.stop(c.id);
+    expect(board.row(c.id).workspace).toBe(workspace);
+    board.patch(c.id, { title: 'Neuer Titel' });
+    await workers.start(c.id);
+    expect(board.row(c.id)).toMatchObject({ workspace, branch });
+    expect(git(workspace!, 'log', '--format=%s', '-1')).toBe('Work');
+    expect(runtime.last.inbox[0]).toContain('already holds earlier work');
+  });
+});
+
 describe('tool calls the settings refuse or want confirmed', () => {
+  eachStateTest();
+
   test('a refused tool call stands in the conversation with who refused it and why', async () => {
     const c = manual();
     await workers.start(c.id);
@@ -1743,6 +1749,8 @@ describe('tool calls the settings refuse or want confirmed', () => {
 });
 
 describe("the safeguards of the worker's model stop it", () => {
+  eachStateTest();
+
   const FLAGGED = { type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' } as const;
   const ERROR = { type: 'error', message: "API Error: Opus 5.5's safeguards flagged this session." } as const;
   /** A card at work in session `s1`, whose turn the safeguards then stop. */
@@ -1845,6 +1853,8 @@ describe("the safeguards of the worker's model stop it", () => {
 });
 
 describe('pausing: the owner halts a worker and lets it go on', () => {
+  eachStateTest();
+
   /** A card at work, its session known as `sess-1`. */
   const atWork = async () => {
     const c = manual();
@@ -1959,7 +1969,7 @@ describe('pausing: the owner halts a worker and lets it go on', () => {
   test("a worker taking in the owner's words on its handover can be paused: the card still waits for approval, and it finishes taking them in once it goes on", async () => {
     const c = await atWork();
     const clone = board.row(c.id).workspace!;
-    commit(clone, 'export.ts', 'export {}\n', 'Export');
+    fake.commit(clone, 'export.ts', 'export {}\n');
     await runtime.last.call('ready_for_review', { summary: 'Export gebaut.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
     expect(() => workers.pause(c.id)).toThrow(BadRequest);
@@ -1988,7 +1998,7 @@ describe('pausing: the owner halts a worker and lets it go on', () => {
   test('a note to a worker paused on its handover lets it go on with the note', async () => {
     const c = await atWork();
     const clone = board.row(c.id).workspace!;
-    commit(clone, 'export.ts', 'export {}\n', 'Export');
+    fake.commit(clone, 'export.ts', 'export {}\n');
     await runtime.last.call('ready_for_review', { summary: 'Export gebaut.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
     workers.message(c.id, 'Bitte mit Kopfzeile.');
@@ -2083,7 +2093,7 @@ describe('pausing: the owner halts a worker and lets it go on', () => {
   test('a worker about to pause that hands over is paused on its handover, the card waiting for approval', async () => {
     const c = await atWork();
     const clone = board.row(c.id).workspace!;
-    commit(clone, 'export.ts', 'export {}\n', 'Export');
+    fake.commit(clone, 'export.ts', 'export {}\n');
     workers.pauseAtSafePoint(c.id);
     await runtime.last.call('ready_for_review', { summary: 'Export gebaut.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });

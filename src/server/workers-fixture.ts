@@ -4,7 +4,7 @@
 // or, the workers, with `rebuild`.
 
 import { afterEach, beforeEach } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generic } from '../adapters/generic';
@@ -13,9 +13,9 @@ import type { PlanDoc } from '../core/plan-doc';
 import type { Board } from './board';
 import { Store } from './db';
 import { ReadTree } from './read-tree';
-import { FakeRuntime, gitClone, gitRepo, handedOverOn, identify, primedClones, removeDir, stateOn, testBoard, ws } from './testing';
+import { FakeRuntime, FakeWorkspaces, gitClone, gitRepo, handedOverOn, identify, primedClones, removeDir, stateOn, testBoard, ws } from './testing';
 import { type WorkerOptions, Workers } from './workers';
-import { Workspaces } from './workspaces';
+import { type CardWorkspaces, Workspaces } from './workspaces';
 
 export const doc: PlanDoc = { file: 'docs/plan/a.md', title: 'A', goal: 'Goal', workstreams: [ws('W1')], markdown: '' };
 
@@ -35,9 +35,12 @@ export let board: Board;
 export let docs: PlanDoc[];
 export let runtime: FakeRuntime;
 export let workers: Workers;
+/** The cards' workspaces, where the tests run on git (`eachTest`). */
 export let spaces: Workspaces;
+/** The cards' workspaces, where the tests run without git (`eachStateTest`). */
+export let fake: FakeWorkspaces;
 export let store: Store;
-/** With `setup(adapter, true)`: the bare repository the clones come from and push to. */
+/** With `eachTest(adapter, true)`: the bare repository the clones come from and push to. */
 export let origin: string;
 /** The cards `onMerged` was called for. */
 export let merged: string[];
@@ -59,28 +62,46 @@ export const setLanguage = (l: 'de' | 'en') => void (language = l);
 export const setConversation = (l: 'de' | 'en') => void (conversation = l);
 
 /** `withOrigin`: clones come from a bare `origin`, as from a remote, instead of from the checkout. */
-export async function setup(adapter: RepoAdapter = defaultAdapter, withOrigin = false) {
-  // a test that sets up afresh is done with the setup before: it goes as after a test
-  if (made.size) await tearDown();
-  dir = mkdtempSync(join(tmpdir(), 'obeya-workers-'));
-  main = join(dir, 'main');
+async function setup(adapter: RepoAdapter, withOrigin: boolean) {
+  begin();
   gitRepo(main);
   origin = join(dir, 'origin.git');
   if (withOrigin) gitClone(main, origin, { bare: true });
-  store = new Store(':memory:');
-  docs = [doc];
   // the checkout is the read tree: work lands on its main
   const read = new ReadTree({ repoPath: main, dir: null, remote: false, onChange: () => {} });
-  const holds = (_repo: string, commit: string) => read.holds(commit, () => board.docsChanged());
-  language = 'de';
-  conversation = undefined;
-  board = testBoard({ store, path: main, docs: () => docs, holds, language: () => language, conversation: () => conversation ?? language });
+  makeBoard((_repo, commit) => read.holds(commit, () => board.docsChanged()));
   const clones = adapter.workspaces === 'clones';
   const workspaces = clones
     ? await primedClones(store, main, dir, { source: withOrigin ? origin : main })
     : new Workspaces(store, 'c', { mode: adapter.workspaces, repoPath: main, dir: join(dir, 'ws') });
   spaces = workspaces;
   if (clones) for (const w of workspaces.list()) identify(w.path);
+  makeWorkers(adapter, workspaces);
+}
+
+/** The setup without git: the checkout an empty directory, the workspaces `fake`. */
+function setupState(adapter: RepoAdapter) {
+  begin();
+  mkdirSync(main);
+  makeBoard((repo, commit) => fake.holds(repo, commit));
+  fake = new FakeWorkspaces(store, { dir: join(dir, 'ws'), mode: adapter.workspaces });
+  makeWorkers(adapter, fake);
+}
+
+function begin() {
+  dir = mkdtempSync(join(tmpdir(), 'obeya-workers-'));
+  main = join(dir, 'main');
+  store = new Store(':memory:');
+  docs = [doc];
+  language = 'de';
+  conversation = undefined;
+}
+
+function makeBoard(holds: (repo: string, commit: string) => boolean) {
+  board = testBoard({ store, path: main, docs: () => docs, holds, language: () => language, conversation: () => conversation ?? language });
+}
+
+function makeWorkers(adapter: RepoAdapter, workspaces: CardWorkspaces) {
   runtime = new FakeRuntime();
   merged = [];
   base = {
@@ -101,12 +122,21 @@ export const newWorkers = (options: Partial<WorkerOptions> = {}) => tracked(new 
 export const rebuild = (options: Partial<WorkerOptions> = {}) => (workers = newWorkers(options));
 
 /**
- * Sets each test in the calling scope up afresh, with `adapter` and `withOrigin` (see `setup`), and
+ * Sets each test in the calling scope up afresh, with `adapter` and `withOrigin` (see `setup`), on real git repositories, and
  * removes it afterwards. A file calls it at its top, or in each describe where they differ; run one
  * after the other in one process, the files share this module, evaluated once.
  */
 export function eachTest(adapter = defaultAdapter, withOrigin = false) {
   beforeEach(() => setup(adapter, withOrigin));
+  afterEach(tearDown);
+}
+
+/**
+ * As `eachTest`, without git (`FakeWorkspaces`, as `fake`): for tests of what becomes of a card,
+ * not of what git does with its work, at a fraction of the time. A test commits through `fake.commit`.
+ */
+export function eachStateTest(adapter = defaultAdapter) {
+  beforeEach(() => setupState(adapter));
   afterEach(tearDown);
 }
 
@@ -122,6 +152,6 @@ async function tearDown() {
 export const manual = () => board.create({ title: 'Zählerstände exportieren', x: 0, y: 0 });
 
 /** A card started and handed over on the setup's board, as `handedOverOn` has it. */
-export const handedOver = (o: Parameters<typeof handedOverOn>[1] = {}) => handedOverOn({ board, workers, runtime }, o);
+export const handedOver = (o: Parameters<typeof handedOverOn>[1] = {}) => handedOverOn({ board, workers, runtime, ...(base.workspaces === fake ? { fake } : {}) }, o);
 
 export const state = (id: string) => stateOn(board, id);

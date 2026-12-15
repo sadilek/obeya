@@ -10,15 +10,15 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Forge } from './forge';
 import type { AgentEvent, AgentRuntime, AgentSession, AgentSpec, PermissionAnswer } from './runtime';
 import { PATIENCE } from './patience';
-import { Workspaces } from './workspaces';
-import { GIT, git } from './git';
+import { type CardWorkspaces, type Change, HERE, type Landed, type LandProblem, type Lease, type LeaseOptions, Workspaces } from './workspaces';
+import { GIT, git, WorkspaceError } from './git';
 import { BadRequest, Board } from './board';
 import { cardTag } from '../core/card-number';
 import { Store } from './db';
 import { MANIFEST, type RunDeploy } from './site';
 import { NOT_FOUND } from './site-pages';
 import type { PlanDoc } from '../core/plan-doc';
-import type { Item } from '../core/types';
+import type { Item, PoolHost } from '../core/types';
 import type { Workers } from './workers';
 import { KEY_HEADER, keyOf } from './owner';
 import { Voicing } from './walkthrough';
@@ -303,13 +303,341 @@ export async function primedClones(store: Store, repo: string, dir: string, { n 
   return spaces;
 }
 
+/** A branch as `FakeWorkspaces` keeps it: what it started from, what it holds now, and its commits since. */
+interface FakeBranch {
+  base: Map<string, string>;
+  files: Map<string, string>;
+  commits: string[];
+  /** What its card had not committed when its clone was taken from it (`evict`). */
+  saved: Map<string, string>;
+}
+
+/**
+ * The cards' workspaces without git, for tests of what Obeya does with a card rather than of what
+ * git does with its work: leases, branches and commits are kept in memory, a workspace is a plain
+ * directory (what a worker is said to write there counts as uncommitted until `commit`), and work
+ * lands on `main` without ever conflicting. The workspaces come from the store, as the real ones
+ * do, so workers made anew find them as after a restart.
+ *
+ * What only git can tell (patches, conflicts, pushes refused, reverts, the owner's own branches) it
+ * does not pretend to: those calls throw or are left out, and a test of them runs on `Workspaces`.
+ */
+export class FakeWorkspaces implements CardWorkspaces {
+  readonly mode: 'clones' | 'worktrees';
+  readonly dir: string;
+  /** What the main branch holds, by file. */
+  readonly main: Map<string, string>;
+  /** The commits that landed on the main branch, oldest first. */
+  readonly landed: { from: string; to: string; files: string[] }[] = [];
+  private head: string;
+  private ids = 0;
+  private branches = new Map<string, FakeBranch>();
+  /** The branch each workspace is on. */
+  private on = new Map<string, string>();
+  private repo: string | null;
+
+  /** `clones`: how many there are, under `dir` as `1`, `2`, …, registered at once. */
+  constructor(
+    private store: Store,
+    { dir, mode = 'clones', clones = 1, repo = null, files = { 'README.md': 'hello\n' } }: { dir: string; mode?: 'clones' | 'worktrees'; clones?: number; repo?: string | null; files?: Record<string, string> },
+  ) {
+    this.mode = mode;
+    this.dir = dir;
+    this.repo = repo;
+    this.main = new Map(Object.entries(files));
+    this.head = this.id();
+    for (let n = 1; mode === 'clones' && n <= clones; n++) {
+      const path = join(dir, String(n));
+      mkdirSync(path, { recursive: true });
+      write(path, this.main);
+      store.addWorkspace('c', path, repo);
+    }
+  }
+
+  /** Commits `file` in the workspace at `path`, or in the card's, with whatever else is uncommitted there, as `commit` does in a repository. */
+  commit(at: string, file: string, text = `${file}\n`): string {
+    const path = this.leasedBy(at) ?? at;
+    const branch = this.branchOf(path);
+    if (!branch) throw new Error(`${path} is on no card's branch`);
+    write(path, new Map([[file, text]]));
+    for (const [name, now] of this.uncommitted(path)) {
+      if (now === null) branch.files.delete(name);
+      else branch.files.set(name, now);
+    }
+    branch.commits.push(this.id());
+    return branch.commits.at(-1)!;
+  }
+
+  /** The commits of the branch `name` that have not landed. */
+  commitsOf(name: string): string[] {
+    return [...(this.branches.get(name)?.commits ?? [])];
+  }
+
+  /** The branch checked out at `path`. */
+  current(path: string): string | undefined {
+    return this.on.get(path);
+  }
+
+  /** Whether the main branch holds a commit, as a board asks (`testBoard`'s `holds`). */
+  readonly holds = (_repo: string, commit: string) => this.landed.some((l) => l.to === commit);
+
+  private id() {
+    return new Bun.CryptoHasher('sha1').update(`${this.dir}\n${++this.ids}`).digest('hex');
+  }
+
+  private branchOf(path: string) {
+    return this.branches.get(this.on.get(path) ?? '');
+  }
+
+  /** What differs on disk from the commit checked out there, each file with its text now (null: deleted). */
+  private uncommitted(path: string): Map<string, string | null> {
+    const committed = this.branchOf(path)?.files ?? this.main;
+    const out = new Map<string, string | null>();
+    if (!existsSync(path)) return out;
+    const there = new Set<string>();
+    for (const e of readdirSync(path, { recursive: true, withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      const file = relative(path, join(e.parentPath, e.name)).replaceAll('\\', '/');
+      there.add(file);
+      const text = readFileSync(join(path, file), 'utf8');
+      if (committed.get(file) !== text) out.set(file, text);
+    }
+    for (const file of committed.keys()) if (!there.has(file)) out.set(file, null);
+    return out;
+  }
+
+  /** Puts the workspace on `name`, a new branch off the main branch where there is none yet. */
+  private checkout(path: string, name: string) {
+    let branch = this.branches.get(name);
+    if (!branch) this.branches.set(name, (branch = { base: new Map(this.main), files: new Map(this.main), commits: [], saved: new Map() }));
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(path, { recursive: true });
+    write(path, branch.files);
+    write(path, branch.saved);
+    branch.saved = new Map();
+    this.on.set(path, name);
+  }
+
+  /** The files the card's branch changes, committed or not. */
+  private changed(cardId: string): string[] {
+    const path = this.leasedBy(cardId);
+    const branch = path && this.branchOf(path);
+    if (!path || !branch) return [];
+    return [...new Set([...[...branch.files].filter(([f, text]) => branch.base.get(f) !== text).map(([f]) => f), ...this.uncommitted(path).keys()])].sort();
+  }
+
+  get pooled() {
+    return this.mode === 'clones';
+  }
+
+  list() {
+    return this.store.workspaces('c', this.repo);
+  }
+
+  leasedBy(cardId: string): string | null {
+    return this.list().find((w) => w.card_id === cardId)?.path ?? null;
+  }
+
+  private place(near?: string | null): { path: string } | { short: 'none' | 'dirty' } {
+    const free = this.list()
+      .filter((w) => !w.card_id)
+      .map((w) => w.path)
+      .sort((a, b) => Number(b === near) - Number(a === near));
+    const path = free.find((p) => !this.uncommitted(p).size);
+    return path ? { path } : { short: free.length ? 'dirty' : 'none' };
+  }
+
+  /** As `Workspaces.lease`: taken at once, ready a moment later, a card's own at once. */
+  lease(cardId: string, branch: string, o: LeaseOptions = {}): Lease {
+    const own = this.leasedBy(cardId);
+    if (own) return { path: own, ready: null };
+    let path = join(this.dir, cardId.slice(0, 8));
+    if (this.mode === 'clones') {
+      const at = this.place(o.from);
+      if ('short' in at) throw new WorkspaceError(`no workspace free: ${at.short}`, at.short === 'dirty' ? 'dirtyWorkspaces' : 'noWorkspace');
+      path = at.path;
+    } else this.store.addWorkspace('c', path, this.repo);
+    this.store.setLease(path, cardId);
+    if (this.mode === 'worktrees' && existsSync(path)) return { path, ready: null };
+    this.checkout(path, branch);
+    return { path, ready: Promise.resolve(path) };
+  }
+
+  leasable(): boolean {
+    return this.mode === 'worktrees' || 'path' in this.place();
+  }
+
+  pool(busy: string[]): PoolHost[] {
+    const all = this.list();
+    const cards = all.flatMap((w) => w.card_id ?? []);
+    return [{ name: HERE, here: true, slots: all.length, total: all.length, cards, busy: cards.filter((c) => busy.includes(c)), workspaces: all.map((w) => ({ path: w.path, ...(w.card_id ? { card: w.card_id } : {}) })) }];
+  }
+
+  async hasWork(cardId: string): Promise<boolean> {
+    const path = this.leasedBy(cardId);
+    return !!path && (!!this.branchOf(path)?.commits.length || this.uncommitted(path).size > 0);
+  }
+
+  release(cardId: string) {
+    const path = this.leasedBy(cardId);
+    if (path) this.store.setLease(path, null);
+  }
+
+  async evict(cardId: string): Promise<string | null> {
+    const path = this.leasedBy(cardId);
+    const branch = path && this.branchOf(path);
+    if (!path || !branch || this.mode !== 'clones') return null;
+    for (const [file, text] of this.uncommitted(path)) if (text !== null) branch.saved.set(file, text);
+    for (const file of branch.saved.keys()) rmSync(join(path, file));
+    write(path, branch.files);
+    this.release(cardId);
+    return path;
+  }
+
+  async abandon(path: string): Promise<boolean> {
+    if (this.mode === 'clones') this.store.setLease(path, null);
+    else if (this.uncommitted(path).size) return false;
+    else this.remove(path);
+    return true;
+  }
+
+  /** A worktree goes from the pool and from disk. */
+  private remove(path: string) {
+    this.store.removeWorkspace(path);
+    this.on.delete(path);
+    rmSync(path, { recursive: true, force: true });
+  }
+
+  retake(cardId: string, path: string, branch: string): Lease | null {
+    const own = this.leasedBy(cardId);
+    if (own) return { path: own, ready: null };
+    if (this.mode !== 'clones' || !this.list().some((w) => w.path === path && !w.card_id)) return null;
+    this.store.setLease(path, cardId);
+    if (this.on.get(path) !== branch) this.checkout(path, branch);
+    return { path, ready: Promise.resolve(path) };
+  }
+
+  /** The branch's work goes onto the main branch, as it would where nothing conflicts. */
+  async landOnMain(cardId: string, _branch?: string, _trailer?: string, push = false): Promise<LandProblem | Landed> {
+    const path = this.leasedBy(cardId);
+    const branch = path && this.branchOf(path);
+    if (!path || !branch) return { code: 'land', worker: true, detail: 'the card has no workspace' };
+    if (this.uncommitted(path).size) return { code: 'landDirty', worker: true, detail: 'uncommitted changes in the workspace' };
+    if (!branch.commits.length) return { code: 'landEmpty', worker: true, detail: 'the branch has no commits' };
+    const files = this.changed(cardId);
+    for (const file of files) {
+      const text = branch.files.get(file);
+      if (text === undefined) this.main.delete(file);
+      else this.main.set(file, text);
+    }
+    const from = this.head;
+    this.head = branch.commits.at(-1)!;
+    this.landed.push({ from, to: this.head, files });
+    // rebased onto what it landed on: it holds nothing of its own any more
+    Object.assign(branch, { base: new Map(this.main), files: new Map(this.main), commits: [] });
+    write(path, this.main);
+    return { from, to: this.head, ...(push ? { pushed: { branch: 'main' } } : {}) };
+  }
+
+  pushToMain(cardId: string): Promise<LandProblem | Landed> {
+    return this.landOnMain(cardId);
+  }
+
+  async removeLanded(cardId: string) {
+    const path = this.leasedBy(cardId);
+    if (!path) return;
+    if (this.mode === 'clones') this.release(cardId);
+    else this.remove(path);
+  }
+
+  async discard(cardId: string, branch: string) {
+    const path = this.leasedBy(cardId);
+    this.branches.delete(branch);
+    if (!path) return;
+    if (this.mode === 'worktrees') return this.remove(path);
+    this.on.delete(path);
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(path);
+    write(path, this.main);
+    this.release(cardId);
+  }
+
+  async transfer(from: string, to: string, branch: string, rename?: string): Promise<{ path: string; branch: string }> {
+    const path = this.leasedBy(from);
+    if (!path) throw new WorkspaceError('the card has no workspace', 'noWorkspace');
+    const now = rename && !this.branches.has(rename) ? rename : branch;
+    const held = this.branches.get(branch);
+    if (held && now !== branch) {
+      this.branches.delete(branch);
+      this.branches.set(now, held);
+      this.on.set(path, now);
+    }
+    this.store.setLease(path, to);
+    return { path, branch: now };
+  }
+
+  followUpTree(cardId: string, branch: string): Lease {
+    const path = join(this.dir, 'follow-up', cardId.slice(0, 8));
+    mkdirSync(path, { recursive: true });
+    write(path, this.branches.get(branch)?.files ?? this.main);
+    return { path, ready: Promise.resolve(path) };
+  }
+
+  async removeFollowUpTree(path: string) {
+    rmSync(path, { recursive: true, force: true });
+  }
+
+  async changes(cardId: string): Promise<Change[]> {
+    return this.changed(cardId).map((file) => ({ file, regions: [] }));
+  }
+
+  async changedFiles(cardId: string, landed?: { commit: string }): Promise<string[]> {
+    return landed ? (this.landed.find((l) => l.to === landed.commit)?.files ?? []) : this.changed(cardId);
+  }
+
+  async addedFiles(cardId: string, dir: string): Promise<string[]> {
+    const path = this.leasedBy(cardId);
+    const branch = path && this.branchOf(path);
+    return branch ? [...branch.files.keys()].filter((f) => f.startsWith(`${dir}/`) && !branch.base.has(f)) : [];
+  }
+
+  /** The repository's settings are read as on the main branch: no branch here changes them. */
+  async forkPoint() {
+    return null;
+  }
+
+  async keepLeftovers() {
+    return null;
+  }
+
+  // what only git can tell
+
+  diff = notFaked('diff');
+  landedDiff = notFaked('landedDiff');
+  fileOf = notFaked('fileOf');
+  revertLanded = notFaked('revertLanded');
+  reapply = notFaked('reapply');
+  pushAs = notFaked('pushAs');
+  resetBranch = notFaked('resetBranch');
+}
+
+/** Writes `files` under `path`. */
+function write(path: string, files: Map<string, string>) {
+  for (const [file, text] of files) {
+    mkdirSync(dirname(join(path, file)), { recursive: true });
+    writeFileSync(join(path, file), text);
+  }
+}
+
+const notFaked = (name: string) => (): Promise<never> => Promise.reject(new Error(`FakeWorkspaces has no ${name}: a test of it runs on the real Workspaces`));
+
 /**
  * A card started by `workers` and handed over as a worker hands over: with `commit` (a file name) a
- * commit of that file in its workspace, `ready_for_review` with `summary` and `demo`, and with
+ * commit of that file in its workspace (through `fake`, where the workspaces are), `ready_for_review` with `summary` and `demo`, and with
  * `idle` the end of the worker's turn. The card is a new one on `board` titled `title`, or `card`.
  */
 export async function handedOverOn(
-  { board, workers, runtime }: { board: Board; workers: Workers; runtime: FakeRuntime },
+  { board, workers, runtime, fake }: { board: Board; workers: Workers; runtime: FakeRuntime; fake?: FakeWorkspaces },
   {
     card,
     title = 'Zählerstände exportieren',
@@ -323,7 +651,8 @@ export async function handedOverOn(
   await workers.start(card.id);
   const session = runtime.last;
   const workspace = board.row(card.id).workspace!;
-  if (file) {
+  if (file && fake) fake.commit(workspace, file);
+  else if (file) {
     identify(workspace);
     commit(workspace, file);
   }
