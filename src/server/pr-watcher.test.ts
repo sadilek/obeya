@@ -703,9 +703,8 @@ describe('a merge that takes a while', () => {
 });
 
 describe('gh slow to answer', () => {
-  /** A watcher that asks the stand-in `gh` for the PRs, which may take up to `timeout` per call. */
-  const throughGh = (delays: Record<number, number | string>, timeout?: number) =>
-    new PrWatcher(board, workers, makeGhForge(ghCli(fakeGh(join(dir, 'gh'), delays), timeout), async () => undefined), () => main, () => settings);
+  /** A watcher that asks for the PRs through `gh`. */
+  const through = (gh: ReturnType<typeof ghCli>) => new PrWatcher(board, workers, makeGhForge(gh, async () => undefined), () => main, () => settings);
 
   test('while a round waits for gh, the server answers at once; the card hears of the comment once gh has answered', async () => {
     await inPr();
@@ -715,7 +714,7 @@ describe('gh slow to answer', () => {
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('ok') });
     const answer = join(dir, 'gh-answers');
     try {
-      const round = throughGh({ 42: answer }).poll();
+      const round = through(ghCli(fakeGh(join(dir, 'gh'), { 42: answer }))).poll();
       // gh waits for the file and fails without it: were the server blocked by it, it would never be written
       for (let i = 0; i < 5; i++) expect(await (await fetch(server.url)).text()).toBe('ok');
       expect(runtime.last.inbox.length).toBe(before);
@@ -735,14 +734,22 @@ describe('gh slow to answer', () => {
     const fast = runtime.last;
     fast.call('pr_opened', { url: 'https://github.com/acme/app/pull/43' });
     fast.emit({ type: 'idle' });
+    const program = fakeGh(join(dir, 'gh'), { 42: 30_000 });
+    const patient = ghCli(program);
+    const impatient = ghCli(program, 300);
+    // the slow card's calls begin once the other card has heard, so a round that took one card after the other would hang
+    const other = Promise.withResolvers<void>();
+    const round = through(async (at, ...args) => {
+      if (!args.join(' ').includes('42')) return patient(at, ...args);
+      await other.promise;
+      return impatient(at, ...args);
+    }).poll();
+    // gh's calls for a card, each a process to start, take seconds on Windows
+    await until(() => fast.inbox.at(-1)?.includes('Rename it.'), 10_000 * PATIENCE);
+    other.resolve();
     const t = performance.now();
-    // gh's calls of the other card, each a process to start, take seconds on Windows: as does the timeout
-    const timeout = PATIENCE === 1 ? 1000 : 10_000;
-    const round = throughGh({ 42: 30_000 }, timeout).poll();
-    await until(() => fast.inbox.at(-1)?.includes('Rename it.'), timeout);
-    expect(performance.now() - t).toBeLessThan(timeout);
     await round;
-    expect(performance.now() - t).toBeLessThan(timeout + 4000 * PATIENCE);
+    expect(performance.now() - t).toBeLessThan(5000 * PATIENCE);
     // reading it failed: the card says so if it goes on failing
     expect(JSON.parse(board.row(slow).pr!).readError).toBeDefined();
   }, 30_000 * PATIENCE);
