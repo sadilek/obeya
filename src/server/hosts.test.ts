@@ -494,6 +494,41 @@ describe('clones on a host', () => {
     await workers.freed();
   }, 30_000);
 
+  overSsh('take a card on the machine the owner chose for it, and on no other while that one has no room', async () => {
+    let workers!: Workers;
+    spaces = new Workspaces(store, 'c', {
+      mode: 'clones',
+      repoPath: join(dir, 'main'),
+      dir: join(dir, 'ws'),
+      machines: [{ host: null, slots: 1 }, { host: name, slots: 1 }],
+      busy: (h) => workers.busyOn(h),
+    });
+    board.canvas.repos[0]!.machines = [{ name: HERE, host: null }, { name, host: name }];
+    for (const k of ['1', '2']) gitClone(origin, join(dir, 'ws', k));
+    await spaces.ensureClones(origin, 2);
+    await hostClones(spaces, origin, 2);
+    const runtime = new FakeRuntime();
+    workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
+    const [a, b, c] = ['A', 'B', 'C'].map((title) => board.create({ title, x: 0, y: 0 }).id) as [string, string, string];
+    for (const id of [a, b]) board.chooseMachine(id, { host: name });
+    // there, though here is free
+    await workers.start(a);
+    expect(board.row(a).workspace).toBe(onHost(name, join(dir, 'far', '1')));
+    // none there now: it goes to no other machine, which stays free for others
+    expect(() => workers.start(b)).toThrow(expect.objectContaining({ code: 'noSlot' }));
+    expect(spaces.leasable(false, null, name)).toBe(false);
+    expect(spaces.leasable(false, null, null)).toBe(true);
+    expect(spaces.leasable()).toBe(true);
+    board.chooseMachine(b, { host: null });
+    await workers.start(b);
+    expect(board.row(b).workspace).toBe(join(dir, 'ws', '1'));
+    // its work lies there now
+    expect(() => board.chooseMachine(a, null)).toThrow('at work');
+    expect(() => board.chooseMachine(c, { host: 'attic' })).toThrow('one of the repository');
+    workers.shutdown();
+    await workers.freed();
+  }, 30_000);
+
   overSsh('of a host that stops answering are looked at in the background, and again only a while later', async () => {
     await hostClones(spaces, origin, 2);
     let back = 0;

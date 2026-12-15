@@ -584,6 +584,9 @@ const de = {
     freedFailed: (why: string) => `Obeya konnte die frei gewordenen Aufgaben nicht gemeinsam prüfen (${why}) und prüft sie einzeln.`,
     noWorkspace: 'Kein Workspace frei: Alle sind belegt oder es ist keiner eingerichtet. Die Aufgabe startet, sobald einer frei wird.',
     dirtyWorkspaces: 'Kein Workspace frei: Jeder freie hat noch nicht committete Änderungen. Die Aufgabe startet, sobald einer sauber ist.',
+    /** Where the owner chose the machine for the card. */
+    noWorkspaceOn: (machine: string, why: 'none' | 'dirty' | 'slots') =>
+      `${{ none: `Auf ${machine} ist kein Workspace frei, oder der Rechner ist nicht erreichbar.`, dirty: `Auf ${machine} ist kein Workspace frei: Jeder freie hat noch nicht committete Änderungen.`, slots: `Auf ${machine} ist kein Slot frei.` }[why]} Du hast diesen Rechner gewählt: Die Aufgabe startet, sobald dort Platz ist.`,
     noSlot: 'Kein Slot frei: Auf jedem Rechner mit freiem Workspace arbeiten so viele Agenten, wie er Slots hat. Die Aufgabe startet, sobald einer fertig ist.',
     ruleTaken: (rule: string) => `Regel aufgenommen: „${rule}“`,
     revised: 'Vorschlag überarbeitet.',
@@ -1193,6 +1196,8 @@ const en: Messages = {
     freedFailed: (why: string) => `Obeya could not check the freed tasks together (${why}); it checks them one by one.`,
     noWorkspace: 'No workspace free: all are taken or none is set up. The task starts as soon as one is free.',
     dirtyWorkspaces: 'No workspace free: every free one has uncommitted changes. The task starts as soon as one is clean.',
+    noWorkspaceOn: (machine: string, why: 'none' | 'dirty' | 'slots') =>
+      `${{ none: `No workspace is free on ${machine}, or the machine cannot be reached.`, dirty: `No workspace is free on ${machine}: every free one has uncommitted changes.`, slots: `No slot is free on ${machine}.` }[why]} You chose this machine: the task starts as soon as there is room.`,
     noSlot: 'No slot free: every machine with a free workspace has as many agents at work as it has slots. The task starts as soon as one is done.',
     ruleTaken: (rule: string) => `Rule added: “${rule}”`,
     revised: 'Proposal revised.',

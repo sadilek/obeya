@@ -1578,6 +1578,7 @@ function Canvas({
                   item={openItem}
                   all={items}
                   repos={snapshot.canvas.repos}
+                  pools={snapshot.workspaces}
                   parent={openItem.parent ? itemOrArchived(openItem.parent) : undefined}
                   from={openItem.from ? itemOrArchived(openItem.from) : undefined}
                   onReadPlan={(project, mark) => readPlan(project, { mark })}

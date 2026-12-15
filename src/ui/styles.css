@@ -1257,6 +1257,11 @@ span.cl-name { color: inherit; cursor: default; }
 .agent-menu .agent-runs-on { text-transform: none; letter-spacing: normal; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 2px; }
 .agent-menu { position: fixed; z-index: 75; bottom: auto; max-width: min(380px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; }
 .agent-menu .snooze-opt { display: flex; align-items: baseline; }
+/* the repository's machines: each one's room at the right, and what choosing one means at the foot */
+.machine-menu { max-width: min(300px, calc(100vw - 16px)); }
+.machine-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.machine-menu .agent-version { margin-left: 16px; font-size: 12.5px; white-space: nowrap; }
+.machine-waits { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 12px 6px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 /* a project's buttons where they do not fit beside its title, from its "…" button (placed by script) */
 .project-menu { position: fixed; z-index: 75; bottom: auto; min-width: 180px; }
 .project-menu .snooze-opt { display: flex; align-items: center; gap: 8px; }

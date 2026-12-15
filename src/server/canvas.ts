@@ -21,9 +21,9 @@ import type { Language } from '../core/locale';
 import type { Awaited, CardAction, CardPatch, Item, PendingRestart, RepoRef, ProposedSetting, Skill, SpotInput } from '../core/types';
 import { pickedAlong } from '../core/answer';
 import { agentListens, awaited, awaitsContributorNext, deletable, untouched, finished, nameless, needsYou, pausable, pausableNow, halted, snoozable, laterTime, plannedToStart, stoppable } from '../core/card';
-import { AGENT_DEFAULTS, agentDefault, type AgentRole, type AgentSetting, type Harness, HARNESSES, replacement } from '../core/agents';
+import { AGENT_DEFAULTS, agentDefault, type AgentRole, type AgentSetting, type Harness, HARNESSES, type HarnessView, replacement } from '../core/agents';
 import { type CanvasConfig, type CanvasDeletion, layerSettings, type RepoConfig, repoShape, type RepoSettings, type SettingsShared, SHARED_FIELDS, type DemoSite } from '../core/config';
-import { holdsNotes } from '../core/queue';
+import { holdsNotes, startable } from '../core/queue';
 import { BadRequest, Board, TITLE_MAX, replyNote } from './board';
 import { pathOfRef, repoOfRef } from './plan-ref';
 import { DEMO_LOOK_MS } from './shared-pages';
@@ -61,7 +61,8 @@ import { Sharing } from './share';
 import { dimensions } from '../core/page-tags';
 import { type DueRestart, finishedRow, PLANNED_AGAIN, releaseHeld, Workers } from './workers';
 import type { WorkerOptions } from './worker-options';
-import { type CardWorkspaces, type FileAt, type Landed, Workspaces } from './workspaces';
+import type { RunsOn } from './runs-on';
+import { type CardWorkspaces, type FileAt, HERE, type Landed, Workspaces } from './workspaces';
 import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
@@ -126,6 +127,8 @@ export interface CanvasDeps {
    */
   limits?: HarnessLimits;
   ready?: (h: Harness) => boolean;
+  /** The harnesses with the models they offer (`Harnesses.view`), which the Coordinator chooses from for a card. */
+  harnesses?: () => Promise<HarnessView[]>;
   /** How long a restart of a repository's agents waits for them to pause at most; Obeya's patience for a restart when left out. */
   restartPatienceMs?: number;
   /** How often that restart looks whether they paused; every two seconds when left out. */
@@ -232,7 +235,7 @@ const DUE_REFUSES: CardAction['action'][] = ['start', 'force', 'build', 'planDoc
 const demoPicks = (picks: unknown): string[] => (Array.isArray(picks) && Array.isArray(picks[0]) ? picks[0].filter((o): o is string => typeof o === 'string') : []);
 
 /** The owner's actions on a card that change only the board: they go also while its repository does not run on the canvas. */
-const BOARD_ONLY: CardAction['action'][] = ['agent', 'name', 'dequeue', 'reorder', 'startAt', 'dismiss', 'keep', 'park', 'drop'];
+const BOARD_ONLY: CardAction['action'][] = ['agent', 'machine', 'name', 'dequeue', 'reorder', 'startAt', 'dismiss', 'keep', 'park', 'drop'];
 
 /** The card's repository does not run on the canvas: nothing goes to its agents (`Item.repoDown`). */
 const repoDown = (card: Pick<Item, 'repo'>) => new BadRequest('repoDown', `the repository ${card.repo} of the card does not run on this canvas`);
@@ -512,7 +515,8 @@ export class CanvasRuntime {
       lookUp: (talk) => this.answers.lookUp(talk),
       onOwnerInput: (card, kind, text, reply) => this.learner.learn((card && board.item(card)) || null, kind, text, { reply }),
       ...(deps.config ? { config: deps.config } : {}),
-      canvases: () => (deps.canvases?.() ?? []).filter((c) => c !== this).map((c) => ({ id: c.id, name: c.board.canvas.name })),
+      canvases: () => (deps.canvases?.() ?? []).filter((c) => c !== this).map((c) => ({ id: c.id, name: c.board.canvas.name, machines: c.board.canvas.repos[0]?.machines })),
+      ...(deps.harnesses ? { agents: { harnesses: deps.harnesses, setting: agents } } : {}),
       agentSetting: () => agents('coordinator'),
       fallsBack: () => {
         const group = agents('coordinator');
@@ -827,6 +831,9 @@ export class CanvasRuntime {
       board.docsChanged();
     });
     const remoteHosts = !folder && info.remote && adapter.workspaces === 'clones' && adapter.land !== 'main' ? (rc.hosts ?? []) : [];
+    // the machines its cards work on, for the owner to choose one for a card
+    const worksHere = !!rc.clones || listedClones(rc, info, { land: adapter.land }).length > 0;
+    if (remoteHosts.length) ref.machines = [...(worksHere ? [{ name: HERE, host: null }] : []), ...remoteHosts.map((h) => ({ name: h.name, host: h.name }))];
     // the GitHub account set for the repository on this machine: Obeya's gh calls on it, its agents' gh, and its clones on hosts work as that account
     const onGithub = !folder && rc.githubAccount && info.remote ? githubRepo(info.remote) : undefined;
     const githubLogin = onGithub && rc.githubAccount ? accountLogin(onGithub.host, rc.githubAccount) : undefined;
@@ -1874,6 +1881,8 @@ export class CanvasRuntime {
         return this.coordinator.force(cardId);
       case 'agent':
         return this.board.chooseAgent(cardId, a.agent);
+      case 'machine':
+        return this.board.chooseMachine(cardId, a.machine);
       case 'dequeue':
         return this.coordinator.dequeue(cardId);
       case 'takeWorkspace':
@@ -2199,12 +2208,34 @@ export class CanvasRuntime {
     return this.created(this.board.create({ title: c.title, body: c.body, ...(c.images?.length ? { images: c.images } : {}), ...this.board.freeSpot(this.inView) }, from).id, c);
   }
 
+  /** What the owner named for a card a command just made: where it cannot be had any more, the card says so and is not started. */
+  private chooseNew(cardId: string, on: RunsOn | undefined) {
+    try {
+      this.choose(cardId, on);
+    } catch (e) {
+      this.board.log(cardId, 'error', 'obeya', messageOf(e), { code: e instanceof BadRequest ? e.code : undefined });
+      throw e;
+    }
+  }
+
+  /** The machine, model and effort the owner named with a command, chosen for its card; on a project, for each workstream it starts. */
+  private choose(cardId: string, on: RunsOn | undefined) {
+    if (!on) return;
+    const card = this.board.item(cardId);
+    for (const i of card?.kind === 'project' ? startable(card, this.board.items()) : [{ id: cardId, workspace: undefined, keptIn: undefined }]) {
+      // a workstream whose work lies on a machine already goes on there
+      if (on.machine !== undefined && !i.workspace && !i.keptIn) this.board.chooseMachine(i.id, on.machine);
+      if (on.agent !== undefined) this.board.chooseAgent(i.id, on.agent);
+    }
+  }
+
   /**
    * A card the owner's command made: one for later waits until then, a time that passed in the undo
    * window starting it now; one to start goes to the Coordinator. Its id.
    */
-  private created(cardId: string, c: Pick<Extract<Command, { do: 'newCard' }>, 'until' | 'start' | 'spoken'>): string {
+  private created(cardId: string, c: Pick<Extract<Command, { do: 'newCard' }>, 'until' | 'start' | 'spoken' | 'on'>): string {
     this.madeBy(cardId, c);
+    this.chooseNew(cardId, c.on);
     if (c.until && Date.parse(c.until) > Date.now()) this.snooze(cardId, c.until);
     else if (c.start || c.until) this.coordinator.request(cardId);
     return cardId;
@@ -2219,7 +2250,10 @@ export class CanvasRuntime {
   /** A voice (or typed) command, once its undo window has passed; returns the id(s) of any card(s) created or filed into. */
   run(c: Command): Executed | Promise<Executed> {
     const done = (v: unknown): Executed | Promise<Executed> => (v instanceof Promise ? v.then(() => undefined) : undefined);
+    if ('card' in c && c.card) this.choose(c.card, c.on);
     switch (c.do) {
+      case 'runOn':
+        return;
       case 'newCard': {
         if (c.canvas && c.canvas !== this.id) return this.elsewhere(c);
         const at = c.from ? { from: c.from } : this.board.freeSpot(c.place ?? this.inView);
@@ -2233,6 +2267,7 @@ export class CanvasRuntime {
         // in a repository Obeya makes for it (a clone of a project, perhaps): started there, as "Start agent" on its card with that repository picked
         if (c.newRepo) {
           this.madeBy(card.id, c);
+          this.chooseNew(card.id, c.on);
           this.board.setNewRepo(card.id, { ...c.newRepo, by: 'owner' });
           this.act(card.id, { action: 'start' });
           return card.id;
@@ -2240,6 +2275,7 @@ export class CanvasRuntime {
         // on a branch of the owner's: taken first (git and the forge are asked), started once it is
         if (c.branch) {
           this.madeBy(card.id, c);
+          this.chooseNew(card.id, c.on);
           void this.onBranch(card.id, c.branch, () => (c.until && Date.parse(c.until) > Date.now() ? this.snooze(card.id, c.until) : c.start || c.until ? this.coordinator.request(card.id) : undefined));
           return card.id;
         }
@@ -2249,6 +2285,7 @@ export class CanvasRuntime {
         if (c.canvas && c.canvas !== this.id) return this.elsewhere(c);
         const card = this.board.create({ idea: true, title: c.title, body: c.body, ...(c.repo ? { repo: c.repo } : {}), ...this.board.freeSpot(c.place ?? this.inView) });
         this.madeBy(card.id, c);
+        this.chooseNew(card.id, c.on);
         // the agent opens the discussion with what the owner said
         this.explorers.discuss(card.id, c.body.trim() || c.title, true, this.images.resolve(c.images));
         return card.id;
@@ -2364,6 +2401,7 @@ export class CanvasRuntime {
     }
     const card = this.board.create({ title: info.title.slice(0, TITLE_MAX), body: c.text || t.worker.goOnWith(number, url), repo: repo.ref.id, ...this.board.freeSpot(c.place ?? this.inView) });
     this.madeBy(card.id, c);
+    this.chooseNew(card.id, c.on);
     await this.onBranch(card.id, branch, () => {
       this.coordinator.request(card.id);
       this.board.notify({ text: t.worker.adoptedPr(number, branch), cardId: card.id, open: true });
@@ -2429,6 +2467,7 @@ export class CanvasRuntime {
     };
     this.board.work(card.id, { contribution: toJson(stored) });
     this.madeBy(card.id, c);
+    this.chooseNew(card.id, c.on);
     this.watchPrs(repo);
     this.coordinator.request(card.id);
     // the card opens, so the owner sees its review begin

@@ -14,7 +14,7 @@ import { cardNumbersIn, cardTag } from '../core/card-number';
 import type { Language } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
-import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardPatch, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
+import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
 import { TurnClock } from './turn-clock';
 import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, openIdea, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
@@ -1018,6 +1018,7 @@ export class Board {
     ]);
     // its worker runs on what the idea's agents do
     if (idea?.agent) this.store.update(row!.id, { agent: toJson(idea.agent) });
+    if (idea?.machine) this.store.update(row!.id, { machine: toJson(idea.machine) });
     this.changed();
     return this.itemOf(this.store.card(row!.id)!);
   }
@@ -1092,11 +1093,7 @@ export class Board {
    * Question card it will start as a task or discuss as an idea).
    */
   chooseAgent(id: string, agent: CardAgent | null) {
-    this.own(id);
-    const card = this.item(id);
-    if (card?.kind === 'project') throw new BadRequest('project', 'a project is worked on through its workstreams');
-    const waits = card?.state === 'planned' || card?.state === 'proposal' || card?.state === 'idea' || (card?.kind === 'question' && !card.archivedAt);
-    if (!waits) throw new BadRequest('agentStarted', 'the card is at work or done: its agent keeps its harness and model');
+    const { card } = this.waitsToStart(id, 'its agent keeps its harness and model');
     let chosen: CardAgent | null = null;
     if (agent !== null) {
       const { harness, model, effort, ...other } = (agent && typeof agent === 'object' ? agent : {}) as Record<string, unknown>;
@@ -1113,6 +1110,30 @@ export class Board {
       chosen = { ...(both ? { harness: harness as Harness, model: storedModel(harness as Harness, model as string) } : {}), ...(effort !== undefined ? { effort: effort as AgentEffort } : {}) };
     }
     this.store.update(id, { agent: chosen && toJson(chosen) });
+    this.changed();
+  }
+
+  /** The card, while it waits to start (planned, proposed, an idea, or a Question card), when what its agents run on may still be chosen; else refused with what stays (`keeps`). */
+  private waitsToStart(id: string, keeps: string): { row: CardRow; card: Item | undefined } {
+    const row = this.own(id);
+    const card = this.item(id);
+    if (card?.kind === 'project') throw new BadRequest('project', 'a project is worked on through its workstreams');
+    const waits = card?.state === 'planned' || card?.state === 'proposal' || card?.state === 'idea' || (card?.kind === 'question' && !card.archivedAt);
+    if (!waits) throw new BadRequest('agentStarted', `the card is at work or done: ${keeps}`);
+    return { row, card };
+  }
+
+  /**
+   * The machine the card's workspace is made on, one of its repository's (`null`: the first with
+   * room again), while it waits to start. Not once a workspace holds its work: git takes a branch
+   * from one clone to another only on the same machine, so the card goes on where that is.
+   */
+  chooseMachine(id: string, machine: CardMachine | null) {
+    const { row, card } = this.waitsToStart(id, 'its workspace stays where it is');
+    if (row.workspace || row.kept_in) throw new BadRequest('machineBound', 'the work the card has so far lies in a workspace on its machine: it goes on there');
+    const host = machine && typeof machine === 'object' ? machine.host : undefined;
+    if (machine !== null && (!card || !machineOf(this.canvas.repos.find((r) => r.id === card.repo), { machine: { host: host! } }))) throw new BadRequest('noMachine', "machine must be one of the repository's machines, or null");
+    this.store.update(id, { machine: machine === null ? null : toJson<CardMachine>({ host: host! }) });
     this.changed();
   }
 
@@ -1482,6 +1503,14 @@ export class Board {
     items = this.withPrototypes(items);
     items = this.withProjectSpend(items);
     items = this.withElsewhere(items, rows);
+    // a machine the card's repository has no more (the host left the configuration, the card went to another repository) is no choice
+    items = items.map((i) => {
+      if (!i.machine) return i;
+      const on = machineOf(this.canvas.repos.find((r) => r.id === i.repo), i)?.name;
+      if (on) return i.queue && 'workspace' in i.queue && !i.keptIn ? { ...i, queue: { ...i.queue, on } } : i;
+      const { machine: _, ...anywhere } = i;
+      return anywhere;
+    });
     const inTurn = new Map([...this.turns].flatMap((f) => [...f()]));
     if (inTurn.size) items = items.map((i) => {
       const turn = inTurn.get(i.id);
@@ -1802,7 +1831,7 @@ export class Board {
    * and the canvas of one on another; a clone blocked by uncommitted changes with the card whose
    * branch it is on, and whether that card's work has landed.
    */
-  private clonePools(): ClonePool[] {
+  clonePools(): ClonePool[] {
     return (this.pools?.() ?? []).map((p) => ({
       ...p,
       hosts: p.hosts.map((h) => ({

@@ -5,8 +5,11 @@ import { modelAnswer, modelEvent, ModelStop } from './agent-lines';
 import { z } from 'zod';
 import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
 import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
-import type { AgentSetting, Harness } from '../core/agents';
+import { AGENT_EFFORTS, agentDefault, agentName, type AgentSetting, type Harness, type HarnessView } from '../core/agents';
+import { poolHost, roomOn, unreachable } from '../core/pool';
+import { hostOf, machineOf, type PoolHost, type RepoMachine, type RepoRef } from '../core/types';
 import { hostName } from './hosts';
+import { chosenLine, modelsLine, runsOn, type RunsOn } from './runs-on';
 import { blocksSaving, type CanvasConfig } from '../core/config';
 import { holdsNotes, notStarted, startable } from '../core/queue';
 import { answerTag, fromAnswerTag } from './answers';
@@ -47,6 +50,8 @@ export type Command = (
   | { do: 'reviewPr'; pr: string; text: string; repo?: string; spoken?: boolean; place?: Place }
   /** `force` starts a card that waits behind others now, despite the likely merge conflict. */
   | { do: 'start' | 'force' | 'approve' | 'dequeue' | 'dismiss' | 'keep' | 'stop' | 'pause' | 'resume' | 'wake' | 'build' | 'splitOff' | 'planDoc' | 'park' | 'drop'; card: string }
+  /** What the card's agents run on and where (`on`), changed without starting it. */
+  | { do: 'runOn'; card: string }
   /** Set aside until `until` (ISO), or a snoozed card's time changed. */
   | { do: 'snooze'; card: string; until: string }
   /** A review card handed over, set aside until its contributor writes on the pull request or pushes. */
@@ -86,7 +91,18 @@ export type Command = (
 ) & {
   /** Screenshots that came with the command (image ids), on the actions that take them (`TAKES_IMAGES`). */
   images?: string[];
+  /**
+   * The machine, model and effort the owner named with it (`CHOOSES`): chosen for the card before it
+   * starts, on a project for each workstream it starts.
+   */
+  on?: RunsOn;
 };
+
+/** How long a command waits for the harnesses to list their models, the first time. */
+const MODELS_WAIT_MS = 8000;
+
+/** The actions that may name a machine, a model and an effort: those that create a card or start an agent on one. */
+const CHOOSES: Command['do'][] = ['newCard', 'newIdea', 'reviewPr', 'newRepo', 'start', 'force', 'accept', 'build', 'splitOff', 'planDoc', 'prototype', 'wake', 'runOn'];
 
 /**
  * Actions whose words reach the learner on their own way (a note, an idea's discussion) or are a
@@ -222,7 +238,9 @@ export interface CommanderOptions {
   /** Obeya's configuration: the Coordinator reads it, and changes it on the owner's word. */
   config?: Pick<Config, 'view' | 'check' | 'checkSaved' | 'changed' | 'leftOut'>;
   /** The other canvases that run now: a new card or idea may go there. */
-  canvases?: () => { id: string; name: string }[];
+  canvases?: () => { id: string; name: string; /** The machines of its first repository, where a new card goes (`RepoRef.machines`). */ machines?: RepoMachine[] }[];
+  /** What cards' agents may run on: the harnesses with their models, and what a group of them runs on where a card chose nothing. */
+  agents?: { harnesses: () => Promise<HarnessView[]>; setting: (role: 'worker' | 'explorer') => AgentSetting };
   /** How long after the usage limit lifts the Coordinator reads the words it held, so that clocks a little apart do not matter. */
   limitMargin?: number;
   /** The Coordinator's model and effort; another one chosen since takes a new session. */
@@ -269,7 +287,7 @@ type More = { wish?: string; cannot?: boolean };
 type Decision = { commands: Command[]; confirm: string; lookUp?: LookUp } & More;
 
 /** The actions `act` takes, as the Coordinator names them. */
-const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'wait_for', 'stop_waiting', 'wish'] as const;
+const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'run_on', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'wait_for', 'stop_waiting', 'wish'] as const;
 
 /** What `act` gets for one action. */
 const ACTION = z.object({
@@ -295,10 +313,13 @@ const ACTION = z.object({
   own_canvas: z.boolean().optional(),
   clone_from: z.string().optional(),
   branch: z.string().optional(),
+  machine: z.string().optional(),
+  model: z.string().optional(),
+  effort: z.enum(AGENT_EFFORTS).optional(),
 });
 type ActionArgs = z.infer<typeof ACTION>;
 /** An action on a card the owner names (`card`), as `Commander.cardCommand` takes it. */
-type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'wait_for' | 'stop_waiting' | 'remember' | 'work_retro' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'review_pr' | 'new_idea' | 'new_card'> };
+type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'run_on' | 'wait_for' | 'stop_waiting' | 'remember' | 'work_retro' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'review_pr' | 'new_idea' | 'new_card'> };
 
 /** Actions in one command, at most: "start all queued cards" may name many. */
 const MAX_ACTIONS = 20;
@@ -383,7 +404,21 @@ export class Commander {
   /** Set once its canvas stopped (`shutdown`): it reads, runs and arms nothing more. */
   private stopped = false;
 
-  constructor(private o: CommanderOptions) {}
+  /** The harnesses and their models as last heard (`knowHarnesses`). */
+  private harnesses: HarnessView[] = [];
+
+  constructor(private o: CommanderOptions) {
+    void this.knowHarnesses();
+  }
+
+  /** Asks for the harnesses and their models again; the next command is read with them. */
+  private knowHarnesses(): Promise<void> {
+    const asked = this.o.agents?.harnesses() ?? Promise.resolve([]);
+    return asked.then(
+      (h) => void (this.harnesses = h),
+      (e) => console.error('the models for the Coordinator:', e),
+    );
+  }
 
   /**
    * Understands the command; its actions run only after `arm`, so the undo window starts when the
@@ -919,6 +954,7 @@ export class Commander {
 
   /** Starts the Coordinator's session ahead, so a command does not wait for its start-up. Called when the owner starts speaking. */
   warm() {
+    void this.knowHarnesses();
     if (!this.stopped && !this.live()) this.session = this.open();
   }
 
@@ -963,6 +999,7 @@ export class Commander {
             'Actions (card: the number of the card, K42; new_card and new_idea take none, except a follow-up):',
             `- new_card: a new card. title short and precise, body what the owner asked for in their words, start false only when the owner says it should wait („nur notieren“, „für später“, „noch nicht starten“), else true: work on it begins right away, as with a click on "Start agent" (checked for conflicts with work in progress, queued if need be); until when the owner names a time for the work („Anfang Dezember“, „erst am Montag“, „in zwei Wochen“): it is planned now and starts by itself then, as with snooze on a planned card (the local time as for snooze, 08:00 on a day without an hour, the first of a month for its beginning)${repos.length > 1 ? ', repo the repository it belongs to (an id from the list)' : ''}; canvas: where the owner wants it on another canvas of this Obeya („leg auf Super 59 eine Aufgabe an“), that canvas's name from the list, and it goes into that canvas's first repository. A follow-up of a card (for one of its findings, or something from its summary): card the number of that card, and body the finding or passage in full, then what the owner added. branch: where the owner wants the work done on a branch of theirs that exists already („arbeite auf feature/x weiter“, „mach auf dem Branch login-fix weiter“), its name as git has it; the card then works on that branch instead of a new one, and its work goes onto that branch's pull request where it has one. Where the owner names a pull request rather than a branch („übernimm PR #82“, its link), review_pr takes it, finding its branch. path, own_canvas and clone_from: where the work is to happen in a repository that does not exist here yet, as for build on an idea; the card is made and started there in one step (Obeya creates or clones the repository, its canvas, and moves the card there), so its agent finds the project in place instead of setting it up itself („forke home-assistant/frontend nach ~/dev/frontend und behebe dort …“: path ~/dev/frontend, clone_from home-assistant/frontend).`,
             "- start: start work on a planned card; path, own_canvas and clone_from as for build on an idea, where the owner wants a planned task of theirs nobody has worked on yet started in a repository that does not exist yet. On a queued card (waiting behind cards in progress or queued ahead of it) it starts it now, despite the likely merge conflict; on a card Obeya is still checking for conflicts, it starts it now without waiting for the check. On a project: all its planned workstreams go to Obeya together, which decides their order and which of them wait (for a dependency or a likely conflict); use it when the owner wants a project's workstreams started (\"starte das Projekt\", \"alle Workstreams\") rather than starting them one by one.",
+            `- machine, model, effort: what the agent runs on, where the owner says so („auf der gpu-box“, „mit Fable“, „lass das Codex machen“, „mit hohem Effort“), on every action that creates a card or starts an agent (new_card, new_idea, review_pr, start, accept, build, split_off, plan_doc, prototype; on start of a project for each workstream it starts); left out, nothing is chosen. machine: a machine of the card's repository by its name in the list, where a card then waits until it has room; "any" takes a choice back (the first machine with room). model: a model by its id or name in the list, or a harness alone (Codex); "settings" takes a choice back. effort: low, medium, high, xhigh or max. run_on: changes any of them on a card that has not started (planned, waiting in the queue, a proposal, an idea) without starting it („die soll auf der gpu-box laufen“). An agent that has begun stays on what it began on. confirm names the machine and the model, e.g. ${say.runOn}`,
             '- dequeue: take a card out of the queue (waiting behind other cards, for a free workspace, or still being checked by Obeya); it goes back to planned and does not start until started again („nimm … aus der Warteschlange“, „lass … doch noch nicht starten“).',
             "- note: text to the agent working on a card (working, in PR, waiting, or live or done while its agent finishes after the landing), or for the agent that will take on a planned card (in the queue or not, stopped too), which gets it with the task once it starts; it doesn't stop it. Whatever the owner says to the agent: an instruction, a remark on its work, a question to it; never a question the owner asks you about the canvas.",
             "- answer: text as the answer to the card's open question: the agent's, or the one in its demo report (the demo then still waits for approval). A bare „ja“ or „nein“ to a card with an open question is an answer, not an approval.",
@@ -1181,9 +1218,53 @@ export class Commander {
     return `unknown repository ${names.join(', ')}; the canvas has ${this.o.board.canvas.repos.map((r) => r.id).join(', ')}`;
   }
 
-  /** One action as a command, or why it cannot be done. */
+  /** One action as a command, with the machine, model and effort it names, or why it cannot be done. */
   private command(a: ActionArgs, s: Session, all: ActionArgs[] = [a]): Command | string {
+    const names = !!(a.machine?.trim() || a.model?.trim() || a.effort);
+    const card = a.card ? this.o.board.item(this.cardOf(a.card) ?? '') : undefined;
+    // one waiting for a workspace starts by itself: named again with a machine or model, that is what changes
+    const waits = a.do === 'start' && names && card?.state === 'planned' && !!card.queue && ('workspace' in card.queue || 'paused' in card.queue);
+    if (a.do !== 'run_on' && !waits) {
+      const c = this.plainCommand(a, s, all);
+      return typeof c === 'string' || !names ? c : this.withRunsOn(a, c);
+    }
+    if (!names) return 'name what changes: machine, model or effort';
+    if (!card) return `no card ${a.card ?? '(none named)'} on this canvas`;
+    if (card.kind === 'project') return 'a project starts through its workstreams: name one of them, or give machine and model with start on the project';
+    if (!['planned', 'proposal', 'idea'].includes(card.state) && (card.kind !== 'question' || card.archivedAt)) return `its agent has begun and stays on the machine and model it began on (${stateNow(card)})`;
+    return this.withRunsOn(a, { do: 'runOn', card: card.id });
+  }
+
+  /** `c` with the machine, model and effort the action names for its card (`Command.on`), or why they cannot be had. */
+  private withRunsOn(a: ActionArgs, c: Command): Command | string {
+    if (!CHOOSES.includes(c.do)) return `machine, model and effort go with an action that creates or starts a card, or with run_on, not with ${a.do}`;
+    const repos = this.o.board.canvas.repos;
+    const card = 'card' in c && c.card ? this.o.board.item(c.card) : undefined;
+    const elsewhere = 'canvas' in c && typeof c.canvas === 'string' ? this.o.canvases?.().find((x) => x.id === c.canvas) : undefined;
+    const follows = c.do === 'newCard' && c.from ? this.o.board.item(c.from)?.repo : undefined;
+    const repo = repos.find((r) => r.id === (card?.repo ?? ('repo' in c ? c.repo : undefined) ?? follows ?? this.o.board.home));
+    if (a.machine?.trim()) {
+      if (c.do === 'newRepo' || (c.do === 'newCard' && c.newRepo)) return 'a new repository is on this machine alone: leave machine out';
+      const at = card?.workspace ?? card?.keptIn;
+      if (at) return `the work the card has so far lies on ${workplace(at, repo)}, where it goes on: leave machine out`;
+    }
+    const role = c.do === 'newIdea' || card?.state === 'idea' || (card?.proposal?.idea && card.state === 'proposal') ? 'explorer' : 'worker';
+    const on = runsOn(a, {
+      harnesses: this.harnesses,
+      setting: this.o.agents?.setting(role) ?? agentDefault(role, 'claude'),
+      presetOf: (h) => agentDefault(role, h).model,
+      own: card?.agent,
+      machines: elsewhere ? elsewhere.machines : repo?.machines,
+    });
+    return typeof on === 'string' ? on : { ...c, on };
+  }
+
+  /** One action as a command, but for what it runs on (`command`), or why it cannot be done. */
+  private plainCommand(a: ActionArgs, s: Session, all: ActionArgs[]): Command | string {
     switch (a.do) {
+      // taken before: it starts nothing
+      case 'run_on':
+        return 'run_on names a machine, a model or an effort';
       // taken out before: it opens a draft, it does not run
       case 'wish':
         return 'a wish is no action that runs';
@@ -1511,6 +1592,9 @@ export class Commander {
   /** Reads one command; settles when the turn has ended, while the decision goes out as soon as it is taken. */
   private async read(held: Held, decide: (d: Decision) => void, retry = true): Promise<void> {
     const { transcript, focus, images, input, continuation } = held;
+    // the first command after a start waits for the models; every later one reads those last heard
+    const heard = this.knowHarnesses();
+    if (this.o.agents && !this.harnesses.length) await Promise.race([heard, Bun.sleep(MODELS_WAIT_MS)]);
     if (this.stopped) throw new Error('the canvas stopped');
     // Typing may have warmed a fresh process since the refusal.
     if (continuation) this.live()?.agent.close();
@@ -1573,7 +1657,8 @@ export class Commander {
       const n = numbers.get(id);
       return n ? cardTag(n) : this.o.board.tagOf(id);
     };
-    const line: LineContext = { items, groups, tag, repos: this.o.board.canvas.repos.length > 1 };
+    const pools = this.o.board.clonePools();
+    const line: LineContext = { items, groups, tag, repos: this.o.board.canvas.repos };
     const describe = (i: Item) => cardLine(i, line);
     const step = (m: Moment) => {
       const card = items.find((i) => i.id === m.cardId);
@@ -1733,8 +1818,11 @@ export class Commander {
       rules.length
         ? `The owner's rules, which every agent follows (follow them yourself too):\n${rules.map((r, n) => `${n + 1}. ${r.text}`).join('\n')}`
         : 'The owner has recorded no rules yet.',
-      ...(this.o.canvases?.().length ? [`Other canvases of this Obeya (new_card and new_idea go there with canvas): ${this.o.canvases().map((c) => `"${c.name}"`).join(', ')}`] : []),
-      `Repositories on this canvas (the first is the default for a new card): ${this.o.board.canvas.repos.map((r) => `${r.id} (${r.name}${r.pullRequests ? `; approved work goes out as a pull request${r.direct ? ", or directly onto main by the card's button" : ''}` : ''})`).join(', ')}`,
+      ...(this.o.canvases?.().length ? [`Other canvases of this Obeya (new_card and new_idea go there with canvas): ${this.o.canvases().map((c) => `"${c.name}"${machinesLine(c.machines).replace(/^; (.*)$/, ' ($1)')}`).join(', ')}`] : []),
+      `Repositories on this canvas (the first is the default for a new card): ${this.o.board.canvas.repos.map((r) => `${r.id} (${r.name}${r.pullRequests ? `; approved work goes out as a pull request${r.direct ? ", or directly onto main by the card's button" : ''}` : ''}${machinesLine(r.machines, pools.find((p) => p.repo === r.id)?.hosts)})`).join(', ')}`,
+      ...(this.harnesses.length
+        ? [`What cards' agents may run on (model, by id or name): ${modelsLine(this.harnesses)}.${this.o.agents ? ` A card nothing was chosen for runs on ${agentName(this.o.agents.setting('worker'))}, effort ${this.o.agents.setting('worker').effort}.` : ''}`]
+        : []),
     ].join('\n\n');
   }
 }
@@ -1744,8 +1832,19 @@ interface LineContext {
   items: Item[];
   groups: Map<string, string>;
   tag: (id: string) => string;
-  /** The canvas has more than one repository: a line names the card's. */
-  repos: boolean;
+  /** The canvas's repositories; with more than one, a line names the card's. */
+  repos: RepoRef[];
+}
+
+/** The machines of a repository, after its name, where it has others than this one, each with the room it has (`pool`). */
+function machinesLine(machines: RepoMachine[] | undefined, pool?: PoolHost[]): string {
+  if (!machines?.length) return '';
+  const of = machines.map((m) => {
+    const h = poolHost(pool, m.host);
+    const says = [m.host === null ? 'this machine' : '', h ? (unreachable(h) ? 'not reachable now' : roomOn(h) ? `room for ${roomOn(h)} now` : 'no room now') : ''].filter(Boolean).join(', ');
+    return `${m.name}${says && ` (${says})`}`;
+  });
+  return `; its agents work on the first with room of ${of.join(', ')}`;
 }
 
 /** A card's line in the Coordinator's message: its tag, state, title, and what else it needs to know of it. */
@@ -1756,13 +1855,19 @@ function cardLine(i: Item, c: LineContext): string {
   const idea = i.prototypeOf ? items.find((x) => x.id === i.prototypeOf) : undefined;
   const became = i.prototypeOf ? items.find((x) => x.kind === 'project' && x.origin === i.prototypeOf) : undefined;
   const parts = [`${tag(i.id)} [${stateOf(i, items)}${pauseOf(i)}] "${i.title}"`];
-  if (c.repos) parts.push(` in ${i.repo}`);
+  if (c.repos.length > 1) parts.push(` in ${i.repo}`);
   if (i.contribution) parts.push(` (review card for PR #${i.contribution.number} by ${i.contribution.author})`);
   if (project) parts.push(` (project "${project.title}")`);
   if (group) parts.push(` (group "${group}")`);
   if (became)
     parts.push(` (prototype of the idea "${i.ideaTitle ?? ''}", which became the project ${tag(became.id)} "${became.title}"; it is being handed to the workstream its plan doc builds on it, or thrown away)`);
   else if (idea) parts.push(` (prototype of ${tag(idea.id)} "${idea.title}"${i.buildProposal ? '; its worker proposes to build the idea on it' : ''})`);
+  const repo = c.repos.find((r) => r.id === i.repo);
+  const started = !!i.runsOn || !!i.workspace;
+  const runs = started && !finished(i.state)
+    ? [i.workspace && repo?.machines ? `on ${workplace(i.workspace, repo)}` : '', i.runsOn ? `with ${agentName(i.runsOn)}` : ''].filter(Boolean).join(' ')
+    : chosenLine(i.agent, machineOf(repo, i));
+  if (runs) parts.push(started ? ` (its agent works ${runs})` : ` (chosen for it: ${runs})`);
   const p = i.proposal;
   if (p) {
     parts.push(` — proposed ${p.idea ? 'idea' : 'task'}`);
@@ -1786,6 +1891,9 @@ function cardLine(i: Item, c: LineContext): string {
     );
   return parts.join('');
 }
+
+/** The machine a card's workspace (`Item.workspace`) is on, by its name. */
+const workplace = (at: string, repo: RepoRef | undefined) => hostOf(at) ?? repo?.machines?.find((m) => m.host === null)?.name ?? 'this machine';
 
 /** A card's state, as its line for the Coordinator gives it. */
 function stateOf(i: Item, items: Item[]): string {
@@ -1880,6 +1988,7 @@ export function lastInSheet(t: Talk | undefined, items: Item[]): string {
 function queued(q: Queue, items: Item[]): string {
   if ('checking' in q) return 'queued: Obeya checks it for merge conflicts';
   if ('paused' in q) return "waits for the owner to resume this canvas's paused agents; starts by itself then";
+  if ('workspace' in q && q.on) return `waits for ${q.workspace === 'slots' ? 'a free slot' : 'a free workspace'} on ${q.on}, the machine chosen for it; starts by itself once there is one (run_on changes the machine, any: whichever has room first)`;
   if ('workspace' in q && q.workspace === 'slots') return 'waits for a free slot (every machine with a free workspace has as many workers busy as it has slots); starts by itself once one is done';
   if ('workspace' in q) return `waits for a free workspace (${q.workspace === 'dirty' ? 'every free one has uncommitted changes' : 'all are leased'}); starts by itself once one is free`;
   const titles = q.behind
@@ -1913,9 +2022,10 @@ function when(iso: string): string {
 }
 
 /** Examples of the confirmations the Coordinator speaks, and the owner's words for its cards, per language. */
-const CONFIRM: Record<Language, { act: string; words: string; remember: string; retro: string; reviewPr: string; group: string; merge: string; configure: string; lookUp: string; lookUpThen: string; idea: string; wish: string }> = {
+const CONFIRM: Record<Language, { act: string; runOn: string; words: string; remember: string; retro: string; reviewPr: string; group: string; merge: string; configure: string; lookUp: string; lookUpThen: string; idea: string; wish: string }> = {
   de: {
     act: '"Neue Aufgabe „Zählerstände als CSV“, der Agent fängt an." / "„Rabatt“ freigegeben, und die Folgeaufgabe „Archiv“ ist angelegt." / "An den Agenten von „Export“ weitergegeben."',
+    runOn: '„Neue Aufgabe „Zählerstände als CSV“, der Agent fängt auf der gpu-box mit Fable an.“',
     words: 'In German, a card is an „Aufgabe“ (a follow-up: „Folgeaufgabe“), an idea „Idee“, a project „Projekt“; never say „Karte“. The owner may still say „Karte“ and means the same.',
     remember: '„Gemerkt, gilt ab sofort für alle Agenten.“ / „Kommt in die CLAUDE.md von <repository name>, über die Aufgabe „CLAUDE.md ergänzen“.“',
     retro: '„Ich mache die Arbeitsrückschau für den Shop; Vorschläge erscheinen als Karten.“',
@@ -1930,6 +2040,7 @@ const CONFIRM: Record<Language, { act: string; words: string; remember: string; 
   },
   en: {
     act: '"New task “Meter readings as CSV”, the agent starts." / "“Discount” approved, and the follow-up “Archive” is created." / "Passed on to the agent of “Export”."',
+    runOn: '“New task “Meter readings as CSV”, the agent starts on gpu-box with Fable.”',
     words: 'In English, a card is a “task” (a follow-up: “follow-up”), an idea “idea”, a project “project”; never say “card”. The owner may still say “card” and means the same.',
     remember: '“Noted, it applies to all agents from now on.” / “It goes into the CLAUDE.md of <repository name>, through the task “Add to CLAUDE.md”.”',
     retro: '“I am running the work retrospective for the shop; proposals appear as cards.”',

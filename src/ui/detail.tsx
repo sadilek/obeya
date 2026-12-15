@@ -1,7 +1,7 @@
 // The unfolded card: what it is, what its worker does, and what the owner decides.
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { type ApproveResult, type CardPatch, draftsOnly, type Item, type RepoRef, type UpstreamRef } from '../core/types';
+import { type ApproveResult, type CardPatch, type ClonePool, draftsOnly, type Item, type RepoRef, type UpstreamRef } from '../core/types';
 import { agentListens, answering, archiveRefusal, askable, finished, handedOver, markable, plannableAsProject, snoozable, stoppable, stopped } from '../core/card';
 import { ApiError, api, failText } from './api';
 import { cardPath } from './address';
@@ -23,7 +23,7 @@ import { makingWords, newRepoWords, type RepoChoice, RepoPick, useRepoChoice } f
 import { ClockMark, SnoozeMenu, snoozeWho } from './snooze';
 import { kindLabel, snoozeWhen, stateLabel, t } from './strings';
 import { agentWorks, ownerField, talkAlone, waitsFirstStart, worked as isWorked } from './cardState';
-import { type Act, type ActDone, CardAgentPick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
+import { type Act, type ActDone, CardAgentPick, CardMachinePick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
 import { ApproveReview, Findings, heldUpBy, useUnsentComments, useUnsentDecisions } from './review';
 import { IdeaView, PrototypeDemos } from './idea';
 import { Conversation, Fold, LastFailure, Mocks, Split, Talk, TalkColumn, useOpenQuestions, wordsField } from './conversation';
@@ -38,6 +38,8 @@ interface Props {
   all: Item[];
   /** The canvas's repositories; with several, the card names its own and a planned one can move. */
   repos: RepoRef[];
+  /** Each repository's machines with the room they have, for choosing one for the card. */
+  pools?: ClonePool[] | undefined;
   parent?: Item;
   /** The card it came from: a proposal's source, a prototype's idea, a follow-up's card. */
   from?: Item;
@@ -140,7 +142,7 @@ export function Detail(p: Props) {
  * A thread of looked-up answers on a card of its own: its conversation with the agent that looked
  * them up, whom the owner's words reach directly, and the two ways on: discuss it as an idea, or done.
  */
-function QuestionView({ item, act, run, onTell, error }: View) {
+function QuestionView({ item, repo, pools, act, run, onTell, error }: View) {
   const thread = item.thread!;
   return (
     <>
@@ -163,7 +165,7 @@ function QuestionView({ item, act, run, onTell, error }: View) {
             <button className="btn" title={t.question.asTaskHint} onClick={() => act({ action: 'asTask' }, { close: false })}>
               {t.question.asTask}
             </button>
-            <CardAgentPick item={item} act={act} />
+            <CardAgentPick item={item} repo={repo} pools={pools} act={act} />
             <ArchiveButton item={item} run={run} className="btn primary" label={t.question.done} hint={t.question.doneHint} />
           </>
         )}
@@ -179,7 +181,7 @@ function QuestionView({ item, act, run, onTell, error }: View) {
  * What the owner types (maybe in reply to a message of its conversation) is what should change in
  * it: an agent reworks the proposal by it.
  */
-function ProposalView({ item, all, from, act, listener, onTell, editable, repos, choice, onEdit, onDelete, error }: View) {
+function ProposalView({ item, all, from, act, listener, onTell, editable, repo, repos, pools, choice, onEdit, onDelete, error }: View) {
   const revising = item.proposal?.revising;
   const answer = useOpenQuestions(item);
   const idea = !!item.proposal?.idea;
@@ -247,7 +249,7 @@ function ProposalView({ item, all, from, act, listener, onTell, editable, repos,
             {t.acceptAsIdea}
           </button>
         )}
-        <CardAgentPick item={item} act={act} />
+        <CardAgentPick item={item} repo={repo} pools={pools} act={act} />
         <button className="btn" onClick={() => act({ action: 'dismiss' }, { close: true, ack: t.dismissed })}>
           {t.dismiss}
         </button>
@@ -427,7 +429,7 @@ function TaskView(v: View) {
       <RepoDownBox item={item} />
       <MoveToBox item={item} act={act} />
 
-      {!waits && <QueueBox item={item} all={all} act={act} onClones={v.onClones} />}
+      {!waits && <QueueBox item={item} all={all} repo={v.repo} pools={v.pools} act={act} onClones={v.onClones} />}
 
       {item.prototypeOf && (
         <p className="hint">
@@ -467,7 +469,7 @@ function TaskView(v: View) {
         <Split
           main={
             <>
-              <QueueBox item={item} all={all} act={act} onClones={v.onClones} />
+              <QueueBox item={item} all={all} repo={v.repo} pools={v.pools} act={act} onClones={v.onClones} />
               {text({ fresh: true, grow: true })}
             </>
           }
@@ -633,7 +635,7 @@ function Where({ item, parent, worked, inFolder, change, onReadPlan }: { item: I
  * it starts the card without waiting for the check (held up by the usage limit, say): rare steps, so
  * they stay in the background, but always in view, since the box shows too seldom to learn them on hover.
  */
-function QueueBox({ item, all, act, onClones }: { item: Item; all: Item[]; act: Act; onClones?: ((repo: string, field: 'clones' | 'slots') => void) | undefined }) {
+function QueueBox({ item, all, repo, pools, act, onClones }: { item: Item; all: Item[]; repo: RepoRef | undefined; pools: ClonePool[] | undefined; act: Act; onClones?: ((repo: string, field: 'clones' | 'slots') => void) | undefined }) {
   const q = item.queue;
   if (item.state !== 'planned' || !q) return null;
   if ('checking' in q)
@@ -657,7 +659,7 @@ function QueueBox({ item, all, act, onClones }: { item: Item; all: Item[]; act: 
           t.queue.pausedLong
         ) : 'workspace' in q ? (
           <>
-            {t.queue.workspaceLong[q.workspace]}{' '}
+            {(q.on ? t.queue.machineLong(q.on) : t.queue.workspaceLong)[q.workspace]}{' '}
             {onClones && (
               <button className="link" onClick={() => onClones(item.repo, q.workspace === 'slots' ? 'slots' : 'clones')}>
                 {t.queue.workspaceConfig[q.workspace]}
@@ -679,6 +681,7 @@ function QueueBox({ item, all, act, onClones }: { item: Item; all: Item[]; act: 
         <button className="btn" onClick={() => act({ action: 'dequeue' }, { close: false })}>
           {t.queue.dequeue}
         </button>
+        <CardMachinePick item={item} repo={repo} pools={pools} act={act} />
       </div>
     </div>
   );
@@ -1036,7 +1039,7 @@ function RevokeButton({ item, act }: { item: Item; act: Act }) {
  * archive, delete a stopped task.
  */
 function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; proto: Proto; approve: ReactNode }) {
-  const { item, act, choice, repo } = v;
+  const { item, act, choice, repo, pools } = v;
   // nobody worked on it yet, and it is in no queue (the queue's box has its buttons)
   const unworked = item.state === 'planned' && !worked && !item.queue;
   if (!unworked && !worked) return null;
@@ -1106,7 +1109,7 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
             </button>
           </>
         )}
-        {item.state === 'planned' && !item.queue && <CardAgentPick item={item} act={act} />}
+        {item.state === 'planned' && !item.queue && <CardAgentPick item={item} repo={repo} pools={pools} act={act} />}
         {archive && <ArchiveButton item={item} run={v.run} />}
         {mark && <CheckToggle v={v} />}
         {own && (unworked || (halted && !item.archivedAt)) && <DeleteButton onDelete={v.onDelete} />}

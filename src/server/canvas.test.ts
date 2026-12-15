@@ -1759,6 +1759,27 @@ describe('where a spoken new card lands', () => {
   });
 });
 
+describe('a command that names a machine and a model', () => {
+  beforeEach(produkt);
+
+  test('chooses them for the card it makes or changes; a machine the repository has no more is no choice', async () => {
+    const { board } = canvas;
+    const titled = (title: string) => board.snapshot().items.find((i) => i.title === title)!;
+    board.canvas.repos[0]!.machines = [{ name: 'desk', host: null }, { name: 'gpu-box', host: 'gpu-box' }];
+    const on = { machine: { host: 'gpu-box' }, agent: { harness: 'claude' as const, model: 'fable' } };
+    await canvas.run({ do: 'newCard', title: 'Export', body: '', start: false, on });
+    expect(titled('Export')).toMatchObject({ state: 'planned', ...on });
+    await canvas.run({ do: 'runOn', card: titled('Export').id, on: { machine: { host: null } } });
+    expect(titled('Export')).toMatchObject({ machine: { host: null }, agent: on.agent });
+    board.chooseMachine(titled('Export').id, on.machine);
+    board.canvas.repos[0]!.machines = [{ name: 'desk', host: null }, { name: 'attic', host: 'attic' }];
+    expect(titled('Export').machine).toBeUndefined();
+    // refused as a whole: nothing starts elsewhere than the owner said
+    expect(() => canvas.run({ do: 'start', card: titled('Export').id, on })).toThrow('one of the repository');
+    expect(titled('Export').queue).toBeUndefined();
+  });
+});
+
 describe('the first line of a card a command made', () => {
   beforeEach(produkt);
 

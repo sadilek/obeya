@@ -5,7 +5,7 @@
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { CardAction, Item } from '../core/types';
+import { type CardAction, hostOf, type Item } from '../core/types';
 import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups, providerKey, type ModelProvider } from '../core/agents';
 import { useMenuClose, usePlaced } from './menu';
 import { api, failText } from './api';
@@ -520,7 +520,8 @@ function HostLogin({ harness, host, onView }: { harness: Harness; host: string; 
   );
 }
 
-const Check = ({ on }: { on: boolean }) => (
+/** The mark before a menu's entry that is chosen; its room where it is not. */
+export const Check = ({ on }: { on: boolean }) => (
   <span className="agent-check" aria-hidden>
     {on ? '✓' : ''}
   </span>
@@ -546,6 +547,11 @@ export function RunsOn({ item }: { item: Item }) {
     return () => void (live = false);
   }, [starting, codex]);
   if (among) return null;
+  // on another machine than Obeya's: its name; until it has a workspace, the one the owner chose
+  const on = item.workspace ?? item.keptIn;
+  const host = on ? hostOf(on) : (item.machine?.host ?? undefined);
+  const where = (says: string) => (host ? `${says}. ${t.machinePick.says(host, false)}` : says);
+  const there = host && ` · ${host}`;
   const efforts = t.config.agents.efforts;
   if (item.runsOn) {
     const { harness, model, effort } = item.runsOn;
@@ -554,21 +560,23 @@ export function RunsOn({ item }: { item: Item }) {
     const listed = view?.harnesses.find((h) => h.id === harness)?.models.find((m) => m.id === model);
     const name = harness === 'opencode' ? modelLabel(harness, { value: model, ...(listed?.name ? { name: listed.name } : {}) }) : codex ? (listed?.name ?? model) : modelName(model);
     return (
-      <span className="runs-on" title={t.talk.runsOn(t.harnesses[harness], model, effort && efforts[effort])}>
+      <span className="runs-on" title={where(t.talk.runsOn(t.harnesses[harness], model, effort && efforts[effort]))}>
         {/* Gemini's models carry their harness's name already (Gemini 4 Neon) */}
         {name.startsWith(t.harnesses[harness]) ? name : `${t.harnesses[harness]} · ${name}`}
         {effort && ` · ${t.agentPick.chosenEffort(efforts[effort])}`}
+        {there}
       </span>
     );
   }
   if (!starting || !view) return null;
   const group = view.agents.worker;
   const own = item.agent ?? {};
-  const on = own.harness && own.model ? { harness: own.harness, model: own.model } : group;
-  const label = [agentLabel(view, on.harness, on.model), t.agentPick.chosenEffort(efforts[own.effort ?? group.effort])].join(' · ');
+  const runs = own.harness && own.model ? { harness: own.harness, model: own.model } : group;
+  const label = [agentLabel(view, runs.harness, runs.model), t.agentPick.chosenEffort(efforts[own.effort ?? group.effort])].join(' · ');
   return (
-    <span className="runs-on" title={t.talk.startsOn(label)}>
+    <span className="runs-on" title={where(t.talk.startsOn(label))}>
       {label}
+      {there}
     </span>
   );
 }

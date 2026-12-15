@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { Notice } from '../core/types';
 import { waitingOn } from '../core/card';
-import type { AgentSetting } from '../core/agents';
+import { AGENT_DEFAULTS, type AgentSetting, type HarnessView } from '../core/agents';
 import type { CanvasConfig, ConfigProblem, ConfigView } from '../core/config';
 import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
@@ -85,6 +85,110 @@ describe("the owner's choice of model and effort", () => {
     expect(second.session).not.toBe(first.session);
     expect(first.session.closed).toBe(true);
     expect(second.session.spec.role).toBe('coordinator');
+  });
+});
+
+describe('the machine and model the owner names with a command', () => {
+  const harnesses: HarnessView[] = [
+    { id: 'claude', ready: true, models: [{ id: 'fable', resolved: 'claude-fable-5-2' }, { id: 'opus', resolved: 'claude-opus-5-5' }] },
+    { id: 'codex', ready: true, models: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', efforts: ['low', 'medium', 'high'] }] },
+  ];
+  let k: Commander;
+  let listed: Promise<HarnessView[]>;
+  beforeEach(async () => {
+    listed = Promise.resolve(harnesses);
+    board.canvas.repos[0]!.machines = [{ name: 'desk', host: null }, { name: 'gpu-box', host: 'gpu-box' }];
+    board.showPools(() => [{ repo: 'home', hosts: [{ name: 'desk', here: true, slots: 1, total: 2, cards: ['x'], busy: ['x'], workspaces: [] }, { name: 'gpu-box', slots: 2, total: 2, cards: [], busy: [], workspaces: [] }] }]);
+    k = new Commander({
+      board,
+      runtime,
+      cwd: '/r',
+      execute: (c) => void executed.push(c),
+      delayMs: 20,
+      agents: { harnesses: () => listed, setting: (role) => AGENT_DEFAULTS[role] },
+      canvases: () => [{ id: 'other', name: 'Other', machines: [{ name: 'attic', host: 'attic' }, { name: 'cellar', host: 'cellar' }] }, { id: 'plain', name: 'Plain' }],
+    });
+    await settle();
+  });
+  const act = async (...actions: Record<string, unknown>[]) => {
+    const r = await say(k, 'los', 'act', { actions, confirm: 'Los.' });
+    k.arm(r.heard.token!);
+    await ran(k);
+    return r;
+  };
+  /** What the tool answered, where it refused. */
+  const refused = async (action: Record<string, unknown>) => {
+    const heard = k.hear('los', {});
+    await settle();
+    const s = runtime.last;
+    const r = await s.call('act', { actions: [action], confirm: 'Los.' });
+    s.emit({ type: 'idle' });
+    await heard;
+    expect(executed).toEqual([]);
+    return JSON.stringify(r);
+  };
+
+  test('a new card is created and started on them; the Coordinator reads which machines and models there are', async () => {
+    const { brief } = await act({ do: 'new_card', title: 'Export', body: 'CSV', start: true, machine: 'gpu-box', model: 'Fable', effort: 'max' });
+    expect(executed).toMatchObject([{ do: 'newCard', title: 'Export', start: true, on: { machine: { host: 'gpu-box' }, agent: { harness: 'claude', model: 'fable', effort: 'max' } } }]);
+    expect(brief).toContain('its agents work on the first with room of desk (this machine, no room now), gpu-box (room for 2 now)');
+    expect(brief).toContain('Claude Code: fable (Fable 5.2), opus (Opus 5.5); Codex: gpt-#-sol (');
+    expect(brief).toContain('A card nothing was chosen for runs on Claude Code · Opus, effort high.');
+  });
+
+  test('a card there is started on them, or keeps them for later with run_on; its line says what was chosen', async () => {
+    const a = board.create({ title: 'Export', x: 0, y: 0 });
+    await act({ do: 'start', card: tag(a), model: 'Codex' });
+    await act({ do: 'run_on', card: tag(a), machine: 'desk' });
+    expect(executed).toEqual([
+      { do: 'start', card: a.id, on: { agent: { harness: 'codex', model: 'gpt-#-sol' } } },
+      { do: 'runOn', card: a.id, on: { machine: { host: null } } },
+    ] as Command[]);
+    board.chooseMachine(a.id, { host: 'gpu-box' });
+    board.chooseAgent(a.id, { harness: 'claude', model: 'fable' });
+    expect((await act({ do: 'run_on', card: tag(a), machine: 'any', model: 'settings' })).brief).toContain('(chosen for it: on gpu-box, with Claude Code fable)');
+    expect(executed.at(-1)).toEqual({ do: 'runOn', card: a.id, on: { machine: null, agent: null } } as Command);
+  });
+
+  test('a card waiting for room on a machine changes it, rather than being refused as started', async () => {
+    const a = board.create({ title: 'Export', x: 0, y: 0 });
+    board.chooseMachine(a.id, { host: 'gpu-box' });
+    board.work(a.id, { queue: JSON.stringify({ workspace: 'slots', since: new Date().toISOString() }) as never });
+    const { brief } = await act({ do: 'start', card: tag(a), machine: 'desk' });
+    expect(brief).toContain('waits for a free slot on gpu-box, the machine chosen for it');
+    expect(executed).toEqual([{ do: 'runOn', card: a.id, on: { machine: { host: null } } }] as Command[]);
+  });
+
+  test('the first command after a start waits until the models are known', async () => {
+    let list!: (h: HarnessView[]) => void;
+    listed = new Promise((r) => (list = r));
+    const first = new Commander({ board, runtime, cwd: '/r', execute: () => {}, delayMs: 20, agents: { harnesses: () => listed, setting: (role) => AGENT_DEFAULTS[role] } });
+    const heard = first.hear('los', {});
+    await settle();
+    expect(runtime.sessions).toHaveLength(0);
+    list(harnesses);
+    await settle();
+    expect(runtime.last.inbox.at(-1)).toContain('fable (Fable 5.2)');
+    runtime.last.call('reply', { confirm: 'Ja.' });
+    runtime.last.emit({ type: 'idle' });
+    await heard;
+  });
+
+  test('a card on another canvas is checked against the machines there', async () => {
+    await act({ do: 'new_card', title: 'Export', body: '', canvas: 'Other', machine: 'cellar' });
+    expect(executed).toMatchObject([{ do: 'newCard', canvas: 'other', on: { machine: { host: 'cellar' } } }]);
+    executed = [];
+    expect(await refused({ do: 'new_card', title: 'Export', body: '', canvas: 'Plain', machine: 'gpu-box' })).toContain('only on the machine Obeya runs on');
+  });
+
+  test('is refused where it cannot be had, and nothing is done', async () => {
+    const a = board.create({ title: 'Export', x: 0, y: 0 });
+    expect(await refused({ do: 'start', card: tag(a), machine: 'attic' })).toContain('no machine attic');
+    expect(await refused({ do: 'start', card: tag(a), model: 'Llama' })).toContain('no model Llama');
+    expect(await refused({ do: 'run_on', card: tag(a) })).toContain('name what changes');
+    expect(await refused({ do: 'delete', card: tag(a), machine: 'desk' })).toContain('machine, model and effort go with');
+    board.work(a.id, { state: 'working' });
+    expect(await refused({ do: 'run_on', card: tag(a), machine: 'desk' })).toContain('stays on the machine and model it began on');
   });
 });
 

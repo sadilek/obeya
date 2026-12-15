@@ -1,7 +1,7 @@
 // An idea under discussion, and the prototypes built of it.
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { Item, NextStep, RepoRef } from '../core/types';
+import type { ClonePool, Item, NextStep, RepoRef } from '../core/types';
 import { archiveRefusal } from '../core/card';
 import { Body, Inline } from './markdown';
 import { cardDraft } from './draft';
@@ -28,6 +28,7 @@ export function IdeaView({
   onTell,
   choice,
   repos,
+  pools,
   error,
 }: {
   item: Item;
@@ -40,6 +41,7 @@ export function IdeaView({
   onTell: Tell;
   choice: RepoChoice;
   repos: RepoRef[];
+  pools?: ClonePool[] | undefined;
   error: ReactNode;
 }) {
   const idea = item.idea!;
@@ -142,7 +144,7 @@ export function IdeaView({
                 {t.idea.prototype}
               </button>
             )}
-            <CardAgentPick item={item} act={act} />
+            <CardAgentPick item={item} repo={repo} pools={pools} act={act} />
             {idea.status !== 'parked' && (
               <button className={btn('park')} onClick={() => act({ action: 'park' }, { close: true, ack: t.idea.parked })}>
                 {t.idea.park}

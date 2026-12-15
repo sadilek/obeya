@@ -291,6 +291,23 @@ const de = {
     more: (n: number) => `${n} weitere`,
     none: 'Kein Modell passt.',
   },
+  /** Beside the chip, where a repository's tasks work on several machines: the one this card's agent works on. */
+  machinePick: {
+    /** The menu's heading; `idea`: on an idea, whose own agent thinks it through on this machine. */
+    head: (idea: boolean): string => (idea ? 'Wo die Aufgabe daraus gebaut wird' : 'Wo der Agent arbeitet'),
+    /** On hover: where the agent works, or on an idea where its task is built (`idea`). */
+    says: (machine: string, idea: boolean) => (idea ? `Gebaut wird auf ${machine}` : `Arbeitet auf ${machine}`),
+    saysAny: (idea: boolean): string => (idea ? 'Gebaut wird auf dem ersten Rechner mit Platz' : 'Arbeitet auf dem ersten Rechner mit Platz'),
+    hint: 'Klicken, um für diese Karte einen Rechner zu wählen.',
+    any: 'Erster Rechner mit Platz',
+    /** Beside a machine: how many tasks could start there now, or why none. */
+    room: (n: number) => `${n} frei`,
+    noSlot: 'kein Slot frei',
+    noWorkspace: 'kein Workspace frei',
+    unreachable: 'nicht erreichbar',
+    waits: 'Ist auf dem gewählten Rechner kein Platz, wartet die Aufgabe, bis dort einer frei wird.',
+    reset: 'Ersten Rechner mit Platz nehmen',
+  },
   /** A newer version of a harness (`name`: Claude Code, Codex) that is out, in a card's menu of models and in the Configuration's agents. */
   harnessUpdate: {
     /** `host`: the line for that host's installation, which is at `now` there; none: this machine's. */
@@ -683,6 +700,14 @@ const de = {
       `Außerdem wartet sie auf ${cards.map((c) => `„${c.title}“${c.notStarted ? ' (noch nicht gestartet)' : ''}`).join(', ')}: Du hast die Karten verbunden.`,
     workspace: 'Wartet auf Workspace',
     slot: 'Wartet auf freien Slot',
+    /** Where the owner chose the machine: the state, why on the card, and the same at length. */
+    machine: (on: string) => `Wartet auf ${on}`,
+    machineWhy: (on: string) => ({ none: `Auf ${on} ist kein Workspace frei.`, dirty: `Auf ${on} haben die freien Workspaces nicht committete Änderungen.`, slots: `Auf ${on} sind alle Slots belegt.` }),
+    machineLong: (on: string) => ({
+      none: `Auf ${on}, dem Rechner, den du gewählt hast, ist kein Workspace frei, oder er ist nicht erreichbar. Die Aufgabe startet von selbst, sobald dort Platz ist. Du kannst auch einen anderen Rechner wählen.`,
+      dirty: `Auf ${on}, dem Rechner, den du gewählt hast, hat jeder freie Workspace nicht committete Änderungen. Die Aufgabe startet von selbst, sobald dort einer sauber ist. Du kannst auch einen anderen Rechner wählen.`,
+      slots: `Auf ${on}, dem Rechner, den du gewählt hast, arbeiten so viele Agenten, wie er Slots hat. Die Aufgabe startet von selbst, sobald dort einer fertig ist. Du kannst auch einen anderen Rechner wählen.`,
+    }),
     paused: 'Wartet: Leinwand pausiert',
     pausedWhy: 'Die Agenten dieser Leinwand sind pausiert.',
     pausedLong: 'Die Agenten dieser Leinwand sind pausiert: Die Aufgabe startet von selbst, sobald du sie fortsetzt (▶ bei der Leinwand in der Leinwandliste).',
@@ -817,6 +842,8 @@ const de = {
     repoDown: 'Das Repository dieser Karte läuft gerade nicht auf dieser Leinwand.',
     notProposal: 'Das ist kein Vorschlag mehr.',
     agentStarted: 'Der Agent dieser Karte arbeitet schon und bleibt, worauf er begann.',
+    machineBound: 'Die bisherige Arbeit an dieser Karte liegt schon auf einem Rechner; dort geht sie weiter.',
+    noMachine: 'Auf diesem Rechner arbeiten keine Agenten für das Repository der Karte.',
     notSuperseded: 'Der Agent hat diese Karte nicht zurückgezogen oder ersetzt.',
     revising: 'Der Vorschlag wird gerade überarbeitet. Gleich ist er da.',
     planCard: 'Das kommt aus dem Plan-Dokument; geändert wird es dort.',
@@ -2848,6 +2875,19 @@ const en: Strings = {
     more: (n: number) => `${n} more`,
     none: 'No model matches.',
   },
+  machinePick: {
+    head: (idea: boolean) => (idea ? 'Where its task is built' : 'Where the agent works'),
+    says: (machine: string, idea: boolean) => (idea ? `Will be built on ${machine}` : `Works on ${machine}`),
+    saysAny: (idea: boolean) => (idea ? 'Will be built on the first machine with room' : 'Works on the first machine with room'),
+    hint: 'Click to choose a machine for this card.',
+    any: 'First machine with room',
+    room: (n: number) => `${n} free`,
+    noSlot: 'no slot free',
+    noWorkspace: 'no workspace free',
+    unreachable: 'not reachable',
+    waits: 'If the chosen machine has no room, the task waits until it does.',
+    reset: 'Use the first machine with room',
+  },
   harnessUpdate: {
     out: (name: string, version: string, host?: string, now?: string) => (host ? `${name} ${version} is out, ${host} has ${now}` : `${name} ${version} is out`),
     button: 'Update',
@@ -3188,6 +3228,13 @@ const en: Strings = {
       `It also waits for ${cards.map((c) => `“${c.title}”${c.notStarted ? ' (not started yet)' : ''}`).join(', ')}: you connected the cards.`,
     workspace: 'Waiting for a workspace',
     slot: 'Waiting for a free slot',
+    machine: (on: string) => `Waiting for ${on}`,
+    machineWhy: (on: string) => ({ none: `No workspace is free on ${on}.`, dirty: `The free workspaces on ${on} have uncommitted changes.`, slots: `All slots on ${on} are taken.` }),
+    machineLong: (on: string) => ({
+      none: `No workspace is free on ${on}, the machine you chose, or it cannot be reached. The task starts by itself as soon as there is room. You can also choose another machine.`,
+      dirty: `Every free workspace on ${on}, the machine you chose, has uncommitted changes. The task starts by itself as soon as one is clean. You can also choose another machine.`,
+      slots: `${on}, the machine you chose, has as many agents at work as it has slots. The task starts by itself as soon as one is done. You can also choose another machine.`,
+    }),
     paused: 'Waiting: canvas paused',
     pausedWhy: "This canvas's agents are paused.",
     pausedLong: "This canvas's agents are paused: the task starts by itself once you resume them (▶ on the canvas's row in the canvas list).",
@@ -3306,6 +3353,8 @@ const en: Strings = {
     repoDown: 'This card’s repository does not run on this canvas right now.',
     notProposal: 'This is no longer a proposal.',
     agentStarted: 'This card’s agent is at work already and stays on what it began on.',
+    machineBound: 'The work on this card so far lies on a machine already; it goes on there.',
+    noMachine: 'No agents work on that machine for the card’s repository.',
     notSuperseded: 'Its agent has not withdrawn or replaced this card.',
     revising: 'The proposal is being reworked. It will be there in a moment.',
     planCard: 'This comes from the plan doc; it is changed there.',
@@ -5113,6 +5162,7 @@ function restartPausedLabel(i: { state: CardState; need?: Need }): string {
 function queueLabel(q: Queue): string {
   if ('checking' in q) return t.queue.checking;
   if ('paused' in q) return t.queue.paused;
+  if ('workspace' in q && q.on) return t.queue.machine(q.on);
   if ('workspace' in q) return q.workspace === 'slots' ? t.queue.slot : t.queue.workspace;
   return t.queue.waiting;
 }

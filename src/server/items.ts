@@ -245,6 +245,7 @@ function work(r: CardRow, themeNow?: ThemeNow): Partial<Item> {
     ...(r.app && r.workspace && !r.parked ? { app: r.app } : {}),
     ...(r.session_id && r.model ? { runsOn: { harness: sessionHarness(r.session_id), model: r.model, ...(r.effort ? { effort: r.effort as AgentEffort } : {}) } } : {}),
     ...(r.agent ? { agent: cardAgentOf(r.agent) } : {}),
+    ...(r.machine ? { machine: fromJson(r.machine) } : {}),
     ...(r.spent ? { spent: r.spent } : {}),
   };
 }

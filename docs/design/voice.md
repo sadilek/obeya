@@ -184,7 +184,7 @@ several seconds where the button "Approve" is immediate.
 
 A Coordinator turn reads the transcript as speech that may be misheard (typed words as written, and
 it knows which, and in which field, also for words dictated into a field and sent from there) and either acts or replies. One sentence may give up to 20
-actions: new card, new idea, a review card for a pull request, start, out of the queue, note,
+actions: new card, new idea, a review card for a pull request, start, what a card runs on, out of the queue, note,
 answer, feedback, approve, accept, dismiss or keep (a proposal its agent withdrew or replaced),
 revise, pause, resume, stop, snooze, wake, remember, work retrospective, grouping and ungrouping
 cards, renaming a group, merging and deleting planned tasks, `configure` (see The Configuration
@@ -224,6 +224,22 @@ window follows the command's.
 Asking for an opinion or a way forward, with no agent on the open card, makes an idea with the
 owner's words (see Ideas); a question of fact gets a reply. With a card open the Coordinator gets its
 worker's whole summary, so "lege eine Folgeaufgabe für den ambient-Ton an" gets the context from it.
+
+#### The machine and model of a card
+
+With any action that creates a card or starts an agent the owner may name what it runs on („leg eine
+Aufgabe an und starte sie auf der gpu-box mit Fable“): a machine of the card's repository, a model by
+its name or id or a harness alone, an effort, each alone or together. They are chosen for the card as
+at its buttons (see Harnesses, models and effort, and Choosing the machine, in Agents and
+workspaces), before it starts; on a project, for each workstream it starts. Without starting it, the
+owner changes them on a card that waits to start, in the queue too („die soll doch auf dem Mac
+laufen“), and takes them back ("any" machine, the settings' model). The Coordinator hears each
+repository's machines with the room they have now, the models the harnesses here offer (of OpenCode's
+many only the number), and on each card's line what was chosen for it, or where and on what its agent
+works. A machine, model or effort there is not goes back to it with those there are, and nothing is
+done; one that could be several models, with those it could be, to ask the owner. If the choice no
+longer holds when the undo window ends, the action is not done either, and the card says why: an
+agent started elsewhere than the owner said would be worse than none.
 
 #### Other commands
 

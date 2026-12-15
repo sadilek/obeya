@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { RepoAdapter } from '../adapters/types';
 import { cardTag } from '../core/card-number';
 import { drawnWaits, inQueue, movable, notStarted, queueOrder, reach, startable, waitsOn } from '../core/queue';
-import { type Item, UNDO_HOLD_MS, type Wait } from '../core/types';
+import { type Item, machineOf, UNDO_HOLD_MS, type Wait } from '../core/types';
 import { finished, landedWork, nameless, titleFrom } from '../core/card';
 import { BadRequest, type Board, TITLE_MAX } from './board';
 import { ACTIVE } from './items';
@@ -677,7 +677,9 @@ export class Coordinator {
       const shortage = e instanceof BadRequest ? shortageOf(e.code) : undefined;
       if (!shortage) return this.o.board.log(cardId, 'error', 'obeya', messageOf(e), { code: e instanceof BadRequest ? e.code : undefined });
       this.setQueue(cardId, { workspace: shortage, ...unheld }, since);
-      this.o.board.log(cardId, 'state', 'obeya', { none: this.o.board.t.coordinator.noWorkspace, dirty: this.o.board.t.coordinator.dirtyWorkspaces, slots: this.o.board.t.coordinator.noSlot }[shortage]);
+      const t = this.o.board.t.coordinator;
+      const on = this.chosen(card);
+      this.o.board.log(cardId, 'state', 'obeya', on ? t.noWorkspaceOn(on, shortage) : { none: t.noWorkspace, dirty: t.dirtyWorkspaces, slots: t.noSlot }[shortage]);
     };
     try {
       // git makes its workspace ready in the background; what goes wrong there its card says itself, but that the clone
@@ -686,6 +688,11 @@ export class Coordinator {
     } catch (e) {
       refused(e);
     }
+  }
+
+  /** The name of the machine the owner chose for the card, where its work does not lie on one already (`kept_in`). */
+  private chosen(card: Item): string | undefined {
+    return card.keptIn ? undefined : machineOf(this.o.board.canvas.repos.find((r) => r.id === card.repo), card)?.name;
   }
 
   /** Queued cards start once nothing they wait for is in progress or queued any more. */
@@ -707,7 +714,7 @@ export class Coordinator {
     const waiting = queueOrder(items).filter(movable);
     // a repository whose workspaces are taken by a card waiting longer is not asked again
     const full = new Set<string | undefined>();
-    // cards waiting for a clone on one machine (`near`) that has none: asked again after a while, as for a full repository
+    // cards waiting for a clone on one machine (`near`, or the one the owner chose) that has none: asked again after a while, as for a full repository
     let again = false;
     const paused = !!this.o.paused?.();
     // cards whose waits ended in this pass
@@ -718,8 +725,10 @@ export class Coordinator {
     for (const f of items.filter((i) => i.waitsForClone && !i.repoDown)) {
       const hands = this.o.repoFor(f);
       const near = this.o.board.row(f.id).kept_in;
-      if (!full.has(f.repo) && hands.workspaces.leasable(true, near) && hands.workers.takeClone(f.id)) continue;
-      if (near) again = true;
+      // a finished card's follow-up takes any
+      const on = f.finishing ? undefined : f.machine?.host;
+      if (!full.has(f.repo) && hands.workspaces.leasable(true, near, on) && hands.workers.takeClone(f.id)) continue;
+      if (near || on !== undefined) again = true;
       else full.add(f.repo);
     }
     for (const w of waiting) {
@@ -747,15 +756,19 @@ export class Coordinator {
           this.o.board.log(w.id, 'state', 'obeya', this.o.board.t.coordinator.canvasPaused);
           continue;
         }
-        // a card whose branch a clone keeps takes one on that clone's machine: none there leaves the others to the cards behind it
+        // a card whose branch a clone keeps takes one on that clone's machine, one the owner chose a machine for one there: none there leaves the others to the cards behind it
         const near = this.o.board.row(w.id).kept_in;
-        if (full.has(w.repo) || !this.o.repoFor(w).workspaces.leasable(false, near)) {
-          if (near) again = true;
+        const bound = !!near || !!w.machine;
+        if (full.has(w.repo) || !this.o.repoFor(w).workspaces.leasable(false, near, w.machine?.host)) {
+          if (bound) again = true;
           else full.add(w.repo);
           continue;
         }
         this.startNow(w.id, w.queue!.workspace === 'slots' ? this.o.board.t.coordinator.slotFree : this.o.board.t.coordinator.workspaceFree, begun);
-        if (this.o.board.item(w.id)?.queue) full.add(w.repo);
+        if (this.o.board.item(w.id)?.queue) {
+          if (bound) again = true;
+          else full.add(w.repo);
+        }
         continue;
       }
       const q = w.queue as { behind: string[]; reason: string; buildsOn?: string[]; manualWait?: string[] };

@@ -369,6 +369,7 @@ canvases = await Canvases.start(
     agents: (role) => agentSetting(home, role, harnesses.preferred()),
     limits,
     ready: (h) => harnesses.ready(h),
+    harnesses: () => harnesses.view(),
     settings: (path) => config.repoSettings(path),
   },
   // the canvas the setup assistant created gets a first card that says what to try

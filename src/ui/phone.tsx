@@ -7,7 +7,7 @@
 // what was typed but not sent survives a reload. It holds one WebSocket for every canvas.
 
 import { type ComponentProps, Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CanvasInfo, CanvasSnapshot, Item, RepoRef, TalkRef, Usage } from '../core/types';
+import type { CanvasInfo, CanvasSnapshot, ClonePool, Item, RepoRef, TalkRef, Usage } from '../core/types';
 import { finishedArchivable, forYou, needsYou, openQuestions, toCheck, unreadAnswers } from '../core/card';
 import { api, cardsOn, onNotice, phoneInUse, setCanvas, useEveryCanvas, type Where } from './api';
 import { enterBreaksLines } from './composer';
@@ -352,6 +352,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
           items={opened ? snaps[opened.canvas.id]!.items : []}
           allItems={all.map((x) => x.item)}
           repos={opened ? snaps[opened.canvas.id]!.canvas.repos : []}
+          pools={opened && snaps[opened.canvas.id]!.workspaces}
           // the snapshots are still on their way, or the card went (archived, deleted)
           gone={Object.keys(snaps).length === canvases.length}
           several={several}
@@ -574,6 +575,7 @@ function PhoneCardPage({
   items,
   allItems,
   repos,
+  pools,
   gone,
   several,
   panel,
@@ -588,6 +590,7 @@ function PhoneCardPage({
   /** Every live card across all canvases, so cross-canvas links open in place without reloading. */
   allItems: Item[];
   repos: RepoRef[];
+  pools: ClonePool[] | undefined;
   /** Every canvas's snapshot is there: a card that is not went. */
   gone: boolean;
   several: boolean;
@@ -655,6 +658,7 @@ function PhoneCardPage({
                   item={i}
                   all={items}
                   repos={repos}
+                  pools={pools}
                   parent={i.parent ? items.find((x) => x.id === i.parent) : undefined}
                   from={i.from ? items.find((x) => x.id === i.from) : undefined}
                   {...detail}

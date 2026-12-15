@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AdoptedBranch, BrowserView, CardEvent, ChangeSize, DeviceView, CardKind, CardState, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
+import type { AdoptedBranch, BrowserView, CardEvent, CardMachine, ChangeSize, DeviceView, CardKind, CardState, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
 import type { CardAgent } from '../core/agents';
 import type { RepoCommands } from '../core/config';
 import type { CardFile } from '../core/files';
@@ -51,6 +51,8 @@ export interface CardRow {
   spent: number | null;
   /** The harness, model and effort the owner chose for the card's agent, over its group's. */
   agent: Json<CardAgent> | null;
+  /** The machine the owner chose for the card's workspace; null: the first with room. */
+  machine: Json<CardMachine> | null;
   /** Leased clone and branch while a worker has the card. */
   workspace: string | null;
   branch: string | null;
@@ -684,6 +686,8 @@ export const MIGRATIONS = [
   'ALTER TABLE events ADD COLUMN takes_up INTEGER;',
   // A command or look-up stopped by its model, and a look-up thread's chosen model.
   'ALTER TABLE talk ADD COLUMN model_offer TEXT; ALTER TABLE talk ADD COLUMN thread_model TEXT;',
+  // the machine the owner chose for a card's workspace (`CardRow.machine`)
+  'ALTER TABLE cards ADD COLUMN machine TEXT;',
 ];
 
 /**

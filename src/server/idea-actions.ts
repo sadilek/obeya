@@ -408,6 +408,7 @@ export class IdeaActions {
     const task = this.board.create({ title: split.title, body: `${split.brief}\n\n${t.settledTask(idea.title)}`, from: cardId, ...(images.length ? { images } : {}) });
     // its worker runs on what the idea's agents do
     if (idea.agent) this.board.chooseAgent(task.id, idea.agent);
+    if (idea.machine) this.board.chooseMachine(task.id, idea.machine);
     this.board.log(task.id, 'state', 'owner', t.settledFrom(idea.title));
     this.board.setIdea(cardId, { split: undefined });
     this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(idea.title), answer: t.splitOffAnswer(split.title), by: 'owner' });

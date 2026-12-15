@@ -651,7 +651,7 @@ export interface CardWorkspaces {
   list(): { path: string; card_id: string | null }[];
   leasedBy(cardId: string): string | null;
   lease(cardId: string, branch: string, o?: LeaseOptions): Lease;
-  leasable(overSlots?: boolean, near?: string | null): boolean;
+  leasable(overSlots?: boolean, near?: string | null, on?: string | null): boolean;
   pool(busy: string[]): PoolHost[];
   keepLeftovers(path: string, host?: string): Promise<string | null>;
   hasWork(cardId: string): Promise<boolean>;
@@ -697,6 +697,8 @@ export interface CardWorkspaces {
 export interface LeaseOptions {
   overSlots?: boolean;
   from?: string | null;
+  /** The machine the owner chose for the card (null: the one Obeya runs on): a clone there or none, unless `from` binds it to another. */
+  on?: string | null;
   start?: () => Promise<string | null>;
   /**
    * The card works on a branch of the owner's that existed before it (`adoptStart`): asked before
@@ -1092,7 +1094,8 @@ export class Workspaces implements CardWorkspaces {
    * machine with a free slot, a worktree only while this machine has one; `overSlots` takes one on
    * a busy machine when none has a slot (an owner's question to a finished card, which should not wait).
    * `from`: the clone that holds the card's branch since its workspace was taken from it (`evict`):
-   * that one, or another on its machine, which takes the branch from it.
+   * that one, or another on its machine, which takes the branch from it. `on`: the machine the owner
+   * chose for the card, which alone counts.
    */
   lease(cardId: string, branch: string, o: LeaseOptions = {}): Lease {
     const own = this.leasedBy(cardId);
@@ -1103,7 +1106,7 @@ export class Workspaces implements CardWorkspaces {
       this.releasing.delete(cardId);
       return { path: own, ready: this.preparing.get(cardId) ?? null };
     }
-    if (this.o.mode === 'clones') return this.leaseClone(cardId, branch, !!o.overSlots, o.from ?? null, o.start, o.adopt, !!o.keep);
+    if (this.o.mode === 'clones') return this.leaseClone(cardId, branch, !!o.overSlots, o);
     if (!o.overSlots && !this.room(null)) throw new WorkspaceError(SHORT_TEXT.slots, SHORT_CODE.slots);
     return this.leaseWorktree(cardId, branch, o.start, o.adopt, !!o.keep);
   }
@@ -1143,11 +1146,12 @@ export class Workspaces implements CardWorkspaces {
    * there is a slot for its worker; a clone must be free and clean, on a machine with a free slot.
    * Cards waiting for one ask on every change of the board: it answers from the last looks at the
    * free clones (`place`), and a look that finds one clean now changes the board.
-   * `overSlots`: whether `lease` with it would; `near`: for a card whose branch that clone holds (`lease` with `from`).
+   * `overSlots`: whether `lease` with it would; `near`: for a card whose branch that clone holds (`lease` with `from`);
+   * `on`: for a card the owner chose that machine for.
    */
-  leasable(overSlots = false, near: string | null = null): boolean {
+  leasable(overSlots = false, near: string | null = null, on?: string | null): boolean {
     if (this.o.mode === 'worktrees') return overSlots || this.room(null);
-    return 'path' in this.place(overSlots, near);
+    return 'path' in this.place(overSlots, near, on);
   }
 
   /** The machines in the order a new card looks for room; a machine whose clones are registered but no longer configured comes last. */
@@ -1179,14 +1183,16 @@ export class Workspaces implements CardWorkspaces {
    * before one not looked at yet, and looks again in the background at those whose look is older
    * than RECHECK_MS or that were never looked at, a look that changes the answer changing the board.
    * `near`: the clone that holds the card's branch, which goes first; only its machine's clones count,
-   * since git takes the branch from it only on the same machine.
+   * since git takes the branch from it only on the same machine. `on`: the machine the owner chose
+   * for the card, whose clones alone count likewise.
    */
-  private place(overSlots: boolean, near: string | null = null): { path: string } | { short: WorkspaceShortage } {
+  private place(overSlots: boolean, near: string | null = null, on?: string | null): { path: string } | { short: WorkspaceShortage } {
+    const only = near === null ? on : hostName(near);
     const free = this.list()
-      .filter((w) => !w.card_id && (near === null || hostName(w.path) === hostName(near)))
+      .filter((w) => !w.card_id && (only === undefined || hostName(w.path) === only))
       .sort((a, b) => Number(b.path === near) - Number(a.path === near));
     if (!free.length) return { short: 'none' };
-    const machines = near === null ? this.machines() : [hostName(near)];
+    const machines = only === undefined ? this.machines() : [only];
     const roomy = machines.filter((m) => this.room(m));
     let full = false;
     let dirty = false;
@@ -2284,9 +2290,9 @@ export class Workspaces implements CardWorkspaces {
    * card's branch. One that is not clean now gives way to the next `place` finds, the lease moving
    * there; where none is left, `ready` fails with the shortage.
    */
-  private leaseClone(cardId: string, branch: string, overSlots: boolean, from: string | null, start?: () => Promise<string | null>, adopt?: () => Promise<string | null>, keep = false): Lease {
+  private leaseClone(cardId: string, branch: string, overSlots: boolean, { from = null, on, start, adopt, keep }: LeaseOptions): Lease {
     const looking = new Set(this.looking.keys());
-    const found = this.place(overSlots, from);
+    const found = this.place(overSlots, from, on);
     if ('short' in found) throw new WorkspaceError(SHORT_TEXT[found.short], SHORT_CODE[found.short]);
     // a look `place` began at the clone just now is the look below, unless git is still busy there
     const begun = looking.has(found.path) || this.clears.has(found.path) || stopping.has(found.path) ? undefined : this.looking.get(found.path);
@@ -2302,7 +2308,7 @@ export class Workspaces implements CardWorkspaces {
           // given back first: the shortage, where no other is left, counts it as the dirty clone it is
           this.free(path);
           this.looks.set(path, { ...seen, at: Date.now() });
-          const next = this.place(overSlots, from);
+          const next = this.place(overSlots, from, on);
           // what the last clone was found with goes along: changed files, or why git failed there
           const why = seen.files?.length ? `${path}: ${seen.files.join(', ')}` : seen.error ? `${path}: ${seen.error}` : '';
           if ('short' in next) throw new WorkspaceError(`${SHORT_TEXT[next.short]}${why ? ` (${why})` : ''}`, SHORT_CODE[next.short]);

@@ -87,7 +87,9 @@ canvas. In "Agents and models" you choose which harness (Claude Code, Codex, Gem
 each group of agents runs on, and in its "At the limit" column another harness for the group to
 switch to while its own is at its usage limit; without one, its agents wait until the limit resets.
 If the limit stops a worker in the middle of its work, its card offers "Continue with Codex" (or
-another harness). The chip button among a card's buttons sets harness and model for that card alone.
+another harness). The chip button among a card's buttons sets harness and model for that card alone; where a repository's
+agents work on several machines, the button beside it sets the machine. Or tell Obeya: "start this on
+the gpu-box with Fable".
 When Claude Code or Codex has an update, Obeya offers it at a click; Gemini (the Antigravity
 CLI) keeps itself up to date.
 

@@ -1,6 +1,7 @@
 // The top bar's pills: a pending restart, an update of Obeya, of its source or of Bun, and the workspaces.
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { blockedOn, poolHost, roomOn, takenUp } from '../core/pool';
 import type { AppUpdate, CanvasInfo, BlockedClone, ClonePool, Item, PendingRestart, PoolHost, SourceUpdate } from '../core/types';
 import { api } from './api';
 import { Doc, Inline, plain } from './markdown';
@@ -276,15 +277,16 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
   const name = (repo: string) => canvas.repos.find((r) => r.id === repo)?.name ?? repo;
   const forWorkspace = items.filter((i) => (i.queue && 'workspace' in i.queue && i.queue.workspace !== 'slots') || i.waitsForClone).length;
   const forSlot = items.filter((i) => i.queue && 'workspace' in i.queue && i.queue.workspace === 'slots').length;
-  // a clone is taken from its card only while none is free and a card of its repository waits for one
-  const wanted = (p: ClonePool) =>
-    p.hosts.every((h) => h.cards.length + blocked(h) >= h.total) && items.some((i) => i.repo === p.repo && ((i.queue && 'workspace' in i.queue) || i.waitsForClone));
-  const blocked = (h: PoolHost) => h.blocked?.length ?? 0;
-  // a new card takes a free clone that is not blocked, on a machine whose busy workers leave it a slot
-  const room = (h: PoolHost) => Math.max(0, Math.min(h.slots - h.busy.length, h.total - h.cards.length - blocked(h)));
-  const free = (p: ClonePool) => p.hosts.reduce((n, h) => n + room(h), 0);
+  // a clone is taken from its card only while a card of its repository waits for one it could have: none is free on any machine, or on the one the owner chose for it
+  const wanted = (p: ClonePool, h: PoolHost) =>
+    takenUp(h) &&
+    items.some((i) => {
+      if (i.repo !== p.repo || !((i.queue && 'workspace' in i.queue) || i.waitsForClone)) return false;
+      return i.machine && !i.keptIn && !i.finishing ? poolHost(p.hosts, i.machine.host) === h : p.hosts.every(takenUp);
+    });
+  const free = (p: ClonePool) => p.hosts.reduce((n, h) => n + roomOn(h), 0);
   const total = (p: ClonePool) => p.hosts.reduce((n, h) => n + h.total, 0);
-  const blockedIn = (p: ClonePool) => p.hosts.reduce((n, h) => n + blocked(h), 0);
+  const blockedIn = (p: ClonePool) => p.hosts.reduce((n, h) => n + blockedOn(h), 0);
   const full = pools.every((p) => free(p) === 0);
   // the machines a pool names: those with clones or a clone's folder kept, and every other machine than this one
   const named = (p: ClonePool) => p.hosts.filter((h) => h.total > 0 || !h.here || h.kept?.length);
@@ -310,7 +312,7 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
                   {hosts.length > 1 && <span className="hint">{h.name}</span>}
                   <span className="slots" aria-hidden>
                     {Array.from({ length: h.total }, (_, i) => (
-                      <i key={i} className={i < h.busy.length ? 'on' : i < h.cards.length ? 'held' : i < h.cards.length + blocked(h) ? 'blocked' : undefined} />
+                      <i key={i} className={i < h.busy.length ? 'on' : i < h.cards.length ? 'held' : i < h.cards.length + blockedOn(h) ? 'blocked' : undefined} />
                     ))}
                   </span>
                 </span>
@@ -343,7 +345,7 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
                     canvases={canvases}
                     onOpen={(i) => opened(() => onOpen(i))}
                     onElsewhere={(c, card) => opened(() => onElsewhere(c, card))}
-                    onTake={wanted(p) ? onTake : undefined}
+                    onTake={wanted(p, h) ? onTake : undefined}
                     onKeep={onKeep}
                   />
                 )}

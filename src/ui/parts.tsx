@@ -211,7 +211,7 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
     (item.kind === 'question' && item.thread ? t.question.count(item.thread.answers, item.thread.files) : undefined) ??
     (asked === undefined ? undefined : excerpt(asked)) ??
     (item.queue && 'behind' in item.queue ? excerpt(waitReason(item.queue)) : undefined) ??
-    (item.queue && 'workspace' in item.queue ? t.queue.workspaceWhy[item.queue.workspace] : undefined) ??
+    (item.queue && 'workspace' in item.queue ? (item.queue.on ? t.queue.machineWhy(item.queue.on) : t.queue.workspaceWhy)[item.queue.workspace] : undefined) ??
     (item.queue && 'paused' in item.queue ? t.queue.pausedWhy : undefined) ??
     status ??
     (item.check !== undefined ? <CheckMeta note={item.check} /> : undefined) ??

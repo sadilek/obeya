@@ -404,7 +404,7 @@ export class Workers {
             return adoptedAt?.start ?? null;
           }
         : undefined;
-    const { path, ready } = asBadRequest(() => this.o.workspaces.lease(card.id, branch, { from: row.kept_in, ...(start ? { start } : {}), ...(adopt ? { adopt } : {}) }));
+    const { path, ready } = asBadRequest(() => this.o.workspaces.lease(card.id, branch, { from: row.kept_in, ...onMachine(card), ...(start ? { start } : {}), ...(adopt ? { adopt } : {}) }));
     this.bump(card.id);
     // the run before is not resumed, but the work retrospective still reads it
     if (row.session_id) this.o.board.log(card.id, 'state', 'obeya', this.o.board.t.worker.restarted(this.o.board.t.worker.earlierRun(row.session_id)));
@@ -3048,7 +3048,7 @@ export class Workers {
     if (!goesOnElsewhere(row)) return true;
     let lease: Lease;
     try {
-      lease = this.o.workspaces.lease(cardId, row.branch!, { overSlots: true, from: row.kept_in, keep: true });
+      lease = this.o.workspaces.lease(cardId, row.branch!, { overSlots: true, from: row.kept_in, ...onMachine(this.card(cardId)), keep: true });
     } catch (e) {
       if (e instanceof WorkspaceError && shortageOf(e.code)) {
         if (!row.awaits_clone) {
@@ -3876,5 +3876,8 @@ export class Workers {
     return i;
   }
 }
+
+/** The machine the owner chose for the card, as `lease` takes it. */
+const onMachine = (card: Item) => (card.machine ? { on: card.machine.host } : {});
 
 const permissionKey = (p: AskedPermission) => JSON.stringify([p.name, p.input]);

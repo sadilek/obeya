@@ -858,6 +858,28 @@ describe('Coordinator waits for a free workspace', () => {
     expect(board.events(b.id).some((e) => e.text.includes('Ein Workspace ist frei'))).toBe(true);
   });
 
+  test('a card waiting for the machine the owner chose does not hold up those behind it, and starts once another one is chosen', async () => {
+    await pool(2);
+    board.canvas.repos[0]!.machines = [{ name: 'desk', host: null }, { name: 'gpu-box', host: 'gpu-box' }];
+    const a = card('A');
+    board.chooseMachine(a.id, { host: 'gpu-box' });
+    k.request(a.id);
+    await settle();
+    // the machine has no clone
+    expect(item(a.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none', on: 'gpu-box' }, machine: { host: 'gpu-box' } });
+    expect(board.events(a.id).at(-1)!.text).toContain('Auf gpu-box ist kein Workspace frei');
+    const b = card('B');
+    k.request(b.id);
+    await scope(['src/b.ts']);
+    expect(item(b.id).state).toBe('working');
+    await settle();
+    expect(item(a.id).state).toBe('planned');
+    board.chooseMachine(a.id, null);
+    await settle();
+    expect(item(a.id).state).toBe('working');
+    expect(item(a.id).machine).toBeUndefined();
+  });
+
   test("a follow-up whose agent needs a full clone takes the next free one, before a queued card", async () => {
     await pool(1);
     const f = card('F');

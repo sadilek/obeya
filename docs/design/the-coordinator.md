@@ -116,7 +116,9 @@ its place in the queue ("Waiting for a workspace"), counting as ahead of the car
 by itself once one is free (looked for at every change of the board, and for dirty clones at least
 once a minute, since they can turn clean without one; see Workspaces for how free clones are looked at). Its reason ends in a link ("Change the number
 of clones", or "… of slots") that opens the configuration at that setting, since the owner may
-not know the pool is the limit nor where it is set. A start that fails for another reason drops the
+not know the pool is the limit nor where it is set. A card the owner chose a machine for waits for
+that one alone and leaves workspaces elsewhere to the cards after it (see Choosing the machine in
+Agents and workspaces). A start that fails for another reason drops the
 card back to planned, showing the error as the reason. Waiting cards are picked up again when Obeya
 starts.
 

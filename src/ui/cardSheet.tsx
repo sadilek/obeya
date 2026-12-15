@@ -2,7 +2,7 @@
 // boxes and buttons several kinds of card have.
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { CardAction, CardPatch, Item } from '../core/types';
+import type { CardAction, CardPatch, ClonePool, Item, RepoRef } from '../core/types';
 import { archiveRefusal, finishingUp, snoozable, stoppable } from '../core/card';
 import { api, type Field } from './api';
 import { Naming } from './cardLink';
@@ -10,6 +10,7 @@ import { CardIdRoom } from './cardNumber';
 import { plain } from './markdown';
 import { shownTitle } from './parts';
 import { AgentChoice, ContinueOn } from './agentPick';
+import { MachineChoice } from './machinePick';
 import { useFitHeight } from './fitHeight';
 import { contributorChoice, SnoozeMenu } from './snooze';
 import { clock as time, snoozeWhen, stateLabel, t } from './strings';
@@ -138,11 +139,21 @@ export function Later({ item, act }: { item: Item; act: Act }) {
 
 /**
  * Among a card's buttons, after those that start an agent: what that agent runs on, whichever of them
- * starts it, and where to change that for this card.
+ * starts it, on which machine where the repository has several, and where to change both for this card.
  */
-export function CardAgentPick({ item, act }: { item: Item; act: Act }) {
-  return <AgentChoice item={item} act={(a) => act(a, { close: false })} />;
+export function CardAgentPick({ item, repo, pools, act }: { item: Item; repo: RepoRef | undefined; pools: ClonePool[] | undefined; act: Act }) {
+  return (
+    <>
+      <AgentChoice item={item} act={(a) => act(a, { close: false })} />
+      <CardMachinePick item={item} repo={repo} pools={pools} act={act} />
+    </>
+  );
 }
+
+/** The machine alone: on a card in the queue that waits for room on one. */
+export const CardMachinePick = ({ item, repo, pools, act }: { item: Item; repo: RepoRef | undefined; pools: ClonePool[] | undefined; act: Act }) => (
+  <MachineChoice item={item} repo={repo} pool={pools?.find((p) => p.repo === item.repo)} act={(a) => act(a, { close: false })} />
+);
 
 /** "Start" in its variants (`label`, `hint`): starts the card. */
 export function StartButton({ act, label, hint, disabled }: { act: Act; label: string; hint: string; disabled?: boolean }) {

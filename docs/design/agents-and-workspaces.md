@@ -439,7 +439,8 @@ has is no choice of the card's: it follows the setting. Only while the card has 
 does the button name it beside the icon ("Fable 5.2 · effort high"; a Codex model with "Codex"),
 with a × that goes back to the groups' settings. Those cards' conversation heading names no model;
 once an agent is at work (or a card waits in the queue, which has no such button), it names what the
-agent's session runs on.
+agent's session runs on, and the host where it works on one. Beside the chip stands a second button
+for the machine, where the repository has several (see Choosing the machine).
 
 The choice goes with every session of the next run of a worker, the ones resumed after a restart
 included, and with the instructions that differ by harness (how a worker waits). It changes only
@@ -680,6 +681,28 @@ until a turn ends somewhere. A card holds its clone until its work lands, a slot
 worker is at work. A message to a waiting card is never held back for a slot, so a machine may go
 over its slots for a while. A repository in worktrees can have slots too (in the Configuration
 dialog under its row), which cap its busy workers the same way; left out, there is no cap.
+
+#### Choosing the machine
+
+Where a repository's workers run on several machines (see Hosts), the owner may choose one for a
+card: a button with a computer, beside the chip button on every card that has one (see Harnesses,
+models and effort), names on hover where the agent will work. It opens the machines with the room
+each has now ("2 free", "no slot free", "no workspace free", "not reachable"), above them "First
+machine with room", which applies until the owner chooses. Only a card with a machine of its own
+names it beside the icon, with a × back to the first with room. Obeya sets it by voice or text too
+(see Commands to the Coordinator). On an idea it is the machine its task is built on; the
+exploration agent works where Obeya runs. A prototype and a task split off start with the idea's.
+
+The card then takes a workspace on that machine alone. While there is none, it waits in the queue
+("Waiting for gpu-box"), whatever is free elsewhere, and leaves that to the cards behind it; its waiting box
+says so and has the same button, so another machine (or the first with room) starts it there. While
+cards wait for one machine, "⋯" in the pool's list offers that machine's clones to them, though
+others are free elsewhere. The choice can change until a workspace holds work of the card: from
+then on its branch lies in a clone there, which git takes to another clone only on the same
+machine, so the card goes on there and the button goes. A finished card's question takes any
+machine. A machine that leaves the configuration is no choice any more: the card takes the first
+with room. A repository with one machine, and a card to be built in a new repository, have no such
+button.
 
 #### A finished card's question
 
@@ -1263,8 +1286,8 @@ server's context), and what the repository's work needs.
   to run there. The host's local servers stand under its name, since the same server program on
   two machines serves different models; a model is stored by its id alone and runs where the
   card's workspace is. Rejected: the menus offering only this machine's models (a model only the
-  host serves could not be chosen); a model stored with its machine (a card's machine is decided
-  by free slots, not by the owner); reaching the host's server from OpenCode here through a tunnel
+  host serves could not be chosen); a model stored with its machine (the card's machine is a choice
+  of its own, see Choosing the machine); reaching the host's server from OpenCode here through a tunnel
   (the agent's commands must run where its workspace is).
 - **Every model OpenCode lists in the menus, by provider, with a search** (owner, 2026-12-04): what
   the owner set up in OpenCode is what they want to run on. Rejected: a short list Obeya picks
@@ -1511,3 +1534,10 @@ server's context), and what the repository's work needs.
   large repository (GitHub issue #2: 9,188 files, on Windows) or over SSH, `git status` in every free
   clone at each look held the server, on every canvas. Rejected: asking git while choosing; a start
   that waits for the look before taking a clone (slots and the queue would not see it taken meanwhile).
+- **A card with a chosen machine waits for it** (2026-12-15; the owner wanted to say where a task
+  runs): a machine is chosen for what it has (a GPU, a system, data), so a start elsewhere would be
+  the wrong one. The wait is on the card, with the button that changes the machine. Rejected:
+  falling back to the first machine with room (the choice would hold only while it makes no
+  difference); choosing the machine in the menu of models (most repositories have one machine, and
+  its availability needs room of its own); moving a begun card to another machine (its uncommitted
+  work, its session and its app's state lie there).

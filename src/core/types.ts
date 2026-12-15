@@ -354,6 +354,8 @@ export interface Item {
   spent?: number;
   /** The harness, model and effort the owner chose for this card's agent, over its group's (`CardAgent`); absent: the group's. */
   agent?: CardAgent;
+  /** The machine the owner chose for this card's workspace (`CardMachine`); absent: the first with a free workspace and slot. */
+  machine?: CardMachine;
   /** Waiting for approval, its branch holds no change (checked at the handover): approving makes the card `done`, unless it follows pull requests (`followsPrs`). */
   noChange?: boolean;
   /**
@@ -786,6 +788,8 @@ export const REVOKE_HOLD_MS = 8000;
  * `manualWait`: those of `behind` that only an arrow the owner drew holds it for, not a wait the
  * Coordinator inferred; `buildsOn` names inferred waits alone.
  * `paused`: the Coordinator let it start, but the owner paused its canvas's agents; it starts once they resume them.
+ * `on`: the name of the machine the owner chose for the card, which is the only one it waits for a
+ * workspace on (filled in as the card is read, `Board.items`).
  * `begun`, on a card waiting for a workspace or a paused canvas: the owner started it anyway, or it
  * was at work before (its workspace taken from it); the owner's arrows no longer hold it.
  */
@@ -795,7 +799,7 @@ export type Queue = Wait & { since: string };
  * What a card in the queue waits for (`Queue`). `together`: judged in one turn with the cards of the
  * same key, a project's workstreams started at once (the project's id) or cards freed at once (`freed:…`).
  */
-export type Wait = { checking: true; together?: string } | { behind: string[]; reason: string; buildsOn?: string[]; manualWait?: string[] } | { workspace: WorkspaceShortage; begun?: true } | { paused: true; begun?: true };
+export type Wait = { checking: true; together?: string } | { behind: string[]; reason: string; buildsOn?: string[]; manualWait?: string[] } | { workspace: WorkspaceShortage; begun?: true; on?: string } | { paused: true; begun?: true };
 
 /** Why a card waits to start: no clone free (`none`), the free ones dirty, or every machine with a clean free one busy to its slots (`slots`). */
 export type WorkspaceShortage = 'none' | 'dirty' | 'slots';
@@ -1047,6 +1051,8 @@ export interface RepoRef {
   direct?: boolean;
   /** A fork whose work lands on its main branch: the original repository its cards may go to as a pull request too (`upstream` of its settings). */
   upstream?: UpstreamRef;
+  /** The machines its cards work on, in the order a new card looks for room, where the configuration names others than this one (`hosts`). */
+  machines?: RepoMachine[];
   /**
    * How many times what the configuration's problems of the repository are read from changed on
    * its default branch while the canvas runs (its `.obeya/settings.json`, a leftover
@@ -1054,6 +1060,23 @@ export interface RepoRef {
    */
   configRev?: number;
 }
+
+/** A machine a repository's cards work on: its name, and the host it is in the configuration (null: the machine Obeya runs on). */
+export interface RepoMachine {
+  name: string;
+  host: string | null;
+}
+
+/** The machine a card's workspace is made on: a host of the configuration by its name, or the one Obeya runs on (null). */
+export interface CardMachine {
+  host: string | null;
+}
+
+/** The host a card's workspace (`Item.workspace`, `keptIn`: `host:/dir`) is on; none on the machine Obeya runs on. */
+export const hostOf = (at: string | undefined) => /^([^/:\\]{2,}):/.exec(at ?? '')?.[1];
+
+/** The machine chosen for a card, as its repository has it; none where nothing was chosen. */
+export const machineOf = (repo: Pick<RepoRef, 'machines'> | undefined, card: { machine?: CardMachine }): RepoMachine | undefined => card.machine && repo?.machines?.find((m) => m.host === card.machine!.host);
 
 /**
  * A branch of the owner's a task works on (`Item.adopted`): its name, whether `origin` has it
@@ -1583,6 +1606,11 @@ export type CardAction =
    */
   | { action: 'agent'; agent: CardAgent | null }
   /**
+   * The machine this card's workspace is made on, one of its repository's (`RepoRef.machines`);
+   * `null`: the first with room again. Only while the card waits to start and no workspace holds its work.
+   */
+  | { action: 'machine'; machine: CardMachine | null }
+  /**
    * The Workspaces list: the card's clone goes to the cards waiting for one, after the undo window
    * (`UNDO_HOLD_MS`); its worker stops, its uncommitted work is kept on its branch, and it goes on
    * there once it has a workspace again. `keepWorkspace` takes it back within the window.
@@ -1756,6 +1784,10 @@ export type ErrorCode =
   | 'notProposal'
   /** Choosing a card's harness and model once it is at work (or done): its agent keeps its own. */
   | 'agentStarted'
+  /** Choosing a machine for a card whose work lies in a workspace on one already. */
+  | 'machineBound'
+  /** A machine the card's repository does not have. */
+  | 'noMachine'
   | 'notSuperseded'
   | 'revising'
   | 'planCard'
