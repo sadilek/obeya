@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { gitRepo } from '../src/server/testing';
-import { git } from './common';
+import { join, relative } from 'node:path';
+import { gitClone, gitRepo } from '../src/server/testing';
+import { git, writeFiles } from './common';
 import { handOver, newestAged, type Run, runIn, update, vulnerabilities } from './libraries';
 import { land, receive, withoutRunner } from './libraries-land';
 
@@ -13,20 +13,16 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const FILES = { 'package.json': '{}\n', 'bun.lock': 'old\n', '.bun-version': '1.4.3\n', 'app/Cargo.toml': 'old\n', 'app/Cargo.lock': 'old\n', 'src/a.ts': 'a\n' };
 const none = async () => {};
 
-/** A checkout with GitHub as a bare repository beside it; gh answers with `builds` one after the other and `issues`. */
-function github(name: string, builds: ('success' | 'failure' | 'no runner' | 'in_progress')[] = [], issues: { number: number; title: string }[] = []) {
-  const dir = gitRepo(join(tmp, name), FILES);
-  const origin = join(tmp, `${name}.git`);
-  mkdirSync(origin);
-  git(origin, 'init', '--quiet', '--bare', '-b', 'main');
-  git(dir, 'remote', 'add', 'origin', origin);
-  git(dir, 'push', '--quiet', 'origin', 'main');
+type Build = 'success' | 'failure' | 'no runner' | 'in_progress';
+type Issue = { number: number; title: string };
+
+/** gh as a function that answers with `builds` one after the other and `issues`; other commands go to `rest`. */
+function hub(rest: Run, builds: Build[], issues: Issue[]) {
   const calls: string[] = [];
   let attempt = 1;
   let jobs: unknown[] = [];
-  const real = runIn(dir);
   const run: Run = (cmd) => {
-    if (cmd[0] !== 'gh') return real(cmd);
+    if (cmd[0] !== 'gh') return rest(cmd);
     const call = cmd.slice(1, 3).join(' ');
     calls.push(call === 'issue create' ? `${call} ${cmd[4]}` : call === 'issue close' ? `${call} ${cmd[3]} ${cmd[5]}` : call === 'workflow run' ? `${call} ${cmd[3]}` : call);
     if (call === 'issue list') return { code: 0, out: JSON.stringify(issues) };
@@ -39,9 +35,40 @@ function github(name: string, builds: ('success' | 'failure' | 'no runner' | 'in
     jobs = [{ name: 'test (macos-latest)', conclusion: b === 'no runner' ? 'cancelled' : b, steps: b === 'no runner' ? [] : [{}] }];
     return { code: 0, out: JSON.stringify([{ databaseId: 7, status: done ? 'completed' : b, conclusion: !done ? '' : b === 'success' ? b : 'failure', attempt, url: 'https://example.com/7' }]) };
   };
-  const main = () => git(origin, 'rev-parse', 'main');
-  return { dir, origin, run, calls, main, change: (file = 'bun.lock') => writeFileSync(join(dir, file), 'new\n') };
+  return { run, calls };
 }
+
+/** A checkout with GitHub as a bare repository beside it. */
+function github(name: string, builds: Build[] = [], issues: Issue[] = []) {
+  const dir = gitRepo(join(tmp, name), FILES);
+  const origin = gitClone(dir, join(tmp, `${name}.git`), { bare: true });
+  git(dir, 'remote', 'add', 'origin', origin);
+  const main = () => git(origin, 'rev-parse', 'main');
+  return { dir, origin, ...hub(runIn(dir), builds, issues), main, change: (file = 'bun.lock') => writeFileSync(join(dir, file), 'new\n') };
+}
+
+/** GitHub for a test of what its builds lead to: git succeeds at all it is asked, with the update staged. `pushed` is what went to which of its branches. */
+function withoutGit(builds: Build[], issues: Issue[] = []) {
+  const pushed: string[] = [];
+  const git: Run = ([, command, ...args]) => {
+    if (command === 'push') pushed.push(args.includes('--delete') ? `delete ${args.at(-1)}` : args.at(-1)!);
+    return { code: command === 'diff' ? 1 : 0, out: command === 'rev-parse' ? 'abc1234\n' : '' };
+  };
+  return { ...hub(git, builds, issues), pushed };
+}
+/** What goes to GitHub when an update does not land, and when it does. */
+const TRIED = ['abc1234:refs/heads/libraries'];
+const LANDED = [...TRIED, 'abc1234:refs/heads/main', 'delete libraries'];
+
+/** A checkout as files alone, for what asks no git. */
+function checkout(name: string) {
+  const dir = join(tmp, name);
+  writeFiles(dir, FILES);
+  return dir;
+}
+/** Every file of `dir` with its text. */
+const contents = (dir: string) =>
+  Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => [relative(dir, join(e.parentPath, e.name)).replaceAll('\\', '/'), readFileSync(join(e.parentPath, e.name), 'utf8')]));
 
 /** What the update job hands over, as `handOver` leaves it, with `left` the vulnerabilities it found. */
 function handedOver(name: string, files: Record<string, string>, left = '') {
@@ -83,31 +110,29 @@ test('an update the build passes goes to main, with the files it handed over', a
 
 test('an update that changes any other file does not land, nor do its libraries', () => {
   for (const [name, extra] of [['code', 'src/a.ts'], ['workflow', '.github/workflows/build.yml'], ['beside', 'notes.txt']] as const) {
-    const g = github(`foreign-${name}`);
-    const before = g.main();
+    const to = checkout(`foreign-${name}`);
     const from = handedOver(`foreign-${name}`, { 'bun.lock': 'new\n' });
     const path = extra === 'notes.txt' ? join(from, extra) : join(from, 'files', extra);
     mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(path, 'evil\n');
-    expect(() => receive(from, g.dir), name).toThrow(extra === 'notes.txt' ? 'notes.txt' : `files/${extra}`);
+    expect(() => receive(from, to), name).toThrow(extra === 'notes.txt' ? 'notes.txt' : `files/${extra}`);
     // nothing of it in the checkout, so nothing to commit
-    expect(git(g.dir, 'status', '--porcelain'), name).toBe('');
-    expect(g.main(), name).toBe(before);
+    expect(contents(to), name).toEqual(FILES);
   }
 });
 
 test('an allowed file that is a link does not land either', () => {
-  const g = github('link');
+  const to = checkout('link');
   const from = handedOver('link', {});
   symlinkSync('/etc/passwd', join(from, 'files', 'bun.lock'));
-  expect(() => receive(from, g.dir)).toThrow('files/bun.lock');
-  expect(git(g.dir, 'status', '--porcelain')).toBe('');
+  expect(() => receive(from, to)).toThrow('files/bun.lock');
+  expect(contents(to)).toEqual(FILES);
 });
 
 test('what the update left vulnerable comes along with its files', () => {
-  const g = github('received-left');
-  expect(receive(handedOver('received-left', { '.bun-version': '1.4.4\n' }, '1 vulnerability (1 high)\n'), g.dir)).toBe('1 vulnerability (1 high)');
-  expect(readFileSync(join(g.dir, '.bun-version'), 'utf8')).toBe('1.4.4\n');
+  const to = checkout('received-left');
+  expect(receive(handedOver('received-left', { '.bun-version': '1.4.4\n' }, '1 vulnerability (1 high)\n'), to)).toBe('1 vulnerability (1 high)');
+  expect(contents(to)).toEqual({ ...FILES, '.bun-version': '1.4.4\n' });
 });
 
 test('nothing to update: no build, and an issue of a run before is closed, linking the run that went through', async () => {
@@ -127,15 +152,14 @@ test('nothing to update: no build, and an issue of a run before is closed, linki
 });
 
 test('a build that fails once runs its failed jobs again', async () => {
-  const g = github('flaky', ['failure', 'in_progress', 'success']);
-  g.change();
+  const g = withoutGit(['failure', 'in_progress', 'success']);
   expect(await land('security', null, g.run, none)).toBe('landed');
+  expect(g.pushed).toEqual(LANDED);
   expect(g.calls.filter((c) => c === 'run rerun')).toHaveLength(1);
 });
 
 test('GitHub shows the first attempt for a moment after the rerun: still one rerun', async () => {
-  const g = github('late', ['failure']);
-  g.change();
+  const g = withoutGit([]);
   let asked = 0;
   const run: Run = (cmd) => {
     if (cmd[1] !== 'run' || cmd[2] !== 'list') return g.run(cmd);
@@ -147,42 +171,35 @@ test('GitHub shows the first attempt for a moment after the rerun: still one rer
 });
 
 test('a build that fails twice leaves main and opens one issue; one is open already: none', async () => {
-  const g = github('fails', ['failure', 'failure']);
-  const before = g.main();
-  g.change();
+  const g = withoutGit(['failure', 'failure']);
   expect(await land('security', null, g.run, none)).toBe('failed');
-  expect(g.main()).toBe(before);
+  expect(g.pushed).toEqual(TRIED);
   expect(g.calls).toContain('issue create Security updates of libraries fail the build');
 
-  const again = github('fails-again', ['failure', 'failure'], [{ number: 4, title: 'Security updates of libraries fail the build' }]);
-  again.change();
+  const again = withoutGit(['failure', 'failure'], [{ number: 4, title: 'Security updates of libraries fail the build' }]);
   expect(await land('security', null, again.run, none)).toBe('failed');
   expect(again.calls.filter((c) => c.startsWith('issue create'))).toEqual([]);
 });
 
 test('jobs that find no runner run again however often, and leave a real failure its second try', async () => {
-  const g = github('no-runner', ['no runner', 'no runner', 'failure', 'in_progress', 'no runner', 'success']);
-  g.change();
+  const g = withoutGit(['no runner', 'no runner', 'failure', 'in_progress', 'no runner', 'success']);
   expect(await land('security', null, g.run, none)).toBe('landed');
   expect(g.calls.filter((c) => c === 'run rerun')).toHaveLength(4);
   expect(g.calls.filter((c) => c.startsWith('issue create'))).toEqual([]);
 
-  const fails = github('no-runner-fails', ['failure', 'no runner', 'failure', 'success']);
-  fails.change();
+  const fails = withoutGit(['failure', 'no runner', 'failure', 'success']);
   expect(await land('security', null, fails.run, none)).toBe('failed');
 });
 
 test('a build whose jobs never find a runner leaves main, and its issue names them', async () => {
-  const g = github('never-a-runner', ['no runner', 'no runner']);
-  const before = g.main();
-  g.change();
+  const g = withoutGit(['no runner', 'no runner']);
   let body = '';
   const run: Run = (cmd) => {
     if (cmd[1] === 'issue' && cmd[2] === 'create') body = cmd[6]!;
     return g.run(cmd);
   };
   expect(await land('all', null, run, none)).toBe('failed');
-  expect(g.main()).toBe(before);
+  expect(g.pushed).toEqual(TRIED);
   expect(body).toContain('GitHub found no runner for test (macos-latest).');
 });
 
@@ -200,17 +217,14 @@ test('no runner: the run failed, and all that went wrong in it was cancelled wit
 });
 
 test('a build that never ends leaves main', async () => {
-  const g = github('endless');
-  const before = g.main();
-  g.change();
+  const g = withoutGit([]);
   expect(await land('all', null, g.run, none)).toBe('failed');
-  expect(g.main()).toBe(before);
+  expect(g.pushed).toEqual(TRIED);
 });
 
 test('main that moved during the build stays, and the update starts over', async () => {
   const g = github('moved', ['success']);
-  const other = join(tmp, 'other');
-  git(tmp, 'clone', '--quiet', g.origin, other);
+  const other = gitClone(g.origin, join(tmp, 'other'));
   writeFileSync(join(other, 'src/a.ts'), 'b\n');
   git(other, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-am', 'b');
   g.change();
@@ -231,7 +245,7 @@ test('main that refuses the update without having moved fails the run instead of
 });
 
 test('vulnerabilities the update reports stay inside their block in the issue', async () => {
-  const g = github('fenced', []);
+  const g = withoutGit(['success']);
   let body = '';
   const run: Run = (cmd) => {
     if (cmd[1] === 'issue' && cmd[2] === 'create') body = cmd[6]!;
@@ -243,9 +257,9 @@ test('vulnerabilities the update reports stay inside their block in the issue', 
 });
 
 test('a vulnerability left opens an issue, and what could be updated lands', async () => {
-  const g = github('left', ['success']);
-  g.change();
+  const g = withoutGit(['success']);
   expect(await land('security', '1 vulnerability (1 high)', g.run, none)).toBe('landed');
+  expect(g.pushed).toEqual(LANDED);
   expect(g.calls).toContain('issue create Libraries with known vulnerabilities that no update removes');
 });
 
@@ -257,12 +271,13 @@ test('vulnerabilities: none, some, or the registry did not answer', () => {
 });
 
 test('a vulnerability the fix leaves does not stop the update', async () => {
-  const g = github('some-left');
+  const asked: string[] = [];
   const run: Run = (cmd) => {
-    if (cmd.includes('fix')) g.change();
+    asked.push(cmd.slice(0, 3).join(' '));
     return { code: 1, out: '1 vulnerability remaining' };
   };
-  expect(await update(g.dir, 'security', run)).toBe('1 vulnerability remaining');
+  expect(await update(tmp, 'security', run)).toBe('1 vulnerability remaining');
+  expect(asked).toEqual(['bun audit', 'bun audit fix', 'bun audit']);
 });
 
 test('the newest version that has been out for three days, in the order of versions', () => {

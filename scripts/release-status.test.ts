@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { draft, expectedAssets, type Gh, nextVersion, report, SECRETS, status } from './release-status';
@@ -9,29 +9,37 @@ import { draft, expectedAssets, type Gh, nextVersion, report, SECRETS, status } 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-release-status-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-function repo(name: string) {
+const git = (args: string[], input?: string) => {
+  const r = spawnSync('git', args, { encoding: 'utf8', input });
+  if (r.status !== 0) throw new Error(r.stderr);
+};
+/** A commit on main of one file, or a tag of the commit before it. */
+type Step = { at: string; file: string; subject: string; text?: string } | { tag: string };
+/** The steps for `git fast-import`, which makes a whole history in one process: the same steps make the same commits in any repository. */
+const history = (steps: Step[]) => {
+  const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  return steps
+    .map((s) => ('tag' in s ? `reset refs/tags/${s.tag}\nfrom refs/heads/main\n\n` : `commit refs/heads/main\ncommitter T <t@example.com> ${Date.parse(s.at) / 1000} +0000\n${data(s.subject)}M 100644 inline ${s.file}\n${data(s.text ?? s.subject)}\n`))
+    .join('');
+};
+
+/** A checkout whose main has the commits `shared` with GitHub's and then `here`, GitHub's then those of `elsewhere`; a tag of `shared` is here alone. */
+function repo(name: string, { shared, here = [], elsewhere = [] }: { shared: Step[]; here?: Step[]; elsewhere?: Step[] }) {
   const dir = join(tmp, name);
   const origin = join(tmp, `${name}.git`);
-  mkdirSync(dir);
-  const git = (date: string, ...a: string[]) => {
-    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], {
-      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-      encoding: 'utf8',
-    });
-    if (r.status !== 0) throw new Error(r.stderr);
-    return r.stdout.trim();
-  };
-  const commit = (date: string, file: string, subject: string) => {
-    mkdirSync(join(dir, file, '..'), { recursive: true });
-    writeFileSync(join(dir, file), subject);
-    git(date, 'add', '.');
-    git(date, 'commit', '-qm', subject);
-  };
-  git('', 'init', '-q', '-b', 'main');
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
-  git('', 'remote', 'add', 'origin', origin);
-  return { dir, git, commit };
+  git(['init', '-q', '-b', 'main', dir]);
+  git(['init', '-q', '--bare', '-b', 'main', origin]);
+  git(['-C', dir, 'remote', 'add', 'origin', origin]);
+  git(['-C', dir, 'fast-import', '--quiet'], history([...shared, ...here]));
+  git(['-C', origin, 'fast-import', '--quiet'], history([...shared.filter((s) => !('tag' in s)), ...elsewhere]));
+  // the one file it reads from the checkout
+  const version = [...shared, ...here].findLast((s) => 'file' in s && s.file === 'package.json');
+  writeFileSync(join(dir, 'package.json'), (version as { text: string }).text);
+  return dir;
 }
+const version = (at: string, version: string): Step => ({ at, file: 'package.json', subject: `Version ${version}`, text: JSON.stringify({ version }) });
+/** The last release. */
+const RELEASED: Step[] = [version('2026-10-08T10:00:00Z', '0.1.0'), { tag: 'v0.1.0' }];
 
 type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets?: { name: string; updated_at?: string }[] };
 
@@ -58,15 +66,14 @@ test('the next version is a minor bump', () => {
 });
 
 test('says what the release holds, how far GitHub is behind and how old the video is; nothing in the way', () => {
-  const { dir, git, commit } = repo('ready');
-  commit('2026-10-08T10:00:00Z', 'package.json', JSON.stringify({ version: '0.1.0' }));
-  git('', 'tag', 'v0.1.0');
-  commit('2026-10-10T10:00:00Z', 'src/ui/canvas.tsx', 'Pin the cards to a wall');
-  git('', 'tag', 'site-media');
-  git('', 'push', '-q', 'origin', 'main');
-  commit('2026-10-12T12:00:00Z', 'docs/design.md', 'Record the wall');
-  commit('2026-10-12T13:00:00Z', 'src/ui/bar.tsx', 'Fit the bar');
-  commit('2026-10-12T14:00:00Z', 'src/server/land.ts', 'Land faster');
+  const dir = repo('ready', {
+    shared: [...RELEASED, { at: '2026-10-10T10:00:00Z', file: 'src/ui/canvas.tsx', subject: 'Pin the cards to a wall' }, { tag: 'site-media' }],
+    here: [
+      { at: '2026-10-12T12:00:00Z', file: 'docs/design.md', subject: 'Record the wall' },
+      { at: '2026-10-12T13:00:00Z', file: 'src/ui/bar.tsx', subject: 'Fit the bar' },
+      { at: '2026-10-12T14:00:00Z', file: 'src/server/land.ts', subject: 'Land faster' },
+    ],
+  });
 
   const s = status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()]));
   expect(s.problems).toEqual([]);
@@ -93,22 +100,13 @@ test('says what the release holds, how far GitHub is behind and how old the vide
 });
 
 test('names what stands in the way: site-media as the latest, a missing secret, GitHub ahead, a tag taken, a draft left over', () => {
-  const { dir, git, commit } = repo('blocked');
-  commit('2026-10-08T10:00:00Z', 'package.json', JSON.stringify({ version: '0.1.0' }));
-  git('', 'tag', 'v0.1.0');
-  commit('2026-10-09T10:00:00Z', 'src/a.ts', 'A');
-  git('', 'push', '-q', 'origin', 'main');
-  // GitHub's main moved on elsewhere, with a commit this repository never fetched
-  const other = join(tmp, 'blocked-elsewhere');
-  spawnSync('git', ['clone', '-q', join(tmp, 'blocked.git'), other]);
-  spawnSync('git', ['-C', other, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'Elsewhere']);
-  spawnSync('git', ['-C', other, 'push', '-q', 'origin', 'main']);
-  // where someone tagged it already
-  spawnSync('git', ['-C', other, 'tag', 'v0.3.0']);
-  spawnSync('git', ['-C', other, 'push', '-q', 'origin', 'v0.3.0']);
-  commit('2026-10-09T11:00:00Z', 'src/b.ts', 'B');
-  // the version is bumped already
-  commit('2026-10-09T12:00:00Z', 'package.json', JSON.stringify({ version: '0.3.0' }));
+  const dir = repo('blocked', {
+    shared: [...RELEASED, { at: '2026-10-09T10:00:00Z', file: 'src/a.ts', subject: 'A' }],
+    // the version is bumped already
+    here: [{ at: '2026-10-09T11:00:00Z', file: 'src/b.ts', subject: 'B' }, version('2026-10-09T12:00:00Z', '0.3.0')],
+    // GitHub's main moved on elsewhere, with a commit this repository never fetched, and someone tagged it there already
+    elsewhere: [{ at: '2026-10-09T10:30:00Z', file: 'src/c.ts', subject: 'Elsewhere' }, { tag: 'v0.3.0' }],
+  });
 
   const s = status(dir, gh([{ tag_name: 'v0.1.0' }, { tag_name: 'v0.2.0', draft: true }, siteMedia(false)], { latest: 'site-media', secrets: SECRETS.filter((n) => n !== 'APPLE_NOTARY_KEY') }));
   expect(s.propose).toBe('0.3.0');
@@ -127,11 +125,7 @@ test('names what stands in the way: site-media as the latest, a missing secret, 
 });
 
 test('a key any job can read, or an environment open to every branch, stands in the way', () => {
-  const { dir, git, commit } = repo('open');
-  commit('2026-10-08T10:00:00Z', 'package.json', JSON.stringify({ version: '0.1.0' }));
-  git('', 'tag', 'v0.1.0');
-  commit('2026-10-09T10:00:00Z', 'src/a.ts', 'A');
-  git('', 'push', '-q', 'origin', 'main');
+  const dir = repo('open', { shared: [...RELEASED, { at: '2026-10-09T10:00:00Z', file: 'src/a.ts', subject: 'A' }] });
   const s = status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()], { everywhere: ['TAURI_SIGNING_PRIVATE_KEY', 'SOMETHING_ELSE'], rules: 'branch main\ntag v*', ruleset: 'false' }));
   expect(s.problems).toEqual([
     'The environment signing is not limited to the tags v* (docs/release.md, The keys).',
@@ -141,10 +135,7 @@ test('a key any job can read, or an environment open to every branch, stands in 
 });
 
 test('without gh it says that GitHub could not be read', () => {
-  const { dir, git, commit } = repo('offline');
-  commit('2026-10-08T10:00:00Z', 'package.json', JSON.stringify({ version: '0.1.0' }));
-  git('', 'tag', 'v0.1.0');
-  git('', 'push', '-q', 'origin', 'main');
+  const dir = repo('offline', { shared: RELEASED });
   const s = status(dir, () => null);
   expect(s.problems).toEqual([
     'Nothing that runs changed since v0.1.0.',
