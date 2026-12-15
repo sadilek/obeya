@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import type { Browser } from 'playwright-core';
-import { silentWav } from '../../src/server/testing';
+import { silentWav, until } from '../../src/server/testing';
 import { chromium, webkit } from './playwright.mjs';
 
 const open: Browser[] = [];
@@ -26,7 +26,9 @@ describe.skipIf(!existsSync(webkit.executablePath()))('WebKit through the plugin
       const controls = document.createElement('div');
       controls.innerHTML = `<audio controls src="${wav}"></audio>`;
       document.body.append(made, controls);
-      await new Promise((r) => setTimeout(r, 300));
+      // those that play or load without `play()` are muted as their loading starts
+      const late = [parsed, controls.firstElementChild!];
+      for (const end = Date.now() + 20_000; !late.every((el) => el.matches(':muted')) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
       const unmuted = document.createElement('audio');
       unmuted.muted = true;
       unmuted.muted = false;
@@ -40,11 +42,16 @@ describe.skipIf(!existsSync(webkit.executablePath()))('WebKit through the plugin
     // a frame of the page and a later document are silenced too
     expect(await page.frames()[1]!.evaluate(() => [!!(HTMLMediaElement.prototype as any).__silent, !!(speechSynthesis as any).__silent])).toEqual([true, true]);
     // WebKit hands out a fresh speechSynthesis once the page holds none: it stays silent
-    expect(await page.evaluate(async () => {
-      (globalThis as any).gc?.();
-      await new Promise((r) => setTimeout(r, 1500));
-      return !!(speechSynthesis as any).__silent && speechSynthesis.speak.toString().includes('SpeechSynthesisUtterance');
-    })).toBe(true);
+    const fresh = await page.evaluate(async () => {
+      // a mark on the object is gone with it; garbage makes WebKit collect it within milliseconds
+      (speechSynthesis as any).marked = true;
+      for (const end = Date.now() + 20_000; (speechSynthesis as any).marked && Date.now() < end; ) {
+        for (let i = 0; i < 200; i++) new ArrayBuffer(1e6);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return { marked: !!(speechSynthesis as any).marked, silent: !!(speechSynthesis as any).__silent && speechSynthesis.speak.toString().includes('SpeechSynthesisUtterance') };
+    });
+    expect(fresh).toEqual({ marked: false, silent: true });
     await page.goto('data:text/html,<p>next</p>');
     expect(await page.evaluate(() => !!(HTMLMediaElement.prototype as any).__silent)).toBe(true);
   }, 60_000);
@@ -77,16 +84,16 @@ describe('Chromium through the plugin’s Playwright', () => {
       const at = ctx.currentTime;
       // the context runs once the audio device opened: at once here, seconds later on a busy CI runner
       const runs = () => ctx.state === 'running' && ctx.currentTime > at;
-      await new Promise((r) => setTimeout(r, 300));
-      for (const end = Date.now() + 20_000; !runs() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+      for (const end = Date.now() + 20_000; !runs() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
       osc.disconnect(ctx.destination);
       osc.connect(ctx.destination);
       return { chained, running: runs() };
     });
     expect(page_).toEqual({ chained: true, running: true });
-    const named = edges.map(([from, to]) => `${nodes.get(from)} → ${nodes.get(to)}`);
-    expect(named).toContain('Oscillator → Gain');
-    expect(named).toContain('Gain → AudioDestination');
-    expect(named).not.toContain('Oscillator → AudioDestination');
+    const named = () => edges.map(([from, to]) => `${nodes.get(from)} → ${nodes.get(to)}`);
+    // Chrome tells of the graph in events beside the page's answer: both connects' have to have come
+    await until(() => named().filter((edge) => edge === 'Oscillator → Gain').length === 2);
+    expect(named()).toContain('Gain → AudioDestination');
+    expect(named()).not.toContain('Oscillator → AudioDestination');
   }, 60_000);
 });

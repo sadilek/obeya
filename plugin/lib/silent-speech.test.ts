@@ -1,102 +1,173 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { Browser, Page } from 'playwright-core';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { launchChromium, SILENT_SPEECH } from './chromium.ts';
 
-// The silent speechSynthesis in a real browser, as the demo's contexts load it.
+const SOURCE = readFileSync(SILENT_SPEECH, 'utf8');
+
+/** An event as the script makes them: `utterance`, `charIndex` and `error` as its init gives them. */
+class SpeechEvent extends Event {
+  constructor(type: string, init: object) {
+    super(type);
+    Object.assign(this, init);
+  }
+}
+
+class Utterance extends EventTarget {
+  readonly [Symbol.toStringTag] = 'SpeechSynthesisUtterance';
+  constructor(
+    readonly text: string,
+    readonly rate = 1,
+  ) {
+    super();
+  }
+}
+
+/** The browser's own synthesis, which speaks out loud: the script has to keep every call from it. */
+class LoudSynthesis {
+  speak() {
+    throw new Error('spoke out loud');
+  }
+  pause() {
+    throw new Error('paused the system voice');
+  }
+  resume() {
+    throw new Error('resumed the system voice');
+  }
+  cancel() {
+    throw new Error('cancelled the system voice');
+  }
+}
+
+// The script on a window of its own with the clock in the test's hands: the times are exact,
+// whatever else the machine does.
 describe('silent speech', () => {
-  let browser: Browser;
-  let page: Page;
+  let synth: Pick<SpeechSynthesis, 'speaking' | 'pending' | 'paused' | 'pause' | 'resume' | 'cancel'> & { speak(utterance: unknown): void };
+  let userActivation: { hasBeenActive: boolean };
+  /** Every event so far: text, type, its detail (the error or the character index) and when it came (ms). */
+  let log: [string, string, string | number, number][];
+  let began: number;
 
-  // Chrome starts slowly while the other test files run beside it.
-  beforeAll(async () => {
-    browser = await launchChromium();
-    const ctx = await browser.newContext();
-    await ctx.addInitScript({ path: SILENT_SPEECH });
-    page = await ctx.newPage();
-    // goto, not setContent: Playwright writes that content as a user gesture
-    await page.goto(`data:text/html,${encodeURIComponent(`<button>go</button><script>
-      window.say = (text, rate = 1) => {
-        const u = new SpeechSynthesisUtterance(text);
-        u.rate = rate;
-        const at = performance.now();
-        for (const type of ['start', 'pause', 'resume', 'end', 'error'])
-          u.addEventListener(type, (e) => log.push([text, type, e.error ?? e.charIndex, Math.round((performance.now() - at) / 10) * 10]));
-        speechSynthesis.speak(u);
-      };
-      window.log = [];
-      window.settled = () => new Promise((resolve) => { const check = () => speechSynthesis.speaking || speechSynthesis.pending ? setTimeout(check, 10) : resolve(log.splice(0)); setTimeout(check, 10); });
-      say('Lena');
-    </script>`)}`);
-  }, 60_000);
-
-  afterAll(async () => {
-    await browser?.close();
+  beforeEach(() => {
+    jest.useFakeTimers();
+    began = performance.now();
+    log = [];
+    userActivation = { hasBeenActive: true };
+    // a class per test: the script changes its prototype
+    synth = new (class extends LoudSynthesis {})() as unknown as typeof synth;
+    new Function('window', 'navigator', 'SpeechSynthesisEvent', 'SpeechSynthesisErrorEvent', SOURCE)({ speechSynthesis: synth }, { userActivation }, SpeechEvent, SpeechEvent);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
-  const events = async (script: string) => {
-    await page.evaluate(script);
-    return (await page.evaluate('settled()')) as [string, string, string | number, number][];
+  const say = (text: string, { rate, onstart }: { rate?: number; onstart?: () => void } = {}) => {
+    const utterance = new Utterance(text, rate);
+    for (const type of ['start', 'pause', 'resume', 'end', 'error'])
+      utterance.addEventListener(type, (e) => {
+        const { error, charIndex } = e as unknown as { error?: string; charIndex: number };
+        log.push([text, type, error ?? charIndex, Math.round(performance.now() - began)]);
+      });
+    if (onstart) utterance.addEventListener('start', onstart);
+    synth.speak(utterance);
   };
 
-  test('a page the user has not touched yet may not speak, as in Chrome', async () => {
-    expect((await page.evaluate('settled()')) as unknown[]).toEqual([['Lena', 'error', 'not-allowed', expect.any(Number)]]);
+  test('a page the user has not touched yet may not speak, as in Chrome', () => {
+    userActivation.hasBeenActive = false;
+    say('Lena');
+    jest.advanceTimersByTime(1000);
+    expect(log).toEqual([['Lena', 'error', 'not-allowed', expect.any(Number)]]);
+    expect(synth.speaking).toBe(false);
   });
 
-  test('after a click, utterances take turns and end after about as long as saying them takes', async () => {
-    await page.click('button');
-    const log = await events(`say('Lena'); say('Hallo Welt', 2)`);
+  test('utterances take turns and end after about as long as saying them takes', () => {
+    say('Lena');
+    say('Hallo Welt', { rate: 2 });
+    expect(log).toEqual([]);
+    jest.advanceTimersByTime(100);
+    expect([synth.speaking, synth.pending]).toEqual([true, true]);
+    jest.advanceTimersByTime(1000);
+    expect([synth.speaking, synth.pending]).toEqual([false, false]);
     expect(log.map(([text, type, detail]) => [text, type, detail])).toEqual([
       ['Lena', 'start', 0],
       ['Lena', 'end', 4],
       ['Hallo Welt', 'start', 0],
       ['Hallo Welt', 'end', 10],
     ]);
-    // 70 ms a character at rate 1: "Lena" ends 280 ms after its start, "Hallo Welt" at rate 2 350 ms
-    // after its own; measured from its start, not from the call, which a busy machine got to late
-    const [lenaStart, lenaEnd, , halloEnd] = log.map(([, , , ms]) => ms);
-    expect(lenaEnd! - lenaStart!).toBeGreaterThanOrEqual(270);
-    expect(lenaEnd! - lenaStart!).toBeLessThan(600);
-    expect(halloEnd).toBeGreaterThanOrEqual(270 + 340);
+    // 70 ms a character at rate 1, half of it at rate 2
+    const [lenaStart, lenaEnd, halloStart, halloEnd] = log.map(([, , , ms]) => ms);
+    expect([lenaEnd! - lenaStart!, halloStart! - lenaEnd!, halloEnd! - halloStart!]).toEqual([280, 0, 350]);
   });
 
-  test('pause holds the utterance and resume goes on with it; cancel ends them all', async () => {
-    const paused = await events(`say('Lena'); setTimeout(() => speechSynthesis.pause(), 50); setTimeout(() => speechSynthesis.resume(), 450)`);
-    expect(paused.map(([, type]) => type)).toEqual(['start', 'pause', 'resume', 'end']);
-    // "Lena" takes its 280 ms of speaking, the pause not counted, however late a busy machine ran
-    // the timers that paused and resumed it (each time rounded to 10 ms)
-    const [start, pause, resume, end] = paused.map(([, , , ms]) => ms);
-    expect(end! - start! - (resume! - pause!)).toBeGreaterThanOrEqual(260);
+  test('pause holds the utterance and resume goes on with it', () => {
+    say('Lena');
+    jest.advanceTimersByTime(50);
+    synth.pause();
+    expect([synth.paused, synth.speaking]).toEqual([true, true]);
+    jest.advanceTimersByTime(400);
+    synth.resume();
+    expect(synth.paused).toBe(false);
+    jest.advanceTimersByTime(1000);
+    expect(log.map(([, type]) => type)).toEqual(['start', 'pause', 'resume', 'end']);
+    // its 280 ms of speaking, the pause not counted
+    const [start, pause, resume, end] = log.map(([, , , ms]) => ms);
+    expect([resume! - pause!, end! - start!]).toEqual([400, 680]);
+  });
 
-    const canceled = await events(`say('eins'); say('zwei'); setTimeout(() => speechSynthesis.cancel(), 50)`);
-    expect(canceled.map(([text, type, detail]) => [text, type, detail])).toEqual([
+  test('cancel ends the one that speaks and those that wait', () => {
+    say('eins');
+    say('zwei');
+    jest.advanceTimersByTime(50);
+    synth.cancel();
+    jest.advanceTimersByTime(1000);
+    expect(log.map(([text, type, detail]) => [text, type, detail])).toEqual([
       ['eins', 'start', 0],
       ['eins', 'error', 'interrupted'],
       ['zwei', 'error', 'canceled'],
     ]);
   });
 
-  test('a start handler may pause or cancel, and an utterance from an iframe speaks too', async () => {
-    const paused = await events(`(() => {
-      const u = new SpeechSynthesisUtterance('Lena');
-      for (const type of ['start', 'pause', 'resume', 'end']) u.addEventListener(type, () => log.push(['Lena', type, 0, 0]));
-      u.onstart = () => { speechSynthesis.pause(); setTimeout(() => speechSynthesis.resume(), 500); };
-      speechSynthesis.speak(u);
-    })()`);
-    expect(paused.map(([, type]) => type)).toEqual(['start', 'pause', 'resume', 'end']);
-    const handled = await events(`(() => {
-      const u = new SpeechSynthesisUtterance('eins');
-      u.onstart = () => speechSynthesis.cancel();
-      u.onerror = (e) => log.push(['eins', 'error', e.error, 0]);
-      u.onend = () => log.push(['eins', 'end', 0, 0]);
-      speechSynthesis.speak(u);
-    })()`);
-    expect(handled.map(([, type, detail]) => [type, detail])).toEqual([['error', 'interrupted']]);
-    const fromFrame = await events(`(() => {
-      const frame = document.body.appendChild(document.createElement('iframe'));
-      const u = new frame.contentWindow.SpeechSynthesisUtterance('drei');
-      u.onend = () => log.push(['drei', 'end', 0, 0]);
-      speechSynthesis.speak(u);
-    })()`);
-    expect(fromFrame.map(([text, type]) => [text, type])).toEqual([['drei', 'end']]);
+  test('a start handler may pause or cancel', () => {
+    say('Lena', { onstart: () => synth.pause() });
+    jest.advanceTimersByTime(500);
+    expect(log.map(([, type]) => type)).toEqual(['start', 'pause']);
+    synth.resume();
+    jest.advanceTimersByTime(1000);
+    expect(log.map(([, type]) => type)).toEqual(['start', 'pause', 'resume', 'end']);
+
+    log = [];
+    say('eins', { onstart: () => synth.cancel() });
+    jest.advanceTimersByTime(1000);
+    expect(log.map(([, type, detail]) => [type, detail])).toEqual([
+      ['start', 0],
+      ['error', 'interrupted'],
+    ]);
   });
 });
+
+// What only a browser tells: its own events and user activation, and an utterance of another frame.
+test('silent speech in a real browser, as the demo loads it', async () => {
+  const browser = await launchChromium();
+  try {
+    const ctx = await browser.newContext();
+    await ctx.addInitScript({ path: SILENT_SPEECH });
+    const page = await ctx.newPage();
+    // goto, not setContent: Playwright writes that content as a user gesture
+    await page.goto(`data:text/html,${encodeURIComponent(`<button onclick="clicked = said(window).then(async (own) => [own, await said(frames[0])])">go</button><iframe srcdoc="<p>frame</p>"></iframe><script>
+      window.said = (from) => new Promise((resolve) => {
+        const u = new from.SpeechSynthesisUtterance('ja');
+        u.rate = 10;
+        u.onend = () => resolve('end');
+        u.onerror = (e) => resolve(e.error);
+        speechSynthesis.speak(u);
+      });
+      window.untouched = said(window);
+    </script>`)}`);
+    // spoken by the page's own scripts: what Playwright evaluates counts as a user gesture
+    await page.click('button');
+    expect(await page.evaluate('untouched')).toBe('not-allowed');
+    expect(await page.evaluate('clicked')).toEqual(['end', 'end']);
+    expect(await page.frames()[1]!.evaluate('!!speechSynthesis.__silent')).toBe(true);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);

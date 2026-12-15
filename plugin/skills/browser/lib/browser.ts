@@ -138,8 +138,14 @@ async function pickTab(port: number, tabId?: string): Promise<Tab> {
   return tab!;
 }
 
+/**
+ * How long a command waits for the browser's answer: 30 s, or `OBEYA_BROWSER_TIMEOUT_MS` (the tests
+ * set it, so that the one on a page that never answers need not wait that long).
+ */
+const ANSWER_MS = Number(process.env.OBEYA_BROWSER_TIMEOUT_MS) || 30_000;
+
 interface Connection {
-  /** A command's result; rejects on an error, or when no answer came within 30 s. */
+  /** A command's result; rejects on an error, or when no answer came within `ANSWER_MS`. */
   send(method: string, params?: object, sessionId?: string): Promise<any>;
   /** What the browser sends that answers no command: its events. */
   on(handler: (event: { method: string; params: any; sessionId?: string }) => void): void;
@@ -150,7 +156,7 @@ interface Connection {
 export async function connect(wsUrl: string): Promise<Connection> {
   const ws = new WebSocket(wsUrl);
   const failed = () => new Error(`WebSocket connection to ${wsUrl} failed`);
-  // the connection gets the same 30 s as a command
+  // the browser itself answers this, also while the page is busy
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`Timeout connecting to ${wsUrl}`));
@@ -194,7 +200,7 @@ export async function connect(wsUrl: string): Promise<Connection> {
         // a closed WebSocket drops what is sent on it without a word
         if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`WebSocket connection to ${wsUrl} closed`));
         const i = ++id;
-        const timer = setTimeout(() => take(i)?.reject(new Error(`Timeout waiting for ${method}`)), 30_000);
+        const timer = setTimeout(() => take(i)?.reject(new Error(`Timeout waiting for ${method}`)), ANSWER_MS);
         pending.set(i, { method, timer, resolve, reject });
         ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
       }),

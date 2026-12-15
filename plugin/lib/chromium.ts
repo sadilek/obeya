@@ -16,16 +16,16 @@ export const SILENT_SPEECH = join(import.meta.dirname, 'silent-speech.js');
  * (on Linux on ARM, where there is no Chrome). It shows scrollbars as the machine's browser does
  * (Playwright's headless launch hid them): classic ones on Windows and Linux, on a Mac set to
  * overlay scrollbars a bar that shows while a box scrolls and fades a second later. Its `close`
- * returns within seconds (`closingQuickly`).
+ * returns within seconds (`closingQuickly`, which gets `graceMs`).
  */
-export async function launchChromium(options: LaunchOptions = {}): Promise<Browser> {
+export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
   const ignored = Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : [];
   if (options.ignoreDefaultArgs !== true) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
-  if (process.env.DEMO_CHROME) return closingQuickly(await chromium.launch({ ...options, executablePath: process.env.DEMO_CHROME }));
+  if (process.env.DEMO_CHROME) return closingQuickly(await chromium.launch({ ...options, executablePath: process.env.DEMO_CHROME }), graceMs);
   const missing: string[] = [];
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
-      return closingQuickly(await chromium.launch({ ...options, channel }));
+      return closingQuickly(await chromium.launch({ ...options, channel }), graceMs);
     } catch (error) {
       const message = String((error as Error).message);
       if (!/is not found at|Executable doesn't exist|not supported on/i.test(message)) throw error;
@@ -38,7 +38,7 @@ export async function launchChromium(options: LaunchOptions = {}): Promise<Brows
 }
 
 /** How long a closing browser has for its orderly shutdown before it is killed. */
-export const CLOSE_GRACE_MS = 2000;
+const CLOSE_GRACE_MS = 2000;
 
 /**
  * Chrome's orderly shutdown hung on a busy Mac until its own teardown watchdog ended it ten
@@ -46,7 +46,7 @@ export const CLOSE_GRACE_MS = 2000;
  * temporary and nothing in it is kept, so after a short grace the browser's process tree is
  * killed: Playwright sees it exit, removes the profile and `close` returns.
  */
-export async function closingQuickly(browser: Browser): Promise<Browser> {
+export async function closingQuickly(browser: Browser, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
   const cdp = await browser.newBrowserCDPSession();
   const { processInfo } = (await cdp.send('SystemInfo.getProcessInfo')) as { processInfo: { type: string; id: number }[] };
   await cdp.detach();
@@ -54,7 +54,7 @@ export async function closingQuickly(browser: Browser): Promise<Browser> {
   if (!pid) return browser;
   const close = browser.close.bind(browser);
   browser.close = async (options) => {
-    const timer = setTimeout(() => killTree(pid), CLOSE_GRACE_MS);
+    const timer = setTimeout(() => killTree(pid), graceMs);
     try {
       await close(options);
     } finally {

@@ -30,8 +30,11 @@ function session(): number {
 }
 
 /** The skill's command in a session, with the temp directory of this test for its state. */
-async function browser(pid: number | null, ...args: string[]): Promise<string> {
-  const env: Record<string, string | undefined> = { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_PID: pid ? String(pid) : undefined };
+const browser = (pid: number | null, ...args: string[]) => browserWith({}, pid, ...args);
+
+/** The same, with `extra` in its environment. */
+async function browserWith(extra: Record<string, string>, pid: number | null, ...args: string[]): Promise<string> {
+  const env: Record<string, string | undefined> = { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_PID: pid ? String(pid) : undefined, ...extra };
   // not spawnSync: a page this test serves has to be answered while the command waits for it
   const p = Bun.spawn(['node', SCRIPT, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -88,11 +91,49 @@ function tone(file: string, seconds = 1, rate = 48_000) {
   writeFileSync(file, buf);
 }
 
+/** Runs `use` with a server on 127.0.0.1 that answers every path with the HTML `page` gives for it. */
+async function serving(page: (url: URL) => string, use: (port: number) => Promise<void>) {
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => new Response(page(new URL(req.url)), { headers: { 'content-type': 'text/html' } }) });
+  try {
+    await use(server.port!);
+  } finally {
+    server.stop(true);
+  }
+}
+
+/** Waits in the page until its `log` has `n` entries, and gives them. */
+const logged = (pid: number, tab: string, n: number) =>
+  browser(pid, 'eval', `while (log.length < ${n}) await new Promise((r) => setTimeout(r, 20)); log`, '--tab', tab).then((out) => JSON.parse(out));
+
 const PAGE = `data:text/html,<title>-</title><button id=b style="margin:200px" onclick="this.textContent='clicked '+event.isTrusted">go</button>
 <script>addEventListener('keydown', e => document.title = 'down ' + e.code); addEventListener('keyup', e => document.title = 'up ' + e.code)</script>`;
 
+/** A page's speechSynthesis speaks nothing in the session's browser, from its first script on, in its frames and the windows it opens too. */
+const speaksNothing = (pid: number) =>
+  serving(
+    ({ pathname, port }) =>
+      ({
+        '/frame': `<script>parent.postMessage('frame ' + !!speechSynthesis.__silent, '*')</script>`,
+        '/window': `<script>opener.log.push('window ' + !!speechSynthesis.__silent)</script>`,
+      })[pathname] ??
+      // the frame from another site (localhost, not 127.0.0.1) runs in a process of its own
+      `<button id="go">go</button><button id="open" onclick="window.open('/window')">open</button><script>window.log = ['first ' + !!speechSynthesis.__silent]; addEventListener('message', (e) => log.push(e.data))</script><iframe src="http://localhost:${port}/frame"></iframe>`,
+    async (port) => {
+      const tab = await browser(pid, 'open', `http://127.0.0.1:${port}/`);
+      expect(await logged(pid, tab, 2)).toEqual(['first true', 'frame true']);
+      // spoken after a trusted click, it goes on as if said
+      const said = await browser(pid, 'input', 'click:@#go', `eval:await new Promise((r) => { const u = new SpeechSynthesisUtterance('Lena'); u.onend = () => r('said'); u.onerror = (e) => r(e.error); speechSynthesis.speak(u) })`, '--tab', tab);
+      expect(said).toBe('said');
+      // a window the page opens has it from its first script on too
+      await browser(pid, 'input', 'click:@#open', '--tab', tab);
+      expect((await logged(pid, tab, 3))[2]).toBe('window true');
+      await browser(pid, 'nav', 'data:text/html,<p>next</p>', '--tab', tab);
+      expect(await browser(pid, 'eval', '!!speechSynthesis.__silent', '--tab', tab)).toBe('true');
+    },
+  );
+
 describe('browser skill', () => {
-  test('a session drives its own muted browser with trusted input, and it closes with the session', async () => {
+  test('a session drives its own muted browser with trusted input, whose pages speak nothing, and it closes with the session', async () => {
     const pid = session();
     expect(await browser(pid, 'start', '--window-size', '1000,700')).toContain('muted');
     const { port, pid: holder } = readState(pid);
@@ -113,13 +154,15 @@ describe('browser skill', () => {
     expect(await browser(pid, 'text')).toBe('clicked true');
     expect(readFileSync(shot).subarray(1, 4).toString()).toBe('PNG');
 
+    await speaksNothing(pid);
+
     // the session ends: its browser goes with it
     sessions[0]!.kill();
     await until(() => !alive(holder));
     expect(await answers(port)).toBe(false);
     expect(existsSync(state(pid))).toBe(false);
     expect(existsSync(state(pid).replace('.json', '.log'))).toBe(false);
-  }, 30_000);
+  }, 60_000);
 
   // hidden behind another tab, a page draws no frames and Chrome took 5 s to answer each click
   test('input brings its tab to the front: the page is visible and draws while it gets it', async () => {
@@ -145,21 +188,17 @@ describe('browser skill', () => {
     await browser(pid, 'stop');
   }, 60_000);
 
-  test('an input step the page does not answer gives up after 30 s, as eval does', async () => {
+  // 30 s unless the environment says otherwise, which shortens it here
+  test('an input step the page does not answer gives up in time, as eval does', async () => {
     const pid = session();
+    const impatient = (...args: string[]) => browserWith({ OBEYA_BROWSER_TIMEOUT_MS: '500' }, pid, ...args).catch((e: Error) => e.message);
     await browser(pid, 'start');
     await browser(pid, 'open', 'data:text/html,<p>stuck</p>');
-    const started = performance.now();
     // a page busy for good: neither command gets an answer from it
-    const [step, command] = await Promise.all([
-      browser(pid, 'input', 'eval:for (;;) {}').catch((e: Error) => e.message),
-      Bun.sleep(1000).then(() => browser(pid, 'eval', 'document.title').catch((e: Error) => e.message)),
-    ]);
-    expect(step).toContain('input failed: Timeout waiting for Runtime.evaluate');
-    expect(command).toContain('Timeout waiting for Runtime.evaluate');
-    expect(performance.now() - started).toBeLessThan(40_000);
+    expect(await impatient('input', 'eval:for (;;) {}')).toContain('input failed: Timeout waiting for Runtime.evaluate');
+    expect(await impatient('eval', 'document.title')).toContain('Timeout waiting for Runtime.evaluate');
     await browser(pid, 'stop');
-  }, 60_000);
+  }, 30_000);
 
   // as Chrome on Windows did at times while ending at `Browser.close`: `stop` waited its 30 s
   test('a command whose connection closes before the answer fails at once, and so does one sent after', async () => {
@@ -183,14 +222,11 @@ describe('browser skill', () => {
   test('two sessions never share a browser; stop closes only its own', async () => {
     const a = session();
     const b = session();
-    await browser(a, 'start');
-    await browser(b, 'start');
+    await Promise.all([browser(a, 'start'), browser(b, 'start')]);
     const [sa, sb] = [readState(a), readState(b)];
     expect(sa.port).not.toBe(sb.port);
-    await browser(a, 'open', 'data:text/html,<p>a</p>');
-    await browser(b, 'open', 'data:text/html,<p>b</p>');
-    expect(await browser(a, 'text')).toBe('a');
-    expect(await browser(b, 'text')).toBe('b');
+    await Promise.all([browser(a, 'open', 'data:text/html,<p>a</p>'), browser(b, 'open', 'data:text/html,<p>b</p>')]);
+    expect(await Promise.all([browser(a, 'text'), browser(b, 'text')])).toEqual(['a', 'b']);
 
     expect(await browser(a, 'stop')).toBe('Browser stopped.');
     expect(alive(sa.pid)).toBe(false);
@@ -200,63 +236,33 @@ describe('browser skill', () => {
     await browser(b, 'stop');
   }, 30_000);
 
-  test("a page's speechSynthesis speaks nothing, from its first script on, in its frames and the windows it opens too", async () => {
-    const pid = session();
-    await browser(pid, 'start');
-    // the frame from another site (localhost, not 127.0.0.1) runs in a process of its own
-    const server = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      fetch: (req) =>
-        new Response(
-          {
-            '/frame': `<script>parent.postMessage('frame ' + !!speechSynthesis.__silent, '*')</script>`,
-            '/window': `<script>opener.log.push('window ' + !!speechSynthesis.__silent)</script>`,
-          }[new URL(req.url).pathname] ??
-            `<button>go</button><button id="open" onclick="window.open('/window')">open</button><script>window.log = ['first ' + !!speechSynthesis.__silent]; addEventListener('message', (e) => log.push(e.data))</script><iframe src="http://localhost:${new URL(req.url).port}/frame"></iframe>`,
-          { headers: { 'content-type': 'text/html' } },
-        ),
-    });
-    const tab = await browser(pid, 'open', `http://127.0.0.1:${server.port}/`);
-    await until(async () => (await browser(pid, 'eval', 'log.length')) === '2');
-    expect(JSON.parse(await browser(pid, 'eval', 'log'))).toEqual(['first true', 'frame true']);
-    // a window the page opens has it from its first script on too
-    await browser(pid, 'input', 'click:@#open', '--tab', tab);
-    await until(async () => (await browser(pid, 'eval', 'log.length', '--tab', tab)) === '3');
-    expect(await browser(pid, 'eval', 'log[2]', '--tab', tab)).toBe('window true');
-    // spoken after a trusted click, it goes on as if said
-    const said = await browser(pid, 'input', 'click:@button', `eval:await new Promise((r) => { const u = new SpeechSynthesisUtterance('Lena'); u.onend = () => r('said'); u.onerror = (e) => r(e.error); speechSynthesis.speak(u) })`, '--tab', tab);
-    expect(said).toBe('said');
-    await browser(pid, 'nav', 'data:text/html,<p>next</p>', '--tab', tab);
-    expect(await browser(pid, 'eval', '!!speechSynthesis.__silent', '--tab', tab)).toBe('true');
-    server.stop();
-    await browser(pid, 'stop');
-  }, 30_000);
-
   test('a fake microphone plays the WAV into the page', async () => {
     const pid = session();
     const wav = join(dir, 'tone.wav');
     tone(wav);
     await browser(pid, 'start', '--fake-mic', wav);
     // the microphone is only there for a secure context, such as a page from localhost
-    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('<p>mic</p>', { headers: { 'content-type': 'text/html' } }) });
-    await browser(pid, 'open', `http://127.0.0.1:${server.port}/`);
-    // the loudest frequency the page hears: the WAV's tone, not the fake device's own beep
-    const heard = await browser(
-      pid,
-      'eval',
-      `const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-       const ctx = new AudioContext(); await ctx.resume();
-       const analyser = ctx.createAnalyser(); analyser.fftSize = 4096; ctx.createMediaStreamSource(stream).connect(analyser);
-       const bins = new Float32Array(analyser.frequencyBinCount); let peak = -Infinity, at = 0;
-       for (let i = 0; i < 20 && peak < -40; i++) {
-         await new Promise(r => setTimeout(r, 100)); analyser.getFloatFrequencyData(bins);
-         peak = Math.max(...bins); at = bins.indexOf(peak) * ctx.sampleRate / analyser.fftSize;
-       }
-       at`,
+    await serving(
+      () => '<p>mic</p>',
+      async (port) => {
+        await browser(pid, 'open', `http://127.0.0.1:${port}/`);
+        // the loudest frequency the page hears: the WAV's tone, not the fake device's own beep
+        const heard = await browser(
+          pid,
+          'eval',
+          `const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+           const ctx = new AudioContext(); await ctx.resume();
+           const analyser = ctx.createAnalyser(); analyser.fftSize = 4096; ctx.createMediaStreamSource(stream).connect(analyser);
+           const bins = new Float32Array(analyser.frequencyBinCount); let peak = -Infinity, at = 0;
+           for (let i = 0; i < 20 && peak < -40; i++) {
+             await new Promise(r => setTimeout(r, 100)); analyser.getFloatFrequencyData(bins);
+             peak = Math.max(...bins); at = bins.indexOf(peak) * ctx.sampleRate / analyser.fftSize;
+           }
+           at`,
+        );
+        expect(Math.abs(Number(heard) - 440)).toBeLessThan(20);
+      },
     );
-    server.stop();
-    expect(Math.abs(Number(heard) - 440)).toBeLessThan(20);
     await browser(pid, 'stop');
   }, 30_000);
 

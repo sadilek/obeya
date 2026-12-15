@@ -16,6 +16,31 @@ shell.innerHTML = '<inner-panel><span id="slotted">slotted</span></inner-panel><
 shell.querySelector('inner-panel').attachShadow({ mode: 'open' }).innerHTML = '<button id="deep">Deep</button><slot></slot>';
 </script>`;
 
+/** A frame, and since when its clock strip can have been painted (wall clock, s). */
+type Shot = Frame & { since: number };
+
+/**
+ * A frame of `page`, taken once the clock strip was painted anew: it tells a time between `since`
+ * and `t`, however long a busy machine takes over the screenshot.
+ */
+async function shoot(page: Page, file: string, size: { width: number; height: number }): Promise<Shot> {
+  const since = Date.now() / 1000;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.screenshot({ path: file, type: 'jpeg', quality: 92 });
+  return { file, t: Date.now() / 1000, since, ...size };
+}
+
+function expectPaintTimes(shots: Shot[], dir: string, size: { width: number; height: number }) {
+  const painted = paintTimes(shots, dir, size);
+  expect(painted).toHaveLength(shots.length);
+  painted.forEach((p, i) => {
+    expect(p).not.toBeNull();
+    // the strip counts in hundredths of a second, cut off
+    expect(p!).toBeGreaterThanOrEqual(shots[i]!.since - 0.02);
+    expect(p!).toBeLessThanOrEqual(shots[i]!.t + 0.02);
+  });
+}
+
 describe('the demo overlay', () => {
   let browser: Browser;
   let page: Page;
@@ -67,12 +92,8 @@ describe('the demo overlay', () => {
   test.skipIf(!Bun.which('ffmpeg'))('a frame as Chrome encodes it tells when it was painted', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clock-'));
     try {
-      const file = path.join(dir, '000000.jpg');
-      await page.screenshot({ path: file, type: 'jpeg', quality: 92 });
-      const t = Date.now() / 1000;
-      const [painted] = paintTimes([{ file, t, width: 800, height: 600 }], dir, { width: 800, height: 600 });
-      expect(painted).not.toBeNull();
-      expect(Math.abs(painted! - t)).toBeLessThan(5);
+      const size = { width: 800, height: 600 };
+      expectPaintTimes([await shoot(page, path.join(dir, '000000.jpg'), size)], dir, size);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -84,23 +105,17 @@ describe('the demo overlay', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clock-'));
     const phone = { width: 393, height: 852 };
     try {
-      const frames: Frame[] = [];
+      const shots: Shot[] = [];
       for (const scale of [1, 2, 1]) {
         const ctx = await browser.newContext({ viewport: phone, deviceScaleFactor: scale });
         await ctx.addInitScript({ path: path.join(import.meta.dirname, 'overlay.js') });
         const shot = await ctx.newPage();
         await shot.goto(server.url.href);
         await shot.waitForFunction(() => document.querySelector('canvas')?.isConnected);
-        const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`);
-        await shot.screenshot({ path: file, type: 'jpeg', quality: 92 });
-        frames.push({ file, t: Date.now() / 1000, ...phone });
+        shots.push(await shoot(shot, path.join(dir, `${String(shots.length).padStart(6, '0')}.jpg`), phone));
         await ctx.close();
       }
-      const painted = paintTimes(frames, dir, phone);
-      painted.forEach((p, i) => {
-        expect(p).not.toBeNull();
-        expect(Math.abs(p! - frames[i]!.t)).toBeLessThan(5);
-      });
+      expectPaintTimes(shots, dir, phone);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -118,18 +133,13 @@ describe('the demo overlay', () => {
       await wide.goto(new URL('/wide', server.url).href);
       await wide.waitForFunction(() => document.querySelector('canvas')?.isConnected);
       expect(await wide.evaluate(() => innerHeight - document.documentElement.clientHeight)).toBeGreaterThan(0);
-      const frames: Frame[] = [];
+      const size = { width: 800, height: 600 };
+      const shots: Shot[] = [];
       for (const x of [0, 8]) {
         await wide.evaluate((x) => scrollTo(x, 0), x);
-        await wide.evaluate(() => new Promise(requestAnimationFrame));
-        const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`);
-        await wide.screenshot({ path: file, type: 'jpeg', quality: 92 });
-        frames.push({ file, t: Date.now() / 1000, width: 800, height: 600 });
+        shots.push(await shoot(wide, path.join(dir, `${String(shots.length).padStart(6, '0')}.jpg`), size));
       }
-      paintTimes(frames, dir, { width: 800, height: 600 }).forEach((p, i) => {
-        expect(p).not.toBeNull();
-        expect(Math.abs(p! - frames[i]!.t)).toBeLessThan(5);
-      });
+      expectPaintTimes(shots, dir, size);
     } finally {
       await ctx.close();
       fs.rmSync(dir, { recursive: true, force: true });
