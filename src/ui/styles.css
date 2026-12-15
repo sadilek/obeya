@@ -1753,6 +1753,13 @@ button.q-end:hover { color: var(--ink); text-decoration: underline; }
 .c-trust-file .d-name { font-family: var(--mono); }
 .c-trust-file .hint { margin-left: 4px; }
 .c-trust-file .t-diff { margin-top: 2px; }
+/* a long file behind its name: the whole row opens it */
+.c-trust-fold { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 3px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.c-trust-fold:hover { background: var(--chip); }
+.c-trust-fold .hint { margin: 0; }
+.c-trust-fold .arrow { width: 6px; height: 6px; margin: 0 4px 0 2px; flex: none; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.c-trust-fold[aria-expanded="true"] .arrow { transform: rotate(45deg); }
+.c-trust-show { margin-left: auto; color: var(--working); }
 /* fields sunk a little into the sheet, a shade darker than it with a firmer edge, so the page's structure
    reads at a glance; the one being typed in comes up to the sheet's own colour */
 #config input, #config select, #config textarea { font: inherit; font-size: 13px; padding: 6px 9px; border-radius: 2px;

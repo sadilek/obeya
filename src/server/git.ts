@@ -224,8 +224,15 @@ export async function gitAsync(cwd: string, ...args: string[]): Promise<string> 
  */
 export async function gitTry(cwd: string, ...args: string[]): Promise<string | null> {
   const r = await gitRun(cwd, args).catch(() => null);
+  // git's own exit codes end at 129: beyond them it did not start, crashed or was ended
+  if (!r || r.code < 0 || r.code > 129) unanswered++;
   return r?.code === 0 ? r.stdout.trim() : null;
 }
+
+let unanswered = 0;
+
+/** How many of `gitTry`'s calls came back null without an answer of git's (a process the system did not start, say): a null read meanwhile may not hold. */
+export const gitUnanswered = () => unanswered;
 
 /**
  * What a git call whose exit code 1 is an answer (no) answered: whether it exited 0. Where it failed

@@ -2296,7 +2296,7 @@ export class CanvasRuntime {
         return done(this.act(c.card, { action: c.do }));
       case 'configure':
         // the canvases it names and leaves out are deleted, as with their bin in the dialog; any other missing now keeps it from saving
-        return done(this.deps.config?.save(c.canvases, { deletes: c.deletes ?? [] }));
+        return done('changes' in c ? this.deps.config?.change(c.changes, { deletes: c.deletes ?? [] }) : this.deps.config?.save(c.canvases, { deletes: c.deletes ?? [] }));
       case 'remember':
         return this.remember(c.text, c);
       case 'workRetro':

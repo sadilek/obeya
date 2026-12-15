@@ -6,7 +6,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type DemoSettings, type DemoSettingsView, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
 import { AGENT_ROLES, type AgentRole, HARNESSES, unsandboxed } from '../core/agents';
-import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
+import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, changedFiles, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { knownLanguage, LANGUAGES } from '../core/locale';
 import { AccessSection } from './access';
@@ -2752,8 +2752,8 @@ export function Problem({ problem, where, ask, retried }: { problem: ConfigProbl
 
 /**
  * The commands of a repository that wait for the owner's trust (problem `untrusted`): each group
- * with what it does and its lines as last trusted against those on the main branch now (the Claude
- * Code configuration file by file, only those that changed), and the button that trusts them; the dialog checks again after it.
+ * with what it does, its lines as last trusted against those on the main branch now and the files it
+ * brings that changed (scripts, the Claude Code configuration), each on its own, and the button that trusts them; the dialog checks again after it.
  */
 function TrustCommands({ path, trust, onDone }: { path: string; trust: RepoTrust; onDone: () => void }) {
   const { status: error, busy, act } = useAct();
@@ -2768,16 +2768,10 @@ function TrustCommands({ path, trust, onDone }: { path: string; trust: RepoTrust
       {trust.held.map((g) => (
         <div key={g} className="c-trust-group">
           <p className="hint">{c[g]}</p>
-          {g === 'claude' ? (
-            changedFiles(trust).map(({ file, was, now }) => (
-              <div key={file} className="c-trust-file">
-                <span className="d-name">{file}</span> {!was ? <span className="hint">{t.diff.status.added}</span> : !now && <span className="hint">{t.diff.status.deleted}</span>}
-                <TextDiff before={was?.text.split('\n') ?? []} after={now?.text.split('\n') ?? []} />
-              </div>
-            ))
-          ) : (
-            <TextDiff before={commandLines(trust.before, g)} after={commandLines(trust.now, g)} />
-          )}
+          {g !== 'claude' && <TextDiff before={commandLines(trust.before, g)} after={commandLines(trust.now, g)} />}
+          {changedFiles(trust, g).map(({ file, was, now }) => (
+            <TrustFile key={file} file={file} was={was?.text} now={now?.text} />
+          ))}
           {g === 'claude' && blankOnly(trust).length > 0 && <p className="hint">{c.blankOnly(blankOnly(trust).join(', '))}</p>}
         </div>
       ))}
@@ -2789,12 +2783,37 @@ function TrustCommands({ path, trust, onDone }: { path: string; trust: RepoTrust
   );
 }
 
-/** The files of the Claude Code configuration that changed since last trusted, each with its text then and now (none where it is new or gone). */
-const changedFiles = (trust: RepoTrust) => {
-  const was = trust.before?.claude ?? {};
-  const now = trust.now.claude ?? {};
-  return [...new Set([...Object.keys(now), ...Object.keys(was)])].filter((file) => was[file]?.id !== now[file]?.id).map((file) => ({ file, was: was[file], now: now[file] }));
-};
+/** A file this long is folded to its name: in full it would push the button and the settings below it out of reach. */
+const LONG_FILE = 40;
+
+/** A file that waits for trust with the commands it belongs to: its text as last trusted (`was`) against now, a long one behind its name. */
+function TrustFile({ file, was, now }: { file: string; was?: string; now?: string }) {
+  const [before, after] = [was?.split('\n') ?? [], now?.split('\n') ?? []];
+  const lines = Math.max(before.length, after.length);
+  const long = lines > LONG_FILE;
+  const [open, setOpen] = useState(!long);
+  const name = (
+    <>
+      <span className="d-name">{file}</span>
+      {was === undefined ? <span className="hint">{t.diff.status.added}</span> : now === undefined && <span className="hint">{t.diff.status.deleted}</span>}
+    </>
+  );
+  return (
+    <div className="c-trust-file">
+      {long ? (
+        <button className="c-trust-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="arrow" aria-hidden="true" />
+          {name}
+          <span className="hint">{t.config.trust.lines(lines)}</span>
+          <span className="c-trust-show">{open ? t.config.trust.hide : t.config.trust.show}</span>
+        </button>
+      ) : (
+        name
+      )}
+      {open && <TextDiff before={before} after={after} />}
+    </div>
+  );
+}
 
 /** The files of the Claude Code configuration whose change the diff cannot show: other contents, the same text but for space at its start or end. */
 const blankOnly = (trust: RepoTrust) =>

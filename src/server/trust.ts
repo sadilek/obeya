@@ -4,7 +4,7 @@
 // branch, or changed there, is held until the owner confirms it in "Configuration".
 
 import type { SharedRead } from '../adapters';
-import type { RepoCommands, RepoSettings, SharedSettings, TrustGroup } from '../core/config';
+import { changedFiles, commandLines, filesOf, type RepoCommands, type RepoSettings, type RepoTrust, type SharedSettings, type TrustGroup } from '../core/config';
 
 const GROUPS: TrustGroup[] = ['app', 'site', 'claude'];
 
@@ -37,6 +37,30 @@ export function heldGroups(now: RepoCommands, trusted: RepoCommands | null, mine
   const covered = (g: TrustGroup) => (g === 'app' ? mine?.app?.stop !== undefined && mine.app.keep !== undefined : g === 'site' ? mine?.demo?.site !== undefined : false);
   return GROUPS.filter((g) => now[g] !== undefined && !covered(g) && !same(now[g], trusted?.[g]));
 }
+
+/**
+ * Commands that wait for the owner's trust without the text of their scripts, which runs to
+ * hundreds of kilobytes: by held group its command lines (and those last trusted, where they
+ * differ) and the files it brings that are new, changed or gone since, with how many are not.
+ */
+export function trustSummary(trust: RepoTrust) {
+  return trust.held.map((group) => {
+    const changed = changedFiles(trust, group);
+    const files = changed.map(({ file, was, now }) => {
+      const { id, text } = (now ?? was)!;
+      return { file, change: !was ? ('new' as const) : now ? ('changed' as const) : ('gone' as const), bytes: Buffer.byteLength(text), hash: group === 'app' ? Bun.hash(text).toString(16) : id };
+    });
+    const [commands, trusted] = [commandLines(trust.now, group), commandLines(trust.before, group)];
+    const unchanged = Object.keys(filesOf(trust.now, group)).length - changed.filter((f) => f.now).length;
+    return { group, ...(commands.length ? { commands } : {}), ...(trusted.length && !same(commands, trusted) ? { trusted } : {}), files, ...(unchanged ? { unchanged } : {}) };
+  });
+}
+
+/** What waits for the owner's trust in one line: the commands, and the files that are new, changed or gone by name. */
+export const heldText = (trust: RepoTrust) =>
+  trustSummary(trust)
+    .flatMap((g) => [...(g.commands ?? []), ...(g.files.length ? [`${g.group} files: ${g.files.map((f) => `${f.file} (${f.change}, ${f.bytes} bytes)`).join(', ')}`] : [])])
+    .join('; ');
 
 /** What is trusted once the owner trusted the groups `held` of `now`, as the dialog showed them: those groups as they are now, the others as trusted before. */
 export function trustHeld(trusted: RepoCommands | null, now: RepoCommands, held: TrustGroup[]): RepoCommands {

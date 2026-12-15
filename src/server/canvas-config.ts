@@ -3,6 +3,8 @@
 // how it runs and shares, without touching anything.
 
 import { statSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { defaultsFor, hasAdapterModule, readSharedAt, readSharedFiles, repoValues, type SharedRead, withSettings } from '../adapters';
 import { repoName } from '../adapters/generic';
@@ -10,12 +12,12 @@ import type { RepoAdapter, RepoInfo } from '../adapters/types';
 import { dimensions } from '../core/page-tags';
 import type { RepoRef, UpstreamRef } from '../core/types';
 import { type CanvasConfig, type ConfigProblemCode, type DemoSite, layerSettings, type RepoConfig, type RepoSettings, type SharedSettings } from '../core/config';
-import { branchCommit, branchSetting, emptyAt, defaultBranchCommit, detectBranch, markFolder, readBranches, detectUpstream, remoteUrls } from './branches';
+import { branchCommit, branchSetting, UPSTREAM_REMOTE, emptyAt, defaultBranchCommit, detectBranch, markFolder, readBranches, detectUpstream, remoteUrls } from './branches';
 import type { Store } from './db';
-import { gitTry } from './git';
+import { gitTry, gitUnanswered } from './git';
 import { parseRemote } from './repo';
 import { allowedHere, approvedHere, personalDemoSite, readPersonal } from './personal-site';
-import { refsSeal } from './read-tree';
+import { gitDirs, headSeal, refsSeal } from './read-tree';
 import { siteIncomplete, siteMissing, siteName } from './site';
 import type { Theme } from './theme';
 
@@ -66,6 +68,61 @@ async function readRepo(path: string, folder: boolean, branch: string | undefine
 }
 
 /**
+ * What `readRepo` reads beside the branches (`refsSeal`), told without git: the commit the checkout
+ * is on, the repository's git configuration and the owner's (remotes, `insteadOf`,
+ * `init.defaultBranch`), and the branches of a remote `upstream`. Null where it cannot be told (a
+ * configuration that includes other files): git reads it then.
+ */
+async function restSeal(path: string): Promise<string | null> {
+  const dirs = gitDirs(path);
+  const head = headSeal(path);
+  if (!dirs || head === null) return null;
+  const orGone = <T>(read: Promise<T>, gone: T) =>
+    read.catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') return gone;
+      throw e;
+    });
+  const text = (file: string) => orGone(readFile(file, 'utf8'), '');
+  try {
+    const own = (await Promise.all([join(dirs.common, 'config'), join(dirs.own, 'config.worktree')].map(text))).join('\n');
+    if (/^\s*\[include/im.test(own)) return null;
+    const global = process.env.GIT_CONFIG_GLOBAL ?? [join(homedir(), '.gitconfig'), join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config')];
+    const upstream = join(dirs.common, 'refs', 'remotes', UPSTREAM_REMOTE);
+    const [names, ...texts] = await Promise.all([orGone(readdir(upstream, { recursive: true }), []), ...[global].flat().map(text), text(join(upstream, 'HEAD'))]);
+    return JSON.stringify([head, own, names.sort(), texts]);
+  } catch {
+    return null;
+  }
+}
+
+/** By a repository's path: what was read of it last, or is being read, and what that was read from. */
+const lastRead = new Map<string, { from: string; read: Promise<RepoRead | null> }>();
+
+/**
+ * `readRepo`, its branches under the seal `refs`, without git where nothing it was read from
+ * changed since: a configuration is checked again with every edit in the dialog, several times as it
+ * is saved, and by each canvas that takes it over, and git takes seconds for many repositories
+ * (on Windows half a minute for thirty).
+ */
+async function readAgain(path: string, folder: boolean, branch: string | undefined, refs: string | null): Promise<RepoRead | null> {
+  const rest = folder || refs === null ? null : await restSeal(path);
+  if (rest === null) return readRepo(path, folder, branch);
+  markFolder(path, false);
+  const from = JSON.stringify([branch, refs, rest]);
+  let last = lastRead.get(path);
+  if (last?.from !== from) {
+    const before = gitUnanswered();
+    const entry = { from, read: readRepo(path, folder, branch) };
+    lastRead.set(path, (last = entry));
+    const drop = () => void (lastRead.get(path) === entry && lastRead.delete(path));
+    // what a git process that did not run left out is read again the next time
+    entry.read.then((r) => void ((!r || gitUnanswered() !== before) && drop()), drop);
+  }
+  // each caller has its own, as if it had been read for it
+  return structuredClone(await last.read);
+}
+
+/**
  * What a configuration's repositories are read for, by absolute path, without the server waiting
  * for git: each repository (`readRepo`, under the seal its refs had before, `refsSeal`), and
  * each workspace it lists (its `origin`; null where it is no git repository). All of them at once.
@@ -88,7 +145,7 @@ export async function readRepos(repos: RepoConfig[], branchOf: (r: RepoConfig) =
       [...paths].map(async ([path, r]) => {
         const folder = r.git === false;
         const seal = folder ? null : refsSeal(path);
-        return [path, { seal, read: await readRepo(path, folder, branchOf(r)?.trim() || branchSetting(path)) }] as const;
+        return [path, { seal, read: await readAgain(path, folder, branchOf(r)?.trim() || branchSetting(path), seal) }] as const;
       }),
     ),
     Promise.all(

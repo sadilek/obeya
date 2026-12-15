@@ -294,16 +294,24 @@ export interface RepoTrust {
   before?: RepoCommands;
 }
 
-/** The lines of a group of commands, for the owner to read and compare: each field with its value, each file under its name. */
+/** The command lines of a group, for the owner to read and compare: each field with its value, without the files it brings (`filesOf`). */
 export function commandLines(c: RepoCommands | undefined, g: TrustGroup): string[] {
-  const v = c?.[g];
-  if (!v) return [];
-  if (g === 'claude') return Object.entries(v as Record<string, ClaudeFile>).flatMap(([file, f]) => [`${file}:`, ...f.text.split('\n').map((l) => `  ${l}`)]);
-  const { program, ...fields } = v as NonNullable<RepoCommands['app']>;
-  const files = Object.entries(program ?? {}).flatMap(([file, text]) => [`${file}:`, ...text.split('\n').map((l) => `  ${l}`)]);
-  return Object.entries(fields)
-    .map(([k, x]) => `${g === 'app' ? 'app' : 'demo.site'}.${k}: ${typeof x === 'string' ? x : JSON.stringify(x)}`)
-    .concat(files);
+  if (g === 'claude') return [];
+  const { program: _, ...fields } = (c?.[g] ?? {}) as NonNullable<RepoCommands['app']>;
+  return Object.entries(fields).map(([k, x]) => `${g === 'app' ? 'app' : 'demo.site'}.${k}: ${typeof x === 'string' ? x : JSON.stringify(x)}`);
+}
+
+/** The files a group of commands brings, by path: the scripts an app command runs (`id` their text), the Claude Code configuration. */
+export function filesOf(c: RepoCommands | undefined, g: TrustGroup): Record<string, ClaudeFile> {
+  if (g === 'claude') return c?.claude ?? {};
+  if (g === 'app') return Object.fromEntries(Object.entries(c?.app?.program ?? {}).map(([file, text]) => [file, { id: text, text }]));
+  return {};
+}
+
+/** The files of a group that are new, changed or gone since last trusted, each with what it was and is (none where it is new or gone). */
+export function changedFiles(trust: RepoTrust, g: TrustGroup): { file: string; was?: ClaudeFile; now?: ClaudeFile }[] {
+  const [now, was] = [filesOf(trust.now, g), filesOf(trust.before, g)];
+  return [...new Set([...Object.keys(now), ...Object.keys(was)])].filter((file) => was[file]?.id !== now[file]?.id).map((file) => ({ file, was: was[file], now: now[file] }));
 }
 
 /**
