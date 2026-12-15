@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHere } from './runtime';
@@ -177,10 +177,13 @@ test('an agent’s process the system refuses to start fails as its error event,
 
 // Windows alone: elsewhere no process inherits another's pipes, and there is no lock to test
 test.skipIf(process.platform !== 'win32')('a process started next to slow ones, on a thread or the server’s, ends as quickly as it would alone', async () => {
-  // a start takes turns with 24 others, each slow on a busy machine; the slow ones run twice as
-  // long, and the test waits for them
+  // a start takes turns with 24 others, each slow on a busy machine; the slow ones run until the
+  // quick ones have ended, at most twice as long as those may take
   const quick = 3000 * PATIENCE;
-  const slow: Promise<unknown>[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-spawn-slow-'));
+  const done = join(dir, 'done');
+  const wait = `const t = Date.now(); while (!require('node:fs').existsSync(${JSON.stringify(done)}) && Date.now() - t < ${2 * quick}) await Bun.sleep(50); console.log(Date.now() - t < ${2 * quick} ? 'done' : 'late')`;
+  const slow: ReturnType<typeof spawnOutput>[] = [];
   const quicks: Promise<number>[] = [];
   const timed = async (p: () => Promise<unknown> | unknown) => {
     const t = performance.now();
@@ -188,14 +191,21 @@ test.skipIf(process.platform !== 'win32')('a process started next to slow ones, 
     return performance.now() - t;
   };
   for (let i = 0; i < 8; i++) {
-    slow.push(spawnOutput([process.execPath, '-e', `await Bun.sleep(${2 * quick})`], { timeout: 2 * quick }));
+    slow.push(spawnOutput([process.execPath, '-e', wait], { timeout: 2 * quick }));
     quicks.push(timed(() => spawnOutput([process.execPath, '--version'])));
     // while the threads start theirs: the slow ones would hold its output open until they end
     quicks.push(timed(() => Bun.spawnSync([process.execPath, '--version'], { stdout: 'pipe' })));
     await Bun.sleep(1);
   }
-  expect(Math.max(...(await Promise.all(quicks)))).toBeLessThan(quick);
-  await Promise.all(slow);
+  try {
+    expect(Math.max(...(await Promise.all(quicks)))).toBeLessThan(quick);
+  } finally {
+    writeFileSync(done, '');
+    await Promise.all(slow);
+    await removeDir(dir);
+  }
+  // each was up and waiting until then
+  expect((await Promise.all(slow)).map((r) => [r.code, r.stdout.trim()])).toEqual(slow.map(() => [0, 'done']));
 }, 4 * 3000 * PATIENCE + 10_000);
 
 test('a start waiting for the lock takes it over from a holder that has kept it too long, and only then', () => {
