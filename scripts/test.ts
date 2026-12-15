@@ -9,20 +9,22 @@
 // (the virus scanner looks at each), and the machine starts only so many at a time whatever the
 // cores: eleven of the slowest test files took 40 minutes in a process each on a 16-core laptop,
 // half their tests timing out, and 14 minutes in 4 processes. So on Windows it is a quarter of the
-// cores (at least 2); elsewhere one per core, as Bun picks; a `--parallel` among the args goes
+// cores (at least 2); elsewhere one per core, as Bun picks, on GitHub's three-core Macs too: with
+// two files at a time the suite took 294 s there on average, with three 239 s, with four 230 s and
+// with six 239 s (two to four runs each, all passing, 2026-12-15). A `--parallel` among the args goes
 // before either. The slowest files start first, by `test-timings.json`, so the run does not end
-// waiting for a single one; `--update-timings` writes it anew (on an idle machine). A test and its hooks get Bun's 5 s
-// times `PATIENCE` (five on Windows, two on macOS in CI), or more where the machine is busy with
-// other work as the run starts (`patienceAt`), unless the args give a `--timeout` of their own. git runs
-// without its automatic maintenance (a git process more after each commit and fetch): set here, in
-// the environment the test processes start with, since what a test or the preload sets in
-// `process.env` reaches no process they start. Nor does git read the machine's system-wide
-// configuration: Git for Windows' installer writes `pull.rebase=false` there, which tests of how
-// Obeya pulls where git sets no way of pulling would take for the owner's. On Windows the temp
-// folder goes by its long name: a user name longer than eight letters (`runneradmin` on GitHub's
-// runners) gives `TEMP` its short one (`C:\Users\RUNNER~1\…`), which git spells out in full where
-// it names a path back, so a test comparing the two took the same folder for another. The args and
-// the exit code pass through, the output too, as it comes.
+// waiting for a single one; `--update-timings` writes it anew (on an idle machine). A test and its
+// hooks get Bun's 5 s times `PATIENCE` (five on Windows, two on macOS in CI), or more where the
+// machine is busy with other work as the run starts (`patienceAt`), unless the args give a
+// `--timeout` of their own. git runs without its automatic maintenance (a git process more after
+// each commit and fetch): set here, in the environment the test processes start with, since what a
+// test or the preload sets in `process.env` reaches no process they start. Nor does git read the
+// machine's system-wide configuration: Git for Windows' installer writes `pull.rebase=false` there,
+// which tests of how Obeya pulls where git sets no way of pulling would take for the owner's. On
+// Windows the temp folder goes by its long name: a user name longer than eight letters
+// (`runneradmin` on GitHub's runners) gives `TEMP` its short one (`C:\Users\RUNNER~1\…`), which git
+// spells out in full where it names a path back, so a test comparing the two took the same folder
+// for another. The args and the exit code pass through, the output too, as it comes.
 //
 // A failing run ends with a summary (`bun run test 2>&1 | tail -30` shows it): each failing test
 // file with its failing tests under it, read from Bun's output (`test-summary.ts`). Before it,

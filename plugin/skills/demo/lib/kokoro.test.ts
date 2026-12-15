@@ -117,7 +117,8 @@ describe('espeak_data', () => {
     for (const r of runs) expect(r).toEqual({ code: 0, out: copy });
     expectComplete(copy);
     expect(readdirSync(temp)).toEqual(['obeya-espeak-ng-data']);
-  });
+    // 0.1 s, but a start of six Pythons took over 25 s on a Mac at a load above 300 (2026-12-15)
+  }, 60_000);
 
   test('data under a short path is read where it is', () => {
     data = join(dir, 'data');

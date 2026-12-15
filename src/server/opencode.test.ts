@@ -80,9 +80,14 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: 
   };
   const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
   const idles = () => events.filter((e) => e.type === 'idle').length;
-  /** Waits for the session to have gone idle `times` times; where it does not, fails with how far it came. */
+  /**
+   * Waits for the session to have gone idle `times` times; where it does not, fails with how far it
+   * came. On a busy machine longer than the 15 s a start gives OpenCode to say its version, after
+   * which it goes on without: two starts there had not got further when 15 s were over, why is not
+   * known (the call itself took 0.2 s at most when watched).
+   */
   const idle = (times: number) =>
-    until(() => idles() === times).catch((e) => {
+    until(() => idles() === times, 4500 * PATIENCE).catch((e) => {
       throw new Error(`idle ${idles()} times, not ${times}: heard ${JSON.stringify(events)}, asked ${requests().map((r) => r.method).join(', ')}`, { cause: e });
     });
   return { session, events, requests, texts, idles, idle, home, cwd };

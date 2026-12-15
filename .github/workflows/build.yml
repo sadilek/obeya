@@ -52,8 +52,8 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  # the suite on each platform Obeya runs on (scripts/test.ts scales its parallelism and timeouts
-  # for Windows)
+  # the suite on each platform Obeya runs on (scripts/test.ts fits its parallelism and timeouts
+  # to each)
   test:
     strategy:
       fail-fast: false
