@@ -2,7 +2,7 @@
 // with the owner's change requests going to the contributor or made by the worker, and merged by
 // Obeya on approval, pinned to the head the worker reviewed.
 
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,6 +14,7 @@ import type { StoredContribution } from './row';
 import { CanvasRuntime } from './canvas';
 import { Store } from './db';
 import type { ContributionInfo, Forge, PrStatus } from './forge';
+import * as folderProcesses from './folder-processes';
 import { PrWatcher } from './pr-watcher';
 import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
@@ -112,6 +113,10 @@ afterEach(() => removeDir(dir));
  * before the merge and pull after it.
  */
 function withWorkers({ pulls = false } = {}) {
+  // a clone given back looks through every process of the machine, which takes seconds on a busy one; what it ends there has its own tests
+  let looks: Mock<typeof folderProcesses.endProcessesIn>;
+  beforeAll(() => void (looks = spyOn(folderProcesses, 'endProcessesIn').mockResolvedValue([])));
+  afterAll(() => looks.mockRestore());
   beforeEach(async () => {
     const store = new Store(':memory:');
     board = testBoard({ store, path: main });

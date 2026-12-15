@@ -244,7 +244,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   for stateless HTTP routes in `config.test.ts`, replace `sleep 1`/`sleep 2` git hooks in
   `server.test.ts:1459,1490` with signal-file barriers, and use `gitClone` in `new-repo.test.ts`.
   Expected win: −80 to −100 s summed (~394 unprimed `git clone`s and ~3,000+ git spawns eliminated).
-- [ ] **W6:** Template multi-repo setups for review and git-sync suites. Touches
+- [x] **W6:** Template multi-repo setups for review and git-sync suites. Touches
   `src/server/review.test.ts`, `upstream.test.ts`, `adopted.test.ts`, `read-tree.test.ts`,
   `follow-prs.test.ts` and `source-update.test.ts`; after W1. Build each suite's
   multi-repo topology (`origin` + `main` + `ws/1` + initial PR/branch refs) once in `beforeAll` and
@@ -255,6 +255,17 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   outside git `beforeEach`, drop the unused bare `origin` in `follow-prs.test.ts`, and add missing
   `await workers.freed()` to `afterEach` in all five files. Expected win: `review.test.ts` 39.3 s →
   ~18–22 s, −32 to −40 s summed.
+  Done (measured 2026-12-15, each file on its own, old and new in turn, median of five rounds on a
+  machine under load from other work): `review.test.ts` 45.7 s → 20.7 s, `upstream` 12.4 → 7.0 s,
+  `adopted` 6.2 → 4.2 s, `read-tree` 7.6 → 6.8 s, `follow-prs` 5.5 → 6.1 s, `source-update` 3.3 →
+  2.9 s: 80.7 s → 47.7 s summed (−33.0 s), CPU time 64.8 → 46.6 s, git processes 8,142 → 6,118.
+  `gitTemplate` in `testing.ts` builds a suite's repositories on first use rather than in
+  `beforeAll`. `follow-prs` and `source-update` gain nothing measurable: `gitRepo` and `gitClone`
+  had made their setup cheap already, and the rest is git that Obeya itself calls. Beyond the plan:
+  the review tests that merge nothing run without the look for a collision with the local main
+  (two fetches a handover), and none lists the machine's processes as a clone is given back, which
+  took seconds under load; `read-tree`'s two longest tests, which timed out under load, land one
+  card each. No test deleted; the one of the `upstream` setting moved to `src/adapters/index.test.ts`.
 - [ ] **W7:** Add `FakeWorkspaces` for worker, coordinator and PR state tests. Touches
   `src/server/testing.ts`, `workers.test.ts`, `workers-demo.test.ts`, `workers-landing.test.ts`,
   `workers-worktrees.test.ts`, `coordinator.test.ts`, `pr-watcher.test.ts`, `work-retro.test.ts`
