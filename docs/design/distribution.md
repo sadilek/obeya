@@ -197,6 +197,25 @@ Builds and tests use the Bun that `.bun-version` names. Obeya needs Bun 1.3.14 o
 starts, but warns in the log and with a pill in the bar ("Bun 1.3.12 is too old", the hover saying
 what may happen and to run `bun upgrade`).
 
+GitHub has too few Mac runners with Apple silicon: it gives up on a job it found none for after 15
+to 40 minutes ("The job was not acquired by Runner of type hosted even after multiple attempts") and
+shows it as cancelled, without a step or a log, which fails the run as a red test does. A run that a
+newer push or a person cancelled, whose queued jobs look the same, ends as cancelled instead. From 30
+November to 14 December 2026 that was 37 of the 88 such jobs queued after 14:00 UTC, in the American
+working day, none of the 56 queued before, and none on the Intel Macs. Naming an image instead of
+`macos-latest` does not help: on 15 December, from 14:33 to 21:40 UTC, one very short job on each was
+queued at the same moment, every ten minutes, 44 times. No runner came for 20 on `macos-latest`
+(then the same image as `macos-26`), 24 on `macos-26` and 16 on `macos-15`, a difference chance alone
+makes often enough; with four Mac jobs, even `macos-15` would have failed most runs.
+
+So whenever a build ends as failed, the workflow `build-again.yml` looks at it, and when all it lacks
+are jobs without a runner, it runs those again, up to ten attempts in all. A build in which anything
+else failed stays red, a cancelled one is left alone, and so is one whose branch has a newer build,
+which it would cancel. The branch of the library update is left out, as that update starts its
+builds again by itself. GitHub starts this workflow after every attempt, also after one that the
+workflow's own token started, which its documentation leaves open; it takes the workflow from the
+default branch, for tags too.
+
 The build runs on a push to `main` that changes code (the same paths the self-update ignores are
 left out, except the build workflow itself), keeping the installers a week as artifacts, and on a
 tag `v<version>` matching `package.json`. A tag makes a draft GitHub Release with every installer,
@@ -257,8 +276,9 @@ allow. The update
 goes to `main` only as the very commit the build has passed on, on every platform; where `main`
 moved meanwhile, it starts over; a push to `main` refused for any other reason fails the run. A build that fails twice leaves `main` as it is and opens an issue,
 as does a vulnerability that no update removes; the next run that goes well closes it. A job GitHub
-found no Mac runner for (below) is no failure: it runs again as often as the three hours the build may
-take allow, and only then is there an issue, which names it. Monday's
+found no Mac runner for (see Builds) is no failure: it runs again as often as the three hours the build may
+take allow, and only then is there an issue, which names it. That is common here: the workflow is
+scheduled for 01:17 UTC, but GitHub has started it 13 to 15 hours late, when Mac runners are short. Monday's
 update takes an npm release or a Bun only once it has been out for three days, since a hijacked
 release is usually found within hours; a security fix is taken at once. The updated libraries are
 installed, and their code may run, only in a job whose token may write nothing; it hands over the
@@ -266,14 +286,6 @@ files it changed. A second job holds the token that may push to `main`, start bu
 it installs and runs nothing of the libraries (Node alone, with GitHub's own actions), takes only the
 manifests, lockfiles and `.bun-version` from the first job, and lands nothing of an update that
 brings any other file, so the run fails instead.
-
-GitHub has too few Mac runners with Apple silicon: it gives up on a job it found none for after 15
-to 40 minutes ("The job was not acquired by Runner of type hosted even after multiple attempts") and
-shows it as cancelled, without a step or a log, which fails the run as a red test does. From 30
-November to 14 December 2026 that was 37 of the 88 such jobs queued after 14:00 UTC, in the American
-working day, none of the 56 queued before, and none on the Intel Macs. The workflow is scheduled for
-01:17 UTC, but GitHub has started it 13 to 15 hours late, in those hours. Such a run ends as failed;
-one that a newer push or a person cancelled, whose queued jobs look the same, ends as cancelled.
 
 What that leaves comes from Dependabot as pull requests, which nobody merges by themselves: new
 major versions and pinned libraries, which may need changes to the code, the workflows' actions,
@@ -516,6 +528,12 @@ no list.
   GitHub's own actions only, since anything restored from the shared cache (Bun's, say) the first
   job could have filled. What an update chooses still reaches the build, whose token only reads,
   and `main` once that passes, as before. Rejected: one job with the scripts turned off, as before.
+- **A build that only lacked Mac runners starts again, up to ten attempts** (2026-12-15). Nearly
+  every other job found none on an afternoon (UTC), so one more try is not enough: at that rate,
+  four Mac jobs have all run after two attempts in 4 of 10 builds, after five in 9 of 10, after ten
+  in 998 of 1000. Rejected: a fixed image, which fared no better when measured (see Builds); Intel Macs, which
+  never lacked a runner but are not what most Macs are; a job that waits for the build and starts it
+  again, which would hold a runner for hours.
 - **The library update starts jobs without a runner again until its time is up** (2026-12-15),
   apart from the one second try a real failure gets: of 16 such jobs started again, 6 found no runner
   again, so a single try for both stopped updates that nothing was wrong with. Rejected: fewer Mac
