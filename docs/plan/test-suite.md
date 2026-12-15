@@ -47,6 +47,12 @@ The runtime is heavily concentrated: **9 files (>= 30 s each) take 335.6 s (46.8
 | 9 | `src/server/opencode-hosts.test.ts` | 30.89 s | 16 | 1,931 ms | Same 14 MB `playwright-core` tar + multi-proxy `fakeSsh` + 3.0 s `curl --max-time 3` |
 | 10 | `src/server/coordinator.test.ts` | 19.46 s | 81 | 240 ms | ~70 of 81 tests never need git; ~200× `Bun.sleep(5)` in `settle()` |
 
+On a Mac, a program whose text the system has not seen takes about 130 ms to start the first time
+and 3 ms after that (measured 2026-12-15 with 25 shell scripts; GitHub's macOS runners show little
+of it). A test that writes a stand-in with its own directory in the text pays that each time:
+`executable` in `testing.ts` writes each text once per test file and links it into place, and the
+script finds its directory by `$0`.
+
 `browser.test.ts` alone (55.83 s) imposes a hard 56-second wall-clock floor on the entire suite
 regardless of core count.
 
@@ -187,7 +193,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `android-phone.test.ts`'s leaked temp dir, and run CLI parser/check helpers in-process where one
   smoke spawn suffices (`build`, `check-app`, `settings/check`, `theme/preview`). Expected win:
   `scratch-obeya.test.ts` 33.1 s → ~9 s, −38 to −42 s summed, and far lower runner contention.
-- [ ] **W4:** Speed up and stabilise SSH host tests. Touches `src/server/hosts.ts`, `testing.ts`,
+- [x] **W4:** Speed up and stabilise SSH host tests. Touches `src/server/hosts.ts`, `testing.ts`,
   `hosts.test.ts`, `opencode-hosts.test.ts` and `hosts-openssh.test.ts`; after W1. Allow host tests
   to omit the 14 MB / 125-file `node_modules/playwright-core` bundle from `sessionFiles()` while
   keeping one test that verifies `playwright-core` is copied (cuts >210 MB of repeated tar/untar/rm
@@ -202,6 +208,19 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   TTY, keep `ControlPath` inside `dir`, and cleanly stop `ControlMaster` + await `sshd` in
   `afterAll`. Expected win: `hosts.test.ts` 38.0 s → ~9 s, `opencode-hosts.test.ts` 30.9 s → ~7 s,
   `hosts-openssh.test.ts` 11.1 s → ~2 s (−60 to −65 s summed).
+  Done (measured 2026-12-15, each file on its own, old and new in turn, median of five rounds on a
+  machine at a load of 35 to 160 from other work): `hosts.test.ts` 41.1 s → 16.8 s,
+  `opencode-hosts.test.ts` 33.6 s → 13.1 s, `hosts-openssh.test.ts` 13.3 s → 1.0 s (−57.1 s
+  summed). On GitHub: Ubuntu 10 → 6 s, 19 → 7 s, 13 → under 1 s; macOS 23 → 19 s, 25 → 11 s,
+  13 → 1 s; on Windows nearly all of them are skipped. No test deleted, two added (the real
+  `playwright-core` is found from the plugin there; a login shell's limit leaves no `sleep`).
+  Two causes were others than planned. `hosts-openssh.test.ts` did not wait for a login shell
+  (0.2 s) but for its own `fetch`, whose kept-alive connection through the forward held `ssh` open
+  until the server dropped it. And macOS looks at every new program before its first start (see
+  Where the time goes), which every host test paid for two to three times. `readPath()` stays as it
+  was: it is kept per host already, and read again only at a look at the host's harnesses, which is
+  what finds a program installed since. Beyond the plan: OpenCode's and Gemini's sessions got
+  a fixed 1.5 s to close, which tests now shorten (`closeMs`).
 - [ ] **W5:** Prime canvas clones and remove unneeded git setups. Touches
   `src/server/canvas-fixture.ts`, `canvas.test.ts`, `ideas.test.ts`, `answers.test.ts`,
   `snooze.test.ts`, `revisions.test.ts`, `workspaces.test.ts`, `config.test.ts`,
