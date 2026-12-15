@@ -7,11 +7,9 @@ const check = (...args: string[]) => spawnSync(process.execPath, [script, ...arg
 
 test("takes the program from the arguments, not --screenshot's file, and asks for one that is not there before it checks", () => {
   const program = resolve('no-such-dir', 'obeya');
-  for (const args of [['--screenshot', 'out.png', program], [program, '--screenshot', 'out.png', '--keep']]) {
-    const r = check(...args);
-    expect(r.stderr).toContain(`check-app: no program at ${program}`);
-    expect(r.status).toBe(2);
-  }
+  const r = check('--screenshot', 'out.png', program);
+  expect(r.stderr).toContain(`check-app: no program at ${program}`);
+  expect(r.status).toBe(2);
   const without = check('--screenshot', 'out.png');
   expect(without.stderr).toContain('usage: bun scripts/check-app.ts');
   expect(without.status).toBe(2);

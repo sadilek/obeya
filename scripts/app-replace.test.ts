@@ -20,8 +20,9 @@ test.skipIf(process.platform !== 'darwin')('the bundle of a shell that still run
   const to = path.join(dir, 'Obeya (checkout).app');
   bundle('Obeya (checkout).app', 'first');
   // the running shell: a process with its program open, as the system has it while the app runs
-  const shell = Bun.spawn(['tail', '-f', path.join(to, 'Contents', 'MacOS', 'obeya')]);
-  await Bun.sleep(200);
+  const shell = Bun.spawn(['tail', '-f', path.join(to, 'Contents', 'MacOS', 'obeya')], { stdout: 'pipe' });
+  // it prints the file once it has it open
+  expect(new TextDecoder().decode((await shell.stdout.getReader().read()).value)).toBe('first');
 
   replace(bundle('second.app', 'second'), to);
   expect(program(to)).toBe('second');
@@ -30,7 +31,7 @@ test.skipIf(process.platform !== 'darwin')('the bundle of a shell that still run
   expect(program(running!)).toBe('first');
 
   // a second build before the first shell ended: the one in between ran nowhere and goes
-  replace(bundle('third.app', 'third'), to);
+  replace(bundle('third.app', 'third'), to, (aside) => aside === running);
   expect(program(to)).toBe('third');
   expect(asides(to)).toEqual([running!]);
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Fail, findSdk, inputTextArg, pageOnScreen, parseArgs, sdkCandidates, shq, textRuns, toDevice } from './android-phone';
@@ -81,10 +81,14 @@ test('looks for the SDK where the environment and Android Studio put it', () => 
 
 test('without an SDK, start fails naming what is missing', () => {
   const home = mkdtempSync(join(tmpdir(), 'android-phone-'));
-  expect(() => findSdk({}, 'linux', home)).toThrow(/no Android SDK: set ANDROID_HOME/);
-  const r = Bun.spawnSync(['bun', join(import.meta.dir, 'android-phone.ts'), 'start'], {
-    env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'AppData', 'Local') },
-  });
-  expect(r.exitCode).toBe(1);
-  expect(r.stderr.toString()).toContain('android-phone: no Android SDK: set ANDROID_HOME to one');
+  try {
+    expect(() => findSdk({}, 'linux', home)).toThrow(/no Android SDK: set ANDROID_HOME/);
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, 'android-phone.ts'), 'start'], {
+      env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'AppData', 'Local') },
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('android-phone: no Android SDK: set ANDROID_HOME to one');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

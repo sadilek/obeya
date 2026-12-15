@@ -82,64 +82,62 @@ const SAMPLE: Record<PageLanguage, Sample> = {
   },
 };
 
-const args = process.argv.slice(2);
-const at = args.indexOf('--video');
-const video = at >= 0 ? resolve(args[at + 1] ?? '') : undefined;
-if (video && !existsSync(video)) fail(`no video at ${video}`);
-const named = args.filter((a, i) => !a.startsWith('--') && (at < 0 || i !== at + 1));
-const out = named[0] ? resolve(named[0]) : mkdtempSync(join(tmpdir(), 'obeya-theme-'));
-
 /** The file that marks a directory as written by a preview, which a later preview may empty. */
 const MARK = '.theme-preview';
 
 function fail(why: string): never {
-  console.error(`preview: ${why}`);
-  process.exit(1);
+  throw new Error(why);
 }
 
-const repo = process.cwd();
-const theme = workingTheme(repo);
-if (!theme) fail(`no ${THEME_DIR}/${THEME_FILE} in ${repo}: write the theme first`);
-const settingsFile = join(repo, REPO_SETTINGS_FILE);
-const own = existsSync(settingsFile) ? parseShared(readFileSync(settingsFile, 'utf8')).settings?.demo?.site : undefined;
-const language: PageLanguage = demoSettingsHere().language;
-const site: DemoSite = {
-  title: own?.title || `${repoNameHere(repo)} demos`,
-  url: own?.url || 'https://demos.example',
-  deploy: '',
-  tags: own?.tags && Object.keys(own.tags).length ? own.tags : SAMPLE[language].tags,
-};
+/** Writes the sample pages for the checkout `repo` as the command line `args` asks; returns what to open, throws what is in the way. */
+export function preview(args: string[], repo: string): string {
+  const at = args.indexOf('--video');
+  const video = at >= 0 ? resolve(repo, args[at + 1] ?? '') : undefined;
+  if (video && !existsSync(video)) fail(`no video at ${video}`);
+  const named = args.filter((a, i) => !a.startsWith('--') && (at < 0 || i !== at + 1));
+  const out = named[0] ? resolve(repo, named[0]) : mkdtempSync(join(tmpdir(), 'obeya-theme-'));
 
-const pages = sample(language, site);
-claim(out);
-for (const [dir, css] of [
-  [out, theme.css],
-  [join(out, 'without-theme'), undefined],
-] as const) {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'index.html'), overviewHtml(site, pages, language, css));
-  for (const p of pages) {
-    // each version's player: the first one's at the page's root, a later one's in its own directory
-    for (const version of ['', ...(p.more ?? []).map((m) => m.dir)]) {
-      const at = join(dir, p.slug, version);
-      mkdirSync(at, { recursive: true });
-      if (video) copyFileSync(video, join(at, 'demo.mp4'));
-      writeFileSync(join(at, 'captions.vtt'), 'WEBVTT\n');
+  const theme = workingTheme(repo);
+  if (!theme) fail(`no ${THEME_DIR}/${THEME_FILE} in ${repo}: write the theme first`);
+  const settingsFile = join(repo, REPO_SETTINGS_FILE);
+  const own = existsSync(settingsFile) ? parseShared(readFileSync(settingsFile, 'utf8')).settings?.demo?.site : undefined;
+  const language: PageLanguage = demoSettingsHere().language;
+  const site: DemoSite = {
+    title: own?.title || `${repoNameHere(repo)} demos`,
+    url: own?.url || 'https://demos.example',
+    deploy: '',
+    tags: own?.tags && Object.keys(own.tags).length ? own.tags : SAMPLE[language].tags,
+  };
+
+  const pages = sample(language, site);
+  claim(out);
+  for (const [dir, css] of [
+    [out, theme.css],
+    [join(out, 'without-theme'), undefined],
+  ] as const) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'index.html'), overviewHtml(site, pages, language, css));
+    for (const p of pages) {
+      // each version's player: the first one's at the page's root, a later one's in its own directory
+      for (const version of ['', ...(p.more ?? []).map((m) => m.dir)]) {
+        const at = join(dir, p.slug, version);
+        mkdirSync(at, { recursive: true });
+        if (video) copyFileSync(video, join(at, 'demo.mp4'));
+        writeFileSync(join(at, 'captions.vtt'), 'WEBVTT\n');
+      }
+      writeFileSync(join(dir, p.slug, 'index.html'), pageHtml(site, p.slug, p, () => ({ poster: false, tracks: [] }), { theme: css }));
     }
-    writeFileSync(join(dir, p.slug, 'index.html'), pageHtml(site, p.slug, p, () => ({ poster: false, tracks: [] }), { theme: css }));
   }
-}
-const url = (path: string) => `file:///${path.replace(/\\/g, '/').replace(/^\/+/, '')}`;
-console.log(
-  [
+  const url = (path: string) => `file:///${path.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  return [
     `With the theme (${THEME_DIR}/${THEME_FILE} as the checkout has it):`,
     `  overview: ${url(join(out, 'index.html'))}`,
     `  a page:   ${url(join(out, pages[0]!.slug, 'index.html'))}`,
     `  several versions on one page: ${url(join(out, pages[1]!.slug, 'index.html'))}`,
     `In Obeya's own look: ${url(join(out, 'without-theme', 'index.html'))}`,
     `Light and dark follow the browser's colour scheme (prefers-color-scheme).`,
-  ].join('\n'),
-);
+  ].join('\n');
+}
 
 /**
  * Makes `dir` the preview's, empty: a directory that does not exist yet, an empty one, or one an
@@ -193,4 +191,13 @@ function sample(language: PageLanguage, site: DemoSite): (Meta & { slug: string 
     },
     { slug: 'third', ...base, ...w.pages[2], first: day(6), at: day(6) },
   ];
+}
+
+if (import.meta.main) {
+  try {
+    console.log(preview(process.argv.slice(2), process.cwd()));
+  } catch (e) {
+    console.error(`preview: ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  }
 }

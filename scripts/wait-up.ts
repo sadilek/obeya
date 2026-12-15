@@ -5,9 +5,10 @@
 /** Not up: `exit` is the process's exit code, or null when it still runs after `limit` ms. */
 export type Up = { up: true } | { up: false; exit: number | null; waited: number };
 
+/** Asks `url` every 250 ms (`every`) until it answers 2xx, the process has exited or `limit` ms are over; `onSlow` once after `slowAfter` ms. */
 export async function waitUp(
   url: string,
-  o: { exited: () => number | null; limit: number; slowAfter?: number; onSlow?: () => void; headers?: Record<string, string> },
+  o: { exited: () => number | null; limit: number; slowAfter?: number; onSlow?: () => void; headers?: Record<string, string>; every?: number },
 ): Promise<Up> {
   const start = Date.now();
   let warned = false;
@@ -21,7 +22,7 @@ export async function waitUp(
       warned = true;
       o.onSlow();
     }
-    await Bun.sleep(250);
+    await Bun.sleep(o.every ?? 250);
   }
 }
 
