@@ -704,6 +704,13 @@ closed connection ends every command still waiting on it at once instead of afte
 Without `CLAUDE_PID` (a terminal) there is one browser per user. `--fake-mic` plays a WAV as the
 microphone.
 
+`input` brings its tab to the front before the first step and before each one that sends input (a
+step may have opened a tab in front): behind another tab the page is hidden, its
+`requestAnimationFrame` stands still, and Chrome answers each click only after 5 s (macOS, Chrome
+159, 2026-12-15). So that tab becomes the one commands without `--tab` go to, except that a tab
+opened by the last click stays in front. The commands that only read (`eval`, `text`, `screenshot`)
+leave the tabs as they are, so a hidden page can be looked at as it is.
+
 The commands drive Chromium only. For WebKit (Safari's engine, and the macOS app's window), Firefox
 or a script in Playwright's API, the skill's `playwright` prints the import line of the
 `playwright-core` it launches its browser with, as a file URL that a script anywhere can import

@@ -271,7 +271,15 @@ function keyOf(name: string) {
   return { code, key: name, vk: up.charCodeAt(0) };
 }
 
-/** Trusted input over one CDP connection, so a key held down stays down across steps. */
+/** The steps that send the page input; the others wait, read or run JS. */
+const INPUT_STEPS = new Set(['click', 'dbl', 'drag', 'wheel', 'key', 'down', 'up', 'type']);
+
+/**
+ * Trusted input over one CDP connection, so a key held down stays down across steps. It reaches the
+ * tab as if the user had switched to it first: a page behind another tab is hidden, its
+ * `requestAnimationFrame` stands still, and Chrome answered each click there only after 5 s
+ * (macOS, Chrome 159, 2026-12-15).
+ */
 async function runInput(tab: Tab, steps: string[]) {
   const connection = await connect(tab.webSocketDebuggerUrl);
   const { send } = connection;
@@ -286,10 +294,13 @@ async function runInput(tab: Tab, steps: string[]) {
   let modifiers = 0;
   const mouse = (type: string, x: number, y: number, extra: object = {}) =>
     send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers, ...extra });
-  for (const step of steps) {
+  for (const [i, step] of steps.entries()) {
     const colon = step.indexOf(':');
     const cmd = colon < 0 ? step : step.slice(0, colon);
     const arg = colon < 0 ? '' : step.slice(colon + 1);
+    // again before later input, as a step may have opened a tab in front of this one; the steps that
+    // send none leave that tab in front, for the commands after this one
+    if (i === 0 || INPUT_STEPS.has(cmd)) await send('Page.bringToFront');
     switch (cmd) {
       case 'click':
       case 'dbl': {

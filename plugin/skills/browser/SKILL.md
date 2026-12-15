@@ -72,6 +72,10 @@ start of `drag` (`drag:@sel,X2,Y2`) also take `@<css selector>` (the centre of t
 scrolled into view); `wheel` and a drag's end take numbers only. A modifier held with `down:` goes
 with the clicks, drags and keys after it until its `up:` (`"down:Shift" "click:@.a" "up:Shift"`).
 
+`input` brings its tab to the front, as a user switching to it would: the page is visible while it
+gets the input, the tab that was in front is hidden, and commands without `--tab` go to this tab
+from then on (or to a tab its last click opened). The other commands leave the tabs as they are.
+
 For pages that record audio, `start --fake-mic speech.wav` grants the microphone and plays the WAV
 in a loop as its input. The page has to be a secure context (`https`, or `localhost` /
 `127.0.0.1`). `start` checks that a page gets it and otherwise fails with the reason (on a Mac: the
@@ -129,4 +133,7 @@ only disconnects.
 - "No browser running in this session" or "stale state cleaned up" just mean: run `start` (again),
   as after a restart of the session.
 - A headless page runs `requestAnimationFrame`, so camera flights and animations finish here,
-  unlike in a hidden tab of a desktop browser.
+  unlike in a hidden tab of a desktop browser. That holds for the tab in front: one behind another
+  is hidden here too (`document.visibilityState`), and `eval`, `text` and `screenshot` with `--tab`
+  read it as it stands there. To let it run on, bring it to the front with `input`
+  (`input "wait:1000" --tab id`).

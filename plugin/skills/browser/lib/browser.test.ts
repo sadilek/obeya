@@ -121,6 +121,30 @@ describe('browser skill', () => {
     expect(existsSync(state(pid).replace('.json', '.log'))).toBe(false);
   }, 30_000);
 
+  // hidden behind another tab, a page draws no frames and Chrome took 5 s to answer each click
+  test('input brings its tab to the front: the page is visible and draws while it gets it', async () => {
+    const pid = session();
+    await browser(pid, 'start');
+    const page = `data:text/html,<title>A</title><button id=b onclick="this.textContent+=' '+document.visibilityState">got</button><button id=open onclick="window.open('about:blank')">open</button>`;
+    const a = await browser(pid, 'open', page);
+    await browser(pid, 'open', 'data:text/html,<title>B</title>');
+    // reading a tab leaves it where it is
+    expect(await browser(pid, 'eval', 'document.visibilityState', '--tab', a)).toBe('hidden');
+    expect(await browser(pid, 'eval', 'document.title')).toBe('B');
+
+    const frame = 'eval:await new Promise((r) => requestAnimationFrame(() => r("drew")))';
+    const hidden = 'eval:while (document.visibilityState !== "hidden") await new Promise((r) => setTimeout(r, 20)); "behind"';
+    // the second click comes after the page has put a tab of its own in front
+    const steps = await browser(pid, 'input', 'click:@#b', frame, 'click:@#open', hidden, 'click:@#b', frame, 'eval:b.textContent', '--tab', a);
+    expect(steps.split('\n')).toEqual(['drew', 'behind', 'drew', 'got visible visible']);
+    // the tab that got the input is now the one commands go to
+    expect(await browser(pid, 'eval', 'document.title')).toBe('A');
+    // a tab its last click opens stays in front
+    await browser(pid, 'input', 'click:@#open', hidden, '--tab', a);
+    expect(await browser(pid, 'eval', 'location.href')).toBe('about:blank');
+    await browser(pid, 'stop');
+  }, 60_000);
+
   test('an input step the page does not answer gives up after 30 s, as eval does', async () => {
     const pid = session();
     await browser(pid, 'start');
