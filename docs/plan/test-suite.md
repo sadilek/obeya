@@ -169,7 +169,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `pasteHint` and `tell`, folded into `territory`, `setAside`, `draft` and `voice.test.ts`.
   `barFit` stays without a test: whether the bar's buttons fit is decided by the measured page.
   Line numbers in the later workstreams refer to `d527effe`; W1 shifted some by a few lines.
-- [ ] **W2:** Cut the 55.8 s browser and Playwright critical path. Touches `plugin/skills/browser/`,
+- [x] **W2:** Cut the 55.8 s browser and Playwright critical path. Touches `plugin/skills/browser/`,
   `plugin/lib/` and `plugin/skills/demo/lib/overlay.test.ts`; after W1. Add an optional
   `OBEYA_BROWSER_TIMEOUT_MS` override (default 30 s) in `plugin/skills/browser/lib/browser.ts` so
   the stuck-page timeout test finishes in ~1.5 s instead of 32.9 s; fold the `speechSynthesis`
@@ -182,6 +182,14 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   fixed sleeps in `plugin/lib/playwright.test.ts`; fix `overlay.test.ts`'s screenshot clock window
   and `waitForTimeout(300)` (`requestAnimationFrame`). Expected win: `browser.test.ts` 55.8 s →
   ~11 s (−50+ s summed, removes the #1 wall-clock floor).
+  Done (measured 2026-12-15 on a Mac busy with other work, so old and new ran side by side, five
+  times, at load averages of 48–79; medians): the five files 75.1 s → 34.1 s, `browser.test.ts`
+  57.9 s → 22.4 s, `silent-speech.test.ts` 5.2 s → 2.7 s, `chromium.test.ts` 5.2 s → 0.9 s. In the
+  full suite `browser.test.ts` is no longer among the five slowest files (28.7 s; `canvas.test.ts`
+  leads with 47.8 s); wall-clock 92.4 s → 85.4 s in one pair of runs started at a load of 11–12.
+  The projected ~11 s for `browser.test.ts` was not reached under that load: what is left is real
+  browsers starting and closing and a Node process per command. `playwright.test.ts`'s WebKit test
+  runs only where Playwright's WebKit is installed (neither on a fresh Mac nor in CI).
 - [x] **W3:** Speed up scratch-Obeya, demo-voice and script tests. Touches `scripts/`,
   `plugin/skills/demo/lib/{tts,kokoro}.test.ts` and `plugin/skills/{settings,theme}/`; after W1. In
   `scripts/scratch/`, add `OBEYA_NO_SWEEP=1` (eliminating 10+ background `ps`/`lsof` `--sweep`
