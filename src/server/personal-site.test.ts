@@ -13,7 +13,7 @@ import { MANIFEST, type SharePage, siteKey, siteTarget } from './site';
 import { cloudflareAccounts, type Exec, exec, githubPagesDeploy, setupCloudflare, setupGithub, SetupRefused } from './site-hosts';
 import { SiteSetup } from './site-setup';
 import { CanvasRuntime } from './canvas';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, identify, noForge, removeDir, testBoard, until, videoDemo } from './testing';
+import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, identify, noForge, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
 
 let dir: string;
 let home: string;
@@ -26,7 +26,7 @@ const { url: URL_, deployed } = fakeSiteHost(() => dir);
 const personal = (extra: Partial<PersonalSite> = {}): PersonalSite => ({ host: 'cloudflare', url: URL_, project: 'obeya-ada', secret: 's3cr3tdirectory000000000', ...extra });
 /** The personal site as a target, deploying with the stand-in in place of wrangler. */
 const unlisted = (at = home, machine = 'a') =>
-  siteTarget({ title: 'Demos', url: URL_, deploy: `deploy.ts {dir} ${dir}` }, repo, at, MESSAGES.en.share, { machine, checkWaits: [0, 10, 10], by: 'Ada Lovelace', unlisted: { secret: personal().secret! } });
+  siteTarget({ title: 'Demos', url: URL_, deploy: `deploy.ts {dir} ${dir}` }, repo, at, MESSAGES.en.share, { machine, checkWaits: [0, 10, 10], by: 'Ada Lovelace', unlisted: { secret: personal().secret! }, runDeploy: runDeployHere });
 const siteDir = (at = home) => join(at, 'sites', siteKey(URL_), 'site');
 const page = (slug: string, extra: Partial<SharePage> = {}): SharePage => ({ slug, demos: [{ title: `Title ${slug}`, text: 'One sentence.', kind: 'video', chapters: [[0, 'Before']], dir: demo }], pr: null, language: 'en', shared: [], ...extra });
 
@@ -136,6 +136,7 @@ describe('sharing without a site of the repository', () => {
       runtime: new FakeRuntime(),
       home,
       forge: noForge,
+      siteOptions: { runDeploy: runDeployHere, by: 'Ada Lovelace' },
       sourceFor: () => source,
       // the personal site deploying with the stand-in, in place of wrangler
       personalSite: (p) => ({ title: 'Demos', url: p.url, deploy: `deploy.ts {dir} ${dir}` }),

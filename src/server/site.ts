@@ -173,6 +173,16 @@ export function siteKey(url: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/** A deploy's command as a process of its own; one that does not start has the exit code -1. */
+const spawnDeploy: RunDeploy = async (argv, { cwd, env }) => {
+  try {
+    const r = await spawnOutput(argv, { cwd, stdin: 'ignore', env, timeout: COMMAND_TIMEOUT });
+    return { code: r.code, out: `${r.stdout}\n${r.stderr}`.trim() };
+  } catch (e) {
+    return { code: -1, out: messageOf(e) };
+  }
+};
+
 /** The site's directory under Obeya's home: `site/` is deployed, `backup/` holds a page set aside while a deploy runs. */
 export const siteBase = (home: string, site: DemoSite) => join(home, SITES_DIR, siteKey(site.url));
 
@@ -288,7 +298,12 @@ export interface Gone {
   machine: string;
 }
 
+/** Runs a deploy's command in `cwd` with `env`: its exit code and what it said. */
+export type RunDeploy = (argv: string[], o: { cwd: string; env: Record<string, string | undefined> }) => Promise<{ code: number; out: string }>;
+
 export interface SiteOptions {
+  /** Runs the deploy line's command; as a process of its own without it (tests run their stand-in in their own process). */
+  runDeploy?: RunDeploy;
   /** This machine's name in the manifest; the host name (without its domain) without it. */
   machine?: string;
   /** How long to wait (ms) before each look at the live site after a deploy, until it shows the deployment. */
@@ -758,14 +773,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     // a deploy through bunx keeps its copy of the tool under Obeya's home on Windows, not in the system's temp folder
     const bunx = isBunx(argv);
     const runEnv = { ...process.env, ...(argv[0] === process.execPath ? BUN_ENV : {}), OBEYA_HOME: home, OBEYA_REPO: repo, ...(bunx ? await bunxTemp(join(home, BUNX_DIR)) : {}), ...env };
-    const run = async (): Promise<{ code: number; out: string }> => {
-      try {
-        const r = await spawnOutput(argv, { cwd, stdin: 'ignore', env: runEnv, timeout: COMMAND_TIMEOUT });
-        return { code: r.code, out: `${r.stdout}\n${r.stderr}`.trim() };
-      } catch (e) {
-        return { code: -1, out: messageOf(e) };
-      }
-    };
+    const run = () => (opts.runDeploy ?? spawnDeploy)(argv, { cwd, env: runEnv });
     // a deploy through bunx whose cached copy of its package lost part of itself runs once more on a fresh copy
     const { code, out } = bunx ? await healingBunx(run, (r) => r.out, runEnv, (pkg) => log(t.toolAfresh(pkg))) : await run();
     if (code !== 0) throw new Refused(t.deployFailed(code), { cause: out });

@@ -81,31 +81,63 @@ function without(config: ServeConfig, entries: NamedEntry[]): ServeConfig {
   return next;
 }
 
+/** What a call of the CLI gave: its output (with stderr where it failed), and whether it was ended for taking too long. */
+interface Ran {
+  ok: boolean;
+  out: string;
+  late?: true;
+}
+
+/** Calls of Tailscale's CLI, each with how long it may take (ms) and what it reads on stdin. */
+export interface TailscaleCli {
+  run(args: string[], timeout: number, input?: string): Promise<Ran>;
+  /** As `run`, the server waiting for it. */
+  runSync(args: string[], timeout: number, input?: string): Ran;
+}
+
+/** The CLI at `bin`, a process per call. */
+export function tailscaleCli(bin: string): TailscaleCli {
+  const options = (timeout: number, input?: string) => ({ stdin: input === undefined ? ('ignore' as const) : new TextEncoder().encode(input), stdout: 'pipe' as const, stderr: 'pipe' as const, timeout });
+  // a CLI newer than its service warns about it on stderr: only the output counts
+  const ran = (ok: boolean, out: string, err: string, signal: unknown): Ran => ({ ok, out: ok ? out : `${out}\n${err}`.trim(), ...(signal ? { late: true as const } : {}) });
+  return {
+    async run(args, timeout, input) {
+      const p = Bun.spawn([bin, ...args], options(timeout, input));
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      return ran((await p.exited) === 0, out, err, p.signalCode);
+    },
+    runSync(args, timeout, input) {
+      const p = Bun.spawnSync([bin, ...args], options(timeout, input));
+      return ran(p.success, p.stdout.toString(), p.stderr.toString(), p.signalCode);
+    },
+  };
+}
+
 export class Tailscale {
+  /** Its CLI; `null` where it is not installed. */
+  private readonly cli: TailscaleCli | null;
   /** What `state` found last, once Tailscale answered. */
   private last: TailscaleState | undefined;
   /** This machine's addresses in the tailnet, as `state` found them last. */
   private ips: string[] = [];
 
   constructor(
-    /** Its CLI; `null` where it is not installed. */
-    private readonly bin: string | null = findTailscale(),
+    /** Its CLI, or where that is; `null` where it is not installed. */
+    cli: TailscaleCli | string | null = findTailscale(),
     private readonly platform = process.platform,
     /** How long `tailscale status` may take. */
     private readonly statusTimeout = 10_000,
-  ) {}
+  ) {
+    this.cli = typeof cli === 'string' ? tailscaleCli(cli) : cli;
+  }
 
-  private async run(args: string[], timeout = 10_000, input?: string): Promise<{ ok: boolean; out: string; late?: true }> {
-    const p = Bun.spawn([this.bin!, ...args], { stdin: input === undefined ? 'ignore' : new TextEncoder().encode(input), stdout: 'pipe', stderr: 'pipe', timeout });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    const code = await p.exited;
-    // a CLI newer than its service warns about it on stderr: only the output counts
-    return { ok: code === 0, out: code === 0 ? out : `${out}\n${err}`.trim(), ...(p.signalCode ? { late: true as const } : {}) };
+  private run(args: string[], timeout = 10_000, input?: string): Promise<Ran> {
+    return this.cli!.run(args, timeout, input);
   }
 
   /** What Tailscale allows here now. */
   async state(): Promise<TailscaleState> {
-    if (!this.bin) return { state: 'missing' };
+    if (!this.cli) return { state: 'missing' };
     let status: Status;
     try {
       const r = await this.run(['status', '--json'], this.statusTimeout);
@@ -222,13 +254,12 @@ export class Tailscale {
   /** As `unserve`, waiting for it: Obeya stopping, which ends the process right after. */
   unserveSync(entries: NamedEntry | NamedEntry[]): boolean {
     const mine = [entries].flat();
-    const run = (args: string[], input?: string) =>
-      Bun.spawnSync([this.bin!, ...args], { stdin: input === undefined ? 'ignore' : new TextEncoder().encode(input), stdout: 'pipe', stderr: 'pipe', timeout: 5000 });
+    const run = (args: string[], input?: string) => this.cli!.runSync(args, 5000, input);
     const status = run(['serve', 'status', '--json']);
     try {
-      if (!status.success) return false;
-      const config = parseServe(status.stdout.toString());
-      return !mine.some((e) => serves(config, e)) || run(['serve', 'set-raw'], JSON.stringify(without(config, mine))).success;
+      if (!status.ok) return false;
+      const config = parseServe(status.out);
+      return !mine.some((e) => serves(config, e)) || run(['serve', 'set-raw'], JSON.stringify(without(config, mine))).ok;
     } catch {
       return false;
     }

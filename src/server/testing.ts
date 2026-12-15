@@ -3,7 +3,8 @@
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
-import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Forge } from './forge';
@@ -14,7 +15,7 @@ import { GIT, git } from './git';
 import { BadRequest, Board } from './board';
 import { cardTag } from '../core/card-number';
 import { Store } from './db';
-import { MANIFEST } from './site';
+import { MANIFEST, type RunDeploy } from './site';
 import { NOT_FOUND } from './site-pages';
 import type { PlanDoc } from '../core/plan-doc';
 import type { Item } from '../core/types';
@@ -23,6 +24,8 @@ import { KEY_HEADER, keyOf } from './owner';
 import { Voicing } from './walkthrough';
 import type { Language } from '../core/locale';
 import type { Transcriber } from './voice';
+import { answerTailscale } from './fake-tailscale';
+import type { TailscaleCli } from './tailscale';
 
 /** The calls of a forge that only review cards and taking back an approval make, for a fake forge of a test that has none. */
 export const noContributions: Pick<Forge, 'urlOf' | 'contribution' | 'comment' | 'requestChanges' | 'close'> = { urlOf: async () => '', contribution: async () => ({}) as never, comment: async () => {}, requestChanges: async () => {}, close: async () => {} };
@@ -877,6 +880,47 @@ cpSync(site, out + '/deployed', { recursive: true });
 ${after}
 `;
 
+/** A script's `process.exit`, where it runs in this process (`runDeployHere`). */
+class Exit extends Error {
+  constructor(public code: number) {
+    super(`exit ${code}`);
+  }
+}
+
+/**
+ * Runs a deploy line's stand-in (`deployScript`) in this process instead of a Bun of its own, which
+ * costs a tenth of a second and up to seconds under load: the script as it lies there, with the
+ * arguments, environment and working directory its process would have. Relative paths are the test
+ * process's, so a script names its working directory itself (`process.cwd()`). Each test file that
+ * deploys this way keeps a few deploys that run for real.
+ */
+export const runDeployHere: RunDeploy = async (argv, { cwd, env }) => {
+  const [bun, script] = argv;
+  if (bun !== process.execPath || !script) throw new Error(`no script for Bun: ${argv.join(' ')}`);
+  const said: string[] = [];
+  const say = (...a: unknown[]) => void said.push(a.join(' '));
+  const run = new Function('require', 'process', 'console', `return (async () => {${readFileSync(script, 'utf8')}})()`) as (...a: unknown[]) => Promise<void>;
+  let code = 0;
+  try {
+    await run(
+      createRequire(script),
+      {
+        argv,
+        env,
+        cwd: () => realpathSync(cwd),
+        exit: (c = 0) => {
+          throw new Exit(c);
+        },
+      },
+      { log: say, error: say },
+    );
+  } catch (e) {
+    code = e instanceof Exit ? e.code : 1;
+    if (!(e instanceof Exit)) say(e);
+  }
+  return { code, out: said.join('\n') };
+};
+
 /**
  * A stand-in for GitHub's CLI, in `dir`, slow as GitHub can be: it answers a call on pull request
  * number `n` after `delays[n]` milliseconds (none for others), with an open PR whose one comment
@@ -903,44 +947,40 @@ else console.log('[]');
   );
 }
 
-/**
- * A stand-in for Tailscale's CLI, in `dir`: `status --json` answers `<dir>/status.json` (as
- * `tailscaleStatus` writes it), `serve status --json`, `serve --bg --https=<port> <target>`,
- * `serve --https=<port> off` and `serve set-raw` (the config on stdin) read and change
- * `<dir>/serve.json`. While `<dir>/fail` exists, `serve` fails with its text on stderr; while
- * `<dir>/slow` exists, `status` answers after 5 s. Each call is appended to `<dir>/calls`.
- */
-export function fakeTailscale(dir: string, status: TailscaleStatus = { state: 'Running', name: 'mac.tail1234.ts.net', https: true }): string {
+const TAILSCALE: TailscaleStatus = { state: 'Running', name: 'mac.tail1234.ts.net', https: true };
+
+/** Tailscale's CLI as `answerTailscale` answers for it from `dir`, in this process instead of one per call. */
+export function tailscaleHere(dir: string, status = TAILSCALE): TailscaleCli {
   mkdirSync(dir, { recursive: true });
-  const program = bunProgram(
+  tailscaleStatus(dir, status);
+  const call = (args: string[], input?: string) => {
+    const { code, stdout, stderr } = answerTailscale(dir, args, input);
+    return { ok: code === 0, out: code === 0 ? stdout : stderr };
+  };
+  return { run: async (args, _timeout, input) => call(args, input), runSync: (args, _timeout, input) => call(args, input) };
+}
+
+/**
+ * The same as a program in `dir`, for the few tests that call a CLI for real. `status` answers after
+ * 5 s while `<dir>/slow` exists.
+ */
+export function fakeTailscale(dir: string, status = TAILSCALE): string {
+  mkdirSync(dir, { recursive: true });
+  tailscaleStatus(dir, status);
+  return bunProgram(
     dir,
     'tailscale',
-    `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+    `import { existsSync } from 'node:fs';
+import { answerTailscale } from ${JSON.stringify(join(import.meta.dirname, 'fake-tailscale.ts'))};
 const dir = ${JSON.stringify(dir)};
 const args = process.argv.slice(2);
-appendFileSync(dir + '/calls', args.join(' ') + '\\n');
-const status = JSON.parse(readFileSync(dir + '/status.json', 'utf8'));
-const config = existsSync(dir + '/serve.json') ? JSON.parse(readFileSync(dir + '/serve.json', 'utf8')) : {};
-if (args[0] === 'status') {
-  if (existsSync(dir + '/slow')) await Bun.sleep(5000);
-  console.log(JSON.stringify(status));
-}
-else if (args[0] === 'serve' && args[1] === 'status') console.log(JSON.stringify(config));
-else if (args[0] === 'serve') {
-  if (existsSync(dir + '/fail')) { console.error(readFileSync(dir + '/fail', 'utf8')); process.exit(1); }
-  if (args[1] === 'set-raw') { writeFileSync(dir + '/serve.json', await Bun.stdin.text()); process.exit(0); }
-  const port = args.find((a) => a.startsWith('--https='))!.slice(8);
-  const name = status.Self.DNSName.replace(/\\.$/, '');
-  const target = args[args.length - 1];
-  config.TCP ??= {}; config.Web ??= {};
-  if (target === 'off') { delete config.TCP[port]; delete config.Web[name + ':' + port]; }
-  else { config.TCP[port] = { HTTPS: true }; config.Web[name + ':' + port] = { Handlers: { '/': { Proxy: target } } }; }
-  writeFileSync(dir + '/serve.json', JSON.stringify(config));
-}
+if (args[0] === 'status' && existsSync(dir + '/slow')) await Bun.sleep(5000);
+const { code, stdout, stderr } = answerTailscale(dir, args, args[1] === 'set-raw' ? await Bun.stdin.text() : '');
+process.stdout.write(stdout);
+process.stderr.write(stderr);
+process.exitCode = code;
 `,
   );
-  tailscaleStatus(dir, status);
-  return program;
 }
 
 /**

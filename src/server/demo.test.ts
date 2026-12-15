@@ -132,11 +132,13 @@ describe('serveDemoFile', () => {
   test('a range of a large video answers with a part of it at a time', async () => {
     const big = mkdtempSync(join(tmpdir(), 'obeya-demo-big-'));
     try {
-      const bytes = Buffer.alloc(20 << 20).map((_, i) => (i * 7 + (i >> 16)) & 255);
+      // larger than a part (8 MiB) by a bit, its bytes telling where in it they are
+      const size = (8 << 20) + (64 << 10);
+      const bytes = Buffer.from(new Uint32Array(size / 4).map((_, i) => i).buffer);
       writeFileSync(join(big, 'demo.mp4'), bytes);
       const part = serveDemoFile({ dir: big, kind: 'video' }, 'demo.mp4', new Request('http://x/', { headers: { range: 'bytes=1000-' } }));
       expect(part.status).toBe(206);
-      expect(part.headers.get('content-range')).toBe(`bytes 1000-${1000 + (8 << 20) - 1}/${20 << 20}`);
+      expect(part.headers.get('content-range')).toBe(`bytes 1000-${1000 + (8 << 20) - 1}/${size}`);
       expect(Buffer.from(await part.arrayBuffer()).equals(bytes.subarray(1000, 1000 + (8 << 20)))).toBe(true);
       const whole = serveDemoFile({ dir: big, kind: 'video' }, 'demo.mp4', new Request('http://x/'));
       expect(whole.status).toBe(200);

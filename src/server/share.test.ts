@@ -10,10 +10,10 @@ import { MESSAGES } from '../core/messages';
 import type { Forge } from './forge';
 import { demoPageHtml } from './demo-page';
 import { DEMO_MARKER, Sharing, withDemoLink } from './share';
-import { SHARE_CWD, siteKey } from './site';
+import { SHARE_CWD, siteKey, type SiteOptions } from './site';
 import { missedChanges, PAGE_CHANGES, pagesVersion } from '../core/page-changes';
 import type { Theme } from './theme';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noContributions, removeDir, testBoard, until, videoDemo } from './testing';
+import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noContributions, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
 import { git } from './git';
 
 let dir: string;
@@ -51,8 +51,9 @@ const calls = () => {
 // cache in its working directory.
 const DEPLOY = deployScript({
   before: `
-mkdirSync('.wrangler/cache', { recursive: true });
-writeFileSync('.wrangler/cache/pages.json', '{}');
+const cache = process.cwd() + '/.wrangler/cache';
+mkdirSync(cache, { recursive: true });
+writeFileSync(cache + '/pages.json', '{}');
 const { pages } = JSON.parse(readFileSync(site + '/obeya-site.json', 'utf8'));
 appendFileSync(out + '/calls', JSON.stringify({ pages, home: process.env.OBEYA_HOME, cwd: process.cwd(), repo: process.env.OBEYA_REPO }) + '\\n');
 while (existsSync(out + '/hold')) await Bun.sleep(10);
@@ -90,12 +91,14 @@ afterEach(async () => {
   await removeDir(dir);
 });
 
-function make(repo = dir) {
+/** Deploys run in this process, unless the test gives other options for the site. */
+function make(repo = dir, siteOptions: SiteOptions = { runDeploy: runDeployHere, by: 'Ada Lovelace' }) {
   return new Sharing({
     board,
     runtime,
     home: join(dir, 'home'),
     forge,
+    siteOptions,
     // a repository with a theme and without a site still has its theme for the export
     sourceFor: (card) => (card.title.startsWith('Ohne') ? (theme ? { site: null, repo, theme: () => theme } : null) : { site: site(), repo, theme: () => theme }),
     // the repository names English for its demos (`demo.language`) on cards so titled
@@ -191,7 +194,7 @@ describe('sharing a demo', () => {
 
   test('a deploy that leaves files in its working directory leaves the checkout clean, so its workspace can still be leased', async () => {
     const repo = gitRepo(join(dir, 'checkout'));
-    sharing = make(repo);
+    sharing = make(repo, {});
     const c = card();
     await shared(c.id);
     sharing.unshare(c.id);
@@ -220,6 +223,7 @@ describe('sharing a demo', () => {
   });
 
   test('a failed deploy leaves the card as it was, with the output in its log', async () => {
+    sharing = make(dir, {});
     const c = card();
     writeFileSync(join(dir, 'fail'), '');
     sharing.share(c.id);
@@ -1186,11 +1190,13 @@ describe('the link in the pull request', () => {
 
   test('a PR opened while the page goes out gets a second round with its link', async () => {
     const c = card();
+    writeFileSync(join(dir, 'hold'), '');
     sharing.share(c.id);
-    // the deploy is running
+    // the deploy is running, and goes on once the pull request is open
     await until(() => calls().length === 1);
     openPr(c.id);
     sharing.prOpened(c.id);
+    rmSync(join(dir, 'hold'));
     await until(() => calls().length === 2 && edits.length === 1);
     expect(calls().map((x) => x.pages[slug(c.id)]!.meta!.pr)).toEqual([null, PR]);
   });

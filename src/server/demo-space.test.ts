@@ -148,11 +148,11 @@ test('what was counted in another directory is not shown', async () => {
 });
 
 test('looking through a large demo directory holds the server up for no noticeable time', async () => {
-  // a few hundred demos, as in a demo directory used for months, each with its frames, rendered
+  // a hundred demos, as in a demo directory used for weeks, each with its frames, rendered
   // recently enough that they are kept: the sweep every few hours has nothing to delete. Work that
   // blocks shows with these as with thousands (the loop does not turn); more only take long to
   // make and delete where files are slow to make (Windows, its virus scanner looking at each)
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 100; i++) {
     const work = join(demos, `demo-${i}`, '.work');
     mkdirSync(join(work, 'frames'), { recursive: true });
     for (const f of ['frames.txt', 'clip.wav']) writeFileSync(join(work, f), '');

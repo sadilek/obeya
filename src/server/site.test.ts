@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { DemoSite } from '../core/config';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MESSAGES } from '../core/messages';
@@ -10,11 +10,11 @@ import { Store } from './db';
 import { readShared } from '../adapters';
 import { commandsOf } from './trust';
 import { Sharing } from './share';
-import { MANIFEST, type PageDemo, repoMark, type SharePage, type ShareTarget, siteKey, siteMissing, siteName, siteTarget, withoutHostMarkup } from './site';
+import { MANIFEST, type PageDemo, repoMark, type RunDeploy, type SharePage, type ShareTarget, siteKey, siteMissing, siteName, siteTarget, withoutHostMarkup } from './site';
 import { NOT_FOUND, pagesHash } from './site-pages';
 import { parseEnv } from './site-hosts';
 import { PAGES_HASH } from '../core/page-changes';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noForge, removeDir, testBoard, videoDemo } from './testing';
+import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noForge, removeDir, runDeployHere, testBoard, videoDemo } from './testing';
 
 let dir: string;
 let home: string;
@@ -62,8 +62,9 @@ const SITE = (extra: Partial<DemoSite> = {}): DemoSite => ({
 
 // the overview in the language the repository names for its demos (`demo.language`)
 // the one who shares: git's name on that machine
-const make = (site: DemoSite, at = home, machine = 'a', language: 'de' | 'en' = 'de', by = 'Ada Lovelace') =>
-  siteTarget({ ...site, deploy: site.deploy.replace('__OUT__', dir) }, repo, at, MESSAGES.en.share, { machine, checkWaits: [0, 10, 10], language, by });
+// deploys run in this process, or as one of their own with `runDeploy` null
+const make = (site: DemoSite, at = home, machine = 'a', language: 'de' | 'en' = 'de', by = 'Ada Lovelace', runDeploy: RunDeploy | null = runDeployHere) =>
+  siteTarget({ ...site, deploy: site.deploy.replace('__OUT__', dir) }, repo, at, MESSAGES.en.share, { machine, checkWaits: [0, 10, 10], language, by, ...(runDeploy ? { runDeploy } : {}) });
 const siteDir = (at = home) => join(at, 'sites', siteKey(URL_), 'site');
 const deploys = () => readFileSync(join(dir, 'deploys'), 'utf8').trim().split('\n');
 
@@ -169,6 +170,7 @@ const earlier = (path: string, text: string) => {
 
 describe('a site Obeya keeps', () => {
   test('publishes a page with the video, lists it in the overview, and deploys the whole site with the env file', async () => {
+    target = make(SITE(), home, 'a', 'de', 'Ada Lovelace', null);
     const r = await target.publish(page('csv-export-abc123', { pr: 'https://github.com/o/r/pull/7' }));
     expect(r).toEqual({ url: `${URL_}csv-export-abc123/`, said: UPLOADED, gone: [] });
     expect(readdirSync(join(siteDir(), 'csv-export-abc123')).sort()).toEqual(['captions.vtt', 'demo.mp4', 'index.html', 'meta.json', 'poster.jpg']);
@@ -196,7 +198,7 @@ describe('a site Obeya keeps', () => {
   });
 
   test('a deploy line keeps a quoted value inside a word together, without its quotes, as a shell does', async () => {
-    target = make(SITE({ deploy: `deploy.ts {dir} __OUT__ --message="Demo of the week" --tag='a b'` }));
+    target = make(SITE({ deploy: `deploy.ts {dir} __OUT__ --message="Demo of the week" --tag='a b'` }), home, 'a', 'de', 'Ada Lovelace', null);
     expect('url' in (await target.publish(page('csv-export-abc123')))).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, 'args'), 'utf8'))).toEqual(['--message=Demo of the week', '--tag=a b']);
   });
@@ -491,7 +493,8 @@ describe('a site Obeya keeps', () => {
     expect('why' in lost && lost.why).toContain('lacks a page Obeya has as shared (gone-999999)');
     expect(existsSync(join(dir, 'deploys'))).toBe(false);
     expect(await make(SITE({ maxFile: 4 })).publish(page('c-333333'))).toMatchObject({ why: expect.stringContaining('demo.mp4 is 0.0 MiB; the site takes at most 0 MiB per file') });
-    writeFileSync(join(demo, 'demo.mp4'), Buffer.alloc(25 * 1024 * 1024 + 1));
+    // a file of that length without its bytes on the disk
+    truncateSync(join(demo, 'demo.mp4'), 25 * 1024 * 1024 + 1);
     expect(await target.publish(page('c-333333'))).toMatchObject({ why: 'demo.mp4 is 25.0 MiB; the site takes at most 25 MiB per file.' });
   });
 
@@ -542,7 +545,7 @@ describe('a site Obeya keeps', () => {
     const other = join(dir, 'other');
     mkdirSync(other);
     writeFileSync(join(other, 'deploy.ts'), DEPLOY);
-    const second = siteTarget({ ...SITE(), deploy: SITE().deploy.replace('__OUT__', dir) }, other, home, MESSAGES.en.share, { machine: 'a', checkWaits: [0, 10, 10], language: 'de', by: 'Ada Lovelace' });
+    const second = siteTarget({ ...SITE(), deploy: SITE().deploy.replace('__OUT__', dir) }, other, home, MESSAGES.en.share, { machine: 'a', checkWaits: [0, 10, 10], language: 'de', by: 'Ada Lovelace', runDeploy: runDeployHere });
     await target.publish(page('a-1', { theme: navy }));
     expect(overview()).toContain('color: navy');
     // a page from a repository without a theme joins: Obeya's look, and it stays so when the themed one publishes again
@@ -1034,6 +1037,7 @@ describe('sharing to a site', () => {
       runtime: new FakeRuntime(),
       home,
       forge: noForge,
+      siteOptions: { runDeploy: runDeployHere, by: 'Ada Lovelace' },
       sourceFor: () => ({ site: { ...SITE(), deploy: `deploy.ts {dir} ${dir}` }, repo }),
     });
   });

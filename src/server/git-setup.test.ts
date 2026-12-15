@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_GITIGNORE, previewGitSetup, setUpGit, withoutCommit, withoutGit } from './git-setup';
@@ -14,23 +14,24 @@ const globalGit = ownGlobalGitConfig('[user]\n\tname = Ada Lovelace\n\temail = a
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-git-setup-test-'));
-  // a project that never had git: dependencies, a secret, its code and one large file
+  // a project that never had git: dependencies, a secret, its code and a file of data
   folder = join(dir, 'shop');
   for (const [file, text] of Object.entries({
     'node_modules/left-pad/index.js': 'module.exports = 1;\n',
     '.env': 'TOKEN=secret\n',
     'src/app.ts': 'export {};\n',
     'README.md': '# Shop\n',
+    'data.bin': '\0',
   })) {
     mkdirSync(join(folder, file, '..'), { recursive: true });
     writeFileSync(join(folder, file), text);
   }
-  writeFileSync(join(folder, 'data.bin'), Buffer.alloc(2_000_000));
 });
 afterEach(() => removeDir(dir));
 
 describe('setting up git in a folder', () => {
   test('the preview shows what goes in and what stays out, and changes nothing', () => {
+    truncateSync(join(folder, 'data.bin'), 2_000_000);
     const before = readdirSync(folder).sort();
     const p = previewGitSetup(folder);
     expect(p).toMatchObject({ path: folder, branch: 'main', gitignore: DEFAULT_GITIGNORE, files: 4 });

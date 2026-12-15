@@ -10,9 +10,9 @@ import { MachineSetup } from './machine';
 import { AppReach } from './app-reach';
 import { Access, previewHost, deviceName, machineAddresses, PAIRING_MS, UNUSED_MS } from './remote';
 import { serve } from './server';
-import { Tailscale } from './tailscale';
+import { Tailscale, type TailscaleCli, tailscaleCli } from './tailscale';
 import { Push } from './push';
-import { asOwner, fakeProgram, fakeTailscale, tailscaleStatus, until, silent } from './testing';
+import { asOwner, fakeProgram, fakeTailscale, tailscaleHere, tailscaleStatus, until, silent } from './testing';
 import { b64u } from './webpush';
 
 const NAME = 'mac.tail1234.ts.net';
@@ -33,7 +33,6 @@ beforeEach(() => {
   ts = join(dir, 'ts');
   clock = Date.now();
   listener = { state: 'own' };
-  access = new Access({ store, home: dir, tailscale: new Tailscale(fakeTailscale(ts)), now: () => clock });
   pushed = [];
   push = new Push({
     store,
@@ -42,12 +41,23 @@ beforeEach(() => {
       return { status: 201, text: async () => '' };
     },
   });
-  server = serve([canvas], 0, { transcriber: silent, access, push });
+  start(tailscaleHere(ts));
 });
 afterEach(() => {
   access.stop();
   server.stop(true);
 });
+/** Obeya's server, with Tailscale's CLI as given. */
+function start(cli: TailscaleCli | string) {
+  access = new Access({ store, home: dir, tailscale: new Tailscale(cli), now: () => clock });
+  server = serve([canvas], 0, { transcriber: silent, access, push });
+}
+/** The server anew, calling a CLI that is a process per call, as Tailscale's own is. */
+function startWithProgram() {
+  access.stop();
+  server.stop(true);
+  start(fakeTailscale(ts));
+}
 
 // on this machine: with the owner's key
 const local = (path: string, init: RequestInit = {}) => asOwner(() => server).fetch(new URL(path, server.url), init);
@@ -89,6 +99,7 @@ describe('through Tailscale', () => {
   });
 
   test('turned on, Obeya serves its port over HTTPS at the tailnet name, and off removes only that entry', async () => {
+    startWithProgram();
     // something else serves on 443 already: Obeya takes the next port and leaves it be
     writeFileSync(join(ts, 'serve.json'), JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:3000' } } } } }));
     const on = await turnOn();
@@ -104,6 +115,7 @@ describe('through Tailscale', () => {
   });
 
   test('stopping, Obeya removes its entry: what takes the port next is not served to the tailnet', async () => {
+    startWithProgram();
     await turnOn();
     access.release();
     expect(JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8')).Web[`${NAME}:443`]).toBeUndefined();
@@ -140,7 +152,7 @@ describe('through Tailscale', () => {
     tailscaleStatus(ts, { state: 'Running', name: renamed, https: true });
     const home = mkdtempSync(join(tmpdir(), 'obeya-remote-home-'));
     writeFileSync(join(home, 'tailscale-serve.json'), JSON.stringify({ https: 8443, target, name: renamed }));
-    const other = new Access({ store, home, tailscale: new Tailscale(join(ts, 'tailscale')) });
+    const other = new Access({ store, home, tailscale: new Tailscale(tailscaleHere(ts, { state: 'Running', name: renamed, https: true })) });
     await other.start(4417, () => {});
     expect((await other.save({ remote: { via: 'tailscale' } })).address).toBe(`https://${renamed}`);
     expect(JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8'))).toEqual({ TCP: { 443: { HTTPS: true } }, Web: { [`${renamed}:443`]: handler(target) } });
@@ -174,18 +186,25 @@ describe('through Tailscale', () => {
   });
 
   test('a Tailscale slow to answer under load keeps the state it had; one that never answered is stopped', async () => {
-    const tailscale = new Tailscale(join(ts, 'tailscale'), process.platform, 500);
-    writeFileSync(join(ts, 'slow'), '');
+    let late = true;
+    const cli = tailscaleHere(ts);
+    const tailscale = new Tailscale({ ...cli, run: async (...a) => (late ? { ok: false, out: '', late } : cli.run(...a)) });
     expect(await tailscale.state()).toEqual({ state: 'stopped' });
-    rmSync(join(ts, 'slow'));
+    late = false;
     expect(await tailscale.state()).toMatchObject({ state: 'ready', name: 'mac.tail1234.ts.net' });
+    late = true;
+    expect(await tailscale.state()).toMatchObject({ state: 'ready', name: 'mac.tail1234.ts.net' });
+  });
+
+  test('a call of the CLI that takes longer than it may is ended, and said to be late', async () => {
+    const cli = tailscaleCli(fakeTailscale(ts));
     writeFileSync(join(ts, 'slow'), '');
-    expect(await tailscale.state()).toMatchObject({ state: 'ready', name: 'mac.tail1234.ts.net' });
+    expect(await cli.run(['status', '--json'], 100)).toMatchObject({ ok: false, late: true });
   });
 
   test('on Linux without the operator right, the section says so', async () => {
     writeFileSync(join(ts, 'fail'), 'sending serve config: Access denied: serve config denied');
-    const linux = new Access({ store, tailscale: new Tailscale(join(ts, 'tailscale'), 'linux') });
+    const linux = new Access({ store, tailscale: new Tailscale(fakeTailscale(ts), 'linux') });
     linux.start(4417, () => {});
     expect((await linux.save({ remote: { via: 'tailscale' } })).problem).toEqual({ code: 'operator' });
   });
@@ -294,7 +313,7 @@ describe("a card's app on the phone", () => {
       const left = { ...config(), TCP: { ...config().TCP, [at.port]: { HTTPS: true } }, Web: { ...config().Web, [`${NAME}:${at.port}`]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${at.port}` } } } } };
       writeFileSync(join(ts, 'serve.json'), JSON.stringify(left));
       writeFileSync(join(dir, 'tailscale-serve-apps.json'), noted);
-      const again = new Access({ store, home: dir, tailscale: new Tailscale(fakeTailscale(ts)) });
+      const again = new Access({ store, home: dir, tailscale: new Tailscale(tailscaleHere(ts)) });
       await again.start(server.port!, () => {});
       await until(() => !existsSync(join(dir, 'tailscale-serve-apps.json')));
       expect(config().Web[`${NAME}:${at.port}`]).toBeUndefined();
@@ -402,8 +421,7 @@ describe("a card's app on this machine", () => {
     access.release();
     await server.stop(true);
     expect(await ask(url, '/shop').then((r) => r.status, () => 'gone')).toBe('gone');
-    access = new Access({ store, home: dir, tailscale: new Tailscale(fakeTailscale(ts)), now: () => clock });
-    server = serve([canvas], 0, { transcriber: silent, access, push });
+    start(tailscaleHere(ts));
     expect((await ask(url, '/shop')).status).toBe(200);
     expect((await opened()).url.port).toBe(url.port);
     // it waits for the app to run again as long as the card offers it
@@ -424,7 +442,7 @@ describe("a card's app on this machine", () => {
 
 test("the proxy in front of a card's app goes once the app has stopped answering for a while", async () => {
   const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('app') });
-  const reach = new AppReach({ tailscale: new Tailscale(fakeTailscale(ts)), paired: () => 'phone', notPaired: () => new Response(null, { status: 401 }), ours: () => false, owner: () => false });
+  const reach = new AppReach({ tailscale: new Tailscale(tailscaleHere(ts)), paired: () => 'phone', notPaired: () => new Response(null, { status: 401 }), ours: () => false, owner: () => false });
   const at = await reach.reach('card', async () => `http://localhost:${app.port}/`, { via: 'tailscale', name: NAME });
   const served = () => !!JSON.parse(readFileSync(join(ts, 'serve.json'), 'utf8')).Web[new URL(at).host];
   expect(served()).toBe(true);

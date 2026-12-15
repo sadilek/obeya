@@ -8,15 +8,15 @@ import { MANIFEST, siteKey, siteTarget } from './site';
 import { STALL_MS } from './stalls';
 import { removeDir } from './testing';
 
-// Sharing a page on a site of some hundred pages holds the server up no longer than a page of its
+// Sharing a page on a site of many pages holds the server up no longer than a page of its
 // own needs: the pages already there are neither read nor checked one by one, the files are read
 // and written without blocking (the stalls of 2026-11-02 to -05, 0.5–1.1 s each).
 
-const PAGES = 400;
+const PAGES = 150;
 /**
  * The longest the event loop may go without a turn while a page is shared: short of a stall
  * (stalls.ts). It goes 10–80 ms here, up to 170 ms on a busy CI runner; a share that goes back to
- * reading the site page by page, synchronously, the count of such calls below finds (5258 then, 8 now).
+ * reading the site page by page, synchronously, the count of such calls below finds (13 a page then, 8 in all now).
  */
 const LONGEST_MS = STALL_MS;
 
@@ -44,7 +44,7 @@ const url = `http://localhost:${server.port}/`;
 
 const sha = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
 
-test('sharing a page on a site of some hundred pages keeps the server answering', async () => {
+test('sharing a page on a site of many pages keeps the server answering', async () => {
   const home = join(dir, 'home');
   const repo = join(dir, 'repo');
   const site = join(home, 'sites', siteKey(url), 'site');
@@ -82,7 +82,7 @@ test('sharing a page on a site of some hundred pages keeps the server answering'
 
   const demo = join(dir, 'demo');
   mkdirSync(demo);
-  writeFileSync(join(demo, 'demo.mp4'), Buffer.alloc(8 * 1024 * 1024, 7));
+  writeFileSync(join(demo, 'demo.mp4'), Buffer.alloc(1024 * 1024, 7));
   writeFileSync(join(demo, 'captions.vtt'), 'WEBVTT\n');
   const target = siteTarget({ title: 'Team demos', url, deploy: `deploy.ts {dir} ${join(dir, 'deployed')}` }, repo, home, MESSAGES.en.share, { machine: 'a', checkWaits: [0], language: 'en' });
   const share = (slug: string) =>
@@ -116,12 +116,12 @@ test('sharing a page on a site of some hundred pages keeps the server answering'
     console.log(`sharing ${slug} on a site of ${PAGES} pages: longest block ${longest.toFixed(0)} ms, ${blocking} synchronous calls`);
     expect(longest).toBeLessThan(LONGEST_MS);
     // what the new page alone needs, not a call for each page on the site
-    expect(blocking).toBeLessThan(PAGES / 10);
+    expect(blocking).toBeLessThan(PAGES / 5);
   }
   // the overview lists every page, the new one first
   const overview = readFileSync(join(site, 'index.html'), 'utf8');
   expect(overview.match(/<li /g)?.length).toBe(PAGES + 2);
   expect(overview.indexOf('Title second-bbbbbb')).toBeLessThan(overview.indexOf('Title first-aaaaaa'));
-  expect(overview.indexOf('Title first-aaaaaa')).toBeLessThan(overview.indexOf('Page 399'));
+  expect(overview.indexOf('Title first-aaaaaa')).toBeLessThan(overview.indexOf(`Page ${PAGES - 1}`));
   expect(JSON.parse(readFileSync(join(dir, 'deployed', MANIFEST), 'utf8')).pages['second-bbbbbb'].rev).toBe(1);
 }, 60_000);

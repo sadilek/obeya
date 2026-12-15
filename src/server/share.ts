@@ -59,6 +59,8 @@ export interface SharingOptions {
   personal?: () => PersonalSite | null;
   /** The personal site as a demo site, how it is deployed (`personalDemoSite` without it; a stand-in in tests). */
   personalSite?: (p: PersonalSite) => DemoSite;
+  /** Options for every site a page goes to, beside those its card and the site give (a stand-in for the deploy's process in tests). */
+  siteOptions?: SiteOptions;
   /** The language the card's repository names for its demos (`demo.language` of its settings); none where it names none. */
   languageFor?: (card: CardPlace) => PageLanguage | undefined;
   /** Obeya's data directory, passed to a site's deploy as `OBEYA_HOME`; the deploy runs in a directory of it (`SHARE_CWD`). */
@@ -920,7 +922,7 @@ export class Sharing {
    * (`overPages`), made once per site, repository and options rather than once per page.
    */
   private siteTarget(site: DemoSite, repo: string, opts: SiteOptions): ShareTarget | null {
-    const make = () => (siteMissing(this.o.home, site) ? null : siteTarget(site, repo, this.o.home, this.o.board.t.share, opts));
+    const make = () => (siteMissing(this.o.home, site) ? null : siteTarget(site, repo, this.o.home, this.o.board.t.share, { ...this.o.siteOptions, ...opts }));
     if (!this.pass) return make();
     let bySite = this.pass.get(site);
     if (!bySite) this.pass.set(site, (bySite = new Map()));
