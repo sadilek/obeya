@@ -40,7 +40,13 @@ start.
 A branch's change is measured from where it left the nearest branch that is not a card's
 (`obeya/…`): the main branch, or a long-lived branch the card was built on; from the main branch if
 it was merged into the card's branch since. So a card built on another card's branch keeps that work
-as its own. Commits the branch starts with whose change the main branch holds as other commits are not
+as its own. Commits made in the card's workspace stay its own whatever other branch holds them too
+(2026-12-15): a worker may push its work to a temporary branch, to have it tested on the forge's
+runners, say, and a repository remembers a remote's branch also after it was deleted there. No name
+or place tells such a branch from a real one the card was built on; where the commits were made does
+(git's reflog), and a card that moves to another clone takes that knowledge along. Where git keeps
+no reflog, a temporary branch counts as a real one. A landing is not measured this way: it brings
+everything the main branch lacks. Commits the branch starts with whose change the main branch holds as other commits are not
 the card's: a pull after a merge on the forge rebases the local main's unpushed commits onto
 `origin`, and the branches cards made before it keep those commits as they were; counted, they would
 show a card that changed nothing with their files and "Approve" (2026-11-02). git reads the changes

@@ -69,6 +69,33 @@ describe("taking a card's workspace", () => {
     expect(git(first!, 'branch', '--list', branch!)).toBe('');
   });
 
+  test("the card's change stays complete in another clone that has its commits on a temporary branch too", async () => {
+    await spaces.ensureClones(main, 2);
+    for (const w of spaces.list()) identify(w.path);
+    const c = manual();
+    await workers.start(c.id);
+    const first = board.row(c.id).workspace!;
+    commit(first, 'one.ts', '1', 'One');
+    commit(first, 'two.ts', '2', 'Two');
+    git(first, 'push', '--quiet', 'origin', 'HEAD:refs/heads/measure');
+    expect(await spaces.changedFiles(c.id)).toEqual(['one.ts', 'two.ts']);
+    const e = manual();
+    await workers.start(e.id);
+    await workers.evict(c.id);
+    const d = manual();
+    await workers.start(d.id);
+    expect(board.row(d.id).workspace).toBe(first);
+    await workers.stop(e.id);
+    await workers.start(c.id);
+    await workers.prepared();
+    const second = board.row(c.id).workspace!;
+    expect(second).not.toBe(first);
+    git(second, 'fetch', '--quiet', 'origin');
+    expect(git(second, 'branch', '--remotes', '--list', 'origin/measure')).not.toBe('');
+    commit(second, 'three.ts', '3', 'Three');
+    expect(await spaces.changedFiles(c.id)).toEqual(['one.ts', 'three.ts', 'two.ts']);
+  });
+
   test('a card stopped while git takes its branch to another clone leaves that clone clean, and the one that kept the branch keeps it', async () => {
     await spaces.ensureClones(main, 2);
     for (const w of spaces.list()) identify(w.path);

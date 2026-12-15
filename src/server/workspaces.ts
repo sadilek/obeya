@@ -249,6 +249,75 @@ async function mergedBase(ws: string, l: { base: string; commit: string; head?: 
   return l.base;
 }
 
+/**
+ * The commits of the card's branch `branch` (null: none checked out) in `ws` that are its own, the
+ * newest first, each with its parents (`rev-list --parents`): those from `at` (the commit `head`)
+ * down to `main`, where it left the main branch, that no branch but a card's holds, and below them
+ * those made in the card's workspace, whatever branch holds them too.
+ */
+async function ownCommits(ws: string, at: string, branch: string | null, head: string, main: string): Promise<string[]> {
+  const line = async (...args: string[]) => (await gitAsync(ws, 'rev-list', '--first-parent', '--parents', ...args)).split('\n').filter(Boolean);
+  // the card's branch here and in remotes, whatever its name
+  const cards = [`${CARD_BRANCH}*`, ...(branch ? [branch] : [])];
+  const own = await line(at, '--not', main, ...cards.map((b) => `--exclude=${b}`), '--branches', ...cards.map((b) => `--exclude=*/${b}`), '--remotes');
+  const fork = own.length ? own.at(-1)!.split(' ')[1] : head;
+  if (!fork || fork === main) return own;
+  const held = await line(fork, '--not', main);
+  if (!held.length) return own;
+  const made = await madeHere(ws, branch);
+  for (const c of held) {
+    if (!made.has(c.split(' ')[0]!)) break;
+    own.push(c);
+  }
+  return own;
+}
+
+/** What git's reflog calls an entry whose commit was made there, not one that was there before (a checkout, a reset, a fast-forward). */
+const MADE = /^(commit|revert|am|cherry-pick)\b|^(merge|pull)\b(?!.*\(\w+\)$)|\((pick|squash|fixup|reword|edit|continue|merge)\)$/;
+
+/** In the configuration of a clone, under a card's branch that came from another clone: where its own commits started and ended there (`keepOwn`). Goes with the branch, and follows its renaming. */
+const ownKey = (branch: string) => `branch.${branch}.obeyaOwn`;
+
+/**
+ * The commits made in the workspace `ws` on the card's branch `branch`, as git's reflogs tell: the
+ * branch's own, and the workspace's since the branch is there (the single commits of a rebase, those
+ * made on another branch of the worker's and merged in), which in a clone goes back to earlier cards.
+ * With them, those made in the clone the branch came from. Empty where git keeps no reflog.
+ */
+async function madeHere(ws: string, branch: string | null): Promise<Set<string>> {
+  const log = async (ref: string) =>
+    ((await gitTry(ws, 'log', '-g', '--date=unix', '--format=%H%x00%gd%x00%gs', ref, '--')) ?? '').split('\n').flatMap((l) => {
+      const [commit, when, what] = l.split('\0');
+      return commit && what !== undefined ? [{ commit, at: Number(when!.match(/@\{(\d+)\}$/)?.[1]), what }] : [];
+    });
+  const [here, its, from] = await Promise.all([log('HEAD'), branch ? log(`refs/heads/${branch}`) : [], branch ? gitTry(ws, 'config', '--get', ownKey(branch)) : null]);
+  const since = its.at(-1)?.at ?? 0;
+  const made = new Set<string>();
+  for (const e of [...its, ...here.filter((e) => e.at >= since)]) {
+    const [action, what] = [e.what.split(': ', 1)[0]!, e.what.slice(e.what.indexOf(': ') + 2)];
+    if (MADE.test(action) && (action.startsWith('commit') || !/^fast-forward$/i.test(what))) made.add(e.commit);
+  }
+  const [start, end] = from?.split(' ') ?? [];
+  if (start && end) for (const c of ((await gitTry(ws, 'rev-list', '--first-parent', end, '--not', start)) ?? '').split('\n')) if (c) made.add(c);
+  return made;
+}
+
+/**
+ * Notes in the clone `to` which commits of the card's branch, fetched there from the clone `from`,
+ * are its own: a fetch takes no reflog along. `main`: the main branch as `from` has it. Where git
+ * cannot tell, the card's change is measured without it.
+ */
+async function keepOwn(from: string, to: string, branch: string, main: string): Promise<void> {
+  const ref = `refs/heads/${branch}`;
+  try {
+    const [head, fork] = await Promise.all([gitAsync(from, 'rev-parse', ref), gitAsync(from, 'merge-base', ref, main)]);
+    const start = (await ownCommits(from, ref, branch, head, fork)).at(-1)?.split(' ')[1];
+    if (start) await gitAsync(to, 'config', ownKey(branch), `${start} ${head}`);
+  } catch (e) {
+    console.error(`the own commits of ${branch} in ${from}:`, messageOf(e));
+  }
+}
+
 /** The landing under way per Obeya checkout: landings of one repository run one after the other. */
 const landings = new Map<string, Promise<unknown>>();
 
@@ -2225,21 +2294,18 @@ export class Workspaces implements CardWorkspaces {
    * a card's, which is the main branch or a long-lived branch the card was built on. Measured
    * against the main branch alone, a card on a branch hundreds of commits ahead of it counted all
    * of them as its own. Branches of other cards do not count: a card's branch that another card
-   * was built on still holds the first card's work. Nor do the commits it starts with that the main
-   * branch holds as copies: a pull that rebased the local main's unpushed commits onto `origin` left
-   * the branches made before it on the commits as they were, whose change is on main all the same.
+   * was built on still holds the first card's work. Nor does a branch count for the commits made in
+   * the card's workspace (`madeHere`): a worker pushed them to a temporary branch, say, which the
+   * repository remembers (`refs/remotes/origin/…`) also once it is gone from the remote. Not the
+   * card's are the commits it starts with that the main branch holds as copies: a pull that rebased
+   * the local main's unpushed commits onto `origin` left the branches made before it on the commits
+   * as they were, whose change is on main all the same.
    */
   private async base(ws: string): Promise<string> {
     const up = await this.upstreamAsync(ws);
     const [main, at] = await Promise.all([gitAsync(ws, 'merge-base', 'HEAD', up), gitAsync(ws, 'rev-parse', 'HEAD', up, '--abbrev-ref', 'HEAD')]);
     const [head, upCommit, branch] = at.split('\n');
-    // the card's branch here and in remotes, whatever its name
-    const cards = [`${CARD_BRANCH}*`, ...(branch && branch !== 'HEAD' ? [branch] : [])];
-    const own = (
-      await gitAsync(ws, 'rev-list', '--first-parent', '--parents', 'HEAD', '--not', main, ...cards.map((b) => `--exclude=${b}`), '--branches', ...cards.map((b) => `--exclude=*/${b}`), '--remotes')
-    )
-      .split('\n')
-      .filter(Boolean);
+    const own = await ownCommits(ws, 'HEAD', branch && branch !== 'HEAD' ? branch : null, head!, main);
     // copies need commits of the main branch that the card's branch lacks
     if (own.length && main !== upCommit) {
       const copies = new Set(
@@ -2326,6 +2392,7 @@ export class Workspaces implements CardWorkspaces {
         if (kept) {
           await gitAsync(path, 'checkout', '--quiet', '--detach');
           await gitAsync(path, 'fetch', '--quiet', pathThere(from), `+refs/heads/${branch}:refs/heads/${branch}`);
+          await keepOwn(from, path, branch, `origin/${base}`);
         }
         // a branch that already exists holds work: check it out, never reset it; a fetch that writes
         // more than `origin`'s remote-tracking branches may have made it

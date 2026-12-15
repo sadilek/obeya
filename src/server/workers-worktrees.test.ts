@@ -194,6 +194,65 @@ describe('a worktree per card', () => {
     expect((await spaces.diff(a.id, true))!.files.map((f) => f.file)).toEqual(['a.ts', 'feature1.ts', 'new.ts']);
   });
 
+  test("commits of the card's on a temporary branch stay its change, and the handover's answer names all its files", async () => {
+    const origin = join(dir, 'origin.git');
+    git(main, 'init', '--quiet', '--bare', origin);
+    git(main, 'remote', 'add', 'origin', origin);
+    git(main, 'checkout', '--quiet', '-b', 'feature');
+    commitIn(main, 'feature.ts', 'Feature');
+    git(main, 'push', '--quiet', 'origin', 'main', 'feature');
+    git(main, 'checkout', '--quiet', 'main');
+    const files = async (id: string) => {
+      const changed = await spaces.changedFiles(id);
+      expect((await spaces.changes(id)).map((c) => c.file)).toEqual(changed);
+      expect((await spaces.diff(id, true))!.files.map((f) => f.file)).toEqual(changed);
+      return changed;
+    };
+    const a = manual();
+    await workers.start(a.id);
+    const session = runtime.last;
+    const wa = board.row(a.id).workspace!;
+    commitIn(wa, 'a1.ts', 'A1');
+    commitIn(wa, 'a2.ts', 'A2');
+    // all of them pushed
+    git(wa, 'push', '--quiet', 'origin', 'HEAD:refs/heads/measure');
+    expect(git(main, 'branch', '--remotes', '--list', 'origin/measure')).not.toBe('');
+    expect(await files(a.id)).toEqual(['a1.ts', 'a2.ts']);
+    // one made since, the branch gone from the remote, its reference left here
+    commitIn(wa, 'a3.ts', 'A3');
+    git(origin, 'branch', '-D', 'measure');
+    git(main, 'fetch', '--quiet', 'origin');
+    expect(git(main, 'branch', '--remotes', '--list', 'origin/measure')).not.toBe('');
+    expect(await files(a.id)).toEqual(['a1.ts', 'a2.ts', 'a3.ts']);
+    expect(await session.call('ready_for_review', { summary: 'S', demo: artifact() })).toContain("Approving lands your branch's change to 3 files: a1.ts, a2.ts, a3.ts.");
+
+    // a card on a real branch, its own commits rebased there and on a temporary branch too: only its own count
+    const b = board.create({ title: 'Second card', x: 0, y: 0 });
+    await workers.start(b.id);
+    const wb = board.row(b.id).workspace!;
+    commitIn(wb, 'b1.ts', 'B1');
+    commitIn(wb, 'b2.ts', 'B2');
+    git(wb, 'rebase', '--quiet', 'origin/feature');
+    git(wb, 'push', '--quiet', 'origin', 'HEAD:refs/heads/measure-b');
+    expect(await files(b.id)).toEqual(['b1.ts', 'b2.ts']);
+    // made on a local branch of the worker's and brought forward to it
+    git(wb, 'checkout', '--quiet', '-b', 'try');
+    commitIn(wb, 'b3.ts', 'B3');
+    git(wb, 'checkout', '--quiet', board.row(b.id).branch!);
+    git(wb, 'merge', '--quiet', 'try');
+    expect(await files(b.id)).toEqual(['b1.ts', 'b2.ts', 'b3.ts']);
+    // a card that only went forward to a real branch changed nothing of its own
+    const c = board.create({ title: 'Third card', x: 0, y: 0 });
+    await workers.start(c.id);
+    git(board.row(c.id).workspace!, 'merge', '--quiet', 'origin/feature');
+    expect(await files(c.id)).toEqual([]);
+
+    // what lands is all of it
+    await workers.approve(a.id);
+    expect(state(a.id)).toBe('live');
+    expect(git(main, 'log', '--format=%s', '-4').split('\n')).toEqual(['A3', 'A2', 'A1', 'init']);
+  });
+
   test("main's commits rebased by a pull after a card left them are not the card's work: it holds none until it commits, then lands only its own", async () => {
     commitIn(main, 'voice.ts', 'Voice');
     const a = manual();
