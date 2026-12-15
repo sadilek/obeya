@@ -370,7 +370,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   plan: a Windows-only test of `spawn.test.ts` slept 30 s after it had its answer (37.7 → 7.4 s for
   the file on GitHub, not yet in the Windows sum above), and `endProcessesIn` could end strangers on
   Windows, where a dead parent's ID goes to another process: it now compares when the two started.
-- [ ] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
+- [x] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
   `scripts/test.ts`, `src/server/patience.ts`, `.github/workflows/build.yml` and remaining test
   files; after W2–W8. Fix every concrete test bug not yet landed: `await` on `sandbox.test.ts:70`,
   bounded `until()` in `claude.test.ts:250`, `\d+\.\d s` regex in `stalls.test.ts:212,214`, pinned
@@ -391,6 +391,30 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   and benchmarked `--parallel` cap so 3-vCPU runners do not thrash). Run 5 consecutive full
   `bun run test` passes locally and verify the combined reduction meets or exceeds 30 % against the
   71.0 s / 716.5 s baseline (and verify green runs on macOS, Ubuntu and Windows in CI).
+  Done (measured 2026-12-15, the baseline `d527effe` and the result in turn on the same machine):
+  on a 14-core Mac doing little else 77.5 s → 37.6 s wall-clock and 819 s → 501 s summed (two and
+  three runs; −30.0 % against the 716.5 s in "Where it stands", −39 % against the baseline that day);
+  on GitHub Ubuntu 125.6 → 69.2 s (two runs each), macOS 345.7 →
+  197.2 s (one each) and Windows 838.0 → 481.7 s (two each). 2,948 tests in 205 files became 2,936 in
+  198. Eighteen full runs in a row passed on that Mac, at loads from 40 to 260; the baseline failed 8,
+  21 and 67 tests in three runs at loads of 270 to 370. The
+  final code passed on GitHub's three systems (run 49586238752: Ubuntu 69 and 95 s, macOS 263 s,
+  Windows 564 and 668 s; the runners differ that much among themselves, hence the runs in turn).
+  No test was deleted. Fixed beyond the list, each found by a full run on a busy machine: three canvas
+  tests took it that a card gets the first free clone, where the pool gives it whichever was first
+  found clean; and a usage limit set 20 ms ahead had passed where the process was held up for longer,
+  after which Obeya tries again only in a minute (`stillClock` in `testing.ts`). `sandbox.test.ts`'s
+  `await`, the regex in `stalls.test.ts` and `listeners.test.ts` had been fixed before.
+  Other than planned: no `--parallel` cap for macOS in CI, since two files at a time took 294 s there,
+  three (its cores) 239 s, four 230 s and six 239 s, every run passing. `folder.test.ts` waits for the
+  file system's clock instead of `utimesSync`, which cannot set the change time that `folder.ts` goes
+  by; the pauses left in `walkthrough.test.ts` keep two times apart or wait for nothing to happen.
+  Beyond the plan: the slowest files start first (`scripts/test-timings.json`), and a run that starts
+  on a busy machine gives its tests up to five times as long (`patienceAt`).
+  Not explained: three times in about 40 runs a test that starts a small program hung for 15 to 25 s
+  (two in `opencode.test.ts`, one in `kokoro.test.ts`, on a Mac at loads of 120 to 330). 32,000 starts
+  of such programs side by side took 2 s at most; both tests wait longer now, and the first says how
+  far the session came.
 
 ## Order and expected combined result
 
@@ -400,10 +424,10 @@ run in parallel with them (sharing only small additive helpers in `src/server/te
 runs last to close remaining stability bugs, tune CI runner settings and measure the final suite
 against the baseline.
 
-| Metric | Baseline (`d527effe`) | 30 % goal | Projected after W1–W9 |
-| --- | ---: | ---: | ---: |
-| Local wall-clock (`bun run test`, 14 cores) | 71.0 s | <= 49.7 s | ~25–35 s (**−51 to −65 %**) |
-| Local summed test time | 716.5 s | <= 501.5 s | ~260–340 s (**−53 to −64 %**) |
-| Slowest single file (critical path) | 55.8 s (`browser.test.ts`) | <= 39.1 s | ~18–22 s |
-| GitHub `macos-latest` test time | ~364 s | <= 255 s | ~120–180 s |
-| GitHub `windows-latest` test time | ~748–1,016 s | <= 525–710 s | ~300–450 s |
+| Metric | Baseline (`d527effe`) | 30 % goal | Projected after W1–W9 | Measured after W9 |
+| --- | ---: | ---: | ---: | ---: |
+| Local wall-clock (`bun run test`, 14 cores) | 71.0 s | <= 49.7 s | ~25–35 s (**−51 to −65 %**) | 37.6 s |
+| Local summed test time | 716.5 s | <= 501.5 s | ~260–340 s (**−53 to −64 %**) | 501.4 s |
+| Slowest single file (critical path) | 55.8 s (`browser.test.ts`) | <= 39.1 s | ~18–22 s | 34.3 s (`workers-landing.test.ts`) |
+| GitHub `macos-latest` test time | ~364 s | <= 255 s | ~120–180 s | 197 s wall-clock (346 s before) |
+| GitHub `windows-latest` test time | ~748–1,016 s | <= 525–710 s | ~300–450 s | 482 s wall-clock (838 s before) |
