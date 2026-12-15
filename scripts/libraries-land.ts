@@ -10,7 +10,8 @@
 //       them on GitHub's main: pushes them as the branch `libraries`, runs the build workflow on it
 //       (every platform, as for main), and moves main there once that passes. When it fails twice,
 //       main stays and an issue is opened, as it is for a vulnerability no update removes; the next
-//       run that goes well closes it. When main moved meanwhile, it starts over.
+//       run that goes well closes it. A job GitHub found no runner for is no failure: it runs again
+//       for as long as the build may take. When main moved meanwhile, it starts over.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -87,25 +88,50 @@ export function receive(from: string, checkout: string): string | null {
 }
 
 type BuildRun = { databaseId: number; status: string; conclusion: string; attempt: number; url: string };
+type Job = { name: string; conclusion: string; steps: unknown[] };
 
-/** Waits for the build of `commit`, its failed jobs run once more; its run, or null when none ended in time. */
-async function build(run: Run, commit: string, pause: () => Promise<void>): Promise<BuildRun | null> {
+/**
+ * The jobs of a build that ended without success because GitHub found no runner for them, or null
+ * when anything else went wrong in it. GitHub gives up on such a job after 15 to 40 minutes and
+ * shows it as cancelled without a step, and the run as failed; a run someone cancelled, whose queued
+ * jobs look the same, is itself cancelled, and a job over its time limit has steps.
+ */
+export function withoutRunner(conclusion: string, jobs: Job[]): string[] | null {
+  const bad = jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped');
+  return conclusion === 'failure' && bad.length && bad.every((j) => j.conclusion === 'cancelled' && !j.steps.length) ? bad.map((j) => j.name) : null;
+}
+
+/**
+ * Waits for the build of `commit`. What failed runs once more; jobs that only found no runner run
+ * again without counting as that. Returns the run that passed or failed twice, or, when none ended
+ * in time, the jobs that had found no runner last.
+ */
+async function build(run: Run, commit: string, pause: () => Promise<void>): Promise<BuildRun | { unserved: string[] }> {
   must(run, ['gh', 'workflow', 'run', BUILD, '--ref', BRANCH]);
-  let rerun = false;
+  let failed = false;
+  // the last attempt run again: GitHub shows it for a moment after that
+  let done = 0;
+  let unserved: string[] = [];
   // three hours of half minutes: two builds, each behind a queue for the Mac runners
   for (let i = 0; i < 360; i++) {
     await pause();
     // a call that fails (GitHub hiccups) is asked again
     const { code, out } = run(['gh', 'run', 'list', '--workflow', BUILD, '--commit', commit, '--json', 'databaseId,status,conclusion,attempt,url']);
     const r: BuildRun | undefined = code === 0 ? JSON.parse(out)[0] : undefined;
-    if (r?.status !== 'completed') continue;
-    if (r.conclusion === 'success' || r.attempt > 1) return r;
-    if (!rerun) {
-      must(run, ['gh', 'run', 'rerun', String(r.databaseId), '--failed']);
-      rerun = true;
-    }
+    if (r?.status !== 'completed' || r.attempt <= done) continue;
+    if (r.conclusion === 'success') return r;
+    const id = String(r.databaseId);
+    const seen = run(['gh', 'run', 'view', id, '--attempt', String(r.attempt), '--json', 'jobs']);
+    if (seen.code !== 0) continue;
+    const none = withoutRunner(r.conclusion, JSON.parse(seen.out).jobs);
+    if (none) console.log(`no runner for ${none.join(', ')}: again`);
+    else if (failed) return r;
+    else failed = true;
+    unserved = none ?? [];
+    must(run, ['gh', 'run', 'rerun', id, '--failed']);
+    done = r.attempt;
   }
-  return null;
+  return { unserved };
 }
 
 const openIssue = (run: Run, title: string): number | undefined =>
@@ -146,8 +172,11 @@ export async function land(kind: Kind, left: string | null, run: Run, pause = ha
   must(run, ['git', 'push', '--quiet', '--force', 'origin', `${commit}:refs/heads/${BRANCH}`]);
 
   const built = await build(run, commit, pause);
-  if (built?.conclusion !== 'success') {
-    complain(run, ISSUES[kind], `${built ? `The build failed twice: ${built.url}` : 'The build did not end within three hours.'}\n\nThe update is on the branch \`${BRANCH}\`; \`main\` stays as it is. The workflow tries again every ${kind === 'all' ? 'Monday' : 'night'}.\n`);
+  if ('unserved' in built || built.conclusion !== 'success') {
+    const why = !('unserved' in built) ? `The build failed twice: ${built.url}`
+      : built.unserved.length ? `The build did not end within three hours: GitHub found no runner for ${built.unserved.join(', ')}.`
+      : 'The build did not end within three hours.';
+    complain(run, ISSUES[kind], `${why}\n\nThe update is on the branch \`${BRANCH}\`; \`main\` stays as it is. The workflow tries again every ${kind === 'all' ? 'Monday' : 'night'}.\n`);
     return 'failed';
   }
   // refused unless main still is the commit's parent, so main never gets what the build has not seen

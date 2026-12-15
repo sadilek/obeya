@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { gitRepo } from '../src/server/testing';
 import { git } from './common';
 import { handOver, newestAged, type Run, runIn, update, vulnerabilities } from './libraries';
-import { land, receive } from './libraries-land';
+import { land, receive, withoutRunner } from './libraries-land';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-libraries-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -14,7 +14,7 @@ const FILES = { 'package.json': '{}\n', 'bun.lock': 'old\n', '.bun-version': '1.
 const none = async () => {};
 
 /** A checkout with GitHub as a bare repository beside it; gh answers with `builds` one after the other and `issues`. */
-function github(name: string, builds: ('success' | 'failure' | 'in_progress')[] = [], issues: { number: number; title: string }[] = []) {
+function github(name: string, builds: ('success' | 'failure' | 'no runner' | 'in_progress')[] = [], issues: { number: number; title: string }[] = []) {
   const dir = gitRepo(join(tmp, name), FILES);
   const origin = join(tmp, `${name}.git`);
   mkdirSync(origin);
@@ -23,6 +23,7 @@ function github(name: string, builds: ('success' | 'failure' | 'in_progress')[] 
   git(dir, 'push', '--quiet', 'origin', 'main');
   const calls: string[] = [];
   let attempt = 1;
+  let jobs: unknown[] = [];
   const real = runIn(dir);
   const run: Run = (cmd) => {
     if (cmd[0] !== 'gh') return real(cmd);
@@ -30,11 +31,13 @@ function github(name: string, builds: ('success' | 'failure' | 'in_progress')[] 
     calls.push(call === 'issue create' ? `${call} ${cmd[4]}` : call === 'issue close' ? `${call} ${cmd[3]} ${cmd[5]}` : call === 'workflow run' ? `${call} ${cmd[3]}` : call);
     if (call === 'issue list') return { code: 0, out: JSON.stringify(issues) };
     if (call === 'run rerun') attempt++;
+    if (call === 'run view') return { code: 0, out: JSON.stringify({ jobs }) };
     if (call !== 'run list') return { code: 0, out: '' };
     const b = builds.shift();
     if (!b) return { code: 1, out: 'HTTP 502' };
     const done = b !== 'in_progress';
-    return { code: 0, out: JSON.stringify([{ databaseId: 7, status: done ? 'completed' : b, conclusion: done ? b : '', attempt, url: 'https://example.com/7' }]) };
+    jobs = [{ name: 'test (macos-latest)', conclusion: b === 'no runner' ? 'cancelled' : b, steps: b === 'no runner' ? [] : [{}] }];
+    return { code: 0, out: JSON.stringify([{ databaseId: 7, status: done ? 'completed' : b, conclusion: !done ? '' : b === 'success' ? b : 'failure', attempt, url: 'https://example.com/7' }]) };
   };
   const main = () => git(origin, 'rev-parse', 'main');
   return { dir, origin, run, calls, main, change: (file = 'bun.lock') => writeFileSync(join(dir, file), 'new\n') };
@@ -155,6 +158,45 @@ test('a build that fails twice leaves main and opens one issue; one is open alre
   again.change();
   expect(await land('security', null, again.run, none)).toBe('failed');
   expect(again.calls.filter((c) => c.startsWith('issue create'))).toEqual([]);
+});
+
+test('jobs that find no runner run again however often, and leave a real failure its second try', async () => {
+  const g = github('no-runner', ['no runner', 'no runner', 'failure', 'in_progress', 'no runner', 'success']);
+  g.change();
+  expect(await land('security', null, g.run, none)).toBe('landed');
+  expect(g.calls.filter((c) => c === 'run rerun')).toHaveLength(4);
+  expect(g.calls.filter((c) => c.startsWith('issue create'))).toEqual([]);
+
+  const fails = github('no-runner-fails', ['failure', 'no runner', 'failure', 'success']);
+  fails.change();
+  expect(await land('security', null, fails.run, none)).toBe('failed');
+});
+
+test('a build whose jobs never find a runner leaves main, and its issue names them', async () => {
+  const g = github('never-a-runner', ['no runner', 'no runner']);
+  const before = g.main();
+  g.change();
+  let body = '';
+  const run: Run = (cmd) => {
+    if (cmd[1] === 'issue' && cmd[2] === 'create') body = cmd[6]!;
+    return g.run(cmd);
+  };
+  expect(await land('all', null, run, none)).toBe('failed');
+  expect(g.main()).toBe(before);
+  expect(body).toContain('GitHub found no runner for test (macos-latest).');
+});
+
+test('no runner: the run failed, and all that went wrong in it was cancelled without a step', () => {
+  const passed = { name: 'scratch', conclusion: 'success', steps: [{}] };
+  const skipped = { name: 'release', conclusion: 'skipped', steps: [] };
+  const unserved = { name: 'voices', conclusion: 'cancelled', steps: [] };
+  expect(withoutRunner('failure', [passed, unserved, skipped])).toEqual(['voices']);
+  // a newer push or someone cancelled the run while the job was queued
+  expect(withoutRunner('cancelled', [passed, unserved])).toBeNull();
+  // over its time limit
+  expect(withoutRunner('failure', [unserved, { name: 'test', conclusion: 'cancelled', steps: [{}] }])).toBeNull();
+  expect(withoutRunner('failure', [unserved, { name: 'test', conclusion: 'failure', steps: [{}] }])).toBeNull();
+  expect(withoutRunner('failure', [passed, skipped])).toBeNull();
 });
 
 test('a build that never ends leaves main', async () => {
