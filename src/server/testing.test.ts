@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitClone, gitRepo, identify, removeDir } from './testing';
+import { Store } from './db';
 import { git } from './git';
+import { commit, FakeWorkspaces, gitClone, gitRepo, identify, primedClones, removeDir, testBoard } from './testing';
+import { type CardWorkspaces, Workspaces } from './workspaces';
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'obeya-testing-'))));
@@ -51,4 +53,61 @@ describe('gitClone, a copy where it can be', () => {
     // a git before 2.45 knows no reftable: nothing to guard against there
     expect(['later', 'no reftable']).toContain(r.stdout.toString().trim());
   });
+});
+
+describe('FakeWorkspaces, which the tests of cards run on, answers as the real workspaces do', () => {
+  const FILES = { 'README.md': 'hello\n', 'old.md': 'old\n' };
+  const outcome = (r: object) => ('code' in r ? r.code : 'landed');
+
+  /** Two cards' lives in `spaces`, in which `commits` commits a file along with what else is uncommitted: what each call answered. */
+  async function lives([spaces, cardA, cardB, cardC]: [CardWorkspaces, string, string, string], commits: (path: string, file: string) => void) {
+    const said: unknown[] = [];
+    const take = async (card: string, branch: string) => {
+      const { path, ready } = spaces.lease(card, branch);
+      await ready;
+      return path;
+    };
+    const a = await take(cardA, 'obeya/a');
+    said.push(spaces.leasedBy(cardA) === a, spaces.leasable(), spaces.list().length);
+    said.push(await spaces.hasWork(cardA), outcome(await spaces.landOnMain(cardA, 'obeya/a')));
+    // uncommitted, then committed with a file deleted and one in a directory
+    writeFileSync(join(a, 'draft.ts'), 'draft\n');
+    said.push(await spaces.hasWork(cardA), await spaces.changedFiles(cardA), outcome(await spaces.landOnMain(cardA, 'obeya/a')));
+    rmSync(join(a, 'old.md'));
+    commits(a, 'docs/plan/a.md');
+    said.push(await spaces.hasWork(cardA), (await spaces.changedFiles(cardA)).sort(), await spaces.addedFiles(cardA, 'docs/plan'));
+    const landed = await spaces.landOnMain(cardA, 'obeya/a');
+    said.push(outcome(landed));
+    if ('to' in landed) said.push((await spaces.changedFiles(cardA, { base: landed.from, commit: landed.to })).sort());
+    await spaces.removeLanded(cardA, 'obeya/a');
+    said.push(spaces.leasedBy(cardA), spaces.leasable(), spaces.list().length);
+    // the next card starts from what landed; work left uncommitted keeps a clone from the one after it
+    const b = await take(cardB, 'obeya/b');
+    said.push(['draft.ts', 'docs/plan/a.md', 'old.md', 'README.md'].map((f) => existsSync(join(b, f))));
+    writeFileSync(join(b, 'left.ts'), 'left\n');
+    spaces.release(cardB);
+    said.push(spaces.leasedBy(cardB));
+    // refused at once, or once git has looked at the clone
+    if (spaces.mode === 'clones') said.push(await take(cardC, 'obeya/c').catch((e: { code?: string }) => e.code));
+    return said;
+  }
+
+  for (const mode of ['clones', 'worktrees'] as const)
+    test(`in ${mode}`, async () => {
+      /** A store with three cards, and the workspaces `make` gives for it. */
+      const having = async <T extends CardWorkspaces>(make: (store: Store) => T | Promise<T>) => {
+        const store = new Store(':memory:');
+        const board = testBoard({ store });
+        const [a, b, c] = ['A', 'B', 'C'].map((title) => board.create({ title, x: 0, y: 0 }).id) as [string, string, string];
+        const spaces = await make(store);
+        return { spaces, at: [spaces, a, b, c] as [CardWorkspaces, string, string, string] };
+      };
+      const repo = gitRepo(join(dir, 'repo'), FILES);
+      const real = await having((store) => (mode === 'clones' ? primedClones(store, repo, dir) : new Workspaces(store, 'c', { mode, repoPath: repo, dir: join(dir, 'ws') })));
+      if (mode === 'clones') identify(real.spaces.list()[0]!.path);
+      const fake = await having((store) => new FakeWorkspaces(store, { dir: join(dir, 'fake'), mode, files: FILES }));
+      const said = await lives(fake.at, (path, file) => void fake.spaces.commit(path, file));
+      expect(said).toEqual(await lives(real.at, (path, file) => void commit(path, file)));
+      expect(said).toContainEqual(['docs/plan/a.md', 'draft.ts']);
+    });
 });

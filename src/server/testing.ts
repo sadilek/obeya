@@ -327,7 +327,7 @@ export class FakeWorkspaces implements CardWorkspaces {
   readonly dir: string;
   /** What the main branch holds, by file. */
   readonly main: Map<string, string>;
-  /** The commits that landed on the main branch, oldest first. */
+  /** The commits that landed on the main branch, oldest first, each with the files it added or changed. */
   readonly landed: { from: string; to: string; files: string[] }[] = [];
   /** Why the next landing does not go through, as git would find it (a conflict, say); it goes through again after that. */
   refuses: LandProblem | null = null;
@@ -425,7 +425,7 @@ export class FakeWorkspaces implements CardWorkspaces {
     const path = this.leasedBy(cardId);
     const branch = path && this.branchOf(path);
     if (!path || !branch) return [];
-    return [...new Set([...[...branch.files].filter(([f, text]) => branch.base.get(f) !== text).map(([f]) => f), ...this.uncommitted(path).keys()])].sort();
+    return [...new Set([...[...branch.base.keys(), ...branch.files.keys()].filter((f) => branch.base.get(f) !== branch.files.get(f)), ...this.uncommitted(path).keys()])].sort();
   }
 
   get pooled() {
@@ -537,7 +537,7 @@ export class FakeWorkspaces implements CardWorkspaces {
     }
     const from = this.head;
     this.head = branch.commits.at(-1)!;
-    this.landed.push({ from, to: this.head, files });
+    this.landed.push({ from, to: this.head, files: files.filter((f) => branch.files.has(f)) });
     // rebased onto what it landed on: it holds nothing of its own any more
     Object.assign(branch, { base: new Map(this.main), files: new Map(this.main), commits: [] });
     write(path, this.main);
@@ -596,8 +596,11 @@ export class FakeWorkspaces implements CardWorkspaces {
     return this.changed(cardId).map((file) => ({ file, regions: [] }));
   }
 
+  /** As `Workspaces.changedFiles`, without the deleted ones. */
   async changedFiles(cardId: string, landed?: { commit: string }): Promise<string[]> {
-    return landed ? (this.landed.find((l) => l.to === landed.commit)?.files ?? []) : this.changed(cardId);
+    if (landed) return this.landed.find((l) => l.to === landed.commit)?.files ?? [];
+    const path = this.leasedBy(cardId);
+    return this.changed(cardId).filter((f) => existsSync(join(path!, f)));
   }
 
   async addedFiles(cardId: string, dir: string): Promise<string[]> {
@@ -638,8 +641,9 @@ const notFaked = (name: string) => (): Promise<never> => Promise.reject(new Erro
 
 /**
  * A card started by `workers` and handed over as a worker hands over: with `commit` (a file name) a
- * commit of that file in its workspace (through `fake`, where the workspaces are), `ready_for_review` with `summary` and `demo`, and with
- * `idle` the end of the worker's turn. The card is a new one on `board` titled `title`, or `card`.
+ * commit of that file in its workspace (through `fake`, where the workspaces are), `ready_for_review`
+ * with `summary` and `demo`, and with `idle` the end of the worker's turn. The card is a new one on
+ * `board` titled `title`, or `card`.
  */
 export async function handedOverOn(
   { board, workers, runtime, fake }: { board: Board; workers: Workers; runtime: FakeRuntime; fake?: FakeWorkspaces },
