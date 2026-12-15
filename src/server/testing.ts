@@ -1257,23 +1257,29 @@ export const runDeployHere: RunDeploy = async (argv, { cwd, env }) => {
 
 /**
  * A stand-in for GitHub's CLI, in `dir`, slow as GitHub can be: it answers a call on pull request
- * number `n` after `delays[n]` milliseconds (none for others), with an open PR whose one comment
- * is by `lead`; `auth token` answers at once with `token:<host>:<user>`. Each call is appended to
- * `<dir>/calls`, with the host and tokens gh would use from its environment.
+ * number `n` after `delays[n]` milliseconds (none for others) or, where that is a path, once a file
+ * is there (failing after 10 s without one), with an open PR whose one comment is by `lead`;
+ * `auth token` answers at once with `token:<host>:<user>`. Each call is appended to `<dir>/calls`,
+ * with the host and tokens gh would use from its environment.
  */
-export function fakeGh(dir: string, delays: Record<number, number>): string {
+export function fakeGh(dir: string, delays: Record<number, number | string>): string {
   mkdirSync(dir, { recursive: true });
   return bunProgram(
     dir,
     'gh',
-    `import { appendFileSync } from 'node:fs';
+    `import { appendFileSync, existsSync } from 'node:fs';
 const args = process.argv.slice(2);
 const env = ['GH_HOST', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'].map((k, i) => (process.env[k] || !i ? k + '=' + (process.env[k] ?? '') : '')).filter(Boolean);
 appendFileSync(${JSON.stringify(join(dir, 'calls'))}, args.join(' ') + ' | ' + env.join(' ') + '\\n');
 const opt = (name: string) => args[args.indexOf(name) + 1];
 if (args[0] === 'auth') { console.log('token:' + opt('--hostname') + ':' + opt('--user')); process.exit(0); }
 const n = Number(/pulls?\\/(\\d+)|number=(\\d+)/.exec(args.join(' '))?.slice(1).find(Boolean));
-await Bun.sleep((${JSON.stringify(delays)} as Record<number, number>)[n] ?? 0);
+const delay = (${JSON.stringify(delays)} as Record<number, number | string>)[n] ?? 0;
+if (typeof delay === 'number') await Bun.sleep(delay);
+else for (let i = 0; !existsSync(delay); i++) {
+  if (i === 1000) process.exit(1);
+  await Bun.sleep(10);
+}
 if (args[0] === 'pr') console.log(JSON.stringify({ state: 'OPEN', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', headRefOid: 'aaa', author: { login: 'owner' }, statusCheckRollup: [], comments: [{ id: 'IC_' + n, author: { login: 'lead' }, body: 'Rename it.', url: 'https://gh/c' + n }], reviews: [] }));
 else if (args[1] === 'graphql') console.log('{}');
 else console.log('[]');

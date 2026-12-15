@@ -7,7 +7,7 @@ import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
 import { type Command, Commander } from './commands';
 import { Store } from './db';
-import { FakeRuntime, type FakeSession, settle, tag, testBoard, until } from './testing';
+import { FakeRuntime, heard as delivered, type FakeSession, settle, tag, testBoard, until } from './testing';
 
 let store: Store;
 let board: Board;
@@ -16,13 +16,14 @@ let executed: Command[];
 
 /** What the commander's armed commands do has run: their undo window is over. */
 const ran = (k: Commander) => until(() => !k.holding());
-const commander = (sessionCommands?: number) =>
-  new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 20, ...(sessionCommands ? { sessionCommands } : {}) });
+/** A commander that leaves no time to take an armed command back; `delayMs` gives it an undo window. */
+const commander = (o: { sessionCommands?: number; delayMs?: number } = {}) =>
+  new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, ...o });
 
 /** Says `text`, lets the Coordinator answer with `tool`, and ends its turn. */
 async function say(k: Commander, text: string, tool: string, args: Record<string, unknown>) {
   const heard = k.hear(text, {});
-  await settle();
+  await delivered();
   const s = runtime.last;
   s.call(tool, args);
   s.emit({ type: 'idle' });
@@ -53,7 +54,7 @@ describe("the owner's language", () => {
     expect(first.session.spec.system).toContain('the repository\'s card “Add to CLAUDE.md”');
     // a turn without a decision is not understood, in English
     const heard = k.hear('hm', {});
-    await settle();
+    await delivered();
     runtime.last.emit({ type: 'idle' });
     expect((await heard).confirm).toBe('I did not understand that.');
     conversation = 'de';
@@ -76,7 +77,7 @@ describe("the owner's choice of model and effort", () => {
   test('the Coordinator reads the next command in a new session once the owner chose another model or effort for it', async () => {
     let choice: AgentSetting = { harness: 'claude', model: 'default', effort: 'medium' };
     board.create({ title: 'Export', x: 0, y: 0 });
-    const k = new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 20, agentSetting: () => choice });
+    const k = new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, agentSetting: () => choice });
     const first = await say(k, 'starte Export', 'reply', { confirm: 'Gleich.' });
     const same = await say(k, 'und?', 'reply', { confirm: 'Läuft.' });
     expect(same.session).toBe(first.session);
@@ -297,7 +298,7 @@ describe('the Coordinator remembers', () => {
     // Obeya stops before the window is over; the next server finds the command on the same database
     const later = testBoard({ store });
     const ran: Command[] = [];
-    const next = new Commander({ board: later, runtime, cwd: '/r', execute: (c) => void ran.push(c), delayMs: 20 });
+    const next = new Commander({ board: later, runtime, cwd: '/r', execute: (c) => void ran.push(c), delayMs: 0 });
     store.db.query("UPDATE commands SET due = '2000-01-01T00:00:00.000Z'").run();
     next.resume();
     expect(next.holding()).toBe(true);
@@ -306,14 +307,14 @@ describe('the Coordinator remembers', () => {
     expect(next.holding()).toBe(false);
     expect(later.sheet.heldCommands()).toEqual([]);
     // it runs once: a third start finds nothing
-    const third = new Commander({ board: later, runtime, cwd: '/r', execute: (c) => void ran.push(c), delayMs: 20 });
+    const third = new Commander({ board: later, runtime, cwd: '/r', execute: (c) => void ran.push(c), delayMs: 0 });
     third.resume();
     await settle();
     expect(ran).toHaveLength(1);
   });
 
   test('a command taken back is gone for the next server too, and one that runs cannot be taken back', async () => {
-    const k = commander();
+    const k = commander({ delayMs: 20 });
     const { heard } = await say(k, 'neue Aufgabe Archiv', 'act', { actions: [{ do: 'new_card', title: 'Archiv', body: 'Archiv.' }], confirm: 'Neue Aufgabe „Archiv“.' });
     k.arm(heard.token!);
     expect(board.sheet.heldCommands()).toHaveLength(1);
@@ -322,7 +323,7 @@ describe('the Coordinator remembers', () => {
     expect(k.holding()).toBe(false);
 
     let release: (() => void) | undefined;
-    const slow = new Commander({ board, runtime, cwd: '/r', execute: () => new Promise<void>((r) => (release = r)), delayMs: 5 });
+    const slow = new Commander({ board, runtime, cwd: '/r', execute: () => new Promise<void>((r) => (release = r)), delayMs: 0 });
     const again = await say(slow, 'neue Aufgabe Export', 'act', { actions: [{ do: 'new_card', title: 'Export', body: 'Export.' }], confirm: 'Neue Aufgabe „Export“.' });
     slow.arm(again.heard.token!);
     await until(() => release);
@@ -331,7 +332,7 @@ describe('the Coordinator remembers', () => {
     expect(slow.holding()).toBe(true);
     expect(slow.undoable()).toEqual([]);
     release!();
-    await settle();
+    await delivered();
     expect(slow.holding()).toBe(false);
   });
 
@@ -409,7 +410,7 @@ describe('the Coordinator remembers', () => {
     for (const card of [a, b, c]) board.work(card.id, { state: 'waiting', need: 'review' });
     const k = commander();
     const heard = k.hear('gib Export frei, direkt auf main ohne PR', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain("shop (Shop; approved work goes out as a pull request, or directly onto main by the card's button)");
     expect(s.inbox[0]).toContain('app (App; approved work goes out as a pull request)');
@@ -448,7 +449,7 @@ describe('the Coordinator remembers', () => {
     });
     const k = commander();
     const heard = k.hear('Freigegeben und lege eine Folgekarte für den ambient-Ton an', { card: a.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`Its worker's summary:\n${summary}`);
     expect(await s.call('act', { actions: [{ do: 'new_card', card: 'K9', title: 'x' }], confirm: '…' })).toContain('no card K9');
@@ -470,7 +471,7 @@ describe('the Coordinator remembers', () => {
     board.work(a.id, { state: 'live' });
     const k = commander();
     const heard = k.hear('Was heißt abgeschlossen? Auf main sehe ich es nicht.', { card: a.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain('The owner has this card open');
     const refused = await s.call('act', { actions: [{ do: 'note', card: tag(a), text: 'Was heißt abgeschlossen?' }], confirm: 'Weitergegeben.' });
@@ -485,7 +486,7 @@ describe('the Coordinator remembers', () => {
     board.work(a.id, { state: 'live', branch: 'obeya/export-1' });
     const k = commander();
     const heard = k.hear('Wie lade ich das hoch?', { card: a.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain("[live, its agent's session has ended; a note resumes it to answer] \"Export\"");
     expect(await s.call('act', { actions: [{ do: 'note', card: tag(a), text: 'Wie lade ich das hoch?' }], confirm: 'Weitergegeben.' })).toContain('Done');
@@ -498,7 +499,7 @@ describe('the Coordinator remembers', () => {
     board.work(a.id, { state: 'waiting', need: 'demo', demo: JSON.stringify({ kind: 'video', dir: '/d', chapters: [], question: 'Alte Projekte nachtragen?' }) });
     const k = commander();
     const heard = k.hear('ja zum Archiv', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain('[waiting: demo] "Archiv" — open question in its demo report: "Alte Projekte nachtragen?"');
     expect(await s.call('act', { actions: [{ do: 'answer', card: tag(a), text: 'ja' }], confirm: 'Antwort an „Archiv“.' })).toContain('Done');
@@ -512,7 +513,7 @@ describe('the Coordinator remembers', () => {
     const a = board.create({ title: 'Mandanten', x: 0, y: 0 });
     const k = commander();
     const heard = k.hear('plane das als Projekt', { card: a.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.spec.tools.find((t) => t.name === 'act')!.description).toContain('plan_doc also on a planned task');
     expect(await s.call('act', { actions: [{ do: 'plan_doc', card: tag(a) }], confirm: 'Plan-Doc für „Mandanten“.' })).toContain('Done');
@@ -523,7 +524,7 @@ describe('the Coordinator remembers', () => {
 
     board.work(a.id, { branch: 'obeya/mandanten' });
     const again = k.hear('plane das als Projekt', { card: a.id });
-    await settle();
+    await delivered();
     expect(await runtime.last.call('act', { actions: [{ do: 'plan_doc', card: tag(a) }], confirm: '…' })).toContain('only an idea, or a planned task of the owner');
     runtime.last.emit({ type: 'idle' });
     await again;
@@ -567,7 +568,7 @@ describe('the Coordinator remembers', () => {
     board.work(checking.id, { queue: JSON.stringify({ checking: true }) });
     const k = commander();
     const heard = k.hear('starte alle wartenden Karten', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`${tag(behind)} [queued behind "Export"] "Archiv"`);
     expect(s.inbox[0]).toContain(`${tag(checking)} [queued: Obeya checks it for merge conflicts] "Login"`);
@@ -588,7 +589,7 @@ describe('the Coordinator remembers', () => {
     board.work(behind.id, { queue: JSON.stringify({ behind: [running.id], reason: 'beide ändern export.ts' }) });
     const k = commander();
     const heard = k.hear('nimm Archiv und Export aus der Warteschlange', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     const refused = await s.call('act', { actions: [{ do: 'dequeue', card: tag(behind) }, { do: 'dequeue', card: tag(running) }], confirm: 'Beide raus.' });
     expect(refused).toContain(`action 2 (dequeue on ${tag(running)}): the card is not in the queue (it is working)`);
@@ -611,7 +612,7 @@ describe('the Coordinator remembers', () => {
     const [project] = board.snapshot().items;
     const k = commander();
     const heard = k.hear('starte alle Workstreams', { project: project!.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`The owner is looking at the project ${tag(project!)} "Export".`);
     expect(s.inbox[0]).toContain(`Projects with workstreams to start:\n${tag(project!)} [project] "Export" — planned workstreams not yet started: W2, W3`);
@@ -628,7 +629,7 @@ describe('the Coordinator remembers', () => {
     board.work(a.id, { state: 'working' });
     const k = commander();
     const heard = k.hear('halt ihn an', { card: a.id });
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'stop', card: tag(a) }], confirm: '„Export“ wird angehalten.' });
     runtime.last.emit({ type: 'idle' });
     k.undo((await heard).token!);
@@ -649,17 +650,17 @@ describe('the Coordinator remembers', () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const k = commander();
     const asked = k.hear('überlappt die mit Login?', { card: a.id }, [], { typed: true });
-    await settle();
+    await delivered();
     runtime.last.call('reply', { confirm: 'Nein, Login ändert nur die Anmeldung.' });
     runtime.last.emit({ type: 'idle' });
     await asked;
     const started = k.hear('starte sie', { card: a.id }, [], { typed: true });
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' });
     runtime.last.emit({ type: 'idle' });
     await started;
     const forwarded = k.forward(a.id, 'Does this overlap with Login?', { text: 'überlappt die mit Login?', spoken: false });
-    await settle();
+    await delivered();
     runtime.last.call('reply', { confirm: 'Nein.' });
     runtime.last.emit({ type: 'idle' });
     await forwarded;
@@ -678,7 +679,7 @@ describe('the Coordinator remembers', () => {
     expect(board.snapshot().talk.at(-1)!.reply).toBe(long);
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const heard = k.hear('und hier?', { card: a.id });
-    await settle();
+    await delivered();
     runtime.last.call('reply', { confirm: long });
     runtime.last.emit({ type: 'idle' });
     await heard;
@@ -697,7 +698,7 @@ describe('the Coordinator remembers', () => {
     await say(k, 'starte Export', 'act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' });
     expect(board.snapshot().talk.at(-1)!.unread).toBeUndefined();
     const heard = k.hear('was macht er?', { card: a.id });
-    await settle();
+    await delivered();
     runtime.last.call('reply', { confirm: 'Er wartet.' });
     runtime.last.emit({ type: 'idle' });
     await heard;
@@ -710,7 +711,7 @@ describe('the Coordinator remembers', () => {
     const [first] = board.snapshot().talk;
     const reply = async (text: string, replyTo: unknown) => {
       const heard = k.hear(text, {}, [], { typed: true, replyTo: replyTo as never });
-      await settle();
+      await delivered();
       const brief = runtime.last.inbox.at(-1)!;
       runtime.last.call('reply', { confirm: 'Ok.' });
       runtime.last.emit({ type: 'idle' });
@@ -740,7 +741,7 @@ describe('the Coordinator remembers', () => {
     const k = commander();
     const heard = k.hear('hallo nochmal', {});
     const onCard = k.hear('starte ihn', { card: a.id });
-    await settle();
+    await delivered();
     // both wait: the first is being read, the second waits for its turn
     expect(board.snapshot().talk.map((t) => [t.said, t.reply])).toEqual([['hallo nochmal', undefined]]);
     expect(board.events(a.id).map((e) => [e.kind, e.author, e.text])).toEqual([['say', 'owner', 'starte ihn']]);
@@ -750,7 +751,7 @@ describe('the Coordinator remembers', () => {
     runtime.last.emit({ type: 'idle' });
     await heard;
     expect(board.snapshot().talk.map((t) => [t.said, t.reply])).toEqual([['hallo nochmal', 'Hallo!']]);
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' });
     runtime.last.emit({ type: 'idle' });
     await onCard;
@@ -801,10 +802,10 @@ describe('the Coordinator remembers', () => {
 
   test('a long session makes way for a fresh one that starts from memory', async () => {
     board.create({ title: 'Export', x: 0, y: 0 });
-    const k = commander(2);
+    const k = commander({ sessionCommands: 2 });
     const one = await say(k, 'eins', 'reply', { confirm: 'Eins.' });
     await say(k, 'zwei', 'reply', { confirm: 'Zwei.' });
-    await settle();
+    await delivered();
     expect(one.session.closed).toBe(true);
     const three = await say(k, 'drei', 'reply', { confirm: 'Drei.' });
     expect(three.session).not.toBe(one.session);
@@ -815,16 +816,16 @@ describe('the Coordinator remembers', () => {
     const k = commander();
     const first = k.hear('eins', {});
     const second = k.hear('zwei', {});
-    await settle();
+    await delivered();
     const s: FakeSession = runtime.last;
     expect(s.inbox).toHaveLength(1);
     s.call('reply', { confirm: 'Eins.' });
     expect(await first).toEqual({ confirm: 'Eins.', talk: 1 });
-    await settle();
+    await delivered();
     // the turn is still running: the idle that ends it must not answer the next command
     expect(s.inbox).toHaveLength(1);
     s.emit({ type: 'idle' });
-    await settle();
+    await delivered();
     expect(s.inbox).toHaveLength(2);
     expect(s.inbox[1]).toContain('"zwei"');
     s.call('reply', { confirm: 'Zwei.' });
@@ -842,7 +843,7 @@ describe('the usage limit', () => {
     board.create({ title: 'Export', x: 0, y: 0 });
     const k = limited();
     const heard = k.hear('starte Export', {});
-    await settle();
+    await delivered();
     runtime.last.emit({ type: 'error', message: 'Failed to authenticate. API Error: 403 Attention Required! | Cloudflare', limit: { resetsAt: Date.now() + 60, outage: true } });
     const { confirm } = await heard;
     expect(confirm).toStartWith('Claude ist gerade nicht erreichbar, meist eine Störung bei Anthropic (status.claude.com). Ich lese das um ');
@@ -859,7 +860,7 @@ describe('the usage limit', () => {
     board.onNotice((n) => void notices.push(n));
     const k = limited();
     const heard = k.hear('starte Export', {});
-    await settle();
+    await delivered();
     lifts(60);
     const { confirm } = await heard;
     expect(confirm).toStartWith('Das Nutzungslimit ist erreicht. Ich lese das um ');
@@ -888,13 +889,13 @@ describe('the usage limit', () => {
     board.create({ title: 'Export', x: 0, y: 0 });
     const k = limited();
     const heard = k.hear('starte Export', {});
-    await settle();
+    await delivered();
     lifts(3_600_000);
     await heard;
     expect(runtime.sessions).toHaveLength(1);
     k.limitLifted('codex', null);
     k.limitLifted('claude', 'Workhorse');
-    await settle();
+    await delivered();
     expect(runtime.sessions).toHaveLength(1);
     k.limitLifted('claude', null);
     await until(() => runtime.sessions.length === 2);
@@ -906,12 +907,12 @@ describe('the usage limit', () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const k = limited();
     const first = k.hear('hallo', {});
-    await settle();
+    await delivered();
     lifts(10_000);
     await first;
     // the owner says more before the limit lifts: the held words are tried at once, and the limit still holds
     const second = k.hear('starte ihn', { card: a.id });
-    await settle();
+    await delivered();
     expect(runtime.sessions).toHaveLength(2);
     expect(runtime.last.inbox.at(-1)).toContain('"hallo"');
     lifts(80);
@@ -942,7 +943,7 @@ describe('the usage limit', () => {
   test('held words survive a restart and are read once the limit lifts', async () => {
     const k = limited();
     const heard = k.hear('was läuft?', {});
-    await settle();
+    await delivered();
     lifts(10_000);
     await heard;
     // Obeya restarts, shortly before the limit lifts: the words are not cut off, and a new Commander reads them
@@ -993,7 +994,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
         if (state === 'demo' || state === 'review') commands.push(['gib frei', 'Approve my work', [{ do: 'approve', card: tag(a) }], { do: 'approve', card: a.id }]);
         for (const [words, request, actions, command] of commands) {
           const heard = k.forward(a.id, request, { text: words, spoken });
-          await settle();
+          await delivered();
           const s = runtime.last;
           const brief = s.inbox.at(-1)!;
           expect(brief).toContain(`The agent of the open card passes on a request from what the owner told it, asking Obeya for something: "${request}"`);
@@ -1019,7 +1020,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
     const a = open('working');
     const k = commander();
     const heard = k.forward(a.id, 'How many tasks are running?', { text: 'wie viele Aufgaben laufen gerade?', spoken: true });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.call('look_up', { question: 'What does Export change?', card: tag(a), confirm: 'Ich schaue nach.' })).toContain('Done');
     s.emit({ type: 'idle' });
@@ -1030,7 +1031,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
     const a = open('working');
     const k = commander();
     const heard = k.forward(a.id, 'Start the card Login');
-    await settle();
+    await delivered();
     const brief = runtime.last.inbox.at(-1)!;
     expect(brief).toContain('asking Obeya for something: "Start the card Login"');
     expect(brief).not.toContain("The owner's own words");
@@ -1054,14 +1055,14 @@ describe('what the owner says or types to the Coordinator about a card with an a
     const spoken = await say(k, 'ja', 'reply', { confirm: 'Gut.' });
     expect(spoken.brief).toContain('The owner said (speech recognition, may contain errors): "ja"');
     const heard = k.hear('lieber als Excel', { card: p.id }, [], { typed: true, field: 'revise' });
-    await settle();
+    await delivered();
     expect(runtime.last.inbox.at(-1)).toContain('The owner typed into the field for what should change in the proposal (as written, no recognition errors): "lieber als Excel"');
     runtime.last.call('reply', { confirm: 'Gut.' });
     runtime.last.emit({ type: 'idle' });
     await heard;
     // dictated into the field, then sent from there: speech recognition, perhaps edited by hand
     const dictated = k.hear('lieber als PDF', { card: p.id }, [], { dictated: true, field: 'revise' });
-    await settle();
+    await delivered();
     expect(runtime.last.inbox.at(-1)).toContain('The owner dictated into the field for what should change in the proposal (speech recognition, may contain errors; they may have edited it by hand) and sent: "lieber als PDF"');
     runtime.last.call('reply', { confirm: 'Gut.' });
     runtime.last.emit({ type: 'idle' });
@@ -1073,7 +1074,7 @@ describe('what the owner says or types to the Coordinator about a card with an a
     const k = commander();
     const question = 'Ist bei Export sichergestellt, dass beim Anhalten alles committed ist?';
     const heard = k.hear(question, {}, [], { typed: true });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(await s.call('look_up', { question, card: tag(a), confirm: 'Ich schaue nach.' })).toContain('Pass the owner\'s words to it with act (feedback)');
     expect(await s.call('act', { actions: [{ do: 'feedback', card: tag(a), text: question }], confirm: 'An den Agenten von „Export“.' })).toContain('Done');
@@ -1088,7 +1089,7 @@ describe('what the owner says or types to the Coordinator about a card with an a
     const a = open({ state: 'waiting', need: 'review' });
     const k = commander();
     const heard = k.hear('gib Export frei und sag dem Agenten danke', {});
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'approve', card: tag(a) }, { do: 'note', card: tag(a), text: 'Danke.' }], confirm: 'Freigegeben.' });
     runtime.last.emit({ type: 'idle' });
     const { token } = await heard;
@@ -1104,9 +1105,9 @@ describe('what the owner says or types to the Coordinator about a card with an a
 describe('„Merk dir“', () => {
   test('records a rule after the undo window, with the open card as its occasion; undo takes it back', async () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
-    const k = commander();
+    const k = commander({ delayMs: 20 });
     const heard = k.hear('Merk dir: Demos immer mit Ton', { card: a.id });
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'remember', text: 'Demos immer mit Ton.' }], confirm: 'Gemerkt: Demos immer mit Ton.' });
     runtime.last.emit({ type: 'idle' });
     const { token } = await heard;
@@ -1131,7 +1132,7 @@ describe('„Merk dir“', () => {
     board.proposePreference('Commits auf Englisch.', { quote: 'Commits bitte auf Englisch' });
     const ton = board.addPreference('Demos ohne Ton.');
     const heard = k.hear('merk dir, Demos doch mit Ton', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox.at(-1)).toContain("The owner's rules, which every agent follows (follow them yourself too):\n1. Beschriftungen: präzise vor kurz.\n2. Demos ohne Ton.");
     expect(s.inbox.at(-1)).not.toContain('Commits auf Englisch.');
@@ -1147,7 +1148,7 @@ describe('„Merk dir“', () => {
   test('a rule about a repository is filed for its CLAUDE.md; the Coordinator knows the repositories', async () => {
     const k = commander();
     const heard = k.hear('merk dir: in Home Tests immer auf Deutsch', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox.at(-1)).toContain('Repositories on this canvas (the first is the default for a new card): home (Home)');
     expect(s.spec.tools.find((t) => t.name === 'act')!.description).toContain('„CLAUDE.md ergänzen“');
@@ -1172,7 +1173,7 @@ describe('what the owner says to the Coordinator is offered for learning', () =>
       runtime,
       cwd: '/r',
       execute: (c) => void executed.push(c),
-      delayMs: 20,
+      delayMs: 0,
       onOwnerInput: (card, kind, text, reply) => heard.push(`${kind}${card ? ` on ${board.item(card)!.title}` : ''}: ${text} → ${reply}`),
     });
     await say(k, 'warum dauert das so lange?', 'reply', { confirm: 'Der Agent wartet auf die Tests.' });
@@ -1180,7 +1181,7 @@ describe('what the owner says to the Coordinator is offered for learning', () =>
     expect(heard).toEqual(['talk: warum dauert das so lange? → Der Agent wartet auf die Tests.', 'talk: was würde der Agent bei Export tun? → Ich schaue nach.']);
 
     const started = k.hear('mach eine Karte für den Import und fang gleich an, Tests immer zuerst', { card: a.id });
-    await settle();
+    await delivered();
     runtime.last.call('act', { actions: [{ do: 'new_card', title: 'Import', body: 'Import, Tests zuerst', start: true }], confirm: 'Neue Karte „Import“.' });
     runtime.last.emit({ type: 'idle' });
     k.arm((await started).token!);
@@ -1218,12 +1219,12 @@ describe("the Coordinator and Obeya's configuration", () => {
     leftOut: async () => (left ? [{ id: 'obeya', name: 'Obeya', atWork: [] as string[] }] : []),
   };
   let left = false;
-  const withConfig = () => new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 20, config });
+  const withConfig = () => new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, config });
 
   test('reads it for a question and replies', async () => {
     const k = withConfig();
     const heard = k.hear('welche Leinwände gibt es?', {});
-    await settle();
+    await delivered();
     expect(JSON.parse(await runtime.last.call('config', {}))).toMatchObject({ file: '/h/canvases.json', running: ['obeya'], problems: [] });
     runtime.last.call('reply', { confirm: 'Eine: Obeya.' });
     runtime.last.emit({ type: 'idle' });
@@ -1233,7 +1234,7 @@ describe("the Coordinator and Obeya's configuration", () => {
   test('changes it on the owner\'s word after the undo window; one that does not work goes back to it', async () => {
     const k = withConfig();
     const heard = k.hear('nimm das Repository nirgends dazu', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     const bad = [{ name: 'Obeya', repos: [{ path: '/r' }, { path: '/nirgends' }] }];
     expect(await s.call('configure', { canvases: bad, confirm: 'Ok.' })).toContain('/nirgends is not a git repository');
@@ -1267,7 +1268,7 @@ describe("the Coordinator and Obeya's configuration", () => {
   test('deletes a canvas only where the command names it: one left out otherwise (a rename without its id) records nothing', async () => {
     const k = withConfig();
     const heard = k.hear('nenn die Leinwand Werkstatt', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     left = true;
     const renamed = [{ name: 'Werkstatt', repos: [{ path: '/r' }] }];
@@ -1294,7 +1295,7 @@ describe('work retrospective on request', () => {
     board = new Board(store, { id: 'c', name: 'C', repos: [{ id: 'home', name: 'Home', path: '/r', branch: 'main' }, { id: 'app', name: 'App', path: '/o', branch: 'main' }] }, () => ({ docs: [], dirs: [] }));
     const k = commander();
     const heard = k.hear('Mach eine Arbeitsrückschau für App', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.spec.tools.find((t) => t.name === 'act')!.description).toContain('- work_retro (no card)');
     expect(s.call('act', { actions: [{ do: 'work_retro', repo: 'shop' }], confirm: '…' })).toContain('unknown repository shop');
@@ -1316,7 +1317,7 @@ describe('groups by voice', () => {
     const g = board.createGroup('Abrechnung', [a.id]);
     const k = commander();
     const heard = k.hear('Rabatt gehört auch zur Abrechnung, und benenne Abrechnung in Billing um', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain(`${tag(a)} [planned] "Export" (group "Abrechnung")`);
     expect(s.inbox[0]).toContain(`${tag(b)} [planned] "Rabatt"\n`);
@@ -1356,7 +1357,7 @@ describe('merging and deleting planned tasks by voice', () => {
     board.work(stopped.id, { branch: 'obeya/stopped' });
     const k = commander();
     const heard = k.hear('fass Login error und Sign in again zusammen und lösch Same again', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.spec.tools.find((t) => t.name === 'act')!.description).toContain('- merge:');
     const act = (actions: Record<string, unknown>[]) => s.call('act', { actions, confirm: '…' });
@@ -1406,7 +1407,7 @@ describe("wishes for Obeya's makers", () => {
   test('a question looked up is never a wish, even flagged', async () => {
     const k = commander();
     const heard = k.hear('kann Obeya Karten nach Datum sortieren?', {});
-    await settle();
+    await delivered();
     runtime.last.call('look_up', { question: 'Kann Obeya Karten nach Datum sortieren?', confirm: 'Ich schaue nach.' });
     runtime.last.emit({ type: 'idle' });
     expect(await heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1 });
@@ -1421,7 +1422,7 @@ describe("wishes for Obeya's makers", () => {
     });
     expect(heard).toEqual({ confirm: 'Der Entwurf für die Entwickler ist offen.', wish: { said: 'Die Leiste soll sich ausblenden lassen.' }, talk: 1 });
     expect(board.snapshot().talk.at(-1)!.wish).toEqual({ said: 'Die Leiste soll sich ausblenden lassen.' });
-    await new Promise((r) => setTimeout(r, 40));
+    await delivered();
     expect(executed).toEqual([]);
   });
 
@@ -1445,7 +1446,7 @@ describe("wishes for Obeya's makers", () => {
   test("a wish without text is sent back", async () => {
     const k = commander();
     const heard = k.hear('Feedback', {});
-    await settle();
+    await delivered();
     expect(runtime.last.call('act', { actions: [{ do: 'wish' }], confirm: 'Offen.' })).toContain('Nothing recorded');
     runtime.last.call('reply', { confirm: 'Was sollen die Entwickler erfahren?' });
     runtime.last.emit({ type: 'idle' });
@@ -1457,7 +1458,7 @@ describe("wishes for Obeya's makers", () => {
     board.work(a.id, { state: 'working' });
     const k = commander();
     const heard = k.forward(a.id, 'Sort the cards by date.', { text: 'sortier die Karten nach Datum', spoken: true });
-    await settle();
+    await delivered();
     runtime.last.call('reply', { confirm: 'Das kann Obeya nicht.', wish: true });
     runtime.last.emit({ type: 'idle' });
     expect(await heard).toEqual({ confirm: 'Das kann Obeya nicht.', cannot: true });
@@ -1527,7 +1528,7 @@ describe('snoozing by voice', () => {
     const planned = board.create({ title: 'Import', x: 0, y: 0 });
     const k = commander();
     const s = k.hear('stell Export zurück', {});
-    await settle();
+    await delivered();
     const r = runtime.last.call('act', { actions: [{ do: 'snooze', card: tag(done), until: localDay(30) }], confirm: 'x' });
     expect(String(r)).toContain('nothing to snooze');
     expect(String(runtime.last.call('act', { actions: [{ do: 'snooze', card: tag(planned), until: localDay(-1) }], confirm: 'x' }))).toContain('that time has passed');
@@ -1685,7 +1686,7 @@ describe('a step the Coordinator takes once a card gets somewhere', () => {
     runtime.last.call('act', { actions: [{ do: 'start', card: tag(b) }], confirm: '„Login“ startet.' });
     runtime.last.emit({ type: 'idle' });
     await until(() => board.snapshot().talk[1]!.undone);
-    await settle();
+    await delivered();
     expect(executed.filter((c) => c.do === 'start')).toEqual([]);
     expect(b.id).toBeString();
   });
@@ -1697,7 +1698,7 @@ describe('a step the Coordinator takes once a card gets somewhere', () => {
     board.work(b.id, { state: 'working' });
     const k = making();
     const s = k.hear('wenn Export fertig ist, starte Login', {});
-    await settle();
+    await delivered();
     expect(String(runtime.last.call('act', { actions: [{ do: 'wait_for', on: tag(a), text: `start ${tag(b)}` }], confirm: 'x' }))).toContain('is done already: take the step now');
     expect(String(runtime.last.call('act', { actions: [{ do: 'wait_for', on: tag(b) }], confirm: 'x' }))).toContain('the step you take then is missing');
     expect(String(runtime.last.call('act', { actions: [{ do: 'wait_for', card: tag(a), on: tag(b), text: 'start Login' }], confirm: 'x' }))).toContain(`on (${tag(b)}) and card (${tag(a)}) name two cards`);
@@ -1724,7 +1725,7 @@ describe('a step the Coordinator takes once a card gets somewhere', () => {
     expect(next.brief).not.toContain('Cards you wait on');
     board.work(b.id, { state: 'live' });
     k.due(board.snapshot().items);
-    await settle();
+    await delivered();
     expect(board.snapshot().talk).toHaveLength(4);
   });
 });
@@ -1801,7 +1802,7 @@ describe('a step the Coordinator takes once it has looked something up', () => {
     const card = board.create({ title: 'Agent fragt nach', x: 0, y: 0 });
     const k = looking();
     const heard = k.hear('Warum fragt der Agent nach? Deckt der Vorschlag das ab, nimm ihn an.', { card: card.id });
-    await settle();
+    await delivered();
     runtime.last.call('look_up', { question: 'Warum fragt der Agent nach?', then: 'Accept and start the proposal if it covers it.', confirm: 'Ich schaue nach und nehme den Vorschlag dann an.' });
     runtime.last.emit({ type: 'idle' });
     await heard;
@@ -1822,7 +1823,7 @@ describe('a step the Coordinator takes once it has looked something up', () => {
     const place = { x: 1200, y: -300, view: { x: 800, y: -600, w: 900, h: 700 } };
     const k = looking();
     const heard = k.hear('leg für jedes offene Issue eine Aufgabe an', { place });
-    await settle();
+    await delivered();
     runtime.last.call('look_up', { question: 'Welche Issues sind offen?', then: 'Create a task for each.', confirm: 'Ich lese nach und lege sie dann an.' });
     runtime.last.emit({ type: 'idle' });
     await heard;
@@ -1867,9 +1868,9 @@ describe('a step the Coordinator takes once it has looked something up', () => {
 
 describe('other canvases and new repositories', () => {
   test('a new card or idea goes onto another canvas the owner names; one the Obeya does not have is refused with those it has', async () => {
-    const k = new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 20, canvases: () => [{ id: 'super59', name: 'Super 59' }] });
+    const k = new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, canvases: () => [{ id: 'super59', name: 'Super 59' }] });
     const heard = k.hear('leg auf Super 59 eine Aufgabe Termine an', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox.at(-1)).toContain('Other canvases of this Obeya (new_card and new_idea go there with canvas): "Super 59"');
     expect(s.call('act', { actions: [{ do: 'new_idea', title: 'X', canvas: 'Shop' }], confirm: '…' })).toContain('unknown canvas Shop; the other canvases are "Super 59"');
@@ -1888,7 +1889,7 @@ describe('other canvases and new repositories', () => {
     board.work(task.id, { state: 'working' });
     const k = commander();
     const heard = k.hear('bau das in einem neuen Repo unter ~/dev/super59', { card: idea.id });
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.call('act', { actions: [{ do: 'build', card: tag(idea), path: 'dev/super59' }], confirm: '…' })).toContain('give it absolute or from ~');
     expect(s.call('act', { actions: [{ do: 'start', card: tag(task), path: '~/dev/export', own_canvas: false }], confirm: '…' })).toContain('only an idea, or a planned task');
@@ -1902,7 +1903,7 @@ describe('other canvases and new repositories', () => {
   test('„forke acme/widgets nach … und behebe dort …“ makes the task and starts it in a clone of the project, in one step', async () => {
     const k = commander();
     const heard = k.hear('forke acme/widgets nach ~/dev/widgets und behebe dort die Zählung', {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.call('act', { actions: [{ do: 'new_card', title: 'Zählung', body: 'Behebe die Zählung.', clone_from: 'acme/widgets' }], confirm: '…' })).toContain('go with path');
     expect(s.call('act', { actions: [{ do: 'new_card', title: 'Zählung', body: 'Behebe die Zählung.', path: '~/dev/widgets', start: false }], confirm: '…' })).toContain('starts at once');
@@ -1924,7 +1925,7 @@ describe('card numbers', () => {
     const planned = board.create({ title: 'Login', x: 0, y: 200 });
     const k = commander();
     const heard = k.hear(`Was wurde aus ${tag(live)} und ${tag(there!)}? Und starte K ${planned.number}.`, {});
-    await settle();
+    await delivered();
     const s = runtime.last;
     expect(s.inbox[0]).toContain("Cards the owner's words name by number that the list leaves out");
     expect(s.inbox[0]).toMatch(new RegExp(`${tag(live)} \\[live[^\\n]*"Export"[^\\n]* — archived`));
@@ -2005,7 +2006,7 @@ describe('created card links in replies', () => {
 
     // with a card open: attached to the coordinator's reply event in that card's log too
     const opened = k.hear('mach eine Folgeaufgabe Export', { card: task.id });
-    await settle();
+    await delivered();
     runtime.last.call('act', {
       actions: [{ do: 'new_card', title: 'Export', body: 'Export bauen.' }],
       confirm: 'Neue Aufgabe „Export“, der Agent startet.',
@@ -2024,7 +2025,7 @@ describe('created card links in replies', () => {
       board,
       runtime,
       cwd: '/r',
-      delayMs: 15,
+      delayMs: 0,
       execute: (c) => {
         if (c.do === 'newCard' && c.title === 'Erste') return board.create({ title: c.title, body: '', x: 0, y: 0 }).id;
         throw new Error('boom on second');
@@ -2049,16 +2050,16 @@ test('a refusal in a warm chat waits for the owner and resumes the stopped comma
   const { session } = await say(k, 'Hello', 'reply', { confirm: 'Hello' });
   session.emit({ type: 'session', id: 'chat' });
   const hearing = k.hear('What is left?', {});
-  await settle();
+  await delivered();
   session.emit({ type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
   session.emit({ type: 'error', message: 'raw refusal' });
-  await settle();
+  await delivered();
   expect(runtime.sessions).toHaveLength(1);
   const x = board.sheet.exchange((await hearing).talk!)!;
   expect(x.reply).not.toContain('raw refusal');
   k.warm();
   const result = k.hear(x.modelQuestion!.options[0]! + '\n\nJust the titles.', {}, [], { replyTo: { talk: x.id, part: 'said' } });
-  await settle();
+  await delivered();
   expect(runtime.last.spec).toMatchObject({ resume: 'chat', agent: { harness: 'claude', model: 'claude-opus-4-8' } });
   expect(runtime.last.inbox[0]).toContain('What is left?');
   expect(runtime.last.inbox[0]).toContain('Just the titles.');
@@ -2071,14 +2072,14 @@ test('a refusal in a warm chat waits for the owner and resumes the stopped comma
 test('without an alternative, the owner can reword a stopped command on the same model', async () => {
   const k = commander();
   const heard = k.hear('Show all tasks', {});
-  await settle();
+  await delivered();
   runtime.last.emit({ type: 'session', id: 'list' });
   runtime.last.emit({ type: 'flagged', from: 'claude-opus-5-5' });
   runtime.last.emit({ type: 'error', message: 'raw refusal' });
   const talk = (await heard).talk!;
   expect(board.sheet.exchange(talk)?.modelQuestion?.options).toEqual([]);
   const retry = k.hear('Only planned tasks', {}, [], { replyTo: { talk, part: 'said' } });
-  await settle();
+  await delivered();
   expect(runtime.last.spec.resume).toBe('list');
   expect(runtime.last.spec.agent).toBeUndefined();
   expect(runtime.last.inbox[0]).toContain('Only planned tasks');

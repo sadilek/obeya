@@ -10,13 +10,12 @@ import type { Board } from './board';
 import { Store } from './db';
 import { ghCli, makeGhForge, type Forge, type PrStatus } from './forge';
 import { PrWatcher } from './pr-watcher';
-import { fakeGh, FakeRuntime, gitRepo, handedOverOn, heard, noContributions, PATIENCE, primedClones, removeDir, stateOn, testBoard, until } from './testing';
+import { fakeGh, FakeRuntime, FakeWorkspaces, handedOverOn, heard, noContributions, PATIENCE, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
-import { Workspaces } from './workspaces';
 
 let dir: string;
 let main: string;
-let workspaces: Workspaces;
+let workspaces: FakeWorkspaces;
 let board: Board;
 let runtime: FakeRuntime;
 let workers: Workers;
@@ -38,14 +37,14 @@ let rounds: string[];
 let toPage: boolean;
 const URL_ = 'https://github.com/acme/app/pull/42';
 
-beforeEach(async () => {
+beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-pr-'));
   main = join(dir, 'main');
-  gitRepo(main);
+  mkdirSync(main);
   const store = new Store(':memory:');
   language = 'de';
   board = testBoard({ store, path: main, language: () => language });
-  workspaces = await primedClones(store, main, dir);
+  workspaces = new FakeWorkspaces(store, { dir: join(dir, 'ws'), clones: 2 });
   runtime = new FakeRuntime();
   opened = [];
   rounds = [];
@@ -75,13 +74,14 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   workers.shutdown();
+  await workers.freed();
   await removeDir(dir);
 });
 
 const state = (id: string) => stateOn(board, id);
 
 /** A card handed over with work on its branch, so approving it goes out as a pull request; the worker's turn goes on. */
-const handedOver = async () => (await handedOverOn({ board, workers, runtime }, { title: 'Export', commit: 'export.ts', idle: false })).card;
+const handedOver = async () => (await handedOverOn({ board, workers, runtime, fake: workspaces }, { title: 'Export', commit: 'export.ts', idle: false })).card;
 
 /** A card through review and approval, with its PR reported. */
 async function inPr() {
@@ -551,16 +551,16 @@ describe('watching', () => {
     const counting = new PrWatcher(board, workers, { status: async () => (asked++, status), body: async () => '', setBody: async () => {}, merge: async () => {}, open: async () => '', ...noContributions }, () => dir);
     counting.soon();
     counting.soon();
-    await Bun.sleep(5);
+    await until(() => asked);
+    await heard();
     expect(asked).toBe(1);
 
     // merged on GitHub: the owner back in Obeya sees it without waiting for the next round
     status.state = 'MERGED';
     counting.soon(0);
     expect(state(id)).toBe('inPr');
-    await Bun.sleep(5);
+    await until(() => state(id) === 'live');
     expect(asked).toBe(2);
-    expect(state(id)).toBe('live');
   });
 
   test('a PR that cannot be read for ten minutes says why on its card, once; reading it again clears that', async () => {
@@ -595,8 +595,8 @@ describe('watching', () => {
     runtime.last.emit({ type: 'idle' });
     expect(runtime.last.closed).toBe(true);
     expect(board.row(id).workspace).toBeNull();
-    // the clone goes once git has read which plan docs the branch adds
-    await new Promise((r) => setTimeout(r, 0));
+    // the clone goes once the plan docs the branch adds are read
+    await heard();
 
     status.state = 'OPEN';
     const other = await inPr();
@@ -704,7 +704,7 @@ describe('a merge that takes a while', () => {
 
 describe('gh slow to answer', () => {
   /** A watcher that asks the stand-in `gh` for the PRs, which may take up to `timeout` per call. */
-  const throughGh = (delays: Record<number, number>, timeout?: number) =>
+  const throughGh = (delays: Record<number, number | string>, timeout?: number) =>
     new PrWatcher(board, workers, makeGhForge(ghCli(fakeGh(join(dir, 'gh'), delays), timeout), async () => undefined), () => main, () => settings);
 
   test('while a round waits for gh, the server answers at once; the card hears of the comment once gh has answered', async () => {
@@ -713,18 +713,13 @@ describe('gh slow to answer', () => {
     runtime.last.emit({ type: 'idle' });
     const before = runtime.last.inbox.length;
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('ok') });
+    const answer = join(dir, 'gh-answers');
     try {
-      const round = throughGh({ 42: 1500 }).poll();
-      const waits: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        const t = performance.now();
-        expect(await (await fetch(server.url)).text()).toBe('ok');
-        waits.push(performance.now() - t);
-        await Bun.sleep(100);
-      }
-      // gh blocking the server, each request would wait for it
-      expect(Math.max(...waits)).toBeLessThan(250);
+      const round = throughGh({ 42: answer }).poll();
+      // gh waits for the file and fails without it: were the server blocked by it, it would never be written
+      for (let i = 0; i < 5; i++) expect(await (await fetch(server.url)).text()).toBe('ok');
       expect(runtime.last.inbox.length).toBe(before);
+      writeFileSync(answer, '');
       await round;
       expect(runtime.last.inbox.at(-1)).toContain('- lead (https://gh/c42):\nRename it.');
     } finally {
@@ -733,7 +728,6 @@ describe('gh slow to answer', () => {
   });
 
   test('a PR gh does not answer for holds up neither the other cards nor the round past its timeout', async () => {
-    await workspaces.ensureClones(main, 2);
     const slow = await inPr();
     runtime.last.call('pr_opened', { url: URL_ });
     runtime.last.emit({ type: 'idle' });
