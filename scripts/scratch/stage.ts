@@ -662,6 +662,8 @@ async function bringUp(dir: string, port: number, launch: Launch, whySlow = ''):
   const started = await waitUp(`http://127.0.0.1:${port}/api/canvases`, {
     headers: ownerHeaders(join(dir, 'home')),
     exited: () => exited,
+    // it starts in a few hundred milliseconds
+    every: 50,
     limit: 5 * 60_000,
     slowAfter: 15_000,
     onSlow: () => console.error(`scratch-obeya: the server takes long to start${whySlow}; waiting up to 5 min`),

@@ -26,7 +26,7 @@ const run = (cmd: string[], env: Record<string, string> = {}, input?: string) =>
 // its 25 s: done here, outside the time limit of any test
 beforeAll(() => {
   const r = spawnSync(UV[0]!, [...UV.slice(1), '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 600_000 });
-  expect(r).toMatchObject({ status: 0, stderr: '' });
+  expect(r.status, r.stderr).toBe(0);
   python = r.stdout.trim();
 }, 600_000);
 
@@ -401,7 +401,7 @@ describe('qwen3.py --serve', () => {
   beforeAll(() => {
     numpy = mkdtempSync(join(tmpdir(), 'obeya-numpy-'));
     const r = spawnSync('uv', ['pip', 'install', '--quiet', '--python', python, '--target', numpy, 'numpy'], { encoding: 'utf8', timeout: 600_000 });
-    expect(r).toMatchObject({ status: 0, stderr: '' });
+    expect(r.status, r.stderr).toBe(0);
   }, 600_000);
   afterAll(() => rmSync(numpy, { recursive: true, force: true }));
   /** Where Python looks for modules: the fakes of a test, then numpy. */

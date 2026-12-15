@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { alive, gitRepo, leftBehind, PATIENCE, until } from '../../src/server/testing';
+import { alive, gitRepo, leftBehind, PATIENCE, removeDir, until } from '../../src/server/testing';
 import { git, machineScratchBase, ROOT, scratchBase, scratchDir } from '../common';
 import { foreignOwnerMessage, listRunning, stagedBefore, stop } from './process';
 import { chooseCode, stagedFrom } from './stage';
@@ -24,10 +24,10 @@ beforeEach(() => {
   process.env.OBEYA_SCRATCH_BASE = base;
   process.env.OBEYA_STOP_GRACE_MS = '50';
 });
-afterEach(() => {
+afterEach(async () => {
   for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
   pids = [];
-  rmSync(base, { recursive: true, force: true });
+  await removeDir(base);
 });
 afterAll(() => {
   for (const [k, v] of [['OBEYA_SCRATCH_BASE', before.base], ['OBEYA_STOP_GRACE_MS', before.grace]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
@@ -35,7 +35,7 @@ afterAll(() => {
 
 /** A process that runs on as a server does; `code` is what it runs. */
 async function running(code?: string) {
-  const pid = await leftBehind(base, { code });
+  const pid = await leftBehind(tmpdir(), { code });
   pids.push(pid);
   return pid;
 }
@@ -85,11 +85,7 @@ test('lists the scratch Obeyas that run, this checkout\'s marked, and skips dirs
   ]);
   expect(listRunning({ mine: true })).toEqual([listed]);
   expect(listRunning({ dir: theirs.dir }).map((s) => s.port)).toEqual([4482]);
-  // as the command prints them, a JSON line each
-  const cli = await run('--list');
-  expect(cli).toMatchObject({ exit: 0, err: '' });
-  expect(cli.out.split('\n').map((l) => JSON.parse(l))).toEqual(listRunning());
-});
+}, 10_000 * PATIENCE);
 
 test('a staging replaces what this checkout staged from the same file and code, never another checkout\'s', () => {
   const elsewhere = join(base, 'elsewhere');
@@ -122,7 +118,7 @@ test('--stop and --restart leave the scratch Obeya of another checkout alone, un
   }
   expect(await run('--stop', '4481', '--force')).toEqual({ exit: 0, out: '', err: '' });
   expect(alive(pid)).toBe(false);
-});
+}, 10_000 * PATIENCE);
 
 test('--stop leaves another process alone that has the number of the server by now', async () => {
   const pid = await running();

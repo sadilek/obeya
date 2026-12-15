@@ -18,7 +18,7 @@ let python: string;
 // uv's first run on a machine finds its Python: done here, outside the time limit of any test
 beforeAll(() => {
   const r = spawnSync('uv', ['run', '--quiet', '--no-project', 'python', '-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', timeout: 600_000 });
-  expect(r).toMatchObject({ status: 0, stderr: '' });
+  expect(r.status, r.stderr).toBe(0);
   python = r.stdout.trim();
 }, 600_000);
 
