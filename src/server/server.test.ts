@@ -35,9 +35,8 @@ let warmedAhead: number;
 // how long a command waits for an undo; long enough that a loaded machine still undoes in time
 const DELAY_MS = 200;
 
-// A canvas in clone mode without any clone registered: every start fails for want of a workspace.
-// It has settings of its own that work in clones, none registered; the canvas is named after the directory.
-eachTest({ files: { 'README.md': 'hi\n', '.obeya/settings.json': '{ "workspaces": "clones" }\n' }, repo: { clones: 0 }, deps: () => ({ commandDelayMs: DELAY_MS, listener: async () => ({ state: 'own' }) }) });
+// What is served needs no repository: the tests that do start a canvas of their own beside this one, which is named after its directory.
+eachTest({ repo: { git: false }, deps: () => ({ commandDelayMs: DELAY_MS, listener: async () => ({ state: 'own' }) }) });
 beforeEach(() => {
   board = canvas.board;
   executed = [];
@@ -69,6 +68,32 @@ const { fetch, WebSocket } = asOwner(() => server);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** A path as a script git runs through its sh reads it: with slashes on Windows, where sh takes a backslash for an escape. */
 const shPath = (p: string) => p.replaceAll('\\', '/');
+/** How long a test waits for git to reach its gate: on a busy machine, the git processes before it take seconds. */
+const HELD_MS = 10_000 * PATIENCE;
+/**
+ * Git that takes its time, for as long as the test says: what git runs (a hook, a filter) marks that
+ * it was reached and goes on once the test lets it (or is over, its directory gone).
+ */
+function gates() {
+  const marks = join(dir, 'marks');
+  mkdirSync(marks);
+  const at = (name: string) => join(marks, name);
+  return {
+    /** Writes the script of gate `mark` to `path` (a file of its own where left out), running `then` once let go; its path as git reads it. */
+    script: (mark: string, then = '', path = join(dir, `slow-${mark}`)) => {
+      writeFileSync(path, `#!/bin/sh\ntouch '${shPath(at(mark))}'\nwhile [ -d '${shPath(marks)}' ] && [ ! -e '${shPath(at(`${mark}.go`))}' ]; do sleep 0.05; done\ntouch '${shPath(at(`${mark}.done`))}'\n${then}\n`, { mode: 0o755 });
+      return shPath(path);
+    },
+    reached: (mark: string) => existsSync(at(mark)),
+    /** Whether it went on. */
+    passed: (mark: string) => existsSync(at(`${mark}.done`)),
+    go: (mark: string) => writeFileSync(at(`${mark}.go`), ''),
+    /** Closed again, as if not reached yet. */
+    hold: (mark: string) => {
+      for (const name of [`${mark}.go`, mark, `${mark}.done`]) rmSync(at(name), { force: true });
+    },
+  };
+}
 const card = () => board.create({ title: 'A', x: 0, y: 0 });
 const post = (path: string, body: string) => fetch(new URL(path, server.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body });
 const codeOf = async (res: Promise<Response>) => ((await (await res).json()) as { code: string }).code;
@@ -127,11 +152,15 @@ describe('refused requests', () => {
   });
 
   test('a start without a free workspace waits for one', async () => {
-    const c = card();
-    expect((await act(c.id, { action: 'start' })).status).toBe(204);
-    await until(() => board.item(c.id)!.queue && 'workspace' in board.item(c.id)!.queue!);
-    expect(board.item(c.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none' } });
-    expect(board.events(c.id).some((e) => e.kind === 'error')).toBe(false);
+    // in clones, none of them there
+    const none = await start({ name: 'Clones', repos: [{ path: gitRepo(join(dir, 'cloned')), settings: { workspaces: 'clones' } }] }, { store: new Store(':memory:'), home: join(dir, 'home-clones') });
+    server.stop(true);
+    server = serve([canvas, none], 0, { transcriber: silent });
+    const c = none.board.create({ title: 'A', x: 0, y: 0 });
+    expect((await post(`/api/c/clones/cards/${c.id}/act`, JSON.stringify({ action: 'start' }))).status).toBe(204);
+    await until(() => none.board.item(c.id)!.queue && 'workspace' in none.board.item(c.id)!.queue!);
+    expect(none.board.item(c.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none' } });
+    expect(none.board.events(c.id).some((e) => e.kind === 'error')).toBe(false);
   });
 });
 
@@ -1448,15 +1477,15 @@ describe('canvases that start and stop while Obeya runs', () => {
 
 describe('landing approved work', () => {
   test('a slow push onto main leaves the server answering, and two approvals at once land one after the other', async () => {
-    // a repository whose origin takes its time with every push
+    const gate = gates();
+    // a repository whose origin takes its time with a push
     const repo = join(dir, 'pushed');
     gitRepo(repo);
     const origin = join(dir, 'origin.git');
     gitClone(repo, origin, { bare: true });
     git(repo, 'remote', 'add', 'origin', origin);
     git(repo, 'fetch', '--quiet', 'origin');
-    const pushing = join(dir, 'pushing');
-    writeFileSync(join(origin, 'hooks/pre-receive'), `#!/bin/sh\ntouch '${shPath(pushing)}'\nsleep 1\n`, { mode: 0o755 });
+    gate.script('push', '', join(origin, 'hooks/pre-receive'));
     const pushed = await start({ repos: [{ path: repo, clones: 2, settings: { land: 'pr', direct: true, workspaces: 'clones' } }] }, { store: new Store(':memory:'), home: join(dir, 'home2'), commandDelayMs: undefined });
     server.stop(true);
     server = serve([canvas, pushed], 0, { transcriber: silent });
@@ -1468,13 +1497,14 @@ describe('landing approved work', () => {
     let answered = 0;
     const landings = [approve(a.id), approve(b.id)].map((r) => r.then((res) => (answered++, res)));
     // while git pushes, the server answers other requests, on this canvas and the others
-    await until(() => existsSync(pushing));
+    await until(() => gate.reached('push'), HELD_MS);
     expect((await fetch(new URL(`/api/c/${pushed.board.canvas.id}/canvas`, server.url))).status).toBe(200);
     expect((await fetch(new URL(api('/canvas'), server.url))).status).toBe(200);
     expect(answered).toBe(0);
     // approving again while it lands is refused
     expect(await codeOf(approve(a.id))).toBe('notReady');
 
+    gate.go('push');
     for (const res of await Promise.all(landings)) expect(res.ok).toBe(true);
     expect(pushed.board.item(a.id)!.state).toBe('live');
     expect(pushed.board.item(b.id)!.state).toBe('live');
@@ -1485,20 +1515,17 @@ describe('landing approved work', () => {
 describe('starting a card', () => {
   test('while git makes its worktree or clone ready, slowly, the server answers and the card says so', async () => {
     // git that takes its time: adding a worktree (a large repository), fetching into a clone (a slow network)
-    const marks = join(dir, 'marks');
-    mkdirSync(marks);
-    const slow = (mark: string, then = '') => `#!/bin/sh\ntouch '${shPath(join(marks, mark))}'\nsleep 2\n${then}`;
+    const gate = gates();
     const trees = gitRepo(join(dir, 'trees'));
     mkdirSync(join(trees, '.git/hooks'), { recursive: true });
-    writeFileSync(join(trees, '.git/hooks/post-checkout'), slow('worktree'), { mode: 0o755 });
+    gate.script('worktree', '', join(trees, '.git/hooks/post-checkout'));
     const cloned = gitRepo(join(dir, 'cloned'));
-    const uploadPack = join(dir, 'slow-upload-pack');
-    writeFileSync(uploadPack, slow('fetch', 'exec git-upload-pack "$@"\n'), { mode: 0o755 });
+    const uploadPack = gate.script('fetch', 'exec git-upload-pack "$@"');
     const deps = (home: string) => ({ store: new Store(':memory:'), home: join(dir, home), commandDelayMs: undefined });
     const worktrees = await start({ name: 'Worktrees', repos: [{ path: trees, settings: { workspaces: 'worktrees' } }] }, deps('home-trees'));
     const clones = await start({ name: 'Clones', repos: [{ path: cloned, clones: 1, settings: { workspaces: 'clones' } }] }, deps('home-clones'));
     const [clone] = clones.repos[0]!.workspaces.list();
-    git(clone!.path, 'config', 'remote.origin.uploadpack', shPath(uploadPack));
+    git(clone!.path, 'config', 'remote.origin.uploadpack', uploadPack);
     // a tag made since the clone was: the start has something to fetch
     git(cloned, 'tag', 'v1');
     server.stop(true);
@@ -1512,7 +1539,7 @@ describe('starting a card', () => {
       expect(Date.now() - before).toBeLessThan(1000);
       return { c, card, started };
     });
-    await until(() => existsSync(join(marks, 'worktree')) && existsSync(join(marks, 'fetch')));
+    await until(() => gate.reached('worktree') && gate.reached('fetch'), HELD_MS);
     for (const { c, card } of starts) {
       const before = Date.now();
       const res = await fetch(new URL(`/api/c/${c.board.canvas.id}/canvas`, server.url));
@@ -1525,6 +1552,7 @@ describe('starting a card', () => {
     }
     expect((await fetch(new URL(api('/canvas'), server.url))).status).toBe(200);
 
+    for (const mark of ['worktree', 'fetch']) gate.go(mark);
     for (const { c, card, started } of starts) {
       await started;
       const ws = c.board.row(card.id).workspace!;
@@ -1537,8 +1565,7 @@ describe('starting a card', () => {
 
 describe('the read tree and the free clones', () => {
   test('while git moves the read tree or looks at a free clone, slowly, the server answers', async () => {
-    const marks = join(dir, 'marks');
-    mkdirSync(marks);
+    const gate = gates();
     const doc = (title: string) => `# ${title}\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [ ] **W1:** Eins.\n`;
     const origin = gitRepo(join(dir, 'shop'), { 'docs/plan/export.md': doc('Export'), '.gitattributes': '*.md filter=slow\n' });
     const checkout = join(dir, 'checkout');
@@ -1552,16 +1579,9 @@ describe('the read tree and the free clones', () => {
     expect(projects()).toEqual(['Export']);
     // git that takes its time: a checkout writing the plan docs into the read tree (a repository of thousands of files),
     // `git status` in a free clone (a large repository, or one on another machine); each goes on once the test lets it
-    const slow = (mark: string, then: string) => {
-      const script = join(dir, `slow-${mark}`);
-      writeFileSync(script, `#!/bin/sh\ntouch '${shPath(join(marks, mark))}'\nwhile [ ! -e '${shPath(join(marks, `${mark}.go`))}' ]; do sleep 0.05; done\ntouch '${shPath(join(marks, `${mark}.done`))}'\n${then}\n`, { mode: 0o755 });
-      return shPath(script);
-    };
-    const go = (mark: string) => writeFileSync(join(marks, `${mark}.go`), '');
-    const hold = (mark: string) => rmSync(join(marks, `${mark}.go`), { force: true });
-    git(checkout, 'config', 'filter.slow.smudge', slow('checkout', 'cat'));
+    git(checkout, 'config', 'filter.slow.smudge', gate.script('checkout', 'cat'));
     const [clone] = shop.repos[0]!.workspaces.list();
-    git(clone!.path, 'config', 'core.fsmonitor', slow('status', 'exit 1'));
+    git(clone!.path, 'config', 'core.fsmonitor', gate.script('status', 'exit 1'));
     // a failing hook of no set version is called again with the older protocol: where the test held it again
     // in between, that second call would keep the look before going on into the card's start
     git(clone!.path, 'config', 'core.fsmonitorHookVersion', '2');
@@ -1579,10 +1599,10 @@ describe('the read tree and the free clones', () => {
     commit(origin, 'docs/plan/import.md', doc('Import'), 'import');
     let moved = false;
     const refreshed = shop.repos[0]!.read.refresh().then(() => (moved = true));
-    await until(() => existsSync(join(marks, 'checkout')));
+    await until(() => gate.reached('checkout'), HELD_MS);
     await answers();
     expect([moved, projects()]).toEqual([false, ['Export']]);
-    go('checkout');
+    gate.go('checkout');
     await refreshed;
     expect(projects()).toEqual(['Export', 'Import']);
 
@@ -1592,22 +1612,21 @@ describe('the read tree and the free clones', () => {
     const before = performance.now();
     expect(shop.repos[0]!.workspaces.leasable()).toBe(true);
     expect(performance.now() - before).toBeLessThan(1000);
-    await until(() => existsSync(join(marks, 'status')));
+    await until(() => gate.reached('status'), HELD_MS);
     await answers();
-    go('status');
-    await until(() => existsSync(join(marks, 'status.done')));
-    hold('status');
-    for (const f of ['status', 'status.done']) rmSync(join(marks, f));
+    gate.go('status');
+    await until(() => gate.passed('status'), HELD_MS);
+    gate.hold('status');
     // a card takes it at once; git looks at it again before its worker starts there
     const card = shop.board.create({ title: 'Langsamer Blick', x: 0, y: 0 });
     const starting = performance.now();
     const started = shop.repos[0]!.workers.start(card.id);
     expect(performance.now() - starting).toBeLessThan(1000);
     expect(shop.board.row(card.id).workspace).toBe(clone!.path);
-    await until(() => existsSync(join(marks, 'status')));
+    await until(() => gate.reached('status'), HELD_MS);
     await answers();
     expect(runtime.sessions.some((s) => s.spec.cwd === clone!.path)).toBe(false);
-    go('status');
+    gate.go('status');
     await started;
     expect(runtime.sessions.find((s) => s.spec.cwd === clone!.path)!.inbox[0]).toContain('Langsamer Blick');
   }, 15_000 * PATIENCE);
@@ -1615,21 +1634,10 @@ describe('the read tree and the free clones', () => {
 
 describe('freeing and discarding workspaces', () => {
   test('while git frees a worktree or cleans a discarded prototype’s clone, slowly, the server answers; the workspace is free once git is done', async () => {
-    const marks = join(dir, 'marks');
-    mkdirSync(marks);
     // git that takes its time (a large repository, a clone on another machine): it goes on once the test lets it
-    const slow = (mark: string, then: string) => {
-      const script = join(dir, `slow-${mark}`);
-      writeFileSync(script, `#!/bin/sh\ntouch '${shPath(join(marks, mark))}'\nwhile [ ! -e '${shPath(join(marks, `${mark}.go`))}' ]; do sleep 0.05; done\n${then}\n`, { mode: 0o755 });
-      return shPath(script);
-    };
-    const go = (mark: string) => writeFileSync(join(marks, `${mark}.go`), '');
-    const hold = (mark: string) => {
-      rmSync(join(marks, `${mark}.go`), { force: true });
-      rmSync(join(marks, mark), { force: true });
-    };
-    go('checkout');
-    go('status');
+    const gate = gates();
+    gate.go('checkout');
+    gate.go('status');
     // a prototype in the pool's only clone, and a card in a worktree of its own
     const origin = gitRepo(join(dir, 'shop'), { 'guide.md': 'Guide\n', '.gitattributes': '*.md filter=slow\n' });
     const shop = await start(
@@ -1642,9 +1650,9 @@ describe('freeing and discarding workspaces', () => {
     );
     const [clone] = shop.repos[0]!.workspaces.list();
     // writing a file of the default branch back into the clone, and `git status` in the worktree, wait for the test
-    git(clone!.path, 'config', 'filter.slow.smudge', slow('checkout', 'cat'));
+    git(clone!.path, 'config', 'filter.slow.smudge', gate.script('checkout', 'cat'));
     git(clone!.path, 'config', 'filter.slow.clean', 'cat');
-    git(tools.repos[0]!.ref.path, 'config', 'core.fsmonitor', slow('status', 'exit 1'));
+    git(tools.repos[0]!.ref.path, 'config', 'core.fsmonitor', gate.script('status', 'exit 1'));
     server.stop(true);
     server = serve([canvas, shop, tools], 0, { transcriber: silent });
     const answers = async () => {
@@ -1663,7 +1671,7 @@ describe('freeing and discarding workspaces', () => {
     writeFileSync(join(clone!.path, 'guide.md'), 'Guide with a button\n');
     identify(clone!.path);
     git(clone!.path, 'commit', '--quiet', '-am', 'Button');
-    hold('checkout');
+    gate.hold('checkout');
     const discarding = Date.now();
     const discarded = await fetch(new URL(`/api/c/${shop.board.canvas.id}/cards/${prototype.id}/act`, server.url), {
       method: 'POST',
@@ -1673,12 +1681,12 @@ describe('freeing and discarding workspaces', () => {
     expect(discarded.ok).toBe(true);
     expect(Date.now() - discarding).toBeLessThan(1000);
     expect(shop.board.archived.all().find((i) => i.id === prototype.id)).toMatchObject({ prototypeEnd: 'discarded' });
-    await until(() => existsSync(join(marks, 'checkout')));
+    await until(() => gate.reached('checkout'), HELD_MS);
     await answers();
     // half cleaned, the clone is no other card's yet
     expect(shop.repos[0]!.workspaces.list()).toEqual([{ path: clone!.path, card_id: prototype.id }]);
     expect(shop.repos[0]!.workspaces.leasable()).toBe(false);
-    go('checkout');
+    gate.go('checkout');
     await shop.repos[0]!.workers.freed();
     expect(shop.repos[0]!.workspaces.list()).toEqual([{ path: clone!.path, card_id: null }]);
     expect(git(clone!.path, 'branch', '--list', 'obeya/*')).toBe('');
@@ -1691,15 +1699,15 @@ describe('freeing and discarding workspaces', () => {
     const tree = tools.board.row(card.id).workspace!;
     commit(tree, 'lint.ts', 'lint\n', 'Lint');
     await tools.repos[0]!.workers.stop(card.id);
-    hold('status');
+    gate.hold('status');
     const deleting = Date.now();
     tools.board.remove(card.id);
     expect(Date.now() - deleting).toBeLessThan(1000);
-    await until(() => existsSync(join(marks, 'status')));
+    await until(() => gate.reached('status'), HELD_MS);
     await answers();
     expect(existsSync(tree)).toBe(true);
     expect(tools.repos[0]!.workspaces.leasedBy(card.id)).toBe(tree);
-    go('status');
+    gate.go('status');
     await until(() => !existsSync(tree));
     await tools.repos[0]!.workers.freed();
     expect(tools.repos[0]!.workspaces.list()).toEqual([]);

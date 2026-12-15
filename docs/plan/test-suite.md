@@ -250,7 +250,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   was: it is kept per host already, and read again only at a look at the host's harnesses, which is
   what finds a program installed since. Beyond the plan: OpenCode's and Gemini's sessions got
   a fixed 1.5 s to close, which tests now shorten (`closeMs`).
-- [ ] **W5:** Prime canvas clones and remove unneeded git setups. Touches
+- [x] **W5:** Prime canvas clones and remove unneeded git setups. Touches
   `src/server/canvas-fixture.ts`, `canvas.test.ts`, `ideas.test.ts`, `answers.test.ts`,
   `snooze.test.ts`, `revisions.test.ts`, `workspaces.test.ts`, `config.test.ts`,
   `canvas-delete.test.ts`, `new-repo.test.ts`, `server.test.ts`, `fixtures/history.ts`,
@@ -267,6 +267,22 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   for stateless HTTP routes in `config.test.ts`, replace `sleep 1`/`sleep 2` git hooks in
   `server.test.ts:1459,1490` with signal-file barriers, and use `gitClone` in `new-repo.test.ts`.
   Expected win: −80 to −100 s summed (~394 unprimed `git clone`s and ~3,000+ git spawns eliminated).
+  Done (measured 2026-12-15, full suite before, after, after, at a load of 32 to 53 from other
+  work): the twelve files 194.1 s → 95.7 s and 104.9 s, the suite 809.9 s → 666.3 s and 718.7 s
+  summed, 80.8 s → 70.3 s and 73.3 s wall-clock, still bound by `browser.test.ts` (W2). Over the
+  twelve files git runs 19,065 → 10,939 times and clones 434 → 49 times. At a load of 117 to 259,
+  three rounds of each file on its own had 17 failures before and 1 after, whose cause is fixed (a
+  usage limit of 20 ms in `answers.test.ts`).
+  Merged: three tests of `workspaces.test.ts` on ending what a card ran in a clone it gives back
+  into one, which covers release, abandon, evict and leaving the pool. Nothing else deleted.
+  For the later workstreams, in `testing.ts`: `primeCanvasClones()` copies the clones a canvas
+  makes, `plainFolder()` with `git: false` runs a canvas without git, and `searchOnlyForPrograms()`
+  skips the search for leftover programs where a test left none. That search was not in the plan:
+  it lists every process of the machine, a third of a second per workspace given back, 22 s of the
+  50 s of `workspaces.test.ts`. `long-history.test.ts` counts the rows each round reads and the
+  indexes it reads them by; ten deliberate breakages (an index dropped, a cache bypassed) each fail
+  it, and its time budgets stay as a backstop. `config.test.ts` gained little (1,746 → 1,686 git
+  processes): most of its checks are about what git says of a repository.
 - [x] **W6:** Template multi-repo setups for review and git-sync suites. Touches
   `src/server/review.test.ts`, `upstream.test.ts`, `adopted.test.ts`, `read-tree.test.ts`,
   `follow-prs.test.ts` and `source-update.test.ts`; after W1. Build each suite's

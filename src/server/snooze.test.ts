@@ -3,7 +3,7 @@ import { needsYou } from '../core/card';
 import { board, canvas, eachTest, item, restart, runtime, settle, workers } from './canvas-fixture';
 import { type FakeSession, until } from './testing';
 
-eachTest({ repo: { settings: { land: 'main' } } });
+eachTest({ repo: { git: false } });
 
 const last = (id: string) => board().events(id).at(-1)!;
 const HOUR = 60 * 60_000;
@@ -453,7 +453,7 @@ describe('a card that starts later', () => {
     expect(needsYou(item(p.id))).toBe(false);
     expect(last(p.id)).toMatchObject({ kind: 'state', text: expect.stringMatching(/^Zurückgestellt bis .* · Erst in zwei Wochen sichtbar\.$/) });
 
-    // its source card's work is done by then, and the one clone free
+    // its source card's work is done by then
     await canvas.act(src, { action: 'stop' });
     await restart();
     canvas.wakeDue(Date.parse(at) - 1000);

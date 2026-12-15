@@ -11,7 +11,7 @@ import type { CanvasConfig, RepoConfig } from '../core/config';
 import { type CanvasDeps, CanvasRuntime } from './canvas';
 import type { Focus, Heard, Input } from './commands';
 import { Store } from './db';
-import { FakeRuntime, type FakeSession, gitRepo, handedOverOn, noForge, removeDir } from './testing';
+import { FakeRuntime, type FakeSession, gitRepo, handedOverOn, noForge, plainFolder, primeCanvasClones, removeDir, searchOnlyForPrograms } from './testing';
 
 export let dir: string;
 /** The checkout on the canvas. */
@@ -25,7 +25,11 @@ export let canvas: CanvasRuntime;
 export interface CanvasSetup {
   /** The checkout's files, as `gitRepo` takes them. */
   files?: Record<string, string>;
-  /** The repository's entry in the canvas's configuration beside its path; one clone where left out. */
+  /**
+   * The repository's entry in the canvas's configuration beside its path; one clone where left out.
+   * With `git: false` it is a folder without git (`plainFolder`), whose cards work in it: for tests
+   * that need no repository.
+   */
   repo?: Omit<RepoConfig, 'path'>;
   /** The canvas's dependencies beside the fixture's own, read when it starts (after the file's own `beforeEach` that came first). */
   deps?: () => Partial<CanvasDeps>;
@@ -41,10 +45,12 @@ const started = new Set<CanvasRuntime>();
  * this module, evaluated once.
  */
 export function eachTest(s: CanvasSetup = {}) {
+  primeCanvasClones();
+  searchOnlyForPrograms();
   beforeEach(async () => {
     setup = s;
     dir = mkdtempSync(join(tmpdir(), 'obeya-canvas-'));
-    main = gitRepo(join(dir, 'main'), s.files);
+    main = (s.repo?.git === false ? plainFolder : gitRepo)(join(dir, 'main'), s.files);
     store = new Store(':memory:');
     runtime = new FakeRuntime();
     await open();
@@ -62,7 +68,7 @@ type Changes = { repo?: CanvasSetup['repo']; deps?: Partial<CanvasDeps> };
  * and `deps` changed; it becomes `canvas` and is shut down after the test.
  */
 export async function open({ repo, deps }: Changes = {}): Promise<CanvasRuntime> {
-  const config: CanvasConfig = { repos: [{ path: main, clones: 1, ...setup.repo, ...repo }] };
+  const config: CanvasConfig = { repos: [{ path: main, ...(setup.repo?.git === false ? {} : { clones: 1 }), ...setup.repo, ...repo }] };
   return (canvas = await start(config, { ...setup.deps?.(), ...deps }));
 }
 

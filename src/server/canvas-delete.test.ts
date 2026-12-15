@@ -8,7 +8,7 @@ import { Config } from './config';
 import { Store } from './db';
 import { git } from './git';
 import { BadRequest } from './board';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, noForge, removeDir, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, noForge, PATIENCE, plainFolder, primeCanvasClones, removeDir, searchOnlyForPrograms, until } from './testing';
 
 let dir: string;
 let home: string;
@@ -67,6 +67,8 @@ async function atWork(canvas: string, title: string) {
   return { card, session, workspace, handOver };
 }
 
+primeCanvasClones();
+searchOnlyForPrograms();
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-delete-'));
   home = join(dir, 'home');
@@ -85,6 +87,8 @@ const both = (): CanvasConfig[] => [
   { name: 'Shop', repos: [{ path: shop, settings: { land: 'pr' } }] },
   { name: 'Blog', repos: [{ path: blog, settings: { land: 'pr' } }] },
 ];
+/** Those canvases on folders without git, for tests that need no repository. */
+const inFolders = (): CanvasConfig[] => ['Shop', 'Blog'].map((name) => ({ name, repos: [{ path: plainFolder(join(dir, 'folders', name.toLowerCase())), git: false }] }));
 
 test('a canvas is not deleted while an agent works on it, also one that started after the panel counted', async () => {
   await open(both());
@@ -103,7 +107,7 @@ test('a canvas is not deleted while an agent works on it, also one that started 
   await handOver();
   await config.deleteCanvas('shop');
   expect(set.get('shop')).toBeUndefined();
-});
+}, 15_000 * PATIENCE);
 
 test('deleting a canvas takes its cards, workspaces, branches and files, and leaves its repository, the other canvas and pushed work alone', async () => {
   git(shop, 'remote', 'add', 'origin', gitClone(shop, join(dir, 'origin.git'), { bare: true }));
@@ -144,7 +148,7 @@ test('deleting a canvas takes its cards, workspaces, branches and files, and lea
   await until(() => !!set.get('shop'));
   expect(set.get('shop')!.board.items().map((i) => i.title)).not.toContain('Checkout');
   expect(store.everyCard('shop').map((c) => c.id)).not.toContain(card.id);
-});
+}, 15_000 * PATIENCE);
 
 test("a clone the owner listed stays as it is; the clones Obeya made go", async () => {
   const listed = gitClone(shop, join(dir, 'shop-listed'));
@@ -178,8 +182,8 @@ test("nothing another canvas lists goes, even inside the deleted canvas's folder
 });
 
 test('saving removes no canvas; the only canvas is not deleted', async () => {
-  await open(both());
-  expect(await refusal(() => config.save([both()[1]]))).toBe('canvasLeft');
+  await open(inFolders());
+  expect(await refusal(() => config.save([inFolders()[1]]))).toBe('canvasLeft');
   expect(saved().map((c) => c.name)).toEqual(['Shop', 'Blog']);
   await config.deleteCanvas('shop');
   expect(await refusal(() => config.deleteCanvas('blog'))).toBe('lastCanvas');
@@ -187,23 +191,23 @@ test('saving removes no canvas; the only canvas is not deleted', async () => {
 });
 
 test("the Coordinator's configure deletes a canvas it names and leaves out, as the bin does; one left out it does not name stops the save", async () => {
-  await open(both());
+  await open(inFolders());
   set.get('shop')!.board.create({ title: 'Gone with it', x: 0, y: 0 });
   // renamed without its id: Shop counts as left out, but the command named nothing to delete
-  expect(await refusal(() => config.save([{ ...both()[0]!, name: 'Store' }, both()[1]!], { deletes: [] }))).toBe('canvasLeft');
+  expect(await refusal(() => config.save([{ ...inFolders()[0]!, name: 'Store' }, inFolders()[1]!], { deletes: [] }))).toBe('canvasLeft');
   expect(set.get('shop')!.board.items().map((i) => i.title)).toContain('Gone with it');
   expect(saved().map((c) => c.name)).toEqual(['Shop', 'Blog']);
-  await config.save([both()[1]], { deletes: ['shop'] });
+  await config.save([inFolders()[1]], { deletes: ['shop'] });
   expect(set.all().map((c) => c.id)).toEqual(['blog']);
   expect(store.everyCard('shop')).toEqual([]);
 });
 
 test('a configure recorded before a canvas was added deletes only what it named, never the canvas added meanwhile', async () => {
-  await open(both());
+  await open(inFolders());
   // recorded as Shop and Blog, then Wiki added before it runs
-  const recorded = both();
-  const wiki = gitRepo(join(dir, 'wiki'));
-  await config.save([...both(), { name: 'Wiki', repos: [{ path: wiki, settings: { land: 'pr' } }] }]);
+  const recorded = inFolders();
+  const wiki = plainFolder(join(dir, 'wiki'));
+  await config.save([...inFolders(), { name: 'Wiki', repos: [{ path: wiki, git: false }] }]);
   await until(() => !!set.get('wiki'));
   expect(await refusal(() => config.save(recorded, { deletes: [] }))).toBe('canvasLeft');
   expect(set.get('wiki')).toBeDefined();
@@ -211,7 +215,7 @@ test('a configure recorded before a canvas was added deletes only what it named,
 });
 
 test('a canvas whose name names no folder of its own gets its id from its repository, and deleting it leaves the other canvases alone', async () => {
-  await open([{ name: '商店', repos: [{ path: shop, settings: { land: 'pr' } }] }, both()[1]!]);
+  await open([{ ...inFolders()[0]!, name: '商店' }, inFolders()[1]!]);
   expect(set.all().map((c) => c.id).sort()).toEqual(['blog', 'shop']);
   for (const d of ['workspaces', 'files']) {
     mkdirSync(join(home, d, 'blog'), { recursive: true });
@@ -251,7 +255,7 @@ test('work a card set aside in a clone, or left on its branch without a workspac
 });
 
 test('a look-up in the sheet holds the canvas as an agent at work does, and ends with the delete', async () => {
-  await open(both());
+  await open(inFolders());
   const c = set.get('shop')!;
   const talk = c.board.sheet.add('What is in the plan?', '', { lookUp: { question: 'What is in the plan?', about: null } });
   (c.answers as unknown as { busy: Set<number> }).busy.add(talk);
@@ -260,7 +264,7 @@ test('a look-up in the sheet holds the canvas as an agent at work does, and ends
 });
 
 test("cards that moved to another canvas keep their decisions, friction and costs once the canvas they came from is deleted", async () => {
-  await open(both());
+  await open(inFolders());
   const project = set.get('shop')!.board.create({ title: 'Project', x: 0, y: 0 });
   const moved = set.get('shop')!.board.create({ title: 'Moves', x: 0, y: 0 });
   store.addDecision({ canvas_id: 'shop', project_id: project.id, card_id: moved.id, question: 'Q?', answer: 'A', by: 'owner' } as never);
@@ -288,19 +292,19 @@ test('a delete while another save changed the configuration meanwhile is refused
 test('a canvas served under an id that names no folder before keeps it, with its cards, and deleting it leaves every folder alone', async () => {
   store.ensureCanvas('', '商店');
   store.insert([{ canvas_id: '', kind: 'task', title: 'From before', x: 0, y: 0 }]);
-  await open([{ name: '商店', repos: [{ path: shop, settings: { land: 'pr' } }] }, both()[1]!]);
+  await open([{ ...inFolders()[0]!, name: '商店' }, inFolders()[1]!]);
   expect(set.all().map((c) => c.id).sort()).toEqual(['', 'blog']);
   mkdirSync(join(home, 'workspaces', 'blog'), { recursive: true });
   writeFileSync(join(home, 'workspaces', 'blog', 'x'), 'x');
-  await config.save([both()[1]!], { deletes: [''] });
+  await config.save([inFolders()[1]!], { deletes: [''] });
   expect(set.all().map((c) => c.id)).toEqual(['blog']);
   expect(readFileSync(join(home, 'workspaces', 'blog', 'x'), 'utf8')).toBe('x');
 });
 
 test('saves and deletes run one after the other: a delete waits for the save before it, and keeps what that save added', async () => {
-  await open(both());
-  const wiki = gitRepo(join(dir, 'wiki'));
-  const adding = config.save([...both(), { name: 'Wiki', repos: [{ path: wiki, settings: { land: 'pr' } }] }]);
+  await open(inFolders());
+  const wiki = plainFolder(join(dir, 'wiki'));
+  const adding = config.save([...inFolders(), { name: 'Wiki', repos: [{ path: wiki, git: false }] }]);
   const deleting = config.deleteCanvas('shop');
   await Promise.all([adding, deleting]);
   expect(saved().map((c) => c.name)).toEqual(['Blog', 'Wiki']);

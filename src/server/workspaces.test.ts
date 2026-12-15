@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +8,13 @@ import type { Board } from './board';
 import { Store } from './db';
 import { runAppCommand, scriptOf } from './app-command';
 import { onStart } from './spawn';
-import { alive, commit, gitClone, gitRepo, identify, leftBehind, ownGlobalGitConfig, PATIENCE, removeDir, testBoard, until } from './testing';
+import { alive, commit, gitClone, gitRepo, identify, leftBehind, ownGlobalGitConfig, PATIENCE, primeCanvasClones, removeDir, searchOnlyForPrograms, syncGitCalls, testBoard, until } from './testing';
 import { addTrailer, originFetch, type Pulled, pushRefusal, statusEntries, unlanded, Workspaces } from './workspaces';
 import { defaultBranch } from './branches';
 import { git, GIT, hasCommit, isAncestor } from './git';
 
+primeCanvasClones();
+searchOnlyForPrograms();
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'obeya-branch-'))));
 afterEach(() => removeDir(dir));
@@ -1010,11 +1012,17 @@ describe('clones the configuration no longer names', () => {
   let store: Store;
   let board: Board;
   let ws: string;
+  /** Settles once `spaces` is through with every folder it has looked at to remove it since this was called. */
+  const cleared = (spaces: Workspaces) => {
+    const looks = spyOn(spaces as unknown as { clearAway: () => Promise<void> }, 'clearAway').mock.results;
+    return () => Promise.all(looks.map((r) => r.value));
+  };
   const make = async (n: number) => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: STOP });
+    const through = cleared(spaces);
     const paths = await spaces.ensureClones(origin, n);
     for (const p of paths) identify(p);
-    return { spaces, paths };
+    return { spaces, paths, through };
   };
   // what the stop command ran in, as the path names it (macOS's temporary directory is behind a link)
   const stopped = () =>
@@ -1032,12 +1040,13 @@ describe('clones the configuration no longer names', () => {
   });
 
   test('a free clone Obeya made leaves the pool at once, and its folder goes once its app is stopped', async () => {
-    const { spaces, paths } = await make(3);
+    const { spaces, paths, through } = await make(3);
     spaces.keepOnly(null, paths.slice(0, 2));
     expect(spaces.list().map((w) => w.path)).toEqual(paths.slice(0, 2));
-    await until(() => !existsSync(paths[2]!));
+    await through();
+    expect(existsSync(paths[2]!)).toBe(false);
     expect(stopped()).toEqual([paths[2]!]);
-    await until(() => !spaces.pool([])[0]!.kept);
+    expect(spaces.pool([])[0]!.kept).toBeUndefined();
   });
 
   test('its folder stays while something in it would be lost, and goes once nothing would', async () => {
@@ -1051,9 +1060,10 @@ describe('clones the configuration no longer names', () => {
     commit(unpushed, 'work.txt', 'work\n', 'not pushed');
     let changes = 0;
     const watched = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: STOP, changed: () => changes++ });
+    const looked = cleared(watched);
     watched.keepOnly(null, []);
     expect(watched.list()).toEqual([]);
-    await until(() => watched.pool([])[0]!.kept?.length === 4);
+    await looked();
     expect(watched.pool([])[0]!.kept!.map((k) => k.path).toSorted()).toEqual(paths);
     expect(changes).toBe(4);
     for (const p of paths) expect(existsSync(join(p, '.git'))).toBe(true);
@@ -1065,13 +1075,16 @@ describe('clones the configuration no longer names', () => {
     git(stashed, 'stash', 'drop', '--quiet');
     git(unpushed, 'push', '--quiet', 'origin', 'obeya/card-abc123');
     const next = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: STOP });
+    const gone = cleared(next);
     next.sweep();
-    await until(() => paths.every((p) => !existsSync(p)) && !next.pool([])[0]!.kept);
+    await gone();
+    expect(paths.filter(existsSync)).toEqual([]);
+    expect(next.pool([])[0]!.kept).toBeUndefined();
     expect(stopped().toSorted()).toEqual(paths);
   }, 30_000);
 
   test('commits a tag holds, a branch deleted on origin, or files with odd names stay; a branch squashed onto main, or a tag origin has, count as landed', async () => {
-    const { spaces, paths } = await make(6);
+    const { spaces, paths, through } = await make(6);
     const [tagged, deleted, squashed, odd, released, moved] = paths as [string, string, string, string, string, string];
     git(tagged, 'checkout', '--quiet', '-b', 'try');
     commit(tagged, 'try.txt');
@@ -1119,7 +1132,8 @@ describe('clones the configuration no longer names', () => {
     git(moved, 'tag', '--force', 'v1.0.1');
     git(moved, 'reset', '--quiet', '--hard', 'HEAD~1');
     spaces.keepOnly(null, []);
-    await until(() => !existsSync(squashed) && !existsSync(released) && spaces.pool([])[0]!.kept?.length === 4, 15_000 * PATIENCE);
+    await through();
+    expect([squashed, released].filter(existsSync)).toEqual([]);
     const kept: KeptClone[] = [
       { path: tagged, lost: [{ what: 'commits', kind: 'tag', name: 'tried', n: 1 }] },
       { path: deleted, lost: [{ what: 'commits', kind: 'branch', name: 'obeya/gone', n: 1 }] },
@@ -1185,17 +1199,23 @@ describe('clones the configuration no longer names', () => {
   });
 
   test('a clone named again while its folder is looked at stays, with what a card does in it', async () => {
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: 'sleep 0.3' });
+    // a stop command that runs until the test lets it end
+    const [stopping, go] = [join(dir, 'stopping'), join(dir, 'go')];
+    const script = join(dir, 'stop.js');
+    writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(stopping)}, ''); setInterval(() => (require('fs').existsSync(${JSON.stringify(go)}) || !require('fs').existsSync(__filename)) && process.exit(0), 5);`);
+    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: `"${process.execPath}" "${script}"` });
+    const through = cleared(spaces);
     const [path] = (await spaces.ensureClones(origin, 1)) as [string];
     spaces.keepOnly(null, []);
-    await Bun.sleep(150);
+    await until(() => existsSync(stopping));
     expect(await spaces.ensureClones(origin, 1)).toEqual([path]);
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const lease = spaces.lease(a, 'obeya/a');
     expect(lease.path).toBe(path);
     await lease.ready;
     writeFileSync(join(path, 'new.txt'), 'work\n');
-    await Bun.sleep(600);
+    writeFileSync(go, '');
+    expect(await through()).toHaveLength(1);
     expect(readFileSync(join(path, 'new.txt'), 'utf8')).toBe('work\n');
     expect(spaces.leasedBy(a)).toBe(path);
   });
@@ -1203,15 +1223,18 @@ describe('clones the configuration no longer names', () => {
   // Windows ends a process without a signal it could save its state on
   test.skipIf(WINDOWS)('what the app writes as it is ended keeps the folder', async () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws });
+    const through = cleared(spaces);
     const [path] = (await spaces.ensureClones(origin, 1)) as [string];
     // an app that saves its state when asked to end, which no stop command knows of
-    const script = `process.on('SIGTERM', () => { require('fs').writeFileSync('saved.txt', 'snapshot'); process.exit(0); }); setInterval(() => {}, 1000);`;
-    const starter = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(script)}], { cwd: ${JSON.stringify(path)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
-    const app = Number((await new Response(Bun.spawn([process.execPath, '-e', starter], { stdout: 'pipe' }).stdout).text()).trim());
+    const ready = join(dir, 'ready');
+    const app = await leftBehind(path, {
+      code: `process.on('SIGTERM', () => { require('fs').writeFileSync('saved.txt', 'snapshot'); process.exit(0); }); setInterval(() => {}, 1000); require('fs').writeFileSync(${JSON.stringify(ready)}, '');`,
+    });
     try {
-      await Bun.sleep(300);
+      await until(() => existsSync(ready));
       spaces.keepOnly(null, []);
-      await until(() => spaces.pool([])[0]!.kept?.length === 1, 15_000);
+      await through();
+      expect(spaces.pool([])[0]!.kept).toHaveLength(1);
       expect(readFileSync(join(path, 'saved.txt'), 'utf8')).toBe('snapshot');
       expect(alive(app)).toBe(false);
     } finally {
@@ -1221,9 +1244,11 @@ describe('clones the configuration no longer names', () => {
 
   test('what the stop command leaves behind keeps the folder', async () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: 'echo snapshot> saved.txt' });
+    const through = cleared(spaces);
     const [path] = (await spaces.ensureClones(origin, 1)) as [string];
     spaces.keepOnly(null, []);
-    await until(() => spaces.pool([])[0]!.kept?.length === 1);
+    await through();
+    expect(spaces.pool([])[0]!.kept).toHaveLength(1);
     expect(readFileSync(join(path, 'saved.txt'), 'utf8')).toMatch(/^snapshot\r?\n$/);
   });
 
@@ -1231,19 +1256,22 @@ describe('clones the configuration no longer names', () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, origins: [origin] });
     const stranger = gitRepo(join(dir, 'stranger'));
     gitClone(stranger, join(ws, '7'));
+    const through = cleared(spaces);
     const [mine] = (await spaces.ensureClones(origin, 1)) as [string];
     spaces.keepOnly(null, []);
     spaces.sweep();
-    await until(() => !existsSync(mine));
-    await Bun.sleep(100);
+    // its own one, and the stranger's
+    expect(await through()).toHaveLength(2);
+    expect(existsSync(mine)).toBe(false);
     expect(existsSync(join(ws, '7', '.git'))).toBe(true);
   });
 
   test('a folder that stayed is back in the pool once the number is raised again', async () => {
-    const { spaces, paths } = await make(2);
+    const { spaces, paths, through } = await make(2);
     writeFileSync(join(paths[1]!, 'notes.txt'), 'mine\n');
     spaces.keepOnly(null, paths.slice(0, 1));
-    await until(() => spaces.pool([])[0]!.kept?.length === 1);
+    await through();
+    expect(spaces.pool([])[0]!.kept).toHaveLength(1);
     expect(await spaces.ensureClones(origin, 2)).toEqual(paths);
     expect(spaces.list().map((w) => w.path)).toEqual(paths);
     expect(spaces.pool([])[0]!.kept).toBeUndefined();
@@ -1251,7 +1279,7 @@ describe('clones the configuration no longer names', () => {
   });
 
   test('a clone a card holds stays with it until the card gives it back, then goes', async () => {
-    const { spaces, paths } = await make(2);
+    const { spaces, paths, through } = await make(2);
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const lease = spaces.lease(a, 'obeya/a');
     expect(lease.path).toBe(paths[0]!);
@@ -1259,58 +1287,16 @@ describe('clones the configuration no longer names', () => {
     spaces.keepOnly(null, []);
     expect(spaces.list().map((w) => w.path)).toEqual([paths[0]!]);
     expect(spaces.leasedBy(a)).toBe(paths[0]!);
-    await until(() => !existsSync(paths[1]!));
-    expect(existsSync(paths[0]!)).toBe(true);
+    await through();
+    expect(paths.map((p) => existsSync(p))).toEqual([true, false]);
     spaces.release(a);
     expect(spaces.list()).toEqual([]);
     // the card's branch holds nothing that is not on origin
-    await until(() => !existsSync(paths[0]!));
+    await through();
+    expect(existsSync(paths[0]!)).toBe(false);
     // a deleted card brought back does not take it back
     expect(spaces.retake(a, paths[0]!, 'obeya/a')).toBeNull();
   });
-
-  test('a clone a card gives back to the pool has what the card ran there stopped before another card takes it', async () => {
-    const { spaces, paths } = await make(1);
-    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
-    const b = board.create({ title: 'B', x: 0, y: 0 }).id;
-    const held = spaces.lease(a, 'obeya/a');
-    await held.ready;
-    const app = await leftBehind(held.path, { card: a });
-    try {
-      spaces.release(a);
-      const next = spaces.lease(b, 'obeya/b');
-      expect(next.path).toBe(paths[0]!);
-      await next.ready;
-      // stopped before the next card's lease was ready: its app would not be ended with the last one's
-      expect(stopped()).toEqual([paths[0]!]);
-      expect(alive(app)).toBe(false);
-      expect(existsSync(paths[0]!)).toBe(true);
-    } finally {
-      if (alive(app)) process.kill(app, 'SIGKILL');
-    }
-  }, 30_000);
-
-  test('a clone its card is done with, freed at once, has what the card ran there stopped before another card takes it', async () => {
-    const { spaces, paths } = await make(1);
-    const a = board.create({ title: 'A', x: 0, y: 0 }).id;
-    const b = board.create({ title: 'B', x: 0, y: 0 }).id;
-    const held = spaces.lease(a, 'obeya/a');
-    await held.ready;
-    const app = await leftBehind(held.path, { card: a });
-    try {
-      // freed from within git's queue for the clone, as a deleted card's is
-      const freeing = spaces.abandon(held.path);
-      expect(await freeing).toBe(true);
-      const next = spaces.lease(b, 'obeya/b');
-      expect(next.path).toBe(paths[0]!);
-      let ranOn: boolean | undefined;
-      await next.ready!.then(() => (ranOn = alive(app)));
-      expect(ranOn).toBe(false);
-      expect(stopped()).toEqual([paths[0]!]);
-    } finally {
-      if (alive(app)) process.kill(app, 'SIGKILL');
-    }
-  }, 30_000);
 
   test('a clone handed to another card has what the card it comes from ran there ended', async () => {
     const { spaces, paths } = await make(1);
@@ -1329,46 +1315,61 @@ describe('clones the configuration no longer names', () => {
     }
   }, 30_000);
 
-  test("a clone the owner listed, given back, has what the card ran there ended, and what the owner runs there runs on, also once it has left the pool", async () => {
+  test('a clone given back has what the card ran there ended before another card takes it, and what the owner runs there runs on, also once it has left the pool', async () => {
     const own = join(dir, 'own');
     gitClone(origin, own);
     identify(own);
     // the stop command hears which card it runs for
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: WINDOWS ? `echo %OBEYA_CARD%> "${join(dir, 'card')}"` : `echo "$OBEYA_CARD" > "${join(dir, 'card')}"` });
+    const log = join(dir, 'stops');
+    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: WINDOWS ? `echo %OBEYA_CARD%>> "${log}"` : `echo "$OBEYA_CARD" >> "${log}"` });
     spaces.register(own, [origin], { origin });
     const owners = await leftBehind(own);
-    const started = [owners];
-    const runs = async (title: string, giveBack: (card: string) => unknown) => {
+    const apps: number[] = [];
+    const cards: string[] = [];
+    /** All the cards so far ran there has ended, each with one stop of its own; what the owner runs there runs. */
+    const ended = () => {
+      expect(apps.filter(alive)).toEqual([]);
+      expect(readFileSync(log, 'utf8').trim().split(/\r?\n/)).toEqual(cards);
+      expect(alive(owners)).toBe(true);
+    };
+    /** The next card takes the clone, which is ready only once what the one before ran there has ended, and leaves a program running. */
+    const works = async (title: string) => {
       const card = board.create({ title, x: 0, y: 0 }).id;
       const held = spaces.lease(card, `obeya/${title}`);
       expect(held.path).toBe(own);
-      await held.ready;
-      const app = await leftBehind(own, { card });
-      started.push(app);
-      await giveBack(card);
-      await until(() => !alive(app), 10_000);
-      expect(readFileSync(join(dir, 'card'), 'utf8').trim()).toBe(card);
-      expect(alive(owners)).toBe(true);
+      // in the same turn as the lease is ready: a moment later the app could have ended by itself
+      await held.ready!.then(() => void (cards.length && ended()));
+      apps.push(await leftBehind(own, { card }));
+      cards.push(card);
+      return card;
     };
     try {
-      await runs('A', (card) => spaces.release(card));
-      await runs('B', () => spaces.abandon(own));
-      await runs('C', (card) => spaces.evict(card));
-      await runs('D', (card) => {
-        spaces.keepOnly(null, []);
-        spaces.release(card);
-        expect(spaces.list()).toEqual([]);
-      });
+      spaces.release(await works('A'));
+      // freed from within git's queue for the clone, as a deleted card's is
+      await works('B');
+      expect(await spaces.abandon(own)).toBe(true);
+      await spaces.evict(await works('C'));
+      const last = await works('D');
+      spaces.keepOnly(null, []);
+      spaces.release(last);
+      expect(spaces.list()).toEqual([]);
+      await until(() => !apps.some(alive), 10_000);
+      ended();
+      expect(existsSync(own)).toBe(true);
     } finally {
-      for (const pid of started) if (alive(pid)) process.kill(pid, 'SIGKILL');
-      await until(() => !started.some(alive), 5000);
+      for (const pid of [owners, ...apps]) if (alive(pid)) process.kill(pid, 'SIGKILL');
+      await until(() => ![owners, ...apps].some(alive), 5000);
     }
   }, 60_000);
 
   test('clones made after their pool no longer wants them stay out of it', async () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws });
     let wanted = true;
+    // watched, git makes the clones itself, and the server does not wait for it
+    const synced = syncGitCalls();
     const made = spaces.ensureClones(origin, 2, () => wanted);
+    expect(synced.stop()).toEqual([]);
+    expect(existsSync(join(ws, '1', '.git', 'index'))).toBe(false);
     // a restart since wants other clones
     wanted = false;
     expect(await made).toHaveLength(2);
@@ -1378,13 +1379,15 @@ describe('clones the configuration no longer names', () => {
   test('a clone the owner listed only leaves the pool: Obeya never touches its folder', async () => {
     const own = join(dir, 'own');
     gitClone(origin, own);
-    const { spaces, paths } = await make(1);
+    const { spaces, paths, through } = await make(1);
     spaces.register(own, [origin], { origin });
     spaces.keepOnly(null, []);
     expect(spaces.list()).toEqual([]);
-    await until(() => !existsSync(paths[0]!));
+    expect(await through()).toHaveLength(1);
+    expect(existsSync(paths[0]!)).toBe(false);
     spaces.sweep();
-    await Bun.sleep(50);
+    // nothing is left for it to look at
+    expect(await through()).toHaveLength(1);
     expect(existsSync(join(own, '.git'))).toBe(true);
     expect(stopped()).toEqual([paths[0]!]);
   });

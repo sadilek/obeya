@@ -6,20 +6,29 @@ import type { CanvasRuntime } from './canvas';
 import type { Session } from './commands';
 import type { Store } from './db';
 import { appCanvas, type History, writeHistory } from './fixtures/history';
+import * as site from './site';
 import { cpuNow, cpuTime, heard, removeDir } from './testing';
 
 // The server's rounds that ran into its history: with every change of the canvas, every command to
 // the Coordinator and every pass over the shared pages, they read whole tables, and the history
-// grows with each day Obeya is used. Over a history ten times as long as the owner's Obeya had on
-// 9 November 2026 (1.6 million events over 400 days, 9,000 archived cards on the canvas, 4,500 of
-// them with a shared page, 10,000 exchanges with the Coordinator), each round costs about what it
-// costs on a canvas with the same cards on it and no history at all: a rebuild of that canvas's
-// view after a change to one card is the unit each round's budget is given in. Before the rounds
-// read by index and kept what they read, the history cost the brief and the learner over a second
-// each, and a pass over the shared pages a dozen of those units.
+// grows with each day Obeya is used. Over a history twice as long as the owner's Obeya had on
+// 9 November 2026 (316,000 events over 80 days, 1,800 archived cards on the canvas, 900 of them
+// with a shared page, 2,000 exchanges with the Coordinator), each round reads only as many rows as
+// the canvas's own cards make, each by an index, and goes through what it kept without making it
+// again: `reads` counts that, the same on every machine, so a round that grows with the history
+// fails here long before the history is long enough for a clock to tell. The time each round takes
+// is checked beside it, for work that neither reads nor makes anything counted: a rebuild of the
+// view of a canvas with the same cards and no history, after a change to one card, is the unit its
+// budget is given in, and a budget leaves a busy machine room.
 
 /** The history's length, in multiples of the owner's on 9 November 2026. */
-const SCALE = 10;
+const SCALE = 2;
+/** The cards on the canvas (`writeHistory`). */
+const OPEN = 150;
+/** The most rows a change to a card may read: the canvas's cards once, and as much again of the newest of what else the view shows. */
+const VIEW_ROWS = 2 * OPEN;
+/** The indexes the canvas view is read by. */
+const VIEW_INDEXES = ['cards_open', 'cards_prototypes', 'cards_waiting', 'talk_canvas'];
 /** The archived cards a page of the archive brings as the owner scrolls. */
 const ARCHIVE_PAGE = 50;
 
@@ -36,12 +45,14 @@ let fresh: Setup;
 async function setup(scale: number): Promise<Setup> {
   const dir = mkdtempSync(join(tmpdir(), 'obeya-long-history-'));
   const { store, canvas } = await appCanvas(dir);
-  const history = writeHistory(store, canvas.board.canvas.id, dir, scale);
+  const history = writeHistory(store, canvas.board.canvas.id, dir, scale, OPEN);
   const board = canvas.board;
-  // the Coordinator waits on a card for a step, and a card is snoozed until another one is done
+  // the Coordinator waits on a card for a step, and a card is snoozed until another one is done:
+  // both stand, as the cards they are for are still planned
+  const [awaited, until] = history.onCanvas.filter((id) => board.row(id).state === 'planned');
   const talk = board.sheet.add('Tell me once it is done.', 'I will.');
-  board.sheet.wait(talk, [{ card: history.onCanvas[0]!, title: 'Card', state: 'done', then: 'tell the owner' }]);
-  board.work(history.onCanvas[1]!, { snoozed: JSON.stringify({ by: 'owner', on: { card: history.onCanvas[2]!, state: 'done' } }) });
+  board.sheet.wait(talk, [{ card: awaited!, title: 'Card', state: 'done', then: 'tell the owner' }]);
+  board.work(history.onCanvas.find((id) => board.row(id).state === 'waiting')!, { snoozed: JSON.stringify({ by: 'owner', on: { card: until!, state: 'done' } }) });
   board.changed();
   await heard();
   return { dir, store, canvas, history };
@@ -50,8 +61,8 @@ async function setup(scale: number): Promise<Setup> {
 beforeAll(async () => {
   fresh = await setup(0);
   long = await setup(SCALE);
-  // writing a long history takes seconds, more on a busy machine
-}, 300_000);
+  // writing the history takes a second, several on a busy machine
+}, 60_000);
 
 afterAll(async () => {
   for (const s of [fresh, long]) {
@@ -66,9 +77,71 @@ let n = 0;
 
 /** A change to one card on the canvas, and the rebuild of the canvas view the server sends its pages. */
 const rebuild = (s: Setup) => async () => {
-  s.canvas.board.work(s.history.onCanvas[3 + (n++ % 100)]!, { status_line: `Working ${n}` });
+  s.canvas.board.work(s.history.onCanvas[n++ % 100]!, { status_line: `Working ${n}` });
   await heard();
 };
+
+/** The tables that stay small however long Obeya is used, so that a statement may go through all of them. */
+const SMALL = ['workspaces', 'setting_proposals', 'groups', 'preferences', 'sqlite_sequence', 'json_each'];
+
+/** How often `reads` runs a round. */
+const ROUNDS = 3;
+
+/**
+ * What the round reads of the long history: the rows its statements return (the fewest of a few
+ * rounds, as a redraw of the canvas on the server's own account may fall into one), and how SQLite
+ * finds them, a line per table.
+ */
+async function reads(round: () => unknown): Promise<{ rows: number; plan: string[] }> {
+  const db = long.store.db;
+  const query = db.query.bind(db);
+  const ran = new Set<string>();
+  let rows = 0;
+  const spy = spyOn(db, 'query').mockImplementation(((sql: string) => {
+    ran.add(sql);
+    const statement = query(sql);
+    return new Proxy(statement, {
+      get(of, key) {
+        const value: unknown = Reflect.get(of, key, of);
+        if (typeof value !== 'function') return value;
+        return (...a: unknown[]) => {
+          const out: unknown = value.apply(of, a);
+          if (key === 'all' || key === 'values') rows += (out as unknown[]).length;
+          else if (key === 'get' && out) rows++;
+          return out;
+        };
+      },
+    });
+  }) as typeof db.query);
+  const counts: number[] = [];
+  try {
+    for (let k = 0; k < ROUNDS; k++) {
+      rows = 0;
+      await round();
+      counts.push(rows);
+    }
+  } finally {
+    spy.mockRestore();
+  }
+  const plan = [...ran].flatMap((sql) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail));
+  const fewest = Math.min(...counts);
+  // OBEYA_SHOW_UNITS=1 prints what each round read and cost
+  if (process.env.OBEYA_SHOW_UNITS) console.log(`${fewest} rows by ${ran.size} statements`);
+  return { rows: fewest, plan };
+}
+
+/**
+ * The round reads at most `most` rows, goes through no table that grows with the history, and finds
+ * what it needs by the indexes `by`: those that hold just that, or hold it in the order it is asked for.
+ */
+async function readsAtMost(most: number, round: () => unknown, by: string[]) {
+  const { rows, plan } = await reads(round);
+  // `SCAN (subquery-1)` goes through what an inner statement found, `SCAN CONSTANT ROW` through nothing
+  expect(plan.filter((d) => /^SCAN \w/.test(d) && !d.startsWith('SCAN CONSTANT ROW') && !SMALL.includes(d.split(' ')[1]!))).toEqual([]);
+  const used = new Set(plan.flatMap((d) => /USING (?:COVERING )?INDEX (\w+)/.exec(d)?.[1] ?? []));
+  expect(by.filter((i) => !used.has(i))).toEqual([]);
+  expect(rows).toBeLessThanOrEqual(most);
+}
 
 /**
  * The round's cost on the long history in units of a rebuild of the canvas view without history:
@@ -83,42 +156,53 @@ async function inUnits(round: () => unknown): Promise<number> {
     rounds.push(await cpuTime(round));
   }
   const ratio = Math.min(...rounds) / Math.min(...units);
-  // OBEYA_SHOW_UNITS=1 prints what each round cost
   if (process.env.OBEYA_SHOW_UNITS) console.log(`${ratio.toFixed(2)} units of ${Math.min(...units).toFixed(2)} ms`);
   return ratio;
 }
 
 test('a change to a card on the canvas: the canvas view is rebuilt (each change, the first listener: the count of agents)', async () => {
+  await readsAtMost(VIEW_ROWS, rebuild(long), VIEW_INDEXES);
   expect(await inUnits(rebuild(long))).toBeLessThan(3);
 });
 
 test('a change to a shared card: the notice of outdated pages is made anew with the canvas view', async () => {
   const shared = long.history.shared.filter((id) => long.history.onCanvas.includes(id));
   expect(shared.length).toBeGreaterThan(10);
-  expect(
-    await inUnits(async () => {
-      long.canvas.board.work(shared[n++ % shared.length]!, { title: `Renamed ${n}` });
-      await heard();
-    }),
-    // four units on an idle machine, five with every core busy, nine on a busy CI runner (the notice
-    // goes over far more memory than the unit's rebuild); reading and judging every shared card
-    // again with each change costs over twenty-five
-  ).toBeLessThan(14);
-  expect(long.canvas.board.snapshot().reshare!.outdated).toBeGreaterThan(4000);
+  const rename = async () => {
+    long.canvas.board.work(shared[n++ % shared.length]!, { title: `Renamed ${n}` });
+    await heard();
+  };
+  await rename();
+  // the notice judges a page by its card and its demos' files: those of the renamed card alone
+  const judged = spyOn(long.canvas.board.pages as unknown as { lookedThere: () => boolean }, 'lookedThere');
+  try {
+    await readsAtMost(VIEW_ROWS, rename, VIEW_INDEXES);
+    expect(judged).toHaveBeenCalledTimes(ROUNDS);
+  } finally {
+    judged.mockRestore();
+  }
+  expect(await inUnits(rename)).toBeLessThan(10);
+  expect(long.canvas.board.snapshot().reshare!.outdated).toBeGreaterThan(800);
 });
 
 test('asking the sites which shared pages are gone, after a change', async () => {
-  expect(
-    await inUnits(async () => {
-      await rebuild(long)();
-      await long.canvas.sharing.checkSites();
-    }),
-    // five to six units on an idle Mac, up to seven with every core busy, twelve on a busy CI runner;
-    // making each site's target again for every page costs sixteen even on an idle Mac
-  ).toBeLessThan(15);
+  const ask = async () => {
+    await rebuild(long)();
+    await long.canvas.sharing.checkSites();
+  };
+  // all pages are on one site: its target is made once for each of the two passes over them, not once per page
+  const made = spyOn(site, 'siteTarget');
+  try {
+    await readsAtMost(VIEW_ROWS, ask, VIEW_INDEXES);
+    expect(made).toHaveBeenCalledTimes(2 * ROUNDS);
+  } finally {
+    made.mockRestore();
+  }
+  expect(await inUnits(ask)).toBeLessThan(10);
 });
 
 test('the snoozed cards and the steps the Coordinator waits to take are looked at (every change, and each minute)', async () => {
+  await readsAtMost(5, () => long.canvas.wakeDue(), ['talk_waiting']);
   expect(await inUnits(() => long.canvas.wakeDue())).toBeLessThan(0.25);
 });
 
@@ -128,14 +212,18 @@ test('the Coordinator’s brief for a command: its first in a session, with the 
   expect(first).toContain('What happened on the canvas in the last');
   // of the steps read, those of cards still on the canvas
   expect(first.split('\n').filter((l) => / "Card \d+": /.test(l)).length).toBeGreaterThan(5);
+  // the newest 60 steps and 20 exchanges
+  await readsAtMost(100, () => brief({ read: 0, rules: [] }), ['events_milestones', 'cards_created', 'talk_canvas', 'talk_waiting']);
   expect(await inUnits(() => brief({ read: 0, rules: [] }))).toBeLessThan(2);
   const since = long.canvas.board.history.mark();
+  await readsAtMost(10, () => brief({ read: 1, since, rules: [] }), ['talk_canvas', 'talk_waiting']);
   expect(await inUnits(() => brief({ read: 1, since, rules: [] }))).toBeLessThan(2);
 });
 
 test('what the learner reads around an input of the owner’s: what they said in the last days', async () => {
   const around = () => long.canvas.learner['around'](null, 'talk', 'Start it.', {});
   expect(around().join('\n')).toContain('What the owner said in the last');
+  await readsAtMost(40, around, ['events_owner', 'talk_at']);
   expect(await inUnits(around)).toBeLessThan(1);
 });
 
@@ -143,10 +231,13 @@ test('the archive opened and scrolled: a page of its cards, at its start and far
   const board = long.canvas.board;
   const first = board.archived.page(ARCHIVE_PAGE);
   expect(first.items.map((i) => i.id)).toEqual(long.history.archived.slice(0, ARCHIVE_PAGE));
-  // the page the owner scrolled to after thousands of cards
-  const r = long.store.card(long.history.archived[8000]!)!;
+  // the page the owner scrolled to after many others
+  const r = long.store.card(long.history.archived[1600]!)!;
   const far = JSON.stringify([r.archived_at, r.created_at, r.id]);
-  expect(board.archived.page(ARCHIVE_PAGE, far).items.map((i) => i.id)).toEqual(long.history.archived.slice(8001, 8001 + ARCHIVE_PAGE));
+  expect(board.archived.page(ARCHIVE_PAGE, far).items.map((i) => i.id)).toEqual(long.history.archived.slice(1601, 1601 + ARCHIVE_PAGE));
+  // a page, and the card that tells there is another
+  await readsAtMost(ARCHIVE_PAGE + 1, () => board.archived.page(ARCHIVE_PAGE), ['cards_archive_order']);
+  await readsAtMost(ARCHIVE_PAGE + 1, () => board.archived.page(ARCHIVE_PAGE, far), ['cards_archive_order']);
   expect(await inUnits(() => board.archived.page(ARCHIVE_PAGE))).toBeLessThan(3);
   expect(await inUnits(() => board.archived.page(ARCHIVE_PAGE, far))).toBeLessThan(3);
 });
@@ -185,13 +276,14 @@ test('a search through the archive: the first reads it a slice at a time, the se
   read.mockRestore();
   built.mockRestore();
   expect((await search).items.map((i) => i.title)).toEqual(['Card 1234']);
-  expect(slices.length).toBeGreaterThan(50);
+  expect(slices.length).toBeGreaterThan(10);
   expect(between).toBeGreaterThanOrEqual(slices.length - 1);
   // a slow moment of the machine makes one slice cost more: the typical one counts
   const typical = slices.sort((a, b) => a - b)[slices.length >> 1]! / unit;
   if (process.env.OBEYA_SHOW_UNITS) console.log(`${slices.length} slices, typically ${typical.toFixed(2)} units`);
   expect(typical).toBeLessThan(3);
   const words = ['card 9', 'cards few sentences owner'];
+  await readsAtMost(ARCHIVE_PAGE + 5, () => board.archived.search(words[0]!, { count: ARCHIVE_PAGE }), []);
   expect(await inUnits(() => board.archived.search(words[n++ % 2]!, { count: ARCHIVE_PAGE }))).toBeLessThan(5);
   expect(await inUnits(() => board.archived.search('card 12', { count: 30, everywhere: true }))).toBeLessThan(5);
 });

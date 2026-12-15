@@ -5,7 +5,7 @@ import { agentListens } from '../core/card';
 import { board, canvas, eachTest, restart, runtime, say as tell, settle } from './canvas-fixture';
 import { until } from './testing';
 
-eachTest({ deps: () => ({ limitMargin: 10 }) });
+eachTest({ repo: { git: false }, deps: () => ({ limitMargin: 10 }) });
 
 const reviser = () => runtime.withTool('revise_proposal').at(-1);
 
@@ -311,10 +311,9 @@ describe('a proposal reworked by what the owner says', () => {
     const r = reviser()!;
     r.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } });
     r.emit({ type: 'idle' });
-    await settle();
-    // no error: the proposal waits for its rework, and says until when
-    expect(board().item(p.id)!.proposal?.revising).toMatchObject({ words: 'Excel auch' });
+    // no error: the proposal waits for its rework, and says until when (read at once, as the limit lifts in a moment)
     expect(board().item(p.id)!.limitedUntil).toBeDefined();
+    expect(board().item(p.id)!.proposal?.revising).toMatchObject({ words: 'Excel auch' });
     expect(board().events(p.id).some((e) => e.kind === 'error')).toBe(false);
     await until(() => board().item(p.id)!.limitedUntil === undefined);
     expect(r.inbox.at(-1)).toContain('usage limit');

@@ -4,7 +4,7 @@ import os, { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { DemoSettingsView, LanguageView } from '../core/types';
-import { blocksSaving, type CanvasConfig, type ConfigView } from '../core/config';
+import { blocksSaving, type CanvasConfig, type ConfigView, type RepoConfig } from '../core/config';
 import { Board } from './board';
 import { CanvasRuntime, type StartFailure } from './canvas';
 import { Config, readConfigFile } from './config';
@@ -18,7 +18,6 @@ import { git } from './git';
 let dir: string;
 let store: Store;
 let web: string;
-let api: string;
 let file: string;
 let restarts: number;
 let applied: number;
@@ -46,7 +45,6 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-config-'));
   store = new Store(':memory:');
   web = repo('web');
-  api = repo('api');
   file = join(dir, 'home', 'canvases.json');
   restarts = 0;
   applied = 0;
@@ -56,7 +54,7 @@ afterEach(() => removeDir(dir));
 
 describe("Obeya's configuration", () => {
   test('says what each canvas amounts to: its id, name, repositories and where their workers work', async () => {
-    api = gitRepo(join(dir, 'api-own'), { '.obeya/settings.json': '{ "workspaces": "clones" }\n' });
+    const api = gitRepo(join(dir, 'api-own'), { '.obeya/settings.json': '{ "workspaces": "clones" }\n' });
     const c = config('args', [{ name: 'Produkt', repos: [{ path: web }, { path: api }] }], ['produkt']);
     expect(c.view()).toMatchObject({ file, source: 'args', running: ['produkt'], restarting: false, server: { port: 4417, restarts: true } });
     const checked = await c.checkSaved();
@@ -74,6 +72,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('a repository whose configuration names clones works in clones, whatever its settings say', async () => {
+    const api = repo('api');
     const c = config('file', []);
     const mode = async (r: object) => (await c.check([{ repos: [{ path: web, ...r }] }])).resolved[0]!.repos[0]!.workspaces;
     expect(await mode({})).toBe('worktrees');
@@ -130,6 +129,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('finds what keeps a configuration from working, by canvas and repository', async () => {
+    const api = repo('api');
     const c = config('file', []);
     const { problems } = (await c.check([
       { name: 'A', repos: [{ path: web }, { path: join(dir, 'nowhere') }] },
@@ -200,6 +200,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('hosts: tidied, only for a repository with clones whose work goes out through its remote, one machine per name', async () => {
+    const api = repo('api');
     const c = config('file', []);
     Bun.spawnSync(['git', '-C', web, 'remote', 'add', 'origin', 'https://github.com/acme/web.git']);
     const host = { name: 'Box', ssh: 'me@box.local', root: '~/obeya/web', clones: 2 };
@@ -218,6 +219,7 @@ describe("Obeya's configuration", () => {
   });
 
   test("a repository on GitHub offers the accounts gh is logged into there; one set that gh lacks is a problem that blocks nothing; it stays this machine's", async () => {
+    const api = repo('api');
     const gh = join(dir, 'gh');
     mkdirSync(gh);
     writeFileSync(join(gh, 'hosts.yml'), 'github.com:\n    users:\n        alice:\n        work-alice:\n    user: alice\n');
@@ -272,6 +274,7 @@ describe("Obeya's configuration", () => {
   });
 
   test("keeps a canvas's home repository: leaving it out is a problem, moving it is not", async () => {
+    const api = repo('api');
     store.ensureCanvas('produkt', 'Produkt');
     store.setSetting('produkt', 'home_repo', 'web');
     const c = config('file', []);
@@ -283,6 +286,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('saves a configuration that works, tidied, and starts Obeya again; one with problems is refused', async () => {
+    const api = repo('api');
     const c = config('args', [{ repos: [{ path: web }] }]);
     await expect(c.save([{ repos: [{ path: join(dir, 'nowhere') }] }])).rejects.toThrow();
     expect(existsSync(file)).toBe(false);
@@ -309,6 +313,7 @@ describe("Obeya's configuration", () => {
   });
 
   test("saved from the file, the running canvases take it over without a restart: settings tidied, canvases and repositories as they come", async () => {
+    const api = repo('api');
     mkdirSync(join(dir, 'home'));
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web }] }]));
     const c = config('file', [{ repos: [{ path: web }] }]);
@@ -331,6 +336,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('what does not run as configured is a problem at its canvas or repository that blocks nothing; "Try again" has the canvases take the configuration over again', async () => {
+    const api = repo('api');
     mkdirSync(join(dir, 'home'));
     const saved = [{ name: 'Web', repos: [{ path: web }] }, { name: 'API', repos: [{ path: api }, { path: web }] }];
     writeFileSync(file, JSON.stringify(saved));
@@ -636,6 +642,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('shows the file when Obeya runs from it, the command line until something is saved', async () => {
+    const api = repo('api');
     mkdirSync(join(dir, 'home'));
     writeFileSync(file, JSON.stringify([{ name: 'Aus Datei', repos: [{ path: web }] }]));
     expect(config('file', []).view().canvases).toEqual([{ name: 'Aus Datei', repos: [{ path: web }] }]);
@@ -643,6 +650,7 @@ describe("Obeya's configuration", () => {
   });
 
   test('a check reads each repository once, all of them at once, and never makes the server wait for git', async () => {
+    const api = repo('api');
     const c = config('file', []);
     const clone = join(dir, 'web-clone');
     gitClone(web, clone);
@@ -680,17 +688,28 @@ describe("Obeya's configuration", () => {
 
 describe('the configuration over HTTP', () => {
   let server: ReturnType<typeof serve>;
-  let canvas: CanvasRuntime;
-  beforeEach(async () => {
-    const c = config('args', [{ repos: [{ path: web }] }], ['web']);
-    canvas = await CanvasRuntime.start({ repos: [{ path: web }] }, { store, home: dir, runtime: new FakeRuntime(), forge: noForge, config: c });
+  let c: Config;
+  let canvas: CanvasRuntime | undefined;
+  const served = () => {
     // not the machine's lock: a demo another agent renders meanwhile would hold up the sample
     const demoSettings = new DemoSettingsDialog({ home: dir, ttsLock: join(dir, 'tts.lock') });
-    server = serve([canvas], 0, { transcriber: silent, config: c, demoSettings });
+    server = serve(canvas ? [canvas] : [], 0, { transcriber: silent, config: c, demoSettings });
+  };
+  /** Serves the canvas "web" too, its repository as `r` has it beside its path: most of what is served here needs no canvas. */
+  const open = async (r: Partial<RepoConfig> = {}) => {
+    canvas = await CanvasRuntime.start({ repos: [{ path: web, ...r }] }, { store, home: dir, runtime: new FakeRuntime(), forge: noForge, config: c });
+    server.stop(true);
+    served();
+    return canvas;
+  };
+  beforeEach(() => {
+    c = config('args', [{ repos: [{ path: web }] }], ['web']);
+    canvas = undefined;
+    served();
   });
   afterEach(() => {
     server.stop(true);
-    canvas.shutdown();
+    canvas?.shutdown();
   });
   const { fetch } = asOwner(() => server);
   const call = async (method: string, path: string, body?: unknown) => {
@@ -699,6 +718,7 @@ describe('the configuration over HTTP', () => {
   };
 
   test('reads, checks and saves it', async () => {
+    const api = repo('api');
     const view = (await call('GET', '/api/config')).body as unknown as ConfigView;
     expect(view.canvases).toEqual([{ repos: [{ path: web }] }]);
     expect(view.running).toEqual(['web']);
@@ -715,6 +735,7 @@ describe('the configuration over HTTP', () => {
   });
 
   test('makes the card that fills in the settings of a repository, once while it is open', async () => {
+    await open();
     const made = await call('POST', '/api/c/web/adapter-setup', { repo: 'web' });
     expect(made).toMatchObject({ status: 200, body: { title: 'Obeya für web einrichten', state: 'planned' } });
     expect(made.body.body).toContain('obeya:settings');
@@ -854,6 +875,8 @@ describe('the configuration over HTTP', () => {
   });
 
   test('a configuration command of the Coordinator saves it after the undo window', async () => {
+    const api = repo('api');
+    const canvas = await open({ git: false });
     await canvas.run({ do: 'configure', canvases: [{ repos: [{ path: web }, { path: api }] }] });
     expect(readConfigFile(file)).toEqual([{ repos: [{ path: web }, { path: api }] }]);
     expect(restarts).toBe(1);
@@ -862,6 +885,7 @@ describe('the configuration over HTTP', () => {
 
 describe('a change the Coordinator makes', () => {
   test('keeps a canvas over a folder without git as it is while it adds a repository to another canvas', async () => {
+    const api = repo('api');
     const docs = join(dir, 'Dokumente');
     mkdirSync(docs);
     const saved: CanvasConfig[] = [{ repos: [{ path: web }] }, { repos: [{ path: docs, git: false }] }];

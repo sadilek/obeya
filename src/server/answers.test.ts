@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 eachTest({
   files: { 'docs/plan/pr-loop.md': '# PR-Loop\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [x] **W1:** PR-Phase.\n- [ ] **W4:** Live im Shop. Mit dem Go des Owners.\n' },
+  repo: { git: false },
   deps: () => ({ permissionMode: 'acceptEdits', limitMargin: 10, voicing: voice.voicing }),
 });
 const listen = () => board().onNotice((n) => notices.push(n));
@@ -276,7 +277,7 @@ describe('a look-up the usage limit stops', () => {
   test('waits under its question in the sheet and answers once the limit lifts, after a restart too', async () => {
     await say('was steht im plan zu login?', {}, 'look_up', { question: 'What does the plan say about login?', confirm: 'Moment.' });
     let a = answerer();
-    limit(a, 20);
+    limit(a, 60_000);
     await settle();
     // no answer that it failed: the sheet says when it goes on
     const talk = () => board().snapshot().talk.at(-1)!;
@@ -291,8 +292,7 @@ describe('a look-up the usage limit stops', () => {
     expect(talk().limitedUntil).toBeUndefined();
     limit(a, 20);
     expect(talk().limitedUntil).toBeDefined();
-    await settle(60);
-    expect(a.inbox.at(-1)).toContain('The usage limit that stopped your last turn has reset');
+    await until(() => a.inbox.at(-1)!.includes('The usage limit that stopped your last turn has reset'));
     expect(talk().limitedUntil).toBeUndefined();
     a.call('answer_owner', { text: 'Der Plan sagt nichts dazu.' });
     a.emit({ type: 'idle' });
@@ -312,7 +312,7 @@ describe('a look-up the usage limit stops', () => {
     expect(board().events(w4.id).at(-1)).toMatchObject({ kind: 'state', author: 'obeya' });
     expect(board().events(w4.id).at(-1)!.text).toStartWith('Das Nutzungslimit ist erreicht. Obeya schlägt das um ');
     expect(board().events(w4.id).some((e) => e.text.includes('hit your'))).toBe(false);
-    await settle(60);
+    await until(() => a.inbox.at(-1)!.includes('The usage limit that stopped your last turn has reset'));
     a.call('answer_owner', { text: 'Er fragt nach dem Go.' });
     a.emit({ type: 'idle' });
     await settle();

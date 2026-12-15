@@ -2,13 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import { needsYou } from '../core/card';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { board, canvas, dir, eachTest, item, main, restart, runtime, settle } from './canvas-fixture';
+import { board, canvas, type CanvasSetup, dir, eachTest, item, main, restart, runtime, settle } from './canvas-fixture';
 import { ANSWERED } from './to-obeya';
 import { Explorers } from './explorers';
 import { commit, type FakeSession, heard, identify, until } from './testing';
 import { git } from './git';
 
-eachTest({ repo: { settings: { land: 'pr' } }, deps: () => ({ permissionMode: 'acceptEdits', limitMargin: 10 }) });
+const deps = () => ({ permissionMode: 'acceptEdits' as const, limitMargin: 10 });
+/** The canvas of the tests that need no repository: what is said about an idea and decided on it. */
+const FOLDER: CanvasSetup = { repo: { git: false }, deps };
+/** That of those where a worker's branch or plan doc counts, with clones for the prototypes that run side by side. */
+const REPO: CanvasSetup = { repo: { settings: { land: 'main' }, clones: 4 }, deps };
 
 /** A plan doc lands on main, and Obeya reads it from there. */
 const landDoc = async (file: string, text: string) => {
@@ -27,39 +31,13 @@ const turn = (s: FakeSession, reply: string, extra?: () => void) => {
 };
 
 describe('an idea', () => {
+  eachTest(FOLDER);
+
   test('starts as an idea: no worker, no workspace, nothing with the Coordinator', () => {
     const i = idea();
     expect(item(i.id)).toMatchObject({ state: 'idea', idea: { status: 'open', brief: '', thinking: false, yourTurn: false, questions: [] } });
     expect(runtime.sessions).toHaveLength(0);
     expect(() => canvas.act(i.id, { action: 'start' })).toThrow('only a planned card can be started');
-  });
-
-  test('is discussed with an agent that has a worker’s tools, keeps the brief and records decisions', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Lass uns das durchdenken.' });
-    const s = explorer();
-    // it checks what the text does not say (git, gh, the web) in the workers' permission mode
-    expect(s.spec).toMatchObject({ permissionMode: 'acceptEdits', cwd: canvas.repos[0]!.read.path });
-    expect(s.spec.readOnly).toBeUndefined();
-    expect(s.spec.system).toContain('You have the tools a worker has');
-    expect(s.spec.system).toContain('Nothing you do yourself starts work.');
-    expect(canvas.repos[0]!.read.path).not.toBe(main);
-    expect(s.spec.resume).toBeUndefined();
-    expect(s.inbox[0]).toContain('The idea: “Export für Vermieter”.');
-    expect(s.inbox[0]).toContain('Vermieter wollen ihre Zählerstände.');
-    expect(s.inbox[0]).toContain('Lass uns das durchdenken.');
-    expect(item(i.id).idea!.thinking).toBe(true);
-    turn(s, 'CSV oder PDF?', () => {
-      s.call('update_brief', { brief: '**Ziel:** Vermieter exportieren Zählerstände.' });
-      s.call('record_decision', { question: 'Format?', answer: 'CSV' });
-    });
-    expect(s.closed).toBe(true);
-    expect(item(i.id).idea).toEqual({ status: 'open', brief: '**Ziel:** Vermieter exportieren Zählerstände.', thinking: false, yourTurn: true, questions: [], variants: [], mocks: [] });
-    expect(talk(i.id)).toEqual([
-      ['owner', 'Lass uns das durchdenken.'],
-      ['explorer', 'CSV oder PDF?'],
-    ]);
-    expect(board().decisions(null)).toMatchObject([{ card_id: i.id, question: 'Format?', answer: 'CSV', by: 'owner' }]);
   });
 
   test("asks whether to switch once the safeguards of its agent's model stop it, and gets the reply from the other model", () => {
@@ -150,42 +128,6 @@ describe('an idea', () => {
     expect(later).not.toBe(first);
     expect(later.spec.resume).toBe('sess-1');
     expect(later.inbox).toEqual(['The owner says:\n\nDrittens.']);
-  });
-
-  test('a session from scratch of an idea discussed before hears where it stands: the brief, its mocks, its prototypes and the conversation so far', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Lass uns das durchdenken.' });
-    // a new idea has nothing to go on from
-    expect(explorer().inbox[0]).not.toContain('discussed before');
-    turn(explorer(), 'CSV oder PDF?', () => {
-      explorer().call('update_brief', { brief: '**Varianten:** A CSV, B PDF.', mocks: [{ title: 'A CSV', html: '<pre>a;b</pre>' }] });
-      explorer().call('plan_prototypes', { prototypes: [{ approach: 'B PDF', show: 'Ein PDF mit Zählerständen.' }] });
-      // said during the turn, it is read after the reply
-      canvas.act(i.id, { action: 'discuss', text: 'Und für Mieter?' });
-    });
-    turn(explorer(), 'Mieter später.');
-    // however much the agents did since
-    for (let n = 0; n < 600; n++) board().log(i.id, 'activity', 'explorer', `Liest Datei ${n}`);
-    canvas.act(i.id, { action: 'prototype', text: 'Den Export-Knopf.' });
-    await settle();
-    const [prototype] = board()
-      .snapshot()
-      .items.filter((x) => x.prototypeOf === i.id);
-    // the session is gone (Claude pruned it after weeks, say)
-    board().work(i.id, { session_id: null });
-    canvas.act(i.id, { action: 'discuss', text: 'Eher CSV.' });
-    const s = explorer();
-    expect(s.spec.resume).toBeUndefined();
-    const first = s.inbox[0]!;
-    expect(first).toContain('The idea: “Export für Vermieter”.');
-    expect(first).toContain('The brief as you left it:\n\n**Varianten:** A CSV, B PDF.');
-    expect(first).toContain('“A CSV”');
-    expect(first).toContain('- B PDF: Ein PDF mit Zählerständen.');
-    expect(first).toContain(`- “${prototype!.title}”, being built`);
-    expect(first).toContain('Owner: Lass uns das durchdenken.\n\nYou: CSV oder PDF?\n\nOwner: Und für Mieter?\n\nYou: Mieter später.');
-    // what the owner says now comes once, after where the idea stands
-    expect(first.endsWith('The owner says:\n\nEher CSV.')).toBe(true);
-    expect(first).not.toContain('Owner: Eher CSV.');
   });
 
   test('what the owner says in reply to a message of the discussion points the agent at it', () => {
@@ -527,20 +469,6 @@ describe('an idea', () => {
     expect(explorer().spec).toMatchObject({ resume: 'codex:t1', harness: 'codex' });
   });
 
-  test('its prototypes and the task split off it run on what was chosen for it', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'sonnet', effort: 'low' } });
-    canvas.act(i.id, { action: 'discuss', text: 'Los.' });
-    turn(explorer(), 'Gut.', () => explorer().call('plan_split', { title: 'CSV-Export', brief: 'Exportiere CSV.' }));
-    canvas.act(i.id, { action: 'splitOff' });
-    const task = board().items().find((x) => x.title === 'CSV-Export')!;
-    expect(task.agent).toEqual({ harness: 'claude', model: 'sonnet', effort: 'low' });
-    canvas.act(i.id, { action: 'prototype', text: 'Den Export-Knopf.' });
-    const prototype = board().items().find((x) => x.prototypeOf === i.id)!;
-    expect(prototype.agent).toEqual({ harness: 'claude', model: 'sonnet', effort: 'low' });
-    await settle();
-  });
-
   test('its agent shows variants as mocks, in its reply and under the brief, and the worker who builds it gets them', async () => {
     const i = idea();
     canvas.act(i.id, { action: 'discuss', text: 'Wie sähe der Knopf aus?' });
@@ -578,84 +506,6 @@ describe('an idea', () => {
     canvas.act(i.id, { action: 'discuss', text: 'Ohne Mock.' });
     turn(explorer(), 'Gut.', () => explorer().call('update_brief', { brief: 'x', mocks: [] }));
     expect(item(i.id).idea!.mocks).toEqual([]);
-  });
-
-  test('a big idea becomes a project: a worker starts on its plan doc at once, on the idea’s card', async () => {
-    const i = idea();
-    board().setIdea(i.id, { brief: '**Ziel:** Vermieterportal.' });
-    canvas.act(i.id, { action: 'planDoc' });
-    const c = item(i.id);
-    expect(c).toMatchObject({ state: 'planned', title: 'Export für Vermieter', becomesProject: true, brief: '**Ziel:** Vermieterportal.', queue: { checking: true } });
-    expect(c.body).toContain('`docs/plan/`');
-    expect(c.body).toContain('## Workstreams');
-    expect(c.body).toContain('**Ziel:** Vermieterportal.');
-    await settle();
-    expect(item(i.id).state).toBe('working');
-    const worker = runtime.withTool('ready_for_review')[0]!;
-    expect(worker.inbox[0]).toContain('**Ziel:** Vermieterportal.');
-  });
-
-  test('a planned task of the owner’s becomes a project the same way, on its own card', async () => {
-    const c = board().create({ title: 'Mandanten', body: 'Jeder Kunde bekommt eigene Daten.', x: 0, y: 0 });
-    board().work(c.id, { images: JSON.stringify(['shot.png']) });
-    canvas.act(c.id, { action: 'planDoc' });
-    const t = item(c.id);
-    expect(t).toMatchObject({ state: 'planned', title: 'Mandanten', becomesProject: true, queue: { checking: true }, images: ['shot.png'] });
-    expect(t.brief).toBeUndefined();
-    expect(t.body).toContain('Schreibe aus dieser Aufgabe ein Plan-Doc in `docs/plan/`');
-    expect(t.body).toContain('an die Stelle dieser Aufgabe tritt');
-    expect(t.body).toContain('Aufgabe: „Mandanten“\n\nJeder Kunde bekommt eigene Daten.');
-    expect(board().decisionsOn(c.id).map((d) => [d.question, d.answer])).toEqual([['Aufgabe „Mandanten“: wie weiter?', 'Als Projekt: erst ein Plan-Doc mit Workstreams.']]);
-    expect(board().events(c.id).at(-1)!.text).toBe('Als Projekt: Ein Agent schreibt das Plan-Doc; ist es gelandet, tritt das Projekt an die Stelle der Aufgabe.');
-    await settle();
-    expect(item(c.id).state).toBe('working');
-    const worker = runtime.withTool('ready_for_review')[0]!;
-    expect(worker.inbox[0]).toContain('Jeder Kunde bekommt eigene Daten.');
-    expect(worker.inbox[0]).toContain('## Workstreams');
-    // once decided, and on a task someone has worked on, it is refused
-    expect(() => canvas.act(c.id, { action: 'planDoc' })).toThrow(expect.objectContaining({ code: 'notPlannable' }));
-    const worked = board().create({ title: 'Schon begonnen', x: 0, y: 0 });
-    board().work(worked.id, { branch: 'obeya/x' });
-    expect(() => canvas.act(worked.id, { action: 'planDoc' })).toThrow(expect.objectContaining({ code: 'notPlannable' }));
-  });
-
-  test('with its plan folder outside the repository, the worker writes the doc there under the name Obeya gives, and the project takes the idea’s place once approved', async () => {
-    const plans = join(dir, 'private-plans');
-    mkdirSync(plans);
-    writeFileSync(join(plans, 'export-fur-vermieter.md'), '# Schon da\n');
-    await restart({ repo: { settings: { land: 'pr', planDocs: { dir: plans, exclude: [] } } } });
-    const i = idea();
-    canvas.act(i.id, { action: 'planDoc' });
-    const file = `${plans.replaceAll('\\', '/')}/export-fur-vermieter-2.md`;
-    expect(item(i.id).body).toContain(`ein Plan-Doc als \`${file}\`, in einem Ordner dieses Rechners außerhalb des Repositorys,`);
-    expect(item(i.id).body).not.toContain('Verweis darauf');
-    expect(JSON.parse(board().row(i.id).plan_docs!)).toEqual([file]);
-    // another card of the same title, planned before that doc is written, gets a name of its own
-    const twin = board().create({ title: 'Export für Vermieter', x: 0, y: 400 });
-    canvas.act(twin.id, { action: 'planDoc' });
-    expect(item(twin.id).body).toContain('export-fur-vermieter-3.md');
-    await settle();
-    const worker = runtime.withTool('ready_for_review')[0]!;
-    // the folder is the worker's to write in, as its workspace
-    expect(worker.spec.dirs).toEqual([plans.replaceAll('\\', '/')]);
-    writeFileSync(file, '# Export\n\n## Ziel\n\nExport.\n\n## Workstreams\n\n- [ ] **W1:** CSV. Zuerst.\n');
-    board().docsChanged();
-    // read at once, the doc is a project, but the idea stays until the owner approves it
-    const project = board().snapshot().items.find((x) => x.kind === 'project' && x.title === 'Export')!;
-    expect(project.plan!.file).toBe(file);
-    expect(project.origin).toBeUndefined();
-    const demo = join(dir, 'demo');
-    mkdirSync(demo);
-    writeFileSync(join(demo, 'index.html'), '<p>Plan</p>');
-    await worker.call('ready_for_review', { summary: 'Plan geschrieben.', demo: { dir: demo, kind: 'html', page: { title: 'Export', text: 'Ein Plan.' } } });
-    worker.emit({ type: 'idle' });
-    await canvas.act(i.id, { action: 'approve' });
-    // nothing is in the branch: approved, the card is done without a pull request
-    expect(board().row(i.id).state).toBe('done');
-    worker.emit({ type: 'idle' });
-    expect(board().item(project.id)!.origin).toBe(i.id);
-    expect(board().item(i.id)).toBeUndefined();
-    expect(board().projectOf(i.id)!.id).toBe(project.id);
   });
 
   test('parked or dropped it keeps its brief; talking to it opens it again', () => {
@@ -975,7 +825,170 @@ describe('an idea', () => {
   });
 });
 
+describe('an idea in a repository', () => {
+  // whose work goes out as pull requests: the agents that look into an idea read a read tree, not the checkout
+  eachTest({ ...REPO, repo: { settings: { land: 'pr' } } });
+
+  test('is discussed with an agent that has a worker’s tools, keeps the brief and records decisions', () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Lass uns das durchdenken.' });
+    const s = explorer();
+    // it checks what the text does not say (git, gh, the web) in the workers' permission mode
+    expect(s.spec).toMatchObject({ permissionMode: 'acceptEdits', cwd: canvas.repos[0]!.read.path });
+    expect(s.spec.readOnly).toBeUndefined();
+    expect(s.spec.system).toContain('You have the tools a worker has');
+    expect(s.spec.system).toContain('Nothing you do yourself starts work.');
+    expect(canvas.repos[0]!.read.path).not.toBe(main);
+    expect(s.spec.resume).toBeUndefined();
+    expect(s.inbox[0]).toContain('The idea: “Export für Vermieter”.');
+    expect(s.inbox[0]).toContain('Vermieter wollen ihre Zählerstände.');
+    expect(s.inbox[0]).toContain('Lass uns das durchdenken.');
+    expect(item(i.id).idea!.thinking).toBe(true);
+    turn(s, 'CSV oder PDF?', () => {
+      s.call('update_brief', { brief: '**Ziel:** Vermieter exportieren Zählerstände.' });
+      s.call('record_decision', { question: 'Format?', answer: 'CSV' });
+    });
+    expect(s.closed).toBe(true);
+    expect(item(i.id).idea).toEqual({ status: 'open', brief: '**Ziel:** Vermieter exportieren Zählerstände.', thinking: false, yourTurn: true, questions: [], variants: [], mocks: [] });
+    expect(talk(i.id)).toEqual([
+      ['owner', 'Lass uns das durchdenken.'],
+      ['explorer', 'CSV oder PDF?'],
+    ]);
+    expect(board().decisions(null)).toMatchObject([{ card_id: i.id, question: 'Format?', answer: 'CSV', by: 'owner' }]);
+  });
+
+  test('a session from scratch of an idea discussed before hears where it stands: the brief, its mocks, its prototypes and the conversation so far', async () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'discuss', text: 'Lass uns das durchdenken.' });
+    // a new idea has nothing to go on from
+    expect(explorer().inbox[0]).not.toContain('discussed before');
+    turn(explorer(), 'CSV oder PDF?', () => {
+      explorer().call('update_brief', { brief: '**Varianten:** A CSV, B PDF.', mocks: [{ title: 'A CSV', html: '<pre>a;b</pre>' }] });
+      explorer().call('plan_prototypes', { prototypes: [{ approach: 'B PDF', show: 'Ein PDF mit Zählerständen.' }] });
+      // said during the turn, it is read after the reply
+      canvas.act(i.id, { action: 'discuss', text: 'Und für Mieter?' });
+    });
+    turn(explorer(), 'Mieter später.');
+    // however much the agents did since
+    for (let n = 0; n < 600; n++) board().log(i.id, 'activity', 'explorer', `Liest Datei ${n}`);
+    canvas.act(i.id, { action: 'prototype', text: 'Den Export-Knopf.' });
+    await settle();
+    const [prototype] = board()
+      .snapshot()
+      .items.filter((x) => x.prototypeOf === i.id);
+    // the session is gone (Claude pruned it after weeks, say)
+    board().work(i.id, { session_id: null });
+    canvas.act(i.id, { action: 'discuss', text: 'Eher CSV.' });
+    const s = explorer();
+    expect(s.spec.resume).toBeUndefined();
+    const first = s.inbox[0]!;
+    expect(first).toContain('The idea: “Export für Vermieter”.');
+    expect(first).toContain('The brief as you left it:\n\n**Varianten:** A CSV, B PDF.');
+    expect(first).toContain('“A CSV”');
+    expect(first).toContain('- B PDF: Ein PDF mit Zählerständen.');
+    expect(first).toContain(`- “${prototype!.title}”, being built`);
+    expect(first).toContain('Owner: Lass uns das durchdenken.\n\nYou: CSV oder PDF?\n\nOwner: Und für Mieter?\n\nYou: Mieter später.');
+    // what the owner says now comes once, after where the idea stands
+    expect(first.endsWith('The owner says:\n\nEher CSV.')).toBe(true);
+    expect(first).not.toContain('Owner: Eher CSV.');
+  });
+
+  test('its prototypes and the task split off it run on what was chosen for it', async () => {
+    const i = idea();
+    canvas.act(i.id, { action: 'agent', agent: { harness: 'claude', model: 'sonnet', effort: 'low' } });
+    canvas.act(i.id, { action: 'discuss', text: 'Los.' });
+    turn(explorer(), 'Gut.', () => explorer().call('plan_split', { title: 'CSV-Export', brief: 'Exportiere CSV.' }));
+    canvas.act(i.id, { action: 'splitOff' });
+    const task = board().items().find((x) => x.title === 'CSV-Export')!;
+    expect(task.agent).toEqual({ harness: 'claude', model: 'sonnet', effort: 'low' });
+    canvas.act(i.id, { action: 'prototype', text: 'Den Export-Knopf.' });
+    const prototype = board().items().find((x) => x.prototypeOf === i.id)!;
+    expect(prototype.agent).toEqual({ harness: 'claude', model: 'sonnet', effort: 'low' });
+    await settle();
+  });
+
+  test('a big idea becomes a project: a worker starts on its plan doc at once, on the idea’s card', async () => {
+    const i = idea();
+    board().setIdea(i.id, { brief: '**Ziel:** Vermieterportal.' });
+    canvas.act(i.id, { action: 'planDoc' });
+    const c = item(i.id);
+    expect(c).toMatchObject({ state: 'planned', title: 'Export für Vermieter', becomesProject: true, brief: '**Ziel:** Vermieterportal.', queue: { checking: true } });
+    expect(c.body).toContain('`docs/plan/`');
+    expect(c.body).toContain('## Workstreams');
+    expect(c.body).toContain('**Ziel:** Vermieterportal.');
+    await settle();
+    expect(item(i.id).state).toBe('working');
+    const worker = runtime.withTool('ready_for_review')[0]!;
+    expect(worker.inbox[0]).toContain('**Ziel:** Vermieterportal.');
+  });
+
+  test('a planned task of the owner’s becomes a project the same way, on its own card', async () => {
+    const c = board().create({ title: 'Mandanten', body: 'Jeder Kunde bekommt eigene Daten.', x: 0, y: 0 });
+    board().work(c.id, { images: JSON.stringify(['shot.png']) });
+    canvas.act(c.id, { action: 'planDoc' });
+    const t = item(c.id);
+    expect(t).toMatchObject({ state: 'planned', title: 'Mandanten', becomesProject: true, queue: { checking: true }, images: ['shot.png'] });
+    expect(t.brief).toBeUndefined();
+    expect(t.body).toContain('Schreibe aus dieser Aufgabe ein Plan-Doc in `docs/plan/`');
+    expect(t.body).toContain('an die Stelle dieser Aufgabe tritt');
+    expect(t.body).toContain('Aufgabe: „Mandanten“\n\nJeder Kunde bekommt eigene Daten.');
+    expect(board().decisionsOn(c.id).map((d) => [d.question, d.answer])).toEqual([['Aufgabe „Mandanten“: wie weiter?', 'Als Projekt: erst ein Plan-Doc mit Workstreams.']]);
+    expect(board().events(c.id).at(-1)!.text).toBe('Als Projekt: Ein Agent schreibt das Plan-Doc; ist es gelandet, tritt das Projekt an die Stelle der Aufgabe.');
+    await settle();
+    expect(item(c.id).state).toBe('working');
+    const worker = runtime.withTool('ready_for_review')[0]!;
+    expect(worker.inbox[0]).toContain('Jeder Kunde bekommt eigene Daten.');
+    expect(worker.inbox[0]).toContain('## Workstreams');
+    // once decided, and on a task someone has worked on, it is refused
+    expect(() => canvas.act(c.id, { action: 'planDoc' })).toThrow(expect.objectContaining({ code: 'notPlannable' }));
+    const worked = board().create({ title: 'Schon begonnen', x: 0, y: 0 });
+    board().work(worked.id, { branch: 'obeya/x' });
+    expect(() => canvas.act(worked.id, { action: 'planDoc' })).toThrow(expect.objectContaining({ code: 'notPlannable' }));
+  });
+
+  test('with its plan folder outside the repository, the worker writes the doc there under the name Obeya gives, and the project takes the idea’s place once approved', async () => {
+    const plans = join(dir, 'private-plans');
+    mkdirSync(plans);
+    writeFileSync(join(plans, 'export-fur-vermieter.md'), '# Schon da\n');
+    await restart({ repo: { settings: { land: 'pr', planDocs: { dir: plans, exclude: [] } } } });
+    const i = idea();
+    canvas.act(i.id, { action: 'planDoc' });
+    const file = `${plans.replaceAll('\\', '/')}/export-fur-vermieter-2.md`;
+    expect(item(i.id).body).toContain(`ein Plan-Doc als \`${file}\`, in einem Ordner dieses Rechners außerhalb des Repositorys,`);
+    expect(item(i.id).body).not.toContain('Verweis darauf');
+    expect(JSON.parse(board().row(i.id).plan_docs!)).toEqual([file]);
+    // another card of the same title, planned before that doc is written, gets a name of its own
+    const twin = board().create({ title: 'Export für Vermieter', x: 0, y: 400 });
+    canvas.act(twin.id, { action: 'planDoc' });
+    expect(item(twin.id).body).toContain('export-fur-vermieter-3.md');
+    await settle();
+    const worker = runtime.withTool('ready_for_review')[0]!;
+    // the folder is the worker's to write in, as its workspace
+    expect(worker.spec.dirs).toEqual([plans.replaceAll('\\', '/')]);
+    writeFileSync(file, '# Export\n\n## Ziel\n\nExport.\n\n## Workstreams\n\n- [ ] **W1:** CSV. Zuerst.\n');
+    board().docsChanged();
+    // read at once, the doc is a project, but the idea stays until the owner approves it
+    const project = board().snapshot().items.find((x) => x.kind === 'project' && x.title === 'Export')!;
+    expect(project.plan!.file).toBe(file);
+    expect(project.origin).toBeUndefined();
+    const demo = join(dir, 'demo');
+    mkdirSync(demo);
+    writeFileSync(join(demo, 'index.html'), '<p>Plan</p>');
+    await worker.call('ready_for_review', { summary: 'Plan geschrieben.', demo: { dir: demo, kind: 'html', page: { title: 'Export', text: 'Ein Plan.' } } });
+    worker.emit({ type: 'idle' });
+    await canvas.act(i.id, { action: 'approve' });
+    // nothing is in the branch: approved, the card is done without a pull request
+    expect(board().row(i.id).state).toBe('done');
+    worker.emit({ type: 'idle' });
+    expect(board().item(project.id)!.origin).toBe(i.id);
+    expect(board().item(i.id)).toBeUndefined();
+    expect(board().projectOf(i.id)!.id).toBe(project.id);
+  });
+});
+
 describe('a prototype', () => {
+  eachTest(REPO);
+
   const demoDir = (name = 'demo') => {
     const d = join(dir, name);
     mkdirSync(d, { recursive: true });
@@ -1059,7 +1072,6 @@ describe('a prototype', () => {
   });
 
   test('several run side by side, each with its approach, and the idea shows every demo', async () => {
-    await restart({ repo: { clones: 3 } });
     const i = idea('Logo für Obeya');
     canvas.act(i.id, { action: 'prototype', text: 'Wortmarke: der Name in eigener Schrift' });
     canvas.act(i.id, { action: 'prototype', text: 'Bildmarke' });
@@ -1087,7 +1099,6 @@ describe('a prototype', () => {
   });
 
   test('a second prototype with the same approach is numbered', async () => {
-    await restart({ repo: { clones: 2 } });
     const i = idea();
     canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
     await settle();
@@ -1098,7 +1109,6 @@ describe('a prototype', () => {
   });
 
   test('starting one takes the suggestion off the idea, and a prototype is no step while every planned one is being built', async () => {
-    await restart({ repo: { clones: 4 } });
     const i = idea('Leinwand ordnen');
     canvas.act(i.id, { action: 'discuss', text: 'Erst sehen?' });
     explorer().call('reply', { text: 'Erst messen.', next: { step: 'prototype', why: 'Erst die Zahlen.' } });
@@ -1139,7 +1149,6 @@ describe('a prototype', () => {
   });
 
   test('the variants its agent planned start at once, one prototype each, and none twice', async () => {
-    await restart({ repo: { clones: 4 } });
     const i = idea('Leinwand ordnen');
     canvas.act(i.id, { action: 'discuss', text: 'Zeig mir alle drei.' });
     turn(explorer(), 'Drei Prototypen geplant.', () =>
@@ -1178,7 +1187,6 @@ describe('a prototype', () => {
   });
 
   test('"Build this prototype" builds the idea on its branch; the others are discarded', async () => {
-    await restart({ repo: { clones: 3 } });
     const i = idea();
     board().setIdea(i.id, { brief: '**Ziel:** CSV-Export.' });
     canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
@@ -1285,7 +1293,6 @@ describe('a prototype', () => {
   });
 
   test('"Plan as a project" keeps the prototypes until the project stands; then the one its plan doc names goes to its workstream, and the others are discarded', async () => {
-    await restart({ repo: { clones: 3 } });
     const i = idea('Webseite');
     board().setIdea(i.id, { brief: '**Ziel:** Eine Seite. Über die Variante entscheiden die Prototypen.' });
     canvas.act(i.id, { action: 'prototype', text: 'Film zuerst' });
@@ -1366,7 +1373,6 @@ describe('a prototype', () => {
   });
 
   test('the plan doc for an idea with prototypes is handed over only once it says clearly which one a workstream builds on', async () => {
-    await restart({ repo: { clones: 3 } });
     const i = idea('Webseite');
     canvas.act(i.id, { action: 'prototype', text: 'Film zuerst' });
     canvas.act(i.id, { action: 'prototype', text: 'Manifest' });
@@ -1408,7 +1414,6 @@ describe('a prototype', () => {
   });
 
   test('"Split off a task" starts the settled part as a task of its own; the idea stays with its conversation and prototypes', async () => {
-    await restart({ repo: { clones: 3 } });
     const i = idea('Lese-Lern-App');
     const shot = canvas.images.save(new Uint8Array([1]), 'image/png');
     canvas.act(i.id, { action: 'discuss', text: 'So soll das Spiel aussehen.', images: [shot] });
@@ -1487,6 +1492,8 @@ describe('a prototype', () => {
 });
 
 describe('by voice', () => {
+  eachTest(FOLDER);
+
   const reader = () => runtime.withTool('act').at(-1)!;
 
   test('"Ich will über … nachdenken" makes an idea whose agent opens the discussion', async () => {
@@ -1616,6 +1623,44 @@ describe('by voice', () => {
     expect(item(i.id)).toMatchObject({ state: 'planned', body: '**Ziel:** CSV und PDF.' });
   });
 
+  test('"bau schon, was feststeht" builds the part its agent marked, and only then', async () => {
+    const i = idea();
+    const heard = canvas.commander.hear('bau schon mal, was feststeht', { card: i.id });
+    await settle();
+    expect(reader().call('act', { actions: [{ do: 'split_off', card: 'K1' }], confirm: 'Wird gebaut.' })).toContain('has marked no task to split off the idea');
+    reader().call('reply', { text: 'Der Agent hat noch keine Teilaufgabe markiert.' });
+    reader().emit({ type: 'idle' });
+    await heard;
+    board().setIdea(i.id, { split: { title: 'CSV-Export', brief: '**Ziel:** CSV.' }, next: { step: 'splitOff', why: 'CSV steht.' }, yourTurn: true });
+    const again = canvas.commander.hear('mach, was du vorschlägst', { card: i.id });
+    await settle();
+    expect(reader().inbox.at(-1)).toContain('its agent would split_off next: CSV steht.');
+    expect(reader().inbox.at(-1)).toContain('task its agent marked to split off now (split_off): "CSV-Export"');
+    reader().call('act', { actions: [{ do: 'split_off', card: 'K1' }], confirm: '„CSV-Export“ wird gebaut.' });
+    canvas.commander.arm((await again).token!);
+    await settle(30);
+    expect(item(i.id).state).toBe('idea');
+    expect(board().snapshot().items.find((x) => x.title === 'CSV-Export')).toMatchObject({ from: i.id, state: 'working' });
+  });
+
+  test('deciding on an idea waits for undo like any command', async () => {
+    const i = idea();
+    const heard = canvas.commander.hear('so bauen', { card: i.id });
+    await settle();
+    reader().call('act', { actions: [{ do: 'build', card: 'K1' }], confirm: '„Export für Vermieter“ wird gebaut.' });
+    const h = await heard;
+    expect(h.token).toBeTruthy();
+    canvas.commander.arm(h.token!);
+    expect(item(i.id).state).toBe('idea');
+    await settle(30);
+    expect(item(i.id).state).toBe('working');
+  });
+});
+
+describe('a prototype by voice', () => {
+  eachTest(REPO);
+  const reader = () => runtime.withTool('act').at(-1)!;
+
   test('"bau diesen Prototyp" waits for the reply of its idea’s agent', async () => {
     const i = idea();
     canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
@@ -1661,42 +1706,11 @@ describe('by voice', () => {
     await heard;
     expect(item(prototype.id).prototypeOf).toBe(i.id);
   });
-
-  test('"bau schon, was feststeht" builds the part its agent marked, and only then', async () => {
-    const i = idea();
-    const heard = canvas.commander.hear('bau schon mal, was feststeht', { card: i.id });
-    await settle();
-    expect(reader().call('act', { actions: [{ do: 'split_off', card: 'K1' }], confirm: 'Wird gebaut.' })).toContain('has marked no task to split off the idea');
-    reader().call('reply', { text: 'Der Agent hat noch keine Teilaufgabe markiert.' });
-    reader().emit({ type: 'idle' });
-    await heard;
-    board().setIdea(i.id, { split: { title: 'CSV-Export', brief: '**Ziel:** CSV.' }, next: { step: 'splitOff', why: 'CSV steht.' }, yourTurn: true });
-    const again = canvas.commander.hear('mach, was du vorschlägst', { card: i.id });
-    await settle();
-    expect(reader().inbox.at(-1)).toContain('its agent would split_off next: CSV steht.');
-    expect(reader().inbox.at(-1)).toContain('task its agent marked to split off now (split_off): "CSV-Export"');
-    reader().call('act', { actions: [{ do: 'split_off', card: 'K1' }], confirm: '„CSV-Export“ wird gebaut.' });
-    canvas.commander.arm((await again).token!);
-    await settle(30);
-    expect(item(i.id).state).toBe('idea');
-    expect(board().snapshot().items.find((x) => x.title === 'CSV-Export')).toMatchObject({ from: i.id, state: 'working' });
-  });
-
-  test('deciding on an idea waits for undo like any command', async () => {
-    const i = idea();
-    const heard = canvas.commander.hear('so bauen', { card: i.id });
-    await settle();
-    reader().call('act', { actions: [{ do: 'build', card: 'K1' }], confirm: '„Export für Vermieter“ wird gebaut.' });
-    const h = await heard;
-    expect(h.token).toBeTruthy();
-    canvas.commander.arm(h.token!);
-    expect(item(i.id).state).toBe('idea');
-    await settle(30);
-    expect(item(i.id).state).toBe('working');
-  });
 });
 
 describe('a new repository for an idea', () => {
+  eachTest(FOLDER);
+
   test("its agent picks one from the conversation, the whole value each time; the owner's pick on the card stands", async () => {
     const i = idea();
     canvas.act(i.id, { action: 'discuss', text: 'Bau es in ~/dev/super59, eigene Leinwand.' });
@@ -1716,6 +1730,8 @@ describe('a new repository for an idea', () => {
 });
 
 describe('an idea its agent snoozes', () => {
+  eachTest(FOLDER);
+
   const HOUR = 60 * 60_000;
   const later = (ms: number) => new Date(Date.now() + ms).toISOString();
   /** The owner asks the agent to look again daily; it replies and snoozes until tomorrow. */

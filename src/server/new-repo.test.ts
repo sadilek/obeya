@@ -6,7 +6,7 @@ import type { Notice } from '../core/types';
 import { Canvases } from './canvases';
 import { Config } from './config';
 import { Store } from './db';
-import { FakeRuntime, gitRepo, noForge, ownGlobalGitConfig, refusal, removeDir, until } from './testing';
+import { FakeRuntime, gitClone, gitRepo, noForge, ownGlobalGitConfig, plainFolder, refusal, removeDir, searchOnlyForPrograms, until } from './testing';
 import { git } from './git';
 import type { GithubForNewRepo } from './new-repo';
 
@@ -25,11 +25,12 @@ const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 // git's name and e-mail, which the first commit of a new repository is made under
 ownGlobalGitConfig('[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n');
+searchOnlyForPrograms();
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-new-repo-'));
-  const docs = gitRepo(join(dir, 'docs'));
-  const configs = [{ name: 'Docs', repos: [{ path: docs }] }];
+  // where the ideas are, which needs no repository
+  const configs = [{ name: 'Docs', repos: [{ path: plainFolder(join(dir, 'docs')), git: false as const }] }];
   writeFileSync(join(dir, 'canvases.json'), JSON.stringify(configs));
   store = new Store(':memory:');
   runtime = new FakeRuntime();
@@ -51,6 +52,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   set.shutdown();
+  await Promise.all(set.all().flatMap((c) => c.repos.map((r) => r.workers.freed())));
   await removeDir(dir);
 });
 
@@ -166,11 +168,11 @@ describe('building an idea in a new repository', () => {
     docsCanvas().act(card.id, { action: 'build' });
     await until(() => set.get('existing'));
     expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
-    const inside = idea(join(dir, 'docs', 'sub'));
+    const inside = idea(join(path, 'sub'));
     docsCanvas().act(inside.id, { action: 'build' });
     await until(() => docsCanvas().board.events(inside.id).some((e) => e.kind === 'error'));
     expect(docsCanvas().board.events(inside.id).at(-1)!.text).toContain('liegt im Repository');
-    expect(existsSync(join(dir, 'docs', 'sub'))).toBe(false);
+    expect(existsSync(join(path, 'sub'))).toBe(false);
   });
 
   test('a folder that is a repository of a canvas already is refused at once', () => {
@@ -232,7 +234,7 @@ describe('building an idea in a new repository', () => {
 function project(name: string): string {
   const work = gitRepo(join(dir, 'work', name), { 'README.md': `# ${name}\n`, 'src/app.ts': 'export {};\n' });
   const bare = join(dir, 'remote', `${name}.git`);
-  git(dir, 'clone', '--quiet', '--bare', work, bare);
+  gitClone(work, bare, { bare: true });
   return bare;
 }
 
@@ -247,7 +249,7 @@ function stageGithub(push: boolean) {
     },
     fork: async (r, account) => {
       asked.push(`fork ${r.owner}/${r.repo} as ${account ?? 'gh'}`);
-      git(dir, 'clone', '--quiet', '--bare', original, fork);
+      gitClone(original, fork, { bare: true });
       return { fullName: 'ada/widgets', cloneUrl: fork };
     },
     env: async () => ({}),

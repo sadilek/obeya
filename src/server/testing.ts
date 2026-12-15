@@ -2,8 +2,8 @@
 
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
-import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { afterAll, afterEach, beforeAll, beforeEach, type Mock, spyOn } from 'bun:test';
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -113,6 +113,8 @@ let templateDir: string | undefined;
 const copies = new Map<string, string>();
 /** The clones of templates, themselves templates: by the template cloned and whether bare. */
 const clones = new Map<string, string>();
+/** Whether a test watches git's calls now (`syncGitCalls`). */
+let gitWatched = false;
 
 /** Lets git trust a copy of a repository: it keeps mtime and size, not inode and ctime. */
 const trustCopies = (gitDir: string) => appendFileSync(join(gitDir, 'config'), '[core]\n\tcheckStat = minimal\n\ttrustctime = false\n');
@@ -147,6 +149,15 @@ export function gitRepo(path: string, files: Record<string, string> = { 'README.
   return path;
 }
 
+/** A folder without git at `path` with `files` (`RepoConfig.git` false), for canvases whose tests need no repository: starting one on a repository runs a dozen git processes. */
+export function plainFolder(path: string, files: Record<string, string> = { 'README.md': 'hello\n' }): string {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(path, file)), { recursive: true });
+    writeFileSync(join(path, file), text);
+  }
+  return path;
+}
+
 /**
  * `git clone` of `source` into `path` (`bare`: `--bare`), as tests set up the clones of a
  * repository. A git clone costs a second on Windows, where starting git and the processes it starts
@@ -154,19 +165,26 @@ export function gitRepo(path: string, files: Record<string, string> = { 'README.
  * moved since, the clone is a copy of a clone of its template, made once.
  */
 export function gitClone(source: string, path: string, { bare = false } = {}): string {
+  if (copyClone(source, path, bare)) return path;
+  mkdirSync(dirname(path), { recursive: true });
+  git(dirname(path), 'clone', '--quiet', ...(bare ? ['--bare'] : []), source, path);
+  return path;
+}
+
+/** The clone of `source` as a copy at `path`, as `gitClone` makes it; false, with nothing made, where only git can clone it. */
+function copyClone(source: string, path: string, bare: boolean): boolean {
   const template = copies.get(resolve(source));
   // refsOf reads the files backend's refs: a reftable repository's (init.defaultRefFormat) it cannot compare
-  if (!template || existsSync(join(gitDir(source), 'reftable')) || refsOf(source) !== refsOf(template)) {
-    mkdirSync(dirname(path), { recursive: true });
-    git(dirname(path), 'clone', '--quiet', ...(bare ? ['--bare'] : []), source, path);
-    return path;
-  }
+  if (!template || existsSync(join(gitDir(source), 'reftable')) || refsOf(source) !== refsOf(template)) return false;
   const key = `${template}\n${bare}`;
   let clone = clones.get(key);
   if (!clone) {
     clone = join(templateDir!, `clone-${clones.size}${bare ? '.git' : ''}`);
-    // with git's template, as `git clone` makes it: tests put hooks into hooks/
+    // with git's template, as `git clone` makes it: tests put hooks into hooks/. Its examples of hooks
+    // go: they are most of the files each copy would have to copy
     git(templateDir!, 'clone', '--quiet', ...(bare ? ['--bare'] : []), template, clone);
+    const hooks = join(gitDir(clone), 'hooks');
+    for (const name of existsSync(hooks) ? readdirSync(hooks) : []) if (name.endsWith('.sample')) rmSync(join(hooks, name));
     trustCopies(gitDir(clone));
     clones.set(key, clone);
   }
@@ -179,7 +197,48 @@ export function gitClone(source: string, path: string, { bare = false } = {}): s
   if (!url.test(text)) throw new Error(`gitClone: no origin url in ${config}`);
   writeFileSync(config, text.replace(url, (_, section: string) => `${section}\turl = ${quoted(source)}\n`));
   copies.set(resolve(path), clone);
-  return path;
+  return true;
+}
+
+/**
+ * In the tests of the scope this is called in, the clones a canvas makes for its workers
+ * (`Workspaces.ensureClones`) are there at once, copied as `gitClone` copies them, instead of
+ * cloned by git in the background. Git still makes those whose source is no untouched copy (its
+ * branches moved, its origin gone) or whose place is taken (a link to nowhere), and all of them
+ * while a test watches git's calls (`syncGitCalls`).
+ */
+export function primeCanvasClones() {
+  let primed: Mock<Workspaces['ensureClones']> | undefined;
+  beforeAll(() => {
+    const ensure = Workspaces.prototype.ensureClones;
+    primed = spyOn(Workspaces.prototype, 'ensureClones').mockImplementation(function (this: Workspaces, source, n, wanted) {
+      if (!gitWatched) for (const path of this.clonePaths(n)) if (!lstatSync(path, { throwIfNoEntry: false })) copyClone(source, path, false);
+      return ensure.call(this, source, n, wanted);
+    });
+  });
+  afterAll(() => primed?.mockRestore());
+}
+
+/** Whether the test left a program running (`leftBehind`). */
+let programLeft = false;
+
+/**
+ * In the tests of the scope this is called in, a workspace given back or removed is searched for
+ * programs still running from it (`Workspaces`' `endIn`) only where the test left one
+ * (`leftBehind`): the search lists every process of the machine, a third of a second each time on an
+ * idle Mac. The workspace's stop command runs all the same.
+ */
+export function searchOnlyForPrograms() {
+  let searched: Mock<(path: string, card?: string) => Promise<void>> | undefined;
+  beforeAll(() => {
+    const spaces = Workspaces.prototype as unknown as { endIn: (path: string, card?: string) => Promise<void> };
+    const search = spaces.endIn;
+    searched = spyOn(spaces, 'endIn').mockImplementation(function (this: Workspaces, path, card) {
+      return programLeft ? search.call(this, path, card) : Promise.resolve();
+    });
+  });
+  afterEach(() => void (programLeft = false));
+  afterAll(() => searched?.mockRestore());
 }
 
 /** A value as git's configuration holds it between quotes. */
@@ -974,6 +1033,7 @@ export async function cpuTime(run: () => unknown): Promise<number> {
 
 /** Starts a process that runs on in `cwd` the way an app's start script leaves one behind: detached, its starter gone. Its pid. */
 export async function leftBehind(cwd: string, o: { card?: string; code?: string } = {}): Promise<number> {
+  programLeft = true;
   const code = o.code ?? 'setInterval(() => {}, 1000)';
   const script = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(code)}], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
   const starter = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', env: { ...process.env, ...(o.card ? cardEnv(o.card) : {}) } });
@@ -1001,6 +1061,7 @@ export const until = async (done: () => unknown, ms = 3000 * PATIENCE) => {
 export function syncGitCalls() {
   const calls: string[] = [];
   const spawnSync = Bun.spawnSync;
+  gitWatched = true;
   Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
     const first = args[0] as string[] | { cmd: string[] };
     const argv = Array.isArray(first) ? first : first.cmd;
@@ -1010,6 +1071,7 @@ export function syncGitCalls() {
   return {
     stop: () => {
       Bun.spawnSync = spawnSync;
+      gitWatched = false;
       return calls;
     },
   };

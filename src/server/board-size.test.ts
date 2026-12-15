@@ -20,6 +20,20 @@ let store: Store;
 let onCanvas: string[];
 let archived: string[];
 let ideas: string[];
+/** Where the demos of the archived cards lie (`demoFolders`). */
+let archivedDemos: string[];
+
+/** A folder with a demo, with a poster where `poster`. */
+function demoFolder(name: string, poster = false): string {
+  const demo = join(dir, 'demos', name);
+  mkdirSync(demo, { recursive: true });
+  writeFileSync(join(demo, 'demo.mp4'), 'video');
+  if (poster) writeFileSync(join(demo, 'poster.jpg'), 'poster');
+  return demo;
+}
+
+/** A few folders that hundreds of cards share: what counts is that each card names one, not that no other card does. */
+const demoFolders = (of: string) => Array.from({ length: 8 }, (_, n) => demoFolder(join(of, `d${n}`), n % 2 === 1));
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-board-size-'));
@@ -27,11 +41,10 @@ beforeAll(async () => {
   const c = canvas.board.canvas.id;
   const body = 'What the card asks for, in a few sentences, as the owner wrote it. '.repeat(6);
   const rows = store.insert(Array.from({ length: 900 }, (_, n) => ({ canvas_id: c, kind: 'task' as const, state: 'live' as const, title: `Card ${n}`, body, x: (n % 30) * 400, y: Math.floor(n / 30) * 300 })));
+  // each card on the canvas has a folder of its own: the canvas view does look at their files, card by card
+  archivedDemos = demoFolders('archived');
   rows.forEach((r, n) => {
-    const demo = join(dir, 'demos', r.id);
-    mkdirSync(demo, { recursive: true });
-    writeFileSync(join(demo, 'demo.mp4'), 'video');
-    if (n % 2) writeFileSync(join(demo, 'poster.jpg'), 'poster');
+    const demo = n < 800 ? archivedDemos[n % 8]! : demoFolder(r.id, n % 2 === 1);
     const shown = { kind: 'video' as const, chapters: [[0, 'Before'], [20, 'After']], page: { title: `Card ${n}`, text: body } };
     store.update(r.id, {
       demo: JSON.stringify({ dir: demo, ...shown }),
@@ -46,10 +59,9 @@ beforeAll(async () => {
   const idea = store.insert(Array.from({ length: 80 }, (_, n) => ({ canvas_id: c, kind: 'task' as const, state: 'idea' as const, title: `Idea ${n}`, body, x: n * 400, y: 9000 })));
   ideas = idea.map((r) => r.id);
   const prototypes = store.insert(idea.flatMap((r, n) => Array.from({ length: 4 }, (_, v) => ({ canvas_id: c, kind: 'task' as const, state: 'live' as const, title: `Idea ${n}, variant ${v}`, body, x: n * 400 + v * 100, y: 9300, from_id: r.id, prototype_of: r.id }))));
+  const prototypeDemos = demoFolders('prototypes');
   prototypes.forEach((r, n) => {
-    const demo = join(dir, 'demos', r.id);
-    mkdirSync(demo, { recursive: true });
-    writeFileSync(join(demo, 'demo.mp4'), 'video');
+    const demo = prototypeDemos[n % 8]!;
     const shown = { kind: 'video' as const, chapters: [[0, 'Variant']], page: { title: r.title, text: body } };
     store.update(r.id, {
       demo: JSON.stringify({ dir: demo, ...shown }),
@@ -59,7 +71,7 @@ beforeAll(async () => {
   });
   idea.slice(0, 70).forEach((r, n) => store.update(r.id, { archived_at: new Date(Date.now() - n * 60_000).toISOString() }));
   canvas.board.changed();
-  // over a thousand cards and their demo folders take more than the default 5 s on a busy machine
+  // over a thousand cards take more than the default 5 s on a busy machine
 }, 30_000);
 
 afterAll(async () => {
@@ -122,7 +134,7 @@ test('a rebuild of the canvas view reads the shared cards again only after one c
   const board = canvas.board;
   const shared = new Set(board.pages.sharedRows().map((r) => r.id));
   // the archived cards' pages, outdated by the newest page changes: only the notice of outdated pages looks at them
-  const files = new Set(archived.filter((id) => shared.has(id)).map((id) => join(dir, 'demos', id, 'demo.mp4')));
+  const files = new Set(archivedDemos.map((demo) => join(demo, 'demo.mp4')));
   board.changed();
   expect(board.snapshot().reshare!.outdated).toBeGreaterThan(400);
   await board.pages.lookAtDemos();

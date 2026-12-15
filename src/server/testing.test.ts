@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from './db';
 import { git } from './git';
-import { commit, FakeWorkspaces, gitClone, gitRepo, identify, PATIENCE, primedClones, removeDir, testBoard } from './testing';
+import { commit, FakeWorkspaces, gitClone, gitRepo, identify, PATIENCE, primeCanvasClones, primedClones, removeDir, testBoard } from './testing';
 import { type CardWorkspaces, Workspaces } from './workspaces';
 
 let dir: string;
@@ -110,4 +110,25 @@ describe('FakeWorkspaces, which the tests of cards run on, answers as the real w
       expect(said).toEqual(await lives(real.at, (path, file) => void commit(path, file)));
       expect(said).toContainEqual(['docs/plan/a.md', 'draft.ts']);
     }, 20_000 * PATIENCE);
+});
+
+describe('primeCanvasClones', () => {
+  primeCanvasClones();
+
+  test('the clones of an untouched repository are in the pool at once, those of one that moved on once git made them', async () => {
+    const repo = gitRepo(join(dir, 'repo'));
+    const store = new Store(':memory:');
+    testBoard({ store, path: repo });
+    const pool = (name: string) => new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, name) });
+    const registered = (spaces: Workspaces) => spaces.list().flatMap((w) => (w.path.startsWith(spaces.dir) ? [w.path] : []));
+    const primed = pool('primed');
+    const made = primed.ensureClones(repo, 2);
+    expect(registered(primed)).toEqual(primed.clonePaths(2));
+    await made;
+    commit(repo, 'later.md', 'later', 'later');
+    const cloned = pool('cloned');
+    const later = cloned.ensureClones(repo, 1);
+    expect(registered(cloned)).toEqual([]);
+    expect(git((await later)[0]!, 'log', '--format=%s', '-1')).toBe('later');
+  });
 });

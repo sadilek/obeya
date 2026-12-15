@@ -12,7 +12,7 @@ import { Canvases, startCanvases } from './canvases';
 import { Store } from './db';
 import { readShared } from '../adapters';
 import { commandsOf } from './trust';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, heard, identify, noForge, refusal, removeDir, syncGitCalls, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, heard, identify, noForge, PATIENCE, plainFolder, primeCanvasClones, refusal, removeDir, searchOnlyForPrograms, syncGitCalls, until } from './testing';
 import { HERE } from './workspaces';
 import { git } from './git';
 import { type SkillPlace, Skills } from './skills';
@@ -24,10 +24,10 @@ let runtime: FakeRuntime;
 let canvas: CanvasRuntime;
 let store: Store;
 
-/** A repository with one plan doc (same path in both). */
-function repo(name: string, title: string) {
-  return gitRepo(join(dir, name), { 'docs/plan/plan.md': `# ${title}\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [ ] **W1:** Erster Schritt.\n` });
-}
+/** One plan doc, at the same path in each repository. */
+const plan = (title: string) => ({ 'docs/plan/plan.md': `# ${title}\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [ ] **W1:** Erster Schritt.\n` });
+/** A repository with one plan doc. */
+const repo = (name: string, title: string) => gitRepo(join(dir, name), plan(title));
 
 /** The canvases and sets of them the test started: each is shut down after it. */
 const running = new Set<CanvasRuntime | Canvases>();
@@ -42,6 +42,8 @@ async function stop(c: CanvasRuntime | Canvases) {
 }
 const stopAll = () => Promise.all([...running].map(stop));
 
+primeCanvasClones();
+searchOnlyForPrograms();
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-canvas-'));
   runtime = new FakeRuntime();
@@ -57,6 +59,16 @@ async function produkt() {
   const api = repo('api', 'API');
   canvas = await start(
     { name: 'Produkt', repos: [{ path: web, clones: 1, settings: { land: 'pr' } }, { path: api, clones: 1, settings: { land: 'pr' } }] },
+    { store: (store = new Store(':memory:')), home: dir, runtime, forge: noForge },
+  );
+}
+
+/** That canvas on folders without git, for tests that need no repository. */
+async function produktInFolders() {
+  const web = plainFolder(join(dir, 'web'), plan('Web'));
+  const api = plainFolder(join(dir, 'api'), plan('API'));
+  canvas = await start(
+    { name: 'Produkt', repos: [{ path: web, git: false }, { path: api, git: false }] },
     { store: (store = new Store(':memory:')), home: dir, runtime, forge: noForge },
   );
 }
@@ -78,7 +90,7 @@ const item = (id: string) => canvas.board.item(id)!;
 const refused = (cardId: string, a: CardAction) => refusal(() => canvas.act(cardId, a));
 
 describe('a canvas with several repositories', () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('names itself, lists its repositories, and shows the plan docs of all of them', () => {
     expect(canvas.board.canvas).toMatchObject({ id: 'produkt', name: 'Produkt', repos: [{ id: 'web' }, { id: 'api' }] });
@@ -97,64 +109,6 @@ describe('a canvas with several repositories', () => {
     canvas.board.work(c.id, { state: 'live', demo: JSON.stringify({ kind: 'video', dir, chapters: [] }) });
     expect(() => canvas.act(c.id, { action: 'share' })).toThrow('shares none');
     expect(() => canvas.act(c.id, { action: 'unshare' })).toThrow('not shared');
-  });
-
-
-  test("a card works in its repository's clone", async () => {
-    const home = canvas.board.create({ title: 'Home', x: 0, y: 0 });
-    const other = canvas.board.create({ title: 'Andere', x: 0, y: 0, repo: 'api' });
-    expect([home.repo, other.repo]).toEqual(['web', 'api']);
-    await canvas.repoOf(other.id).workers.start(other.id);
-    await canvas.repoOf(home.id).workers.start(home.id);
-    expect(canvas.board.row(other.id).workspace).toBe(join(dir, 'workspaces/produkt/api/1'));
-    expect(canvas.board.row(home.id).workspace).toBe(join(dir, 'workspaces/produkt/1'));
-    expect(() => canvas.board.create({ title: 'X', x: 0, y: 0, repo: 'nope' })).toThrow();
-  });
-
-  test("an archived card's diff is what its landing put on its repository's main", async () => {
-    const api = join(dir, 'api');
-    const base = git(api, 'rev-parse', 'HEAD').trim();
-    const head = commit(api, 'export.ts', 'export {}\n', 'Export');
-    const c = canvas.board.create({ title: 'Export', x: 0, y: 0, repo: 'api' });
-    canvas.board.work(c.id, { state: 'live', shipped: JSON.stringify({ base, commit: head }) });
-    canvas.board.archive([c.id]);
-    expect(canvas.board.item(c.id)).toBeUndefined();
-    expect(await canvas.diff(c.id, false)).toMatchObject({ source: 'landed', files: [{ file: 'export.ts', status: 'added', added: 1, removed: 0 }] });
-  });
-
-  test("the snapshot counts each repository's clones by machine, the cards that hold one and those at work, and lists each clone with its card", async () => {
-    const here = (cards: string[], busy: string[]) => ({
-      hosts: [{ name: HERE, here: true, slots: 1, total: 1, cards, busy, workspaces: [{ path: expect.any(String), ...(cards[0] ? { card: cards[0], title: 'Andere', takeable: true as const } : {}) }] }],
-    });
-    expect(canvas.board.snapshot().workspaces).toEqual([
-      { repo: 'web', ...here([], []) },
-      { repo: 'api', ...here([], []) },
-    ]);
-    const other = canvas.board.create({ title: 'Andere', x: 0, y: 0, repo: 'api' });
-    await canvas.repoOf(other.id).workers.start(other.id);
-    expect(canvas.board.snapshot().workspaces).toEqual([
-      { repo: 'web', ...here([], []) },
-      { repo: 'api', ...here([other.id], [other.id]) },
-    ]);
-    await canvas.repoOf(other.id).workers.stop(other.id);
-    expect(canvas.board.snapshot().workspaces![1]).toEqual({ repo: 'api', ...here([], []) });
-  });
-
-  test("a stopped workstream of a repository after the first keeps its clone when Obeya starts again", async () => {
-    await stop(canvas);
-    const config = { name: 'Produkt', repos: [{ path: join(dir, 'web'), clones: 1, settings: { land: 'main' as const } }, { path: join(dir, 'api'), clones: 1, settings: { land: 'main' as const } }] };
-    // watching the first repository reads the docs before the second one is on the canvas
-    const open = () => start(config, { store, home: dir, runtime, forge: noForge, watch: true });
-    canvas = await open();
-    const w = canvas.board.snapshot().items.find((i) => i.label === 'W1' && i.repo === 'api')!;
-    await canvas.repoOf(w.id).workers.start(w.id);
-    const clone = canvas.board.row(w.id).workspace!;
-    commit(clone, 'x.ts', 'export {}\n', 'X');
-    await canvas.repoOf(w.id).workers.stop(w.id);
-    await stop(canvas);
-    canvas = await open();
-    expect(canvas.repoOf(w.id).workspaces.leasedBy(w.id)).toBe(clone);
-    expect(canvas.board.row(w.id).workspace).toBe(clone);
   });
 
   test('cards of different repositories never wait for each other', async () => {
@@ -358,6 +312,67 @@ describe('a canvas with several repositories', () => {
     const b = canvas.board.create({ title: 'B', x: 0, y: 0, repo: 'api' });
     const p = canvas.board.propose(b.id, { title: 'Folgefehler', task: 'S', reason: 'R' });
     expect(p.repo).toBe('api');
+  });
+});
+
+describe('the clones and main branches of a canvas with several repositories', () => {
+  beforeEach(produkt);
+
+  test("a card works in its repository's clone", async () => {
+    const home = canvas.board.create({ title: 'Home', x: 0, y: 0 });
+    const other = canvas.board.create({ title: 'Andere', x: 0, y: 0, repo: 'api' });
+    expect([home.repo, other.repo]).toEqual(['web', 'api']);
+    await canvas.repoOf(other.id).workers.start(other.id);
+    await canvas.repoOf(home.id).workers.start(home.id);
+    expect(canvas.board.row(other.id).workspace).toBe(join(dir, 'workspaces/produkt/api/1'));
+    expect(canvas.board.row(home.id).workspace).toBe(join(dir, 'workspaces/produkt/1'));
+    expect(() => canvas.board.create({ title: 'X', x: 0, y: 0, repo: 'nope' })).toThrow();
+  });
+
+  test("an archived card's diff is what its landing put on its repository's main", async () => {
+    const api = join(dir, 'api');
+    const base = git(api, 'rev-parse', 'HEAD').trim();
+    const head = commit(api, 'export.ts', 'export {}\n', 'Export');
+    const c = canvas.board.create({ title: 'Export', x: 0, y: 0, repo: 'api' });
+    canvas.board.work(c.id, { state: 'live', shipped: JSON.stringify({ base, commit: head }) });
+    canvas.board.archive([c.id]);
+    expect(canvas.board.item(c.id)).toBeUndefined();
+    expect(await canvas.diff(c.id, false)).toMatchObject({ source: 'landed', files: [{ file: 'export.ts', status: 'added', added: 1, removed: 0 }] });
+  });
+
+  test("the snapshot counts each repository's clones by machine, the cards that hold one and those at work, and lists each clone with its card", async () => {
+    const here = (cards: string[], busy: string[]) => ({
+      hosts: [{ name: HERE, here: true, slots: 1, total: 1, cards, busy, workspaces: [{ path: expect.any(String), ...(cards[0] ? { card: cards[0], title: 'Andere', takeable: true as const } : {}) }] }],
+    });
+    expect(canvas.board.snapshot().workspaces).toEqual([
+      { repo: 'web', ...here([], []) },
+      { repo: 'api', ...here([], []) },
+    ]);
+    const other = canvas.board.create({ title: 'Andere', x: 0, y: 0, repo: 'api' });
+    await canvas.repoOf(other.id).workers.start(other.id);
+    expect(canvas.board.snapshot().workspaces).toEqual([
+      { repo: 'web', ...here([], []) },
+      { repo: 'api', ...here([other.id], [other.id]) },
+    ]);
+    await canvas.repoOf(other.id).workers.stop(other.id);
+    expect(canvas.board.snapshot().workspaces![1]).toEqual({ repo: 'api', ...here([], []) });
+  });
+
+  test("a stopped workstream of a repository after the first keeps its clone when Obeya starts again", async () => {
+    await stop(canvas);
+    const config = { name: 'Produkt', repos: [{ path: join(dir, 'web'), clones: 1, settings: { land: 'main' as const } }, { path: join(dir, 'api'), clones: 1, settings: { land: 'main' as const } }] };
+    // watching the first repository reads the docs before the second one is on the canvas
+    const open = () => start(config, { store, home: dir, runtime, forge: noForge, watch: true });
+    canvas = await open();
+    const w = canvas.board.snapshot().items.find((i) => i.label === 'W1' && i.repo === 'api')!;
+    await canvas.repoOf(w.id).workers.start(w.id);
+    const clone = canvas.board.row(w.id).workspace!;
+    commit(clone, 'x.ts', 'export {}\n', 'X');
+    await canvas.repoOf(w.id).workers.stop(w.id);
+    await stop(canvas);
+    canvas = await open();
+    expect(canvas.repoOf(w.id).workspaces.leasedBy(w.id)).toBe(clone);
+    expect(canvas.board.row(w.id).workspace).toBe(clone);
   });
 });
 
@@ -1146,8 +1161,7 @@ describe('the configuration changed while the canvas runs', async () => {
   test('clones the configuration no longer names leave the pool: a free one at once, one a card holds once it gives it back', async () => {
     const own = join(dir, 'x-own');
     gitClone(web, own);
-    // Obeya ran with it before and made its clones then: they are in the pool from the start, beside the listed one, and the card takes the first
-    await open([{ path: web, settings: { land: 'pr' }, clones: 2, workspaces: [own] }]);
+    // the two it makes are in the pool from the start, beside the listed one, and the card takes the first
     await open([{ path: web, settings: { land: 'pr' }, clones: 2, workspaces: [own] }]);
     expect(canvas.repos[0]!.workspaces.list()).toHaveLength(3);
     const w = await atWork('web', 'W');
@@ -1167,7 +1181,7 @@ describe('the configuration changed while the canvas runs', async () => {
     expect(spaces.list().map((x) => x.path)).toEqual([own]);
     await until(() => !existsSync(held));
     expect(existsSync(join(own, '.git'))).toBe(true);
-  });
+  }, 15_000 * PATIENCE);
 
   test('the checkout among the workspaces stays out of them where work lands on its main, and is one where work goes out as pull requests', async () => {
     const own = join(dir, 'x-own');
@@ -1226,7 +1240,7 @@ describe('the configuration changed while the canvas runs', async () => {
     spaces.release(w.card.id);
     expect(spaces.list()).toEqual([]);
     await until(() => !existsSync(held));
-  });
+  }, 15_000 * PATIENCE);
 
   test('clones set to 0 in a repository whose settings say clones: no clone is left', async () => {
     await open([{ path: web, settings: { land: 'pr', workspaces: 'clones' }, clones: 1 }]);
@@ -1719,7 +1733,7 @@ test('what the owner writes in a card, or says to the Coordinator without one, r
 });
 
 test('clicks in a card count towards the retrospective, and words the learner reads count once', async () => {
-  await produkt();
+  await produktInFolders();
   const count = () => canvas.board.setting('review_inputs');
   const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
   canvas.press(a.id, { action: 'start' });
@@ -1736,7 +1750,7 @@ test('clicks in a card count towards the retrospective, and words the learner re
 });
 
 describe('where a spoken new card lands', () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('in view, at the place the owner was; without one, in what a page last had in view', async () => {
     canvas.board.create({ title: 'Far', x: 5000, y: 3000 });
@@ -1781,7 +1795,7 @@ describe('a command that names a machine and a model', () => {
 });
 
 describe('the first line of a card a command made', () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('says "by voice" for spoken words (to Obeya, or dictated into a field), else that Obeya made it', async () => {
     const first = (title: string) => {
@@ -1799,7 +1813,7 @@ describe('the first line of a card a command made', () => {
 });
 
 describe('groups by voice', () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('a command puts cards into a group by name, a new one or the one there is, takes them out, and renames it', async () => {
     const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
@@ -1816,7 +1830,7 @@ describe('groups by voice', () => {
 });
 
 describe('merging and deleting planned tasks by voice', () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('a merge keeps the first card with a new title and every text; what pointed at the others points at it', async () => {
     const a = canvas.board.create({ title: 'Login error', body: 'The button shows on the wrong message.', x: 100, y: 200, repo: 'web' });
@@ -1878,7 +1892,7 @@ describe('merging and deleting planned tasks by voice', () => {
 });
 
 describe("the owner's words on a card with an agent", () => {
-  beforeEach(produkt);
+  beforeEach(produktInFolders);
 
   test('go straight to its worker, which passes on to the Coordinator what asks Obeya for something', async () => {
     const c = canvas.board.create({ title: 'Export', x: 0, y: 0, repo: 'web' });
@@ -2138,7 +2152,7 @@ describe("the skills of a card's agent", () => {
 });
 
 test('a manual dependency holds a requested card until removed', async () => {
-  await produkt();
+  await produktInFolders();
   const a = canvas.board.create({ title: 'Prerequisite', x: 0, y: 0 });
   const b = canvas.board.create({ title: 'Dependent', x: 400, y: 0 });
   canvas.board.connect(a.id, b.id);
@@ -2155,7 +2169,7 @@ test('a manual dependency holds a requested card until removed', async () => {
 });
 
 test('removing a manual dependency leaves an independently inferred wait intact', async () => {
-  await produkt();
+  await produktInFolders();
   const a = canvas.board.create({ title: 'Prerequisite', x: 0, y: 0 });
   const b = canvas.board.create({ title: 'Dependent', x: 400, y: 0 });
   canvas.board.work(b.id, { queue: JSON.stringify({ behind: [a.id], buildsOn: [a.id], reason: 'plan', since: new Date().toISOString() }) });
@@ -2167,42 +2181,25 @@ test('removing a manual dependency leaves an independently inferred wait intact'
   expect(item(b.id).state).toBe('planned');
 });
 
+const estimate = () => runtime.withTool('scope').at(-1)!;
+/** Answers the latest estimate once its brief is written, with a likely conflict with each card it lists, or none. */
+async function judge(conflict: boolean) {
+  await until(() => estimate()?.inbox[0]);
+  const s = estimate();
+  s.call('scope', { files: ['src/index.ts'], conflicts_with: conflict ? [...new Set(s.inbox[0]!.match(/\bK\d+\b/g) ?? [])] : [], reason: '' });
+  s.emit({ type: 'idle' });
+  await settle();
+}
+/** A card at work in "web", holding its only clone where it has one. */
+async function atWork(title: string) {
+  const x = canvas.board.create({ title, x: 0, y: 0 });
+  await canvas.repoOf(x.id).workers.start(x.id);
+  await settle();
+  return x;
+}
+
 describe('owner-drawn dependencies in the queue', () => {
-  beforeEach(produkt);
-
-  const estimate = () => runtime.withTool('scope').at(-1)!;
-  /** Answers the latest estimate once its brief is written, with a likely conflict with each card it lists, or none. */
-  async function judge(conflict: boolean) {
-    await until(() => estimate()?.inbox[0]);
-    const s = estimate();
-    s.call('scope', { files: ['src/index.ts'], conflicts_with: conflict ? [...new Set(s.inbox[0]!.match(/\bK\d+\b/g) ?? [])] : [], reason: '' });
-    s.emit({ type: 'idle' });
-    await settle();
-  }
-  /** A card at work in "web", holding its only clone. */
-  async function atWork(title: string) {
-    const x = canvas.board.create({ title, x: 0, y: 0 });
-    await canvas.repoOf(x.id).workers.start(x.id);
-    await settle();
-    return x;
-  }
-
-  test('a card waiting for a workspace that an arrow then holds is not ahead of its prerequisite, so the two never wait for each other', async () => {
-    await atWork('Running');
-    const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
-    canvas.board.work(a.id, { queue: JSON.stringify({ workspace: 'none', since: new Date(Date.now() - 1000).toISOString() }) });
-    await settle();
-    const b = canvas.board.create({ title: 'B', x: 400, y: 0 });
-    canvas.board.connect(b.id, a.id);
-    await settle();
-    expect(item(a.id).queue).toMatchObject({ behind: [b.id], manualWait: [b.id] });
-    canvas.act(b.id, { action: 'start' });
-    // whatever B's estimate says, it cannot come to wait for A
-    await judge(true);
-    expect(estimate().inbox[0]).not.toContain('"A"');
-    expect(item(b.id).queue).toMatchObject({ behind: [expect.not.stringMatching(a.id)] });
-    expect(item(a.id).queue).toMatchObject({ behind: [b.id] });
-  });
+  beforeEach(produktInFolders);
 
   test('an arrow drawn over a wait the Coordinator inferred leaves that wait as it was once removed', async () => {
     const a = await atWork('A');
@@ -2266,6 +2263,27 @@ describe('owner-drawn dependencies in the queue', () => {
     canvas.board.work(c.id, { queue: JSON.stringify({ behind: [a.id, b.id], reason: 'R', manualWait: [b.id], since }) });
     canvas.board.merge(a.id, [b.id], 'A and B');
     expect(canvas.board.row(c.id).queue).toBe(JSON.stringify({ behind: [a.id], reason: 'R', since }));
+  });
+});
+
+describe('owner-drawn dependencies and cards that wait for a workspace', () => {
+  beforeEach(produkt);
+
+  test('a card waiting for a workspace that an arrow then holds is not ahead of its prerequisite, so the two never wait for each other', async () => {
+    await atWork('Running');
+    const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
+    canvas.board.work(a.id, { queue: JSON.stringify({ workspace: 'none', since: new Date(Date.now() - 1000).toISOString() }) });
+    await settle();
+    const b = canvas.board.create({ title: 'B', x: 400, y: 0 });
+    canvas.board.connect(b.id, a.id);
+    await settle();
+    expect(item(a.id).queue).toMatchObject({ behind: [b.id], manualWait: [b.id] });
+    canvas.act(b.id, { action: 'start' });
+    // whatever B's estimate says, it cannot come to wait for A
+    await judge(true);
+    expect(estimate().inbox[0]).not.toContain('"A"');
+    expect(item(b.id).queue).toMatchObject({ behind: [expect.not.stringMatching(a.id)] });
+    expect(item(a.id).queue).toMatchObject({ behind: [b.id] });
   });
 
   test('a card started anyway waits for a workspace without an arrow holding it again', async () => {

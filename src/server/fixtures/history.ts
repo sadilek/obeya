@@ -18,7 +18,7 @@ export async function appCanvas(dir: string): Promise<{ store: Store; canvas: Ca
   });
   const store = new Store(join(dir, 'obeya.db'));
   store.trustCommands(repo, { site: { url: site.url, deploy: site.deploy } });
-  const canvas = await CanvasRuntime.start({ name: 'App', repos: [{ path: repo, clones: 2 }] }, { store, home: dir, runtime: new FakeRuntime(), forge: noForge });
+  const canvas = await CanvasRuntime.start({ name: 'App', repos: [{ path: repo }] }, { store, home: dir, runtime: new FakeRuntime(), forge: noForge });
   canvas.board.onChange(() => JSON.stringify(canvas.board.snapshot()));
   return { store, canvas };
 }
