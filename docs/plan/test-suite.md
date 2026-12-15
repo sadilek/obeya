@@ -297,7 +297,7 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   `Bun.sleep(5)`/`delayMs: 20` to `heard()`/`delayMs: 0` (except undo tests), and move
   `describeTool` (`workers.test.ts:2130`) outside `eachTest()`. Expected win: −85 to −105 s summed
   (>1,500 git spawns eliminated).
-- [ ] **W8:** Speed up sharing, remote, harness and OS/process tests. Touches
+- [x] **W8:** Speed up sharing, remote, harness and OS/process tests. Touches
   `src/server/share.test.ts`, `site.test.ts`, `personal-site.test.ts`, `site-stalls.test.ts`,
   `demo.test.ts`, `demo-space.test.ts`, `git-setup.test.ts`, `remote.test.ts`, `opencode.test.ts`,
   `gemini.test.ts`, `codex.test.ts`, `folder-processes.ts`/`.test.ts`, `listeners.test.ts`,
@@ -319,6 +319,17 @@ Most tests in the repository are genuine behavioural and regression tests. Do no
   shorten dead sleeps in `stalls.test.ts`, `narration.test.ts`, `instance.test.ts` and
   `voice.test.ts` (and guard `voice.test.ts:197` with `skipIf(!uv || !ffmpeg)`). Expected win:
   −65 to −80 s summed.
+  Done (measured 2026-12-15): the touched files, run together, old and new in turn (median of three
+  rounds at a load of about 20), 80.1 s → 43.9 s summed, 452 → 439 tests; in the full suite at a load
+  above 300, 273 s → 149 s and no failure among them. In the full suite on GitHub, one run each:
+  Ubuntu 65.6 → 37.3 s, macOS 103.7 → 67.3 s, Windows 201.3 → 138.5 s. Less than the −65 to −80 s
+  expected, since these files took only 80 s to begin with at that load. Real processes stay where
+  they are what is tested: four tests of deploys, four of Tailscale's CLI.
+  Not done: `osSandbox.attempt()` is not cached, as each start tries its own directory and write
+  places and says why it fails; `machine.test.ts` had nothing to stub, as the suite's preload already
+  keeps the real CLIs out, and its time is the machine's load. `sleep 3` in `endProcessesIn` is gone
+  in production too: a host's processes are waited for only until they are gone. On Windows
+  `spawn.test.ts` still takes 37 s, nearly all of it in a Windows-only test.
 - [ ] **W9:** Harden remaining stability bugs, tune macOS CI and verify 30 % speedup. Touches
   `scripts/test.ts`, `src/server/patience.ts`, `.github/workflows/build.yml` and remaining test
   files; after W2–W8. Fix every concrete test bug not yet landed: `await` on `sandbox.test.ts:70`,
