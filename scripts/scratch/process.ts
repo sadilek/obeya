@@ -3,7 +3,7 @@
 // whose code does not end them by itself.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
 import { alive, machineScratchBase, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
@@ -19,15 +19,17 @@ const { fail } = script('scratch-obeya');
 export async function pickPort(givenDir: string | undefined, from: unknown): Promise<number> {
   const earlier = givenDir ? resolve(givenDir) : stagedBefore(from);
   const was = earlier ? stagedIn(earlier)?.port : undefined;
+  // before its server lets go of it: another staging looking for a port would take it meanwhile
+  const kept = was !== undefined && (await reserve(was));
   if (earlier && !stop(earlier)) console.error(`scratch-obeya: the server of ${earlier} (process ${pidIn(earlier)}) still runs after the stop`);
   for (const p of [...(was ? [was] : []), ...Array.from({ length: 500 }, (_, i) => 4480 + i)]) {
-    if (p === 4417 || serverIn(scratchDir(p)) || !claim(p)) continue;
+    if (p === 4417 || serverIn(scratchDir(p)) || !((p === was && kept) || claim(p))) continue;
     if (await (p === was ? freed(p) : free(p))) {
       // one whose port went to another meanwhile leaves no dir behind
       if (earlier && !givenDir && earlier !== scratchDir(p)) rmSync(earlier, { recursive: true, force: true });
       return p;
     }
-    rmSync(claimOf(p), { force: true });
+    letGo(p);
   }
   return fail('no free port from 4480 to 4979');
 }
@@ -233,13 +235,13 @@ function claim(p: number): boolean {
     for (let i = 0; i < 3; i++)
       try {
         linkSync(mine, claimOf(p));
-        process.on('exit', () => rmSync(claimOf(p), { force: true }));
+        process.on('exit', () => letGo(p));
         return true;
       } catch {
         const holder = pidOf(claimOf(p));
         if (holder && alive(holder)) return false;
         // a staging that was killed left it; one that let go of the port meanwhile left none
-        if (holder) rmSync(claimOf(p), { force: true });
+        if (holder) dropLeft(p, holder);
       }
     return false;
   } finally {
@@ -247,13 +249,32 @@ function claim(p: number): boolean {
   }
 }
 
+/** Removes the claim that `holder`, which is gone, left on port `p`: moved aside first, as another staging may have removed it and claimed the port meanwhile, whose claim goes back. */
+function dropLeft(p: number, holder: number) {
+  const aside = `${claimOf(p)}.${process.pid}.left`;
+  try {
+    renameSync(claimOf(p), aside);
+    if (pidOf(aside) !== holder) linkSync(aside, claimOf(p));
+  } catch {
+    // gone already, or claimed anew
+  }
+  rmSync(aside, { force: true });
+}
+
+/** Gives up this staging's claim of port `p`; one another staging made since stays. */
+export function letGo(p: number) {
+  if (pidOf(claimOf(p)) === process.pid) rmSync(claimOf(p), { force: true });
+}
+
 /**
  * Claims port `p`, known beforehand, so that no staging without a port picks it before this one's
  * server listens. Another that only looks whether `p` is free holds it for a moment; a claim that
- * lasts is not waited for longer, as whatever answers on the port is looked for anyway.
+ * lasts is not waited for longer, as whatever answers on the port is looked for anyway. Whether it
+ * got the claim.
  */
 export async function reserve(p: number) {
-  for (const end = Date.now() + 2000; !claim(p) && Date.now() < end; ) await Bun.sleep(20);
+  for (const end = Date.now() + 2000; !claim(p); await Bun.sleep(20)) if (Date.now() >= end) return false;
+  return true;
 }
 
 /** Whether port `p` of a server just stopped is free within a few seconds: Windows lets go of it a moment after the process is gone, later on a busy machine. */

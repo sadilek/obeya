@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { alive, gitRepo, leftBehind, PATIENCE, removeDir, until } from '../../src/server/testing';
 import { git, machineScratchBase, ROOT, scratchBase, scratchDir } from '../common';
-import { foreignOwnerMessage, listRunning, stagedBefore, stop } from './process';
+import { foreignOwnerMessage, letGo, listRunning, reserve, stagedBefore, stop } from './process';
 import { chooseCode, stagedFrom } from './stage';
 
 const script = join(ROOT, 'scripts/scratch-obeya.ts');
@@ -98,6 +98,29 @@ test('a staging replaces what this checkout staged from the same file and code, 
   expect(stagedBefore(older.from)).toBe(older.dir);
   expect(stagedBefore({ stage: '/stages/another.json' })).toBeUndefined();
 });
+
+test('a staging that let go of a port leaves the claim another made since', async () => {
+  // a number no staging picks: claims are the machine's
+  const port = 1_000_000 + process.pid;
+  const claim = join(machineScratchBase(), `obeya-scratch-${port}.claim`);
+  const p = Bun.spawn([process.execPath, '-e', `
+    const { letGo, reserve } = await import(${JSON.stringify(join(import.meta.dir, 'process.ts'))});
+    if (await reserve(${port})) letGo(${port});
+    console.log('let go');
+    for await (const _ of process.stdin);
+  `], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+  await p.stdout.getReader().read();
+  expect(existsSync(claim)).toBe(false);
+  try {
+    expect(await reserve(port)).toBe(true);
+    p.stdin.end();
+    expect(await p.exited).toBe(0);
+    expect(readFileSync(claim, 'utf8')).toBe(String(process.pid));
+  } finally {
+    letGo(port);
+  }
+  expect(existsSync(claim)).toBe(false);
+}, 10_000 * PATIENCE);
 
 // a junction, as a worktree may be reached on Windows
 test('a checkout reached by another path is the same one', () => {
