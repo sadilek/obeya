@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { keptOn, poolHost, roomOn, takenUp } from '../core/pool';
 import type { Item, PoolHost, RepoRef } from '../core/types';
-import { machinesFor } from './machinePick';
+import { machinesFor, standing } from './machinePick';
+import { t } from './strings';
 
 const host = (h: Partial<PoolHost>): PoolHost => ({ name: 'gpu-box', slots: 2, total: 3, cards: [], busy: [], workspaces: [], ...h });
 
@@ -37,5 +38,9 @@ describe('the machines a card may choose from', () => {
   test('always have room in worktrees without a number of slots', () => {
     const here = host({ here: true, worktrees: true, unlimited: true, slots: 0, total: 0, cards: ['a'], busy: ['a'] });
     expect([roomOn(here), takenUp(here)]).toEqual([Infinity, false]);
+    expect(standing(here)).toBe(t.machinePick.noLimit);
+    // with a number, only slots can be short
+    expect(standing({ ...here, unlimited: undefined, slots: 1, total: 1 })).toBe(t.machinePick.noSlot);
+    expect(standing(host({ total: 1, cards: ['a'] }))).toBe(t.machinePick.noWorkspace);
   });
 });

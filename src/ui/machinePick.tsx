@@ -11,12 +11,13 @@ import { useMenuClose, usePlaced } from './menu';
 import { t } from './strings';
 
 /** How a machine stands, beside its name in the menu. */
-function standing(h: PoolHost): string {
+export function standing(h: PoolHost): string {
   const m = t.machinePick;
   if (unreachable(h)) return m.unreachable;
   if (h.unlimited) return m.noLimit;
   const room = roomOn(h);
-  return room ? m.room(room) : takenUp(h) ? m.noWorkspace : m.noSlot;
+  // a worktree can always be made: it is the slots that are taken
+  return room ? m.room(room) : takenUp(h) && !h.worktrees ? m.noWorkspace : m.noSlot;
 }
 
 /** The machines the owner may choose from for the card: none where there is but one, where a new repository is made for it, or where its work lies on one already. */
