@@ -11,12 +11,13 @@
 //       (every platform, as for main), and moves main there once that passes. When it fails twice,
 //       main stays and an issue is opened, as it is for a vulnerability no update removes; the next
 //       run that goes well closes it. A job GitHub found no runner for is no failure: it runs again
-//       for as long as the build may take. When main moved meanwhile, it starts over.
+//       for as long as the build may take. When main moved meanwhile, it starts over. After an
+//       update of `all`, it reports what that could not bring as an issue (scripts/libraries-rest.ts).
 
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { ROOT, script } from './common.ts';
+import { must, ROOT, type Run, runIn, script } from './common.ts';
+import { accepted, type Behind, declaredIn, outdatedActions, report } from './libraries-rest.ts';
 
 export type Kind = 'security' | 'all';
 
@@ -30,6 +31,8 @@ export const FILES = ['package.json', 'bun.lock', '.bun-version', 'app/Cargo.tom
 export const CHANGED = 'files';
 /** What `bun audit` said after the update, beside them; empty when it found nothing. */
 export const LEFT = 'vulnerabilities.txt';
+/** The libraries an update of `all` could not bring to their newest version, beside them too. */
+export const REST = 'rest.json';
 
 const ISSUES: Record<Kind | 'open', string> = {
   security: 'Security updates of libraries fail the build',
@@ -41,28 +44,14 @@ const COMMITS: Record<Kind, string> = {
   all: 'Libraries: newest versions',
 };
 
-/** Runs a command and returns its exit code and what it printed. */
-export type Run = (cmd: string[]) => { code: number; out: string };
-
-export const runIn = (cwd: string, env?: Record<string, string>): Run => (cmd) => {
-  console.log(`$ ${cmd.join(' ')}`);
-  const r = spawnSync(cmd[0]!, cmd.slice(1), { cwd, env: env && { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 1 << 28 });
-  return { code: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? r.error.message : ''}` };
-};
-
-export const must = (run: Run, cmd: string[]): string => {
-  const { code, out } = run(cmd);
-  if (code !== 0) throw new Error(`${cmd.join(' ')}: ${out.trim()}`);
-  return out;
-};
-
 /**
- * Takes what the update handed over in `from` into `checkout`; returns the vulnerabilities it left,
- * or null. Throws, taking nothing, when `from` holds anything but the files an update may change:
- * whatever wrote it ran the updated libraries' code, so it may be theirs.
+ * Takes what the update handed over in `from` into `checkout`; returns the vulnerabilities it left
+ * and the libraries it could not bring, each null without any named. Throws, taking nothing, when
+ * `from` holds anything but the files an update may change, or a list that says more than it may
+ * (`accepted`): whatever wrote it ran the updated libraries' code, so it may be theirs.
  */
-export function receive(from: string, checkout: string): string | null {
-  const allowed = new Set([LEFT, ...FILES.map((f) => join(CHANGED, f))]);
+export function receive(from: string, checkout: string): { left: string | null; rest: Behind[] | null } {
+  const allowed = new Set([LEFT, REST, ...FILES.map((f) => join(CHANGED, f))]);
   const files: string[] = [];
   const foreign: string[] = [];
   const walk = (dir: string) => {
@@ -79,12 +68,14 @@ export function receive(from: string, checkout: string): string | null {
   walk(from);
   if (!files.includes(LEFT)) foreign.push(`(no ${LEFT})`);
   if (foreign.length) throw new Error(`the update hands over more than its libraries' files, so nothing of it lands: ${foreign.join(', ')}`);
-  for (const rel of files.filter((f) => f !== LEFT)) {
+  // against the manifests of the checkout: those of the update could declare any name
+  const rest = files.includes(REST) ? accepted(readFileSync(join(from, REST), 'utf8'), declaredIn(checkout)) : null;
+  for (const rel of files.filter((f) => f !== LEFT && f !== REST)) {
     const to = join(checkout, relative(CHANGED, rel));
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(join(from, rel), to);
   }
-  return readFileSync(join(from, LEFT), 'utf8').trim() || null;
+  return { left: readFileSync(join(from, LEFT), 'utf8').trim() || null, rest };
 }
 
 type BuildRun = { databaseId: number; status: string; conclusion: string; attempt: number; url: string };
@@ -201,11 +192,17 @@ if (import.meta.main) {
   try {
     // only now, with this script loaded: Node reads package.json to load it
     // not shown in the log, where the runner would read commands in it: the issue shows it
-    const left = receive(from!, ROOT);
+    const { left, rest } = receive(from!, ROOT);
+    if (kind === 'all' ? !rest : rest) throw new Error(`the update hands over ${rest ? 'a' : 'no'} ${REST}`);
     const landed = await land(kind as Kind, left, runIn(ROOT));
     console.log(`libraries: ${landed}`);
     // the run goes red too, and GitHub mails the owner
     if (landed === 'failed') process.exit(1);
+    // only of what is on main: what starts over reports then
+    if (rest && landed !== 'main moved') {
+      const { behind, unversioned } = await outdatedActions(runIn(ROOT), ROOT, halfAMinute);
+      report(runIn(ROOT), [...rest, ...behind], unversioned, thisRun());
+    }
   } catch (e) {
     fail((e as Error).message);
   }

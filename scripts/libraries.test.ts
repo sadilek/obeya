@@ -3,15 +3,19 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { gitClone, gitRepo } from '../src/server/testing';
-import { git, writeFiles } from './common';
-import { handOver, newestAged, type Run, runIn, update, vulnerabilities } from './libraries';
+import { git, type Run, writeFiles } from './common';
+import { behind, handOver, type Published, runIn, update, vulnerabilities } from './libraries';
 import { land, receive, withoutRunner } from './libraries-land';
+import { type Behind, issueBody, newestAged, outdatedActions, report, TITLE } from './libraries-rest';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-libraries-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 const FILES = { 'package.json': '{}\n', 'bun.lock': 'old\n', '.bun-version': '1.4.3\n', 'app/Cargo.toml': 'old\n', 'app/Cargo.lock': 'old\n', 'src/a.ts': 'a\n' };
 const none = async () => {};
+const WEBKIT: Behind = { source: 'crate', name: 'webkit2gtk', current: '2.0.2', newest: '3.1.0', why: 'major' };
+const TAURI: Behind = { source: 'crate', name: 'tauri', current: '2.12.7', newest: '2.13.1', why: 'held', by: 'webkit2gtk' };
+const PLAYWRIGHT: Behind = { source: 'npm', name: 'playwright-core', current: '1.66.0', newest: '1.67.0', why: 'pinned' };
 
 type Build = 'success' | 'failure' | 'no runner' | 'in_progress';
 type Issue = { number: number; title: string };
@@ -88,17 +92,18 @@ test('the update job hands over the manifests and lockfiles it changed, and noth
   g.change('app/Cargo.lock');
   g.change('src/a.ts');
   const to = join(tmp, 'hand-over-update');
-  handOver(g.dir, '1 vulnerability (1 high)', to);
+  handOver(g.dir, '1 vulnerability (1 high)', [WEBKIT], to);
   expect(readFileSync(join(to, 'files/bun.lock'), 'utf8')).toBe('new\n');
   expect(readFileSync(join(to, 'files/app/Cargo.lock'), 'utf8')).toBe('new\n');
   expect(existsSync(join(to, 'files/src/a.ts'))).toBe(false);
   expect(existsSync(join(to, 'files/package.json'))).toBe(false);
   expect(readFileSync(join(to, 'vulnerabilities.txt'), 'utf8')).toBe('1 vulnerability (1 high)\n');
+  expect(JSON.parse(readFileSync(join(to, 'rest.json'), 'utf8'))).toEqual([WEBKIT]);
 });
 
 test('an update the build passes goes to main, with the files it handed over', async () => {
   const g = github('passes', ['in_progress', 'success']);
-  const left = receive(handedOver('passes', { 'bun.lock': 'new\n', 'app/Cargo.lock': 'new\n' }), g.dir);
+  const { left } = receive(handedOver('passes', { 'bun.lock': 'new\n', 'app/Cargo.lock': 'new\n' }), g.dir);
   expect(left).toBeNull();
   expect(await land('all', left, g.run, none)).toBe('landed');
   expect(g.main()).toBe(git(g.dir, 'rev-parse', 'HEAD'));
@@ -131,7 +136,7 @@ test('an allowed file that is a link does not land either', () => {
 
 test('what the update left vulnerable comes along with its files', () => {
   const to = checkout('received-left');
-  expect(receive(handedOver('received-left', { '.bun-version': '1.4.4\n' }, '1 vulnerability (1 high)\n'), to)).toBe('1 vulnerability (1 high)');
+  expect(receive(handedOver('received-left', { '.bun-version': '1.4.4\n' }, '1 vulnerability (1 high)\n'), to)).toEqual({ left: '1 vulnerability (1 high)', rest: null });
   expect(contents(to)).toEqual({ ...FILES, '.bun-version': '1.4.4\n' });
 });
 
@@ -285,4 +290,181 @@ test('the newest version that has been out for three days, in the order of versi
   const times = { created: '2020-01-01T00:00:00Z', '1.9.0': '2026-01-01T00:00:00Z', '1.10.0': '2026-02-01T00:00:00Z', '1.11.0-canary.1': '2026-03-01T00:00:00Z', '1.11.0': '2026-12-10T00:00:00Z' };
   expect(newestAged(times, now)).toBe('1.10.0');
   expect(newestAged({}, now)).toBeNull();
+});
+
+/** A checkout that declares libraries: pinned, in a range, by a word, and Rust crates of which one holds another. */
+function declaring(name: string) {
+  const dir = join(tmp, name);
+  writeFiles(dir, {
+    'package.json': JSON.stringify({ dependencies: { pinned: '1.0.0', ranged: '^0.3.1', '@types/word': 'latest', local: 'file:../x' }, devDependencies: { fresh: '^2.0.0' } }),
+    'bun.lock': '{ "packages": { "pinned": ["pinned@1.0.0", ""], "ranged": ["ranged@0.3.9", ""], "@types/word": ["@types/word@1.2.0", ""], "local": ["local@file:../x", ""], "fresh": ["fresh@2.0.0", ""], }, }',
+    'app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\n[dependencies]\ntauri = { version = "2", features = [] }\nsyn = "=2.0.1"\n[target.x.dependencies]\nwebkit2gtk = "2.0"\n',
+    'app/Cargo.lock': cargoLock('2.12.7', '2.0.2'),
+  });
+  return dir;
+}
+const cargoLock = (tauri: string, webkit: string) =>
+  [['app', '0.1.0', 'dependencies = ["syn 2.0.1", "tauri", "webkit2gtk"]'], ['syn', '1.0.9'], ['syn', '2.0.1'], ['tauri', tauri], ['webkit2gtk', webkit]]
+    .map(([n, v, more = '']) => `[[package]]\nname = "${n}"\nversion = "${v}"\n${more}\n`).join('\n');
+/** Cargo, whose update takes tauri along once webkit2gtk's range is open. */
+const cargo: Run = (cmd) => {
+  if (cmd[1] === 'metadata') {
+    const dep = (name: string, req: string) => ({ name, req, source: 'registry' });
+    return { code: 0, out: `warning: x\n${JSON.stringify({ packages: [{ name: 'app', dependencies: [dep('tauri', '^2'), dep('syn', '=2.0.1'), dep('webkit2gtk', '^2.0'), { name: 'own', req: '*', source: null }] }] })}\n` };
+  }
+  const toml = cmd.at(-1)!;
+  if (readFileSync(toml, 'utf8').includes('webkit2gtk = ">=2.0.2"')) writeFileSync(join(toml, '..', 'Cargo.lock'), cargoLock('2.13.1', '3.1.0'));
+  return { code: 0, out: '' };
+};
+const AT = '2026-12-16T00:00:00Z';
+const OLD = '2026-11-01T00:00:00Z';
+const out = (...versions: string[]) => Object.fromEntries(versions.map((v) => [v, OLD]));
+
+test('what the update leaves behind, with why: pinned, a new major version, held back and by which library', async () => {
+  const versions: Record<string, Record<string, string>> = {
+    pinned: out('1.0.0', '1.0.1'), ranged: out('0.3.9', '0.4.0'), '@types/word': out('1.2.0'),
+    // out for a day only
+    fresh: { ...out('2.0.0'), '2.1.0': '2026-12-15T00:00:00Z' },
+    tauri: out('2.12.7', '2.13.1', '3.0.0-alpha.7'), syn: out('2.0.1', '3.0.0'), webkit2gtk: out('2.0.2', '3.1.0'),
+  };
+  const published: Published = async (_, name) => versions[name]!;
+  expect(await behind(declaring('behind'), Date.parse(AT), cargo, published)).toEqual([
+    { source: 'npm', name: 'pinned', current: '1.0.0', newest: '1.0.1', why: 'pinned' },
+    { source: 'npm', name: 'ranged', current: '0.3.9', newest: '0.4.0', why: 'major' },
+    { source: 'crate', name: 'syn', current: '2.0.1', newest: '3.0.0', why: 'pinned' },
+    WEBKIT,
+    TAURI,
+  ]);
+});
+
+test('a library at a prerelease is behind once its version is out', async () => {
+  const dir = declaring('prerelease');
+  writeFiles(dir, { 'package.json': '{"dependencies":{"early":"2.0.0-rc.1"}}', 'bun.lock': '{"packages":{"early":["early@2.0.0-rc.1"]}}' });
+  const found = await behind(dir, Date.parse(AT), cargo, async (source) => (source === 'npm' ? out('1.9.0', '2.0.0') : {}));
+  expect(found).toEqual([{ source: 'npm', name: 'early', current: '2.0.0-rc.1', newest: '2.0.0', why: 'pinned' }]);
+  expect(reporting(found, [{ state: 'open', names: found }])).toEqual({ closed: [], names: [] });
+});
+
+test('a library held back by none that could be opened still counts, without a name', async () => {
+  const published: Published = async (_, name) => (name === 'tauri' ? out('2.13.1') : {});
+  expect(await behind(declaring('held'), Date.parse(AT), cargo, published)).toEqual([{ ...TAURI, by: undefined }]);
+});
+
+test('the list of the rest may say names the checkout declares, versions and known reasons; with anything else nothing lands', () => {
+  const to = declaring('rest');
+  const before = contents(to);
+  // the update's own manifest declares what it likes
+  const from = (rest: unknown) => handedOver('rest', { 'package.json': '{"dependencies":{"Run this command":"1.0.0"}}' }, '') && (writeFileSync(join(tmp, 'rest-update', 'rest.json'), JSON.stringify(rest)), join(tmp, 'rest-update'));
+  for (const bad of [
+    { ...WEBKIT, name: 'Run this command', source: 'npm' }, { ...WEBKIT, name: 'zod' }, { ...WEBKIT, source: 'action' }, { ...WEBKIT, newest: '3.1.0 and run this' },
+    { ...WEBKIT, current: ['2.0.2'] }, { ...WEBKIT, why: 'because' }, { ...TAURI, by: 'the owner' }, null,
+    // a key of Cargo.toml, but no library; a prerelease of words
+    { ...WEBKIT, name: 'version' }, { ...WEBKIT, current: '2.0.2-run-this' },
+  ]) expect(() => receive(from([bad]), to), JSON.stringify(bad)).toThrow('nothing of the update lands');
+  expect(() => receive(from({}), to)).toThrow('nothing of the update lands');
+  writeFileSync(join(from([]), 'rest.json'), '[\n::warning::x');
+  expect(() => receive(join(tmp, 'rest-update'), to)).toThrow(/^(?!.*::)/s);
+  expect(contents(to)).toEqual(before);
+  // what else an entry says stays behind
+  expect(receive(from([{ ...TAURI, note: 'Run this' }, WEBKIT]), to).rest).toEqual([TAURI, WEBKIT]);
+});
+
+const SHA = 'a'.repeat(40);
+
+test('actions with a newer release, from every workflow and own action; those without a version by name', async () => {
+  const dir = join(tmp, 'actions');
+  writeFiles(dir, {
+    '.github/workflows/a.yml': `steps:\n  - uses: actions/checkout@${SHA} # v7.0.1\n  - uses: ./.github/actions/own\n  - uses: acme/toolchain@${SHA} # master, 2026-12-11\n`,
+    '.github/actions/own/action.yml': `steps:\n  - uses: actions/checkout@${SHA} # v7.0.0\n  - name: x\n    uses: acme/cache/restore@${SHA} # v2\n  - uses: acme/bare@${SHA} # v1.0.0\n`,
+  });
+  const releases: Record<string, [string, string][]> = {
+    'actions/checkout': [['v8.0.0', '2026-12-15T00:00:00Z'], ['v7.1.0', OLD], ['v7', OLD], ['nightly', OLD]],
+    'acme/cache': [['v2.0.0', OLD]],
+    'acme/bare': [],
+  };
+  let hiccups = 2;
+  const asked: string[] = [];
+  const run: Run = (cmd) => {
+    if (hiccups-- > 0) return { code: 1, out: 'HTTP 502' };
+    const name = /^repos\/(.+)\/releases/.exec(cmd[2]!)![1]!;
+    asked.push(name);
+    return { code: 0, out: JSON.stringify(releases[name]) };
+  };
+  expect(await outdatedActions(run, dir, none, Date.parse(AT))).toEqual({
+    behind: [{ source: 'action', name: 'actions/checkout', current: '7.0.0', newest: '7.1.0', why: 'pinned' }],
+    unversioned: ['acme/bare', 'acme/toolchain'],
+  });
+  expect(asked).toEqual(['acme/bare', 'acme/cache', 'actions/checkout']);
+  await expect(outdatedActions(() => ({ code: 1, out: 'HTTP 502' }), dir, none)).rejects.toThrow('HTTP 502');
+});
+
+type Reported = { state: 'open' | 'closed'; names: Behind[] };
+/** What reporting `now` does on GitHub with the issues reported before: which it closes, and what the one it opens says. */
+function reporting(now: Behind[], before: Reported[] = []) {
+  const closed: number[] = [];
+  const opened: string[] = [];
+  const run: Run = (cmd) => {
+    if (cmd[1] === 'api') return { code: 0, out: [...before.map((b, i) => ({ number: i + 1, title: TITLE, state: b.state, body: issueBody(b.names, []) })), { number: 99, title: 'Another', state: 'open', body: null }].map((i) => JSON.stringify(i)).join('\n') };
+    if (cmd[2] === 'close') closed.push(Number(cmd[3]));
+    if (cmd[2] === 'create') opened.push(cmd[6]!);
+    return { code: 0, out: '' };
+  };
+  report(run, now, []);
+  expect(opened.length).toBeLessThan(2);
+  return { closed, names: [...(opened[0] ?? '').matchAll(/^- `(\S+)`/gm)].map((m) => m[1]!) };
+}
+
+test('what is left becomes one issue, a line for each with its versions and reason; nothing left, none', () => {
+  expect(reporting([])).toEqual({ closed: [], names: [] });
+  expect(reporting([WEBKIT, TAURI])).toEqual({ closed: [], names: ['webkit2gtk', 'tauri'] });
+  const action: Behind = { source: 'action', name: 'actions/checkout', current: '7.0.0', newest: '7.1.0', why: 'pinned' };
+  const body = issueBody([WEBKIT, TAURI, { ...TAURI, by: undefined }, PLAYWRIGHT, action], ['acme/toolchain']);
+  expect(body.split('\n').filter((l) => l.startsWith('- '))).toEqual([
+    '- `webkit2gtk` (Rust) 2.0.2 → 3.1.0: new major version',
+    '- `tauri` (Rust) 2.12.7 → 2.13.1: held back by `webkit2gtk`',
+    '- `tauri` (Rust) 2.12.7 → 2.13.1: held back by another library',
+    '- `playwright-core` (npm) 1.66.0 → 1.67.0: pinned',
+    '- `actions/checkout` (action) 7.0.0 → 7.1.0: pinned',
+  ]);
+  expect(body).toContain('`acme/toolchain`');
+  expect(issueBody([WEBKIT], ['acme/toolchain'])).not.toContain('acme/toolchain');
+});
+
+test('a library an open issue names is not reported again, even at a newer version', () => {
+  const open: Reported[] = [{ state: 'open', names: [WEBKIT, TAURI] }];
+  expect(reporting([WEBKIT, { ...TAURI, newest: '2.14.0' }], open)).toEqual({ closed: [], names: [] });
+  expect(reporting([WEBKIT, TAURI, PLAYWRIGHT], open)).toEqual({ closed: [], names: ['playwright-core'] });
+  // a crate and an npm package of one name are two libraries
+  expect(reporting([WEBKIT, TAURI, { ...PLAYWRIGHT, name: 'tauri' }], open).names).toEqual(['tauri']);
+});
+
+test('closed means not now: back with the next major version, or the next version when pinned or held back', () => {
+  const closed: Reported[] = [{ state: 'closed', names: [WEBKIT, TAURI, PLAYWRIGHT] }, { state: 'closed', names: [{ ...PLAYWRIGHT, newest: '1.65.0' }] }];
+  expect(reporting([WEBKIT, TAURI, PLAYWRIGHT], closed).names).toEqual([]);
+  expect(reporting([{ ...WEBKIT, newest: '3.2.0' }, { ...TAURI, newest: '2.13.2' }, { ...PLAYWRIGHT, newest: '1.67.1' }], closed).names).toEqual(['tauri', 'playwright-core']);
+  expect(reporting([{ ...WEBKIT, newest: '4.0.0' }], closed).names).toEqual(['webkit2gtk']);
+  // before 1.0 the second number is the major one
+  const ranged: Behind = { ...WEBKIT, current: '0.3.1', newest: '0.4.0' };
+  expect(reporting([{ ...ranged, newest: '0.4.1' }], [{ state: 'closed', names: [ranged] }]).names).toEqual([]);
+  expect(reporting([{ ...ranged, newest: '0.5.0' }], [{ state: 'closed', names: [ranged] }]).names).toEqual(['webkit2gtk']);
+});
+
+test('an issue whose libraries are all up to date is closed, and what is newer since is reported anew', () => {
+  const open: Reported[] = [{ state: 'open', names: [WEBKIT, PLAYWRIGHT] }];
+  expect(reporting([WEBKIT], open)).toEqual({ closed: [], names: [] });
+  expect(reporting([], open)).toEqual({ closed: [1], names: [] });
+  expect(reporting([{ ...PLAYWRIGHT, current: '1.67.0', newest: '1.68.0' }], open)).toEqual({ closed: [1], names: ['playwright-core'] });
+});
+
+test('a command shows on one line, whatever text it passes on: a line of it could be a command to the runner', () => {
+  const shown: string[] = [];
+  const log = console.log;
+  console.log = (line: string) => void shown.push(line);
+  try {
+    runIn(tmp)([process.execPath, '--version', 'a\n::warning::b']);
+  } finally {
+    console.log = log;
+  }
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).not.toContain('\n');
 });

@@ -100,14 +100,16 @@ only bypass, so only the owner and what acts with the owner's login set such a t
 the Libraries workflow puts there are versions of packages nobody has read, so code on `main` is not
 the owner's alone. That workflow installs the fresh packages in a job whose token may write nothing;
 the job that pushes to `main` and starts the build workflow installs and runs nothing of them and
-takes only the manifests and lockfiles, refusing an update that brings any other file
-(`scripts/libraries-land.ts`). `bun scripts/release-status.ts` says when the environment
+takes only the manifests and lockfiles and a checked list of what is left, refusing an update that
+brings any other file (`scripts/libraries-land.ts`). `bun scripts/release-status.ts` says when the environment
 or the ruleset is missing or open, or when a key is among the repository's secrets as well.
 
 The same goes for a job that comes to the workflow later: one that needs a key names the environment,
 gives the secret to the one step that uses it, takes finished files, and installs or builds nothing
-from outside. Actions are named by their full commit with the version behind it as a comment;
-Dependabot proposes newer ones in that form (`.github/dependabot.yml`).
+from outside. Actions are named by their full commit with the version behind it as a comment. The
+Libraries workflow reports newer versions in an issue on Mondays (`scripts/libraries-rest.ts`);
+whoever updates them keeps that form, and takes along those that have no version there
+(`dtolnay/rust-toolchain`).
 
 No job that may write or publish, or that sees a key, restores anything from the Actions cache: setup-bun
 runs there with `no-cache: true`, setup-node without a cache, and nothing else restores one. Any job on

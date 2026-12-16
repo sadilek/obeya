@@ -290,14 +290,33 @@ release is usually found within hours; a security fix is taken at once. The upda
 installed, and their code may run, only in a job whose token may write nothing; it hands over the
 files it changed. A second job holds the token that may push to `main`, start builds and open issues;
 it installs and runs nothing of the libraries (Node alone, with GitHub's own actions), takes only the
-manifests, lockfiles and `.bun-version` from the first job, and lands nothing of an update that
-brings any other file, so the run fails instead.
+manifests, lockfiles, `.bun-version` and the list of what is left from the first job, and lands
+nothing of an update that brings any other file, so the run fails instead.
 
-What that leaves comes from Dependabot as pull requests, which nobody merges by themselves: new
-major versions and pinned libraries, which may need changes to the code, the workflows' actions,
-which the workflow's token may not change, and at once a Rust crate with a known vulnerability,
-which Monday's update would bring as well. Installed apps get updated libraries with the next
-release; a checkout gets them with its "git pull".
+What Monday's update cannot bring it reports as one issue, "Libraries the weekly update can't
+bring", once the update is on `main`: new major versions, pinned libraries, libraries another one holds back,
+and newer releases of the workflows' actions, which the workflow's token may not change. Each line
+names the library, the version in use, the newest one that has been out for three days, and why the
+update could not take it, for a held-back library also which one holds it. The worker that takes the
+issue on makes the update with the changes to the code it needs; with "Propose new issues" turned on,
+the issue stands on the canvas for that (see Proposals from the forge in The canvas). Nothing left to
+report, no issue.
+
+The issues are the only record of what was reported. A library named in an open one is not reported
+again, not at a later version either. Closing one means "not now": a library in it comes back only
+with its next major version (before 1.0, the next 0.x), or with its next version if it is pinned or
+held back. The run closes an issue once every library in it is up to date. Only issues the workflow
+opened itself count, since anyone can open one with that title.
+
+An agent works from that issue, and the list of libraries in it comes from the job where the updated
+libraries' code may run. So the landing job takes from the list only names the manifests on `main`
+declare, versions and the three reasons; with anything else in it, the update does not land either.
+The actions it compares itself.
+
+Dependabot has no settings file here and proposes no updates. The repository's setting "Dependabot
+security updates" stays on: a Rust crate with a known vulnerability gets its pull request at once,
+ahead of Monday's update. Installed apps get updated libraries with the next release; a checkout gets
+them with its "git pull".
 
 #### Making a release
 
@@ -544,12 +563,20 @@ no list.
   apart from the one second try a real failure gets: of 16 such jobs started again, 6 found no runner
   again, so a single try for both stopped updates that nothing was wrong with. Rejected: fewer Mac
   jobs at a time, since a run with five of them lost one as well.
-- **Libraries update themselves once the build passes; Dependabot only proposes the rest**
-  (2026-12-11). Dependabot alone leaves the gap that matters: for Bun's lockfile it offers no
-  security updates, and it never updates the libraries our libraries bring along, where 21 of the 22
-  vulnerabilities known that day were. Rejected: pull requests for everything, which wait for
-  someone to look; updating everything every night, which would move `main` under the owner daily
-  and take releases too fresh to trust.
+- **Libraries update themselves once the build passes, and the run reports the rest itself as an
+  issue** (owner, 2026-12-16; the updates by themselves 2026-12-11). Dependabot leaves the gap that
+  matters: for Bun's lockfile it offers no security updates, and it never updates the libraries our
+  libraries bring along, where 21 of the 22 vulnerabilities known that day were. It is no good for
+  the rest either: it cannot be limited to what the declared ranges exclude, so it proposed what
+  Monday's update brings anyway; GitHub starts scheduled runs hours late, so going after that update
+  did not help; its npm pull requests drop from `bun.lock` which Linux packages are for which C
+  library; and an update another library blocks (Tauri 2.13, waiting for webkit2gtk 3) it mentions
+  only in its log. Rejected: Dependabot for major versions with a hand-kept list of the pinned
+  libraries, or for the actions alone (a second place to look, as the canvas leaves out bots' pull
+  requests); Renovate, another outside service with write access and a second updater beside the
+  workflow; a worker that starts by itself, since Obeya starts work on an issue only on the owner's
+  word; pull requests for everything, which wait for someone to look; updating everything every
+  night, which would move `main` under the owner daily and take releases too fresh to trust.
 - **A release is a project skill with a status script** (2026-10-13). Checking the narration
   against the UI, looking at the stills and judging the draft need an agent; what it decides from
   comes from the script. Rejected: a script alone, or leaving it to each session (v0.1.0 ran into

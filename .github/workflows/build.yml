@@ -32,7 +32,7 @@ name: Build
 
 on:
   push:
-    # Dependabot's pull requests are built from their branches
+    # Dependabot's pull requests (Rust crates with a known vulnerability) are built from their branches
     branches: [main, 'dependabot/**']
     tags: ['v*', '!v*-try']
     # what leaves the running code as it is (as INERT in src/core/inert.ts); path filters

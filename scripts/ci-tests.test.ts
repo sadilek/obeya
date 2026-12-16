@@ -202,7 +202,7 @@ test('says so when the branch stays', async () => {
 // Windows ends a process on a signal from another outright; Ctrl-C in its console does reach the script
 test.skipIf(process.platform === 'win32')('interrupted, the script deletes the branch and cancels the run', async () => {
   plan([state(['', '', ''])]);
-  for (const file of ['scripts/ci-tests.ts', 'scripts/common.ts', 'scripts/gh.ts', 'scripts/libraries-land.ts', 'scripts/test-summary.ts', 'scripts/test-times.ts', 'plugin/lib/process.ts']) {
+  for (const file of ['scripts/ci-tests.ts', 'scripts/common.ts', 'scripts/gh.ts', 'scripts/libraries-land.ts', 'scripts/libraries-rest.ts', 'scripts/test-summary.ts', 'scripts/test-times.ts', 'plugin/lib/process.ts']) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     copyFileSync(join(ROOT, file), join(root, file));
   }

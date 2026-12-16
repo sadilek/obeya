@@ -13,6 +13,7 @@ const ROOT = join(import.meta.dirname, '..');
 /** The scripts run with `node`, by the workflows, their READMEs, skills and docs. */
 const NODE_ENTRIES = [
   'scripts/build-again.ts',
+  'scripts/libraries-land.ts',
   'scripts/release.ts',
   'scripts/sign-mac.ts',
   'scripts/sign-packages.ts',

@@ -62,6 +62,25 @@ export function script(name: string) {
   return { fail, args, run, retry };
 }
 
+/** Runs a command and returns its exit code and what it printed, so a test can answer in its place. */
+export type Run = (cmd: string[]) => { code: number; out: string };
+
+/** A command on one line: in a text it passes on (an issue's body), GitHub's runner would read a line as a command. */
+const onOneLine = (cmd: string[]) => cmd.map((c) => (c.includes('\n') ? JSON.stringify(c) : c)).join(' ');
+
+export const runIn = (cwd: string, env?: Record<string, string>): Run => (cmd) => {
+  console.log(`$ ${onOneLine(cmd)}`);
+  const r = spawnSync(cmd[0]!, cmd.slice(1), { cwd, env: env && { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 1 << 28 });
+  return { code: r.status ?? 1, out: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? r.error.message : ''}` };
+};
+
+/** What the command printed; throws when it fails. */
+export const must = (run: Run, cmd: string[]): string => {
+  const { code, out } = run(cmd);
+  if (code !== 0) throw new Error(`${onOneLine(cmd)}: ${out.trim()}`);
+  return out;
+};
+
 /**
  * Aborts on Ctrl-C or when the script is asked to end, for one that has to tidy up first. Any
  * further signal is ignored, so that the tidying gets done.
