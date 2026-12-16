@@ -156,6 +156,9 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
   useEffect(() => {
     if (!on) return;
     const abort = new AbortController();
+    /** What the page tells, one after the other: on a busy machine one request overtakes another. */
+    let telling: Promise<unknown> = Promise.resolve();
+    const signal = (x: Record<string, unknown>) => void (telling = telling.then(() => api.converseSignal(x)));
     const [pauseMs = PAUSE_MS, draftMs = DRAFT_MS] = read(local, PAUSES_KEY)?.split(',').map(Number) ?? [];
     let vad: Vad | null = null;
     let stream: MediaStream | null = null;
@@ -170,7 +173,6 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
     let speaks = false;
     let silent = 0;
     let draft = 0;
-    let sent: Promise<void> = Promise.resolve();
     let positive = 0.5;
     let confirming = false;
     let bridges: AudioBuffer[] = [];
@@ -198,7 +200,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
           if (end === undefined) return void setLines(spoken);
           const ms = at - end;
           setSound(ms / 1000);
-          void api.converseSignal({ type: 'sounded', turn: clip.turn, ms, ...(bridged.has(clip.turn) ? { bridge: bridged.get(clip.turn) } : {}) });
+          signal({ type: 'sounded', turn: clip.turn, ms, ...(bridged.has(clip.turn) ? { bridge: bridged.get(clip.turn) } : {}) });
         }
         setLines(spoken);
       },
@@ -206,7 +208,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
         setPhase((x) => (x === 'speaking' ? 'open' : x));
         sensitivity(0.5);
         setLines((ls) => ls.map((l) => ({ ...l, at: undefined })));
-        void api.converseSignal({ type: 'idle' });
+        signal({ type: 'idle' });
       },
     );
     const bridged = new Map<number, number>();
@@ -227,6 +229,8 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
         // a cough: what was being said goes on
         p.resume();
         setPhase(p.busy ? 'speaking' : 'open');
+        // not meant for Obeya: it does not stay on the screen either
+        if (e.turn) setLines((ls) => ls.filter((l) => l.turn !== e.turn));
       } else if (e.type === 'heard') {
         p.drop(e.turn);
         ends.set(e.turn, lastEnd);
@@ -283,7 +287,10 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
         // once per silence
         silent = Math.round(draftMs / FRAME_MS) + 1;
         lastEnd = performance.now() - quiet;
-        sent = api.converseSay(++draft, wav(frames, 16000), whereRef.current(), { ended: quiet, length: lastEnd - spokeAt, cut: p.busy ? p.begun.join(' ') : undefined }).then(() => {}, console.error);
+        const at = performance.now();
+        const [id, audio, place] = [++draft, wav(frames, 16000), whereRef.current()];
+        const said = { length: lastEnd - spokeAt, cut: p.busy ? p.begun.join(' ') : undefined };
+        telling = telling.then(() => api.converseSay(id, audio, place, { ended: quiet + performance.now() - at, ...said })).catch(console.error);
       };
       vad = await window.vad!.MicVAD.new({
         model: 'v6',
@@ -317,23 +324,21 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
           // at once, before anybody knows what is being said
           p.pause();
           setPhase('hearing');
-          void api.converseSignal({ type: 'speaking' });
+          signal({ type: 'speaking' });
         },
         onVADMisfire: () => {
           speaks = false;
           if (ignoring) return;
           p.resume();
           setPhase(p.busy ? 'speaking' : 'open');
-          void api.converseSignal({ type: 'quiet' });
+          signal({ type: 'quiet' });
         },
         onSpeechEnd: () => {
           speaks = false;
-          if (ignoring || heldRef.current) return void api.converseSignal({ type: 'quiet' });
+          if (ignoring || heldRef.current) return signal({ type: 'quiet' });
           setPhase('thinking');
           if (silent <= Math.round(draftMs / FRAME_MS)) begin(pauseMs);
-          const signal = { type: 'done', draft, pause: pauseMs };
-          // never before the words it is about
-          void sent.then(() => api.converseSignal(signal));
+          signal({ type: 'done', draft, pause: pauseMs });
         },
       });
       if (gone) return void vad.destroy();

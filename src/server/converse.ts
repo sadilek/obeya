@@ -26,6 +26,8 @@ import { Sidecar, type Transcriber } from './voice';
 const MODEL = 'claude-haiku-5-5';
 /** How long a question for a yes stands. */
 const CONFIRM_MS = 45_000;
+/** What the server says itself, word for word the same each time: spoken once, ahead. */
+const FIXED = ['Moment.', 'Okay.', 'Ist weitergegeben.', 'Moment, ich kümmere mich darum.'];
 /** An utterance that goes on within this time of the one before is the same thought, after a pause to think. */
 const SAME_THOUGHT_MS = 2500;
 
@@ -34,8 +36,8 @@ const PROMPT = `You are the voice of Obeya, a canvas on which the owner directs 
 You are fast, not powerful: you know only the list of cards that comes with the messages (the newest list holds), and you can do nothing yourself. What the owner wants done, the server passes on in their own words. You choose where by the tag that starts every reply:
 
 @say — you answer yourself, from the cards: questions, small talk, or a question back when you did not understand.
-@agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question only that agent can answer. They are passed on word for word before your sentence is spoken. Say only that it has them, without repeating them ("Ist weitergegeben.").
-@obeya — the owner wants something of Obeya: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember, or an answer that takes looking up. Obeya reads their words, which takes a few seconds, and its confirmation is spoken after yours. Say only that you are on it ("Moment, ich kümmere mich darum."), never that it is done.
+@agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question only that agent can answer. Write the tag and nothing else: the server passes them on word for word and says so.
+@obeya — the owner wants something of Obeya: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember, or an answer that takes looking up. Write the tag and nothing else: Obeya reads their words, and its confirmation is spoken.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm. With no card that fits, use @say and ask which one.
 @undo — the owner takes back what was last passed on to Obeya. Nothing else after it.
 @none — the words were clearly not for you (talk with somebody else in the room, a half word, a thinking noise). Nothing else after it.
@@ -84,7 +86,8 @@ export function sentences(text: string, whole: boolean): { done: string[]; rest:
   return { done, rest };
 }
 
-const YES = /^(ja|jo|jawohl|jep|genau|okay|ok|klar|yes|sicher|gerne?|bitte|mach(e)?( das| es)?|tu( das| es)?)\b/i;
+// the recognition hears a short „Ja, bitte“ as English now and then ("Yeah, bitter")
+const YES = /^(ja|yeah|yep|jo|jawohl|jep|genau|okay|ok|klar|yes|sicher|gerne?|bitte|mach(e)?( das| es)?|tu( das| es)?)\b/i;
 const NO = /\b(nein|nee|nicht|lieber nicht|stopp?|halt|abbrechen|warte|no)\b/i;
 /** Whether `text` is a clear yes or no to the question just read out; anything longer or unclear is neither. */
 export function yesOrNo(text: string): boolean | null {
@@ -102,6 +105,7 @@ export class Speaker {
   private sidecar: Sidecar;
   voice: 'kokoro' | 'piper' = process.env.OBEYA_TALK_VOICE === 'piper' ? 'piper' : 'kokoro';
   private starting?: Promise<void>;
+  private fixed = new Map<string, { wav: string; seconds: number; took: number }>();
 
   constructor(private home: string) {
     this.sidecar = this.make();
@@ -128,7 +132,11 @@ export class Speaker {
 
   async speak(text: string): Promise<{ wav: string; seconds: number; took: number }> {
     await this.ready();
-    return (await this.sidecar.request({ text: respelt(text) })) as { wav: string; seconds: number; took: number };
+    const had = this.fixed.get(text);
+    if (had) return had;
+    const clip = (await this.sidecar.request({ text: respelt(text) })) as { wav: string; seconds: number; took: number };
+    if (FIXED.includes(text)) this.fixed.set(text, clip);
+    return clip;
   }
 
   stop() {
@@ -331,7 +339,7 @@ export class Conversation {
       this.transcriber.warm?.();
       const [error] = await Promise.all([this.answerer.ask(null, () => `${this.context({})}\n[The owner just turned the conversation on. Reply with "@none".]`, () => {}), this.speaker.ready()]);
       if (error) throw new Error(error);
-      const bridges = await Promise.all(['Moment.', 'Okay.'].map((x) => this.speaker.speak(x)));
+      const bridges = (await Promise.all(FIXED.map((x) => this.speaker.speak(x)))).slice(0, 2);
       this.send({ type: 'ready', voice: this.speaker.voice, bridges: bridges.map((b) => b.wav) });
     } catch (e) {
       console.error('conversation:', messageOf(e));
@@ -486,7 +494,9 @@ export class Conversation {
         t.log.to = `agent of “${open.title}”`;
         this.c.tell(open.id, t.text, [], true);
         this.send({ type: 'sent', turn: t.n, to: 'agent', title: open.title });
-        return true;
+        // said by the server, once it is true
+        void this.say(t, 'Ist weitergegeben.');
+        return false;
       }
       if (r.tag === 'agent' || r.tag === 'obeya') {
         await this.settled();
@@ -495,8 +505,8 @@ export class Conversation {
         t.log.to = 'coordinator';
         this.send({ type: 'sent', turn: t.n, to: 'obeya' });
         void this.command(t, focus);
-        if (r.tag === 'agent') this.say(t, 'Moment, ich gebe es an Obeya.');
-        return r.tag === 'obeya';
+        void this.say(t, 'Moment, ich kümmere mich darum.');
+        return false;
       }
       if (r.tag === 'approve' || r.tag === 'stop' || r.tag === 'delete') {
         this.askFirst(t, r.tag, r.card!);
@@ -509,7 +519,7 @@ export class Conversation {
       }
       if (r.tag === 'none') {
         t.log.to = 'nobody';
-        this.send({ type: 'nothing' });
+        this.send({ type: 'nothing', turn: t.n });
         return false;
       }
       t.log.to = 'answerer';
