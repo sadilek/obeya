@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { ANSWERED } from './to-obeya';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { inform } from './advisor';
 import { answersDir, questionTask } from './answers';
 import { serveAnswerFile } from './serve-files';
 import { board, canvas, dir, eachTest, main, restart, runtime, say, settle } from './canvas-fixture';
-import { type FakeSession, fakeVoicing, stillClock, until } from './testing';
+import { type FakeSession, fakeVoicing, pass, stillClock, until } from './testing';
 import { BadRequest } from './board';
 
 let notices: Notice[];
@@ -26,6 +26,8 @@ eachTest({
 });
 const listen = () => board().onNotice((n) => notices.push(n));
 beforeEach(listen);
+// before the canvas is shut down
+afterEach(() => void jest.useRealTimers());
 /** Obeya started anew, its notices heard. */
 const reopen = async () => {
   await restart();
@@ -247,21 +249,29 @@ describe('a question the Coordinator looks up', () => {
 
   test('it waits for its background work no longer than its limit, nor long after that work ended without waking it', async () => {
     const ask = () => inform({ runtime, cwd: main, system: 'S', message: 'Q?', language: 'de', onLimit: () => {}, backgroundGrace: 5, backgroundLimit: 30 });
+    // the clock moves only as `pass` moves it
+    jest.useFakeTimers();
     const one = ask();
     const a = runtime.last;
     a.emit({ type: 'text', text: 'Still downloading.' });
     a.emit({ type: 'idle', background: 1 });
     a.emit({ type: 'background', tasks: [] });
+    await pass(4);
+    expect(a.closed).toBe(false);
+    await pass(1);
     // its last words are the answer after all
     expect(await one).toEqual({ text: 'Still downloading.' });
     expect(a.closed).toBe(true);
     const two = ask();
     const b = runtime.last;
     b.emit({ type: 'idle', background: 1 });
-    await settle(15);
+    // Bun's `rejects` would wait for it here and now, on a clock that stands still
+    const failed = two.then(() => undefined, (e: Error) => e.message);
+    await pass(29);
     expect(b.closed).toBe(false);
-    expect(two).rejects.toThrow('no answer');
-    await until(() => b.closed);
+    await pass(1);
+    expect(b.closed).toBe(true);
+    expect(await failed).toBe('no answer');
   });
 });
 
@@ -307,7 +317,6 @@ describe('a look-up the usage limit stops', () => {
     const a = answerer();
     expect(a.spec.system).toContain('project agent');
     limit(a, 20);
-    await settle();
     // in the card's conversation, without the error
     expect(board().events(w4.id).at(-1)).toMatchObject({ kind: 'state', author: 'obeya' });
     expect(board().events(w4.id).at(-1)!.text).toStartWith('Das Nutzungslimit ist erreicht. Obeya schlägt das um ');
@@ -1047,10 +1056,9 @@ describe('a thread on a Question card', () => {
     canvas.tell(card.id, 'und im Oktober?', [], false);
     const a = answerer();
     limit(a, 20);
-    await settle();
     expect(board().item(card.id)).toMatchObject({ thread: { thinking: true } });
     expect(board().item(card.id)!.limitedUntil).toBeDefined();
-    await settle(60);
+    await until(() => a.inbox.length > 1);
     expect(board().item(card.id)!.limitedUntil).toBeUndefined();
     expect(a.inbox.at(-1)).toContain('usage limit');
     a.call('answer_owner', { text: 'Oktober: 12 ct.' });

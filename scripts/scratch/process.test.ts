@@ -2,7 +2,7 @@
 // --stop and --sweep take for running, and for this checkout's. scripts/scratch-obeya.test.ts runs
 // the script with real servers.
 
-import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -167,10 +167,37 @@ test.skipIf(process.platform === 'win32')('a server that waits for its workers i
   `);
   await until(() => existsSync(up));
   const { dir } = scratch(4481, pid);
-  // time to hear the first before the second comes
-  process.env.OBEYA_STOP_GRACE_MS = String(500 * PATIENCE);
-  expect(stop(dir)).toBe(true);
+  // as without a grace of the tests' own
+  delete process.env.OBEYA_STOP_GRACE_MS;
+  // the stop's clock: it moves on only once the server has done what it was told so far, however
+  // long the machine takes for that
+  const real = { now: performance.now.bind(performance), sleep: Bun.sleepSync };
+  const deadline = real.now() + 3000 * PATIENCE;
+  let clock = 0;
+  const signals: [NodeJS.Signals, number][] = [];
+  const answered = () => (signals.length < 2 ? existsSync(log) : !alive(pid));
+  const kill = process.kill.bind(process);
+  const spies = [
+    spyOn(process, 'kill').mockImplementation((to, signal) => {
+      if (to === -pid) signals.push([signal as NodeJS.Signals, clock]);
+      return kill(to, signal);
+    }),
+    spyOn(performance, 'now').mockImplementation(() => clock),
+    spyOn(Bun, 'sleepSync').mockImplementation((ms) => {
+      while (!answered() && real.now() < deadline) real.sleep(2);
+      clock += Number(ms);
+    }),
+  ];
+  try {
+    expect(stop(dir)).toBe(true);
+  } finally {
+    for (const s of spies) s.mockRestore();
+  }
   expect(alive(pid)).toBe(false);
+  expect(signals.slice(0, 2)).toEqual([['SIGTERM', 0], ['SIGTERM', 1500]]);
+  // what is left of its group is killed once it is gone, not at the 4 s
+  expect(signals.slice(2)).toEqual([['SIGKILL', expect.any(Number)]]);
+  expect(signals[2]![1]).toBeLessThan(4000);
   expect(readFileSync(log, 'utf8')).toBe('xx');
 });
 
