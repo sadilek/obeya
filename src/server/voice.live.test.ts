@@ -4,7 +4,7 @@
 // Parakeet unless `OBEYA_WHISPER_BACKEND` names Whisper (`mlx`, `faster`, `whisper`).
 
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
@@ -13,7 +13,7 @@ import type { Language } from '../core/locale';
 import { LocalTranscriber } from './voice';
 import { CHECK_CLIP } from './voice-setup';
 import { resource } from './resources';
-import { silentWav } from './testing';
+import { removeDir, silentWav } from './testing';
 
 const home = process.env.OBEYA_LIVE_VOICE;
 
@@ -50,7 +50,7 @@ test.skipIf(!home)(
       expect(check.text.toLowerCase()).toContain('vermieter');
     } finally {
       ear.stop();
-      rmSync(dir, { recursive: true, force: true });
+      await removeDir(dir);
     }
   },
   20 * 60_000,

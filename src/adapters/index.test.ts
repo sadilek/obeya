@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repoInfo } from '../server/repo';
-import { gitRepo } from '../server/testing';
+import { gitRepo, removeDir } from '../server/testing';
 import { defaultBranchCommit } from '../server/branches';
 import { git } from '../server/git';
 import { layerSettings, type RepoSettings } from '../core/config';
@@ -14,7 +14,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-adapters-'));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => removeDir(dir));
 
 describe('defaultsFor', () => {
   test("Obeya's own repository brings its settings like any other, with no problems in them", () => {

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runAppCommand } from './app-command';
 import { spawnOutput } from './spawn';
+import { removeDir } from './testing';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -11,7 +12,7 @@ let ws: string;
 beforeEach(() => {
   ws = realpathSync(mkdtempSync(join(tmpdir(), 'obeya-app-test-')));
 });
-afterEach(() => rmSync(ws, { recursive: true, force: true }));
+afterEach(() => removeDir(ws));
 
 describe('an app command', () => {
   test("gets none of Obeya's environment but what a program needs, and the card's mark", async () => {
@@ -57,7 +58,7 @@ describe.skipIf(!boxed)("an app command in this machine's sandbox", () => {
       expect(r.output).toMatch(/Operation not permitted|Read-only file system/);
       expect(readdirSync(closed)).toEqual(['ws']);
     } finally {
-      rmSync(closed, { recursive: true, force: true });
+      await removeDir(closed);
     }
   });
 

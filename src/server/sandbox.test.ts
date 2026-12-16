@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHost, sh } from './hosts';
 import { cachesIn, hostSandbox, osSandbox, seatbeltProfile } from './sandbox';
 import { spawnOutput } from './spawn';
-import { executable, fakeSsh, until } from './testing';
+import { executable, fakeSsh, removeDir, until } from './testing';
 
 const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+afterEach(async () => {
+  for (const d of dirs.splice(0)) await removeDir(d);
 });
 const scratch = (name: string) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `obeya-${name}-`)));

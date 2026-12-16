@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { branchOf, ScratchEnd } from './scratch';
-import { gitRepo } from './testing';
+import { gitRepo, removeDir } from './testing';
 import { git } from './git';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-scratch-end-'));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => removeDir(tmp));
 
 function scratch(checkout: string, o: { pages?: () => number; working?: () => boolean } = {}) {
   let now = 0;

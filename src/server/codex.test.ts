@@ -6,14 +6,14 @@ import { z } from 'zod';
 import { bareCommand, CodexLogins, codexRuntime, codexUsageOf, itemCalls, limitResets, modelsOf, nearestEffort, notLoggedIn, patchCalls, resolveCodexModel, WAIT_REFUSED } from './codex';
 import type { ToolCall } from './folder';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
-import { alive, until } from './testing';
+import { alive, removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-codex.ts');
 const dirs: string[] = [];
 const sessions: AgentSession[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) await removeDir(d);
 });
 
 /** A session on the stand-in app server, with what it reports and what the server was asked. */

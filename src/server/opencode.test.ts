@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -10,16 +10,16 @@ import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
-import { gitRepo, PATIENCE, until } from './testing';
+import { gitRepo, PATIENCE, removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
 /** Whether this machine's sandbox starts here: not within another (an agent's, running these tests). */
 const sandboxWorks = osSandbox.available().then(async (has) => has && (await osSandbox.start({ argv: ['true'], write: [], cwd: tmpdir(), env: process.env }).then(({ ended }) => (ended(), true), () => false)));
 const dirs: string[] = [];
 const sessions: AgentSession[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) await removeDir(d);
 });
 
 const scratch = () => {

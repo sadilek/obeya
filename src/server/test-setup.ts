@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { oneStartAtATime } from './spawn';
-import { alive, removeTemplates } from './testing';
+import { alive, removeDir, removeTemplates } from './testing';
 
 // as the server does: a test's process started next to a slow one does not wait for it (Windows)
 oneStartAtATime();
@@ -43,9 +43,9 @@ process.env.OBEYA_AGY = join(run, 'no-agy');
 // nor the machine's own OpenCode (listing its models starts its server)
 process.env.OBEYA_OPENCODE = join(run, 'no-opencode');
 
-afterAll(() => {
-  removeTemplates();
-  rmSync(claude, { recursive: true, force: true });
+afterAll(async () => {
+  await removeTemplates();
+  await removeDir(claude);
   try {
     rmSync(run, { recursive: true, force: true });
   } catch {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Busy, changesCode, endedHow, headSeal, installDependencies, Restarter, symbolicTarget, watchOwnCode, whenIdle } from './self-update';
 import { onStart } from './spawn';
-import { commit, gitRepo, until } from './testing';
+import { commit, gitRepo, removeDir, until } from './testing';
 import { git } from './git';
 
 let repo: string;
@@ -36,9 +36,9 @@ beforeEach(() => {
   gitRepo(repo, { 'src/a.ts': 'a' });
 });
 
-afterEach(() => {
+afterEach(async () => {
   stop();
-  rmSync(repo, { recursive: true, force: true });
+  await removeDir(repo);
 });
 
 test('a commit that changes code asks for a restart, once', async () => {
@@ -183,7 +183,7 @@ test('a checkout that is a worktree is watched too', async () => {
     await watched(() => calls.length > 0);
     expect(calls).toEqual([head]);
   } finally {
-    rmSync(tree, { recursive: true, force: true });
+    await removeDir(tree);
   }
 }, 20_000);
 
@@ -197,7 +197,7 @@ test('the seal of HEAD moves with a branch that HEAD reaches through another', (
   expect(headSeal(repo)).not.toBe(before);
 }, 20_000);
 
-test("the seal of HEAD moves with a ref of the worktree's own", () => {
+test("the seal of HEAD moves with a ref of the worktree's own", async () => {
   const tree = `${repo}-tree`;
   const start = git(repo, 'rev-parse', 'HEAD');
   const next = commit(repo, 'src/a.ts', 'b');
@@ -210,7 +210,7 @@ test("the seal of HEAD moves with a ref of the worktree's own", () => {
     git(tree, 'update-ref', 'refs/worktree/own', next);
     expect(headSeal(tree)).not.toBe(before);
   } finally {
-    rmSync(tree, { recursive: true, force: true });
+    await removeDir(tree);
   }
 }, 20_000);
 

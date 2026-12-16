@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generic } from '../adapters/generic';
 import { ghAccounts, ghHosts, oldLinuxBun, onGitHub, outsidePlanDir, readPlanDocs, parseRemote, remoteHost, repoInfo, sameRemote, watchPlanDocs } from './repo';
-import { gitRepo } from './testing';
+import { gitRepo, removeDir } from './testing';
 import { git } from './git';
 
 const DOC = '# P\n\n## Workstreams\n\n- [ ] **W1:** One.\n';
@@ -44,7 +44,7 @@ describe('repoInfo', () => {
       mkdirSync(join(dir, 'plain'));
       await expect(repoInfo(join(dir, 'plain'))).rejects.toThrow('is not a git repository');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await removeDir(dir);
     }
   });
 });

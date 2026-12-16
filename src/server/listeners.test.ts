@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { CARD_VAR } from './card-mark';
 import type { Running } from './folder-processes';
 import { containerOfCard, listenerOf, notOwn, ofCard, parseListeners, parseNetstat } from './listeners';
-import { fakeProgram } from './testing';
+import { fakeProgram, removeDir } from './testing';
 
 const running = (pid: number, ppid: number, p: Partial<Running> = {}): Running => ({ pid, ppid, exe: '/usr/bin/node', cmd: 'node', cwd: '/', card: '', ...p });
 
@@ -79,7 +79,7 @@ describe('on this machine', () => {
     for (const p of spawned) p.kill('SIGKILL');
     await Promise.all(spawned.map((p) => p.exited));
     spawned = [];
-    rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   });
 
   /** A program listening on a port of its own, which it says. */

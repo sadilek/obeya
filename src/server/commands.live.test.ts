@@ -10,7 +10,7 @@
 // Claude login and takes about a minute): `OBEYA_LIVE=1 bun test src/server/commands.live.test.ts`.
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CanvasChange, changedCanvases } from './config-changes';
@@ -22,7 +22,7 @@ import { AGENT_DEFAULTS } from '../core/agents';
 import type { CanvasConfig, ConfigView } from '../core/config';
 import { sdkRuntime } from './claude';
 import { type AgentRuntime, withAgentSetting } from './runtime';
-import { gitRepo, testBoard } from './testing';
+import { gitRepo, removeDir, testBoard } from './testing';
 
 // the sessions need the machine's Claude login, which the test setup hides behind a scratch config
 const scratch = process.env.CLAUDE_CONFIG_DIR;
@@ -34,7 +34,9 @@ afterAll(() => void setConfig(scratch));
 // each Coordinator works in a directory of its own, removed once all have run
 const cwds: string[] = [];
 const cwd = () => cwds[cwds.push(mkdtempSync(join(tmpdir(), 'obeya-live-'))) - 1]!;
-afterAll(() => cwds.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(async () => {
+  for (const d of cwds) await removeDir(d);
+});
 
 const DEMO = JSON.stringify({ kind: 'video', dir: '/d', chapters: [], question: 'Alte Projekte nachtragen?' });
 const STATES: Record<string, Record<string, string>> = {

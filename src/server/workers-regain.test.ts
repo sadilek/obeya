@@ -2,11 +2,11 @@
 // again: what comes for its worker takes it a fresh workspace on its branch, and the session goes on there.
 
 import { describe, expect, test } from 'bun:test';
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './git';
 import { fromJson } from './row';
-import { commit, heard, identify } from './testing';
+import { commit, heard, identify, removeDir } from './testing';
 import { PLANNED_AGAIN } from './workers';
 import { board, defaultAdapter, eachTest, main, handedOver, manual, origin, rebuild, runtime, spaces, workers } from './workers-fixture';
 
@@ -114,7 +114,7 @@ describe('a handed-over card whose clone’s folder was deleted', () => {
     git(clone, 'push', '--quiet', 'origin', branch);
     // Obeya starts anew with a configuration that no longer names the clone, its folder deleted by hand
     rebuild();
-    rmSync(clone, { recursive: true, force: true });
+    await removeDir(clone);
     for (const l of spaces.keepOnly(null, [])) board.workspaceGone(l.card, l.path);
     expect(board.row(c.id).workspace).toBeNull();
     expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'demo' });

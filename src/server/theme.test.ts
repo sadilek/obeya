@@ -1,15 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readShared } from '../adapters';
 import { readingTheme } from './theme';
-import { gitRepo } from './testing';
+import { gitRepo, removeDir } from './testing';
 import { markFolder } from './branches';
 import { GIT } from './git';
 
 const root = mkdtempSync(join(tmpdir(), 'obeya-theme-'));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => removeDir(root));
 
 const git = (cwd: string, ...args: string[]) => {
   const r = Bun.spawnSync([GIT, '-C', cwd, ...args], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });

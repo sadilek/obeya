@@ -44,7 +44,7 @@ describe('gitClone, a copy where it can be', () => {
       git(source, 'add', '.');
       git(source, 'commit', '--quiet', '-m', 'later');
       console.log(git(gitClone(source, ${JSON.stringify(join(dir, 'clone'))}), 'log', '--format=%s', '-1'));
-      removeTemplates();
+      await removeTemplates();
     `;
     const n = Number(process.env.GIT_CONFIG_COUNT) || 0;
     const env = { ...process.env, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: 'init.defaultRefFormat', [`GIT_CONFIG_VALUE_${n}`]: 'reftable' };

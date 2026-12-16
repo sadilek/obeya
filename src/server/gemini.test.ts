@@ -10,14 +10,14 @@ import { findGemini, Harnesses } from './harnesses';
 import { geminiCost } from './prices';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { git } from './git';
-import { gitRepo, until } from './testing';
+import { gitRepo, removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-agy.ts');
 const dirs: string[] = [];
 const sessions: AgentSession[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) await removeDir(d);
 });
 
 const scratch = () => {

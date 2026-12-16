@@ -306,10 +306,11 @@ export function ownGlobalGitConfig(text = '') {
     writeFileSync(file, text);
     process.env.GIT_CONFIG_GLOBAL = file;
   });
-  afterEach(() => {
+  afterEach(async () => {
     if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
     else process.env.GIT_CONFIG_GLOBAL = before;
-    rmSync(dirname(file), { recursive: true, force: true });
+    // a git call the test left running may still read it
+    await removeDir(dirname(file));
   });
   return (again: string) => writeFileSync(file, again);
 }
@@ -751,13 +752,14 @@ function refsOf(repo: string): string {
 }
 
 /** Removes the templates of `gitRepo`; test-setup.ts calls it once all tests have run. */
-export function removeTemplates() {
-  if (templateDir) rmSync(templateDir, { recursive: true, force: true });
+export async function removeTemplates() {
+  const dir = templateDir;
   templateDir = undefined;
   templates.clear();
   copies.clear();
   clones.clear();
   programs.clear();
+  if (dir) await removeDir(dir);
 }
 
 let certificate: { cert: string; key: string } | null | undefined;
