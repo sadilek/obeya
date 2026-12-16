@@ -12,7 +12,7 @@ import type { ConfigProblem } from '../core/config';
 import { api, beforeReload, type CanvasFeed, cardsOn, onNotice, quietAtStart, reportFocus, setCanvas, useCanvas } from './api';
 import { goTo, onSwitch } from './switch';
 import { GroupNames, TerritoryLayer, useGroupNames, useTerritories } from './groups';
-import { besideSheet, BOTTOM, type Cam, camFor, centreOn, chase, dragLimit, edgeScroll, FAR, flying, flyTo, keepInView, midX, NO_SIDES, overviewCam, placeIn, shows, type Sides, stopFlight, TOP, toWorld, wheelPixels, wheelZoom } from './camera';
+import { besideSheet, BOTTOM, type Cam, camFor, centreOn, chase, dragLimit, edgeScroll, FAR, flying, flyTo, keepInView, midX, NO_SIDES, overviewCam, panWithin, placeIn, settleView, shows, type Sides, stopFlight, TOP, toWorld, wheelPixels, wheelZoom } from './camera';
 import { plain } from './markdown';
 import { CardId } from './cardNumber';
 import type { ActDone, Pending } from './cardSheet';
@@ -302,8 +302,8 @@ function Canvas({
   const [cam, setCam, camRef] = useLive<Cam>(() => {
     const saved = readJson<Cam>(local, camKey(snapshot.canvas.id));
     // saved as it would be without a sheet, which none is before the page opens one
-    if (saved && [saved.x, saved.y, saved.s].every(Number.isFinite)) return keepInView(saved, content, { left: 0, top: TOP, right: innerWidth, bottom: innerHeight - BOTTOM });
-    return centreOn(all, 1);
+    const start = saved && [saved.x, saved.y, saved.s].every(Number.isFinite) ? saved : centreOn(all, 1);
+    return keepInView(start, content, { left: 0, top: TOP, right: innerWidth, bottom: innerHeight - BOTTOM });
   });
   // the panels docked at the window's edges that the camera is laid out for: a sheet that opens,
   // closes or is dragged wider moves the view by half the difference, so its middle stays the middle
@@ -1031,7 +1031,7 @@ function Canvas({
     camSide.current = side;
     // the open card's view goes back to where it was opened from, beside whatever sheet is open then
     if (focusRef.current?.type === 'card') return;
-    const to = kept(besideSheet(camRef.current, from, side));
+    const to = settled(besideSheet(camRef.current, from, side));
     if (first || resizing || Date.now() < quickSide.current) {
       stopFlight();
       setCam(to);
@@ -1045,11 +1045,23 @@ function Canvas({
   const kept = (c: Cam) => keepInView(c, contentRef.current, viewNow());
   /** The view at the current zoom with a world point in the middle, as far as content stays in sight. */
   const viewOn = (wx: number, wy: number) => kept({ s: camRef.current.s, x: midX(sideNow()) - wx * camRef.current.s, y: innerHeight / 2 - wy * camRef.current.s });
-  /** When no content is in view any more (cards went, the window shrank), flies to the nearest. */
+  /** Whether the owner panned into a gap between cards, where the view shows none; true until it rests on one again. */
+  const inGap = useRef(false);
+  /** `c` after a change other than a pan: what was in sight stays so, and a view in a gap stays in it. */
+  const settled = (c: Cam) => settleView(c, !inGap.current, contentRef.current, viewNow());
+  const pan = (dx: number, dy: number) => {
+    const to = panWithin(camRef.current, dx, dy, contentRef.current, viewNow());
+    inGap.current = kept(to) !== to;
+    setCam(to);
+  };
+  useEffect(() => {
+    if (inGap.current && focusRef.current?.type !== 'card' && !flying() && kept(cam) === cam) inGap.current = false;
+  }, [cam]);
+  /** When the content in view went (cards did, the window shrank), flies to the nearest. */
   const recover = () => {
     if (focusRef.current?.type === 'card' || dragRef.current || panRef.current || flying()) return;
     const c = camRef.current;
-    const k = kept(c);
+    const k = settled(c);
     if (k.x !== c.x || k.y !== c.y) fly(k, 400);
   };
   useEffect(recover, [content, tick]);
@@ -1168,8 +1180,7 @@ function Canvas({
     // the view follows the pointer step by step, so after a stop at the content's edge it turns back at once
     const p = panRef.current;
     if (!p) return;
-    const c = camRef.current;
-    setCam(kept({ ...c, x: c.x + e.clientX - p.x, y: c.y + e.clientY - p.y }));
+    pan(e.clientX - p.x, e.clientY - p.y);
     p.x = e.clientX;
     p.y = e.clientY;
   }
@@ -1239,9 +1250,8 @@ function Canvas({
       e.preventDefault();
       if (focusRef.current?.type === 'card') return;
       stopFlight();
-      const c = camRef.current;
-      if (e.ctrlKey || e.metaKey) setCam(kept(wheelZoom(c, e)));
-      else setCam(kept({ ...c, x: c.x - wheelPixels(e.deltaX, e.deltaMode), y: c.y - wheelPixels(e.deltaY, e.deltaMode) }));
+      if (e.ctrlKey || e.metaKey) setCam(settled(wheelZoom(camRef.current, e)));
+      else pan(-wheelPixels(e.deltaX, e.deltaMode), -wheelPixels(e.deltaY, e.deltaMode));
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
     return () => vp.removeEventListener('wheel', onWheel);

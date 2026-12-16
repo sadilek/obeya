@@ -267,9 +267,15 @@ follows the fingers; a mouse wheel's notch, which browsers on Linux and Windows 
 delta, zooms one step of about 15 %, so from the farthest zoom to the nearest takes about nine
 notches.
 
-Panning and zooming stop while a strip of the nearest card is still in sight, so the view never lands
-on emptiness; wider gaps are crossed via the minimap. When the last card leaves the view (cards go,
-the window shrinks), the camera flies to the nearest. The minimap sits bottom left, clear of the
+Panning goes as far as the cards reach: everywhere between them, across gaps wider than the view too,
+and it ends with a strip of the outermost card in sight, so the view never gets lost beyond them. The
+cards' reach is their convex hull, not their bounding box, whose corners can lie far from any card;
+against a slanted end of it the view slides along towards the card further that way, unless that
+would take it more sideways than onwards (a hard scroll up at the top must not drift). Anything but a
+pan keeps a card in sight: a zoom or a sheet that opens does not push the last one out, and a jump
+(the minimap, `0`, the view a canvas opens with) lands beside one. When the last card leaves the view
+(cards go, the window shrinks), the camera flies to the nearest; a view the owner panned into a gap
+stays there. The minimap sits bottom left, clear of the
 sheets; a click flies there, a moving press lets the view glide after the pointer.
 
 ### Unfolding a card

@@ -138,27 +138,109 @@ export const KEEP = 120;
 /** The bottom strip the minimap and the microphone cover; content kept in view lies above it. */
 export const BOTTOM = 150;
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** The camera positions at scale `s` from which `view` shows at least KEEP pixels of `b` in both directions. */
+function showing(b: Bounds, s: number, view: View): { from: Point; to: Point } {
+  const span = (at: number, size: number, lo: number, hi: number) => {
+    const k = Math.min(KEEP, size, hi - lo);
+    return [lo + k - size - at, hi - k - at] as const;
+  };
+  const [x0, x1] = span(b.x * s, b.w * s, view.left, view.right);
+  const [y0, y1] = span(b.y * s, b.h * s, view.top, view.bottom);
+  return { from: { x: x0, y: y0 }, to: { x: x1, y: y1 } };
+}
+
 /**
  * `cam`, moved by as little as it takes for `view` to show at least KEEP pixels of one of `boxes`
- * in both directions, so panning and zooming never end on an empty view. No boxes, no limit.
+ * in both directions, so a jump never ends on an empty view. No boxes, no limit.
  */
 export function keepInView(cam: Cam, boxes: Bounds[], view: View): Cam {
-  // how far a box spanning lo..lo+size on screen has to move to show k of it between vlo and vhi
-  const shift = (lo: number, size: number, vlo: number, vhi: number) => {
-    const k = Math.min(KEEP, size, vhi - vlo);
-    if (lo + size < vlo + k) return vlo + k - lo - size;
-    if (lo > vhi - k) return vhi - k - lo;
-    return 0;
-  };
-  let best: { dx: number; dy: number } | null = null;
+  let best: Point | null = null;
+  const far = (p: Point) => Math.hypot(p.x - cam.x, p.y - cam.y);
   for (const b of boxes) {
-    const dx = shift(cam.x + b.x * cam.s, b.w * cam.s, view.left, view.right);
-    const dy = shift(cam.y + b.y * cam.s, b.h * cam.s, view.top, view.bottom);
-    if (!dx && !dy) return cam;
-    if (!best || Math.hypot(dx, dy) < Math.hypot(best.dx, best.dy)) best = { dx, dy };
+    const { from, to } = showing(b, cam.s, view);
+    const p = { x: Math.min(to.x, Math.max(from.x, cam.x)), y: Math.min(to.y, Math.max(from.y, cam.y)) };
+    if (p.x === cam.x && p.y === cam.y) return cam;
+    if (!best || far(p) < far(best)) best = p;
   }
-  return best ? { s: cam.s, x: cam.x + best.dx, y: cam.y + best.dy } : cam;
+  return best ? { s: cam.s, ...best } : cam;
 }
+
+/** Above zero where `p` lies left of the line from `a` to `b`. */
+const leftOf = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
+/** The convex hull of `points`, with its inside to the left of each edge. */
+function hullOf(points: Point[]): Point[] {
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const half = (ps: Point[]) => {
+    const out: Point[] = [];
+    for (const p of ps) {
+      while (out.length > 1 && leftOf(out.at(-2)!, out.at(-1)!, p) <= 0) out.pop();
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+
+/** The point of the convex `hull` nearest to `p`: `p` itself inside it. */
+function nearestIn(hull: Point[], p: Point): Point {
+  const edges = hull.map((a, i) => [a, hull[(i + 1) % hull.length]!] as const);
+  if (hull.length > 2 && edges.every(([a, b]) => leftOf(a, b, p) >= 0)) return p;
+  let best = hull[0]!;
+  for (const [a, b] of edges) {
+    const len = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+    const u = len ? Math.min(1, Math.max(0, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / len)) : 0;
+    const q = { x: a.x + u * (b.x - a.x), y: a.y + u * (b.y - a.y) };
+    if (Math.hypot(q.x - p.x, q.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y)) best = q;
+  }
+  return best;
+}
+
+/**
+ * `cam` panned by `dx`, `dy` as far as `boxes` reach: anywhere between positions that show one of
+ * them, so a gap wider than the view is crossed, and the view ends at the outermost ones. Against a
+ * slanted end of that area the view slides along it, towards the card further that way, unless that
+ * would take it more sideways than onwards.
+ */
+export function panWithin(cam: Cam, dx: number, dy: number, boxes: Bounds[], view: View): Cam {
+  const want = { x: cam.x + dx, y: cam.y + dy };
+  if (!boxes.length) return { s: cam.s, ...want };
+  const hull = hullOf(
+    boxes.flatMap((b) => {
+      const { from, to } = showing(b, cam.s, view);
+      return [from, { x: to.x, y: from.y }, to, { x: from.x, y: to.y }];
+    }),
+  );
+  const slid = nearestIn(hull, want);
+  if (slid === want || hull.length < 3) return { s: cam.s, ...slid };
+  // where the way there leaves the area
+  const start = nearestIn(hull, cam);
+  let part = 1;
+  hull.forEach((a, i) => {
+    const b = hull[(i + 1) % hull.length]!;
+    const out = leftOf(a, b, want);
+    const inside = Math.max(0, leftOf(a, b, start));
+    if (out < 0) part = Math.min(part, inside / (inside - out));
+  });
+  const end = { x: start.x + part * (want.x - start.x), y: start.y + part * (want.y - start.y) };
+  // how far sliding on from there goes beyond what was asked for, per axis
+  const astray = (got: number, asked: number) => Math.max(0, Math.min(0, asked) - got, got - Math.max(0, asked));
+  const on = { x: slid.x - end.x, y: slid.y - end.y };
+  const slides = astray(on.x, want.x - end.x) <= Math.abs(on.y) && astray(on.y, want.y - end.y) <= Math.abs(on.x);
+  return { s: cam.s, ...(slides ? slid : end) };
+}
+
+/**
+ * `to`, the view after a change other than a pan (a zoom, a sheet beside it, cards that went), from
+ * a view that showed some of the content or, in a gap between cards, none (`showed`): what was in
+ * sight does not go out of it, and in a gap the view stays where it is.
+ */
+export const settleView = (to: Cam, showed: boolean, boxes: Bounds[], view: View): Cam => (showed ? keepInView(to, boxes, view) : panWithin(to, 0, 0, boxes, view));
 
 let frame = 0;
 let settle: (() => void) | null = null;

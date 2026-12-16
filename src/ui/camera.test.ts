@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { besideSheet, type Cam, MAX_ZOOM, MIN_ZOOM, NO_SIDES, toWorld, wheelZoom, CHASE_MS, chaseStep, DROP_ROOM, dragLimit, EDGE_ZONE, edgeScroll, KEEP, keepInView, placeIn, shows } from './camera';
+import { besideSheet, type Cam, MAX_ZOOM, MIN_ZOOM, NO_SIDES, toWorld, wheelZoom, CHASE_MS, chaseStep, DROP_ROOM, dragLimit, EDGE_ZONE, edgeScroll, KEEP, keepInView, panWithin, placeIn, settleView, shows } from './camera';
 
 const view = { left: 0, top: 70, right: 1000, bottom: 800 };
 const cam: Cam = { x: 0, y: 0, s: 1 };
@@ -99,6 +99,57 @@ test('a card smaller than the strip is kept in whole', () => {
 test('an empty canvas sets no limit', () => {
   const far: Cam = { x: -5000, y: 9000, s: 1 };
   expect(keepInView(far, [], view)).toEqual(far);
+});
+
+// a project, and another far above it that starts further right: a gap of more than two views between them
+const column = [
+  { x: 0, y: 3000, w: 860, h: 190 },
+  { x: 900, y: 0, w: 300, h: 400 },
+];
+/** Wheel notches of 100 pixels, as they arrive one after the other. */
+const wheel = (c: Cam, dx: number, dy: number, times: number, boxes = column) => {
+  for (let i = 0; i < times; i++) c = panWithin(c, dx, dy, boxes, view);
+  return c;
+};
+const inSight = (c: Cam, boxes = column) => keepInView(c, boxes, view) === c;
+
+test('panning crosses a gap wider than the view, to the cards on its other side and back', () => {
+  const below: Cam = { x: 100, y: -2500, s: 1 };
+  expect(inSight(below)).toBe(true);
+  const gap = wheel(below, 0, 100, 10);
+  // straight on, with no card in sight
+  expect(gap).toEqual({ x: 100, y: -1500, s: 1 });
+  expect(inSight(gap)).toBe(false);
+  // the upper card is a little off to the right, so the view slides over to it and ends there
+  const top = wheel(gap, 0, 100, 60);
+  expect(inSight(top)).toBe(true);
+  expect(top.y).toBeCloseTo(800 - KEEP);
+  expect(inSight(wheel(top, 0, -100, 80))).toBe(true);
+});
+
+test('panning ends at the outermost cards, wherever it goes', () => {
+  for (const [dx, dy] of [[0, 100], [0, -100], [100, 0], [-100, 0]] as const) {
+    const end = wheel({ x: 100, y: -2500, s: 1 }, dx, dy, 100);
+    expect(wheel(end, dx, dy, 1).x).toBeCloseTo(end.x);
+    expect(wheel(end, dx, dy, 1).y).toBeCloseTo(end.y);
+  }
+  expect(panWithin(cam, 0, 5000, [cards[0]!], view).y).toBe(800 - KEEP - 100);
+  expect(panWithin(cam, 70, 5000, [cards[0]!], view).x).toBe(70);
+  expect(panWithin(cam, 5000, 9000, [], view)).toEqual({ x: 5000, y: 9000, s: 1 });
+});
+
+test('a hard scroll up at the top does not drift towards a card only slightly higher far aside', () => {
+  const row = [{ x: 0, y: 300, w: 300, h: 136 }, { x: 5000, y: 0, w: 300, h: 136 }];
+  expect(wheel(cam, 0, 100, 50, row).x).toBe(0);
+  expect(inSight(wheel(cam, -100, 0, 80, row), row)).toBe(true);
+});
+
+test('a zoom or a lost card leaves a view in a gap alone, and brings any other back to a card', () => {
+  const gap: Cam = { x: 100, y: -1500, s: 1 };
+  expect(settleView(gap, false, column, view)).toEqual(gap);
+  expect(inSight(settleView(gap, true, column, view))).toBe(true);
+  // off the cards' reach, a gap no longer is one
+  expect(inSight(settleView(gap, false, [column[1]!], view), [column[1]!])).toBe(true);
 });
 
 test('a chased camera closes most of the way each frame and arrives without overshooting', () => {
