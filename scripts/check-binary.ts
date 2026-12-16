@@ -6,15 +6,17 @@
 //   bun scripts/check-binary.ts <obeya> [--voice] [--demo] [--worker] [--port <n>] [--keep]
 //
 // Always: the canvas answers, the settings show the version and no checkout, the repository's own
-// settings are read, the demo setup finds Playwright among the resources, a skill's bundled script
-// prints its own output alone, and a script run with the binary's Bun (`BUN_BE_BUN`) runs. --voice
+// settings are read, the page gets the voice activity detection of the conversation mode, the demo
+// setup finds Playwright among the resources, a skill's bundled script prints its own output alone,
+// and a script run with the binary's Bun (`BUN_BE_BUN`) runs. --voice
 // installs Piper and Whisper through the settings, speaks a sentence in the demo voice (tts.py from the resources) and gives it to
 // Obeya as a voice command; what Whisper heard must match. --demo renders a short demo of the
 // canvas with the skill's director from the resources (Node, a browser, ffmpeg and uv needed).
 // --worker starts a card with a real agent on the Claude Code `OBEYA_CLAUDE` names, else the
 // machine's own, which commits a file and hands over an HTML artifact that is then shared on the
 // repository's demo site (served from the scratch directory). The Coordinator's answer to the voice command needs a Claude
-// login as well; without --worker it is not waited for. Prints one line per check; exits 1 when
+// login as well; without --worker it is not waited for. --voice and --worker together also open a
+// conversation, which fetches its voice. Prints one line per check; exits 1 when
 // one failed. --keep leaves the scratch directory and the server running. With CHECK_ARTIFACTS set,
 // a failed render leaves its screenshot and the server's log in that directory.
 
@@ -22,6 +24,7 @@ import { type Subprocess } from 'bun';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { type ConverseEvent, VAD_BASE } from '../src/core/converse';
 import { loginLink, ownerApi, ownerHeaders } from '../src/server/owner';
 import { pathToFileURL } from 'node:url';
 import pkg from '../package.json';
@@ -124,6 +127,16 @@ await check('the settings show the version and no checkout; the repository has i
   return `version ${view.server.version}, app.run from the repository`;
 });
 
+await check('the page gets the voice activity detection', async () => {
+  const sizes: string[] = [];
+  for (const name of ['ort.js', 'vad.js', 'vad.worklet.bundle.min.js', 'silero_vad_v6.onnx', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {
+    const { byteLength } = await (await api(`${VAD_BASE}${name}`)).arrayBuffer();
+    expect(byteLength > 1000, `${name} has ${byteLength} bytes`);
+    sizes.push(`${name} ${Math.round(byteLength / 1000)} kB`);
+  }
+  return sizes.join(', ');
+});
+
 await check('the demo setup finds Playwright among the resources', async () => {
   const setup = await json('/api/demo-settings/setup', { json: { language: 'en', voice: 'piper' } });
   const items = Object.fromEntries((setup.items as { id: string; state: string; found?: string }[]).map((i) => [i.id, i]));
@@ -174,6 +187,29 @@ if (args.voice) {
     const heard = /heard on check: (.*)/.exec(logText())?.[1] ?? '';
     expect(/voice sounds/i.test(heard), `heard "${heard}"`);
     return `heard "${heard}"; Obeya answered "${res.confirm}"`;
+  });
+}
+
+if (args.voice && args.worker) {
+  await check('voice: a conversation opens with its voice', async () => {
+    const ended = new AbortController();
+    const res = await api(`/api/c/${canvas}/converse/check`, { signal: ended.signal });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        expect(!done, `it ended: ${text.slice(-500)}`);
+        text += value;
+        for (let at: number; (at = text.indexOf('\n\n')) >= 0; text = text.slice(at + 2)) {
+          const e = JSON.parse(text.slice('data: '.length, at)) as ConverseEvent;
+          expect(e.type !== 'over', `it is over: ${JSON.stringify(e)}`);
+          if (e.type === 'ready') return `“${e.greeting.text}”, ${Math.round(Buffer.from(e.greeting.wav, 'base64').length / 1000)} kB`;
+        }
+      }
+    } finally {
+      ended.abort();
+    }
   });
 }
 

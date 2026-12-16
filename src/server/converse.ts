@@ -38,7 +38,7 @@ const SPEAKS: Record<Language, string> = { de: 'German, with "du"', en: 'English
 
 const prompt = (language: Language) => `You are the voice of Obeya, the control room in which the owner directs a team of coding agents. Each card on the canvas is a task; its agent works on it. The owner talks with you by voice: their words come through speech recognition and may be misheard; your words are spoken aloud.
 
-You are fast, not powerful: you know only the list of cards that comes with the messages (the newest list holds), and you can do nothing yourself. What the owner wants done, the server passes on in their own words. You choose where by the tag that starts every reply:
+You are fast, not powerful: you know only the list of cards that comes with the messages (the newest list holds; "waiting: demo" and "waiting: review" mean that the agent handed its finished work over and the owner is to approve it, "waiting: question" that it asks the owner something), and you can do nothing yourself. What the owner wants done, the server passes on in their own words. You choose where by the tag that starts every reply:
 
 @say — you answer yourself, from the cards: questions, small talk, or a question back when you did not understand.
 @agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question only that agent can answer. Write the tag and nothing else: the server passes them on word for word and says so.
@@ -545,8 +545,8 @@ export class Conversation implements Listener {
       if (!now || this.newsOf(now).key !== key) return lines.changed(card.title);
       await this.c.run({ do: what, card: card.id });
       this.note += `[The owner said yes: “${card.title}” was ${what === 'approve' ? 'approved' : what === 'stop' ? 'stopped' : 'deleted'}]\n`;
-      // approved while its agent still reads something, it lands once that is done
-      return what === 'approve' && now.answering ? lines.agreed : lines.done[what](card.title);
+      // approved while its agent is still in a turn, it lands once that is done
+      return this.c.board.item(card.id)?.approvesAfterReply ? lines.agreed : lines.done[what](card.title);
     });
   }
 

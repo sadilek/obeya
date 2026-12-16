@@ -392,6 +392,16 @@ describe('approving, stopping and deleting', () => {
     ]);
   });
 
+  test('waits for the agent where it still reads something, and Obeya does not claim otherwise', async () => {
+    const c = await handed();
+    canvas.tell(c.id, 'Use semicolons, please.', [], false);
+    const page = await converse();
+    await asks(page, 'Approve the export', `@approve K${c.number}`);
+    await page.say('Yes');
+    expect(canvas.board.item(c.id)).toMatchObject({ state: 'waiting', approvesAfterReply: 'approve' });
+    expect(page.said().at(-1)).toBe('All right, doing it.');
+  });
+
   test('does not happen after a no, other words, or a yes said before the question', async () => {
     const c = await handed();
     const page = await converse();
