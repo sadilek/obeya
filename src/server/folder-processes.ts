@@ -8,7 +8,9 @@
 import { realpathSync, statSync } from 'node:fs';
 import { CARD_VAR } from './card-mark';
 import { remote, sh } from './hosts';
+import { runs } from './process-start';
 import { failureText, NOT_STARTED, spawnOutput } from './spawn';
+import { windowsEnd } from './windows-processes';
 
 /** A process as the machine lists it: its program, its command line and its working directory, where it lets Obeya read them. */
 export interface Running {
@@ -37,7 +39,7 @@ const BORN_SLACK_MS = 60_000;
 /** How long the Windows listing may take before the folder goes without it (`windows-processes.ts` reads as many as it can in less). */
 const WINDOWS_LIST_MS = 30_000;
 
-/** How long a process asked to end (POSIX: SIGTERM) has before it is killed. */
+/** How long a process asked to end (POSIX: SIGTERM) has before it is killed, and one ended on Windows to be gone. */
 const GRACE_MS = 3000;
 
 /** Programs that run the script their first argument names (`node /ws/server.js`): that script is what the process runs. */
@@ -245,11 +247,15 @@ export async function endProcessesIn(path: string, card?: string): Promise<numbe
   const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid), card);
   if (!pids.length) return [];
   if (windows) {
-    // its exit code stays unread (a process ended meanwhile fails it); one that never ran ended none.
-    // Without /T, which goes by the parent's ID alone (`startedBy`): what each started is among `pids`
-    const r = await spawnOutput(['taskkill', ...pids.flatMap((p) => ['/PID', String(p)]), '/F'], { stdin: 'ignore', timeout: 30_000 });
-    if (r.code === NOT_STARTED) throw new Error(failureText(r));
-  } else await endPosix(pids);
+    // the listing can take seconds, in which one may end and another program get its ID
+    const ending = all.filter((p) => pids.includes(p.pid));
+    const ended = windowsEnd(ending);
+    // until then they hold the folder's files
+    const left = () => ending.some((p) => ended.includes(p.pid) && runs(p.pid, p.started!));
+    for (let waited = 0; waited < GRACE_MS && left(); waited += 25) await Bun.sleep(25);
+    return ended;
+  }
+  await endPosix(pids);
   return pids;
 }
 

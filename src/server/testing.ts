@@ -10,7 +10,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Forge } from './forge';
 import type { AgentEvent, AgentRuntime, AgentSession, AgentSpec, PermissionAnswer } from './runtime';
 import { PATIENCE } from './patience';
+import type { Running } from './folder-processes';
 import { runs } from './process-start';
+import { windowsProcesses } from './windows-processes';
 import { type CardWorkspaces, type Change, HERE, type Landed, type LandProblem, type Lease, type LeaseOptions, Workspaces } from './workspaces';
 import { GIT, git, WorkspaceError } from './git';
 import { BadRequest, Board } from './board';
@@ -1093,6 +1095,32 @@ export async function leftBehind(cwd: string, o: { card?: string; code?: string 
   const pid = Number((await new Response(starter.stdout).text()).trim());
   await starter.exited;
   return program(pid);
+}
+
+/**
+ * On Windows, runs `run` while the listing of the machine's processes (`localProcesses`) says what
+ * `change` makes of it. A program listed with an earlier start than its own stands for one that
+ * ended after the listing and whose number the program has got since.
+ */
+export async function withListing<T>(change: (p: Running) => Partial<Running>, run: () => Promise<T>): Promise<T> {
+  const real = globalThis.Worker;
+  class Listing extends EventTarget {
+    onmessage?: (e: { data: Running[] }) => void;
+    postMessage(o: { since: number; until: number }) {
+      const data = windowsProcesses(o.since, o.until).map((p) => ({ ...p, ...change(p) }));
+      queueMicrotask(() => this.onmessage?.({ data }));
+    }
+    terminate() {}
+  }
+  // only for the listing: a command's deadline has a thread of its own too (`spawn.ts`)
+  globalThis.Worker = function (url: string | URL, o?: WorkerOptions) {
+    return String(url).endsWith('/windows-processes.ts') ? new Listing() : new real(url, o);
+  } as unknown as typeof Worker;
+  try {
+    return await run();
+  } finally {
+    globalThis.Worker = real;
+  }
 }
 
 /**

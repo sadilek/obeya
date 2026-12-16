@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { endLine, endProcessesIn, interactive, listing, localProcesses, ownLine, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
 import { onHost, registerHost } from './hosts';
 import { spawnOutput } from './spawn';
-import { fakeSsh, leftBehind, type Program, removeDir, until } from './testing';
+import { fakeSsh, leftBehind, type Program, removeDir, until, withListing } from './testing';
 
 const proc = (o: Partial<Running>): Running => ({ pid: 1, ppid: 0, exe: '', cmd: '', cwd: '', card: '', ...o });
 
@@ -197,6 +197,19 @@ test("ends what a card started in the folder, not the owner's or another card's;
     for (const p of all) p.end();
     for (let i = 0; i < 50 && all.some((p) => p.runs()); i++) await Bun.sleep(100);
     // Windows lets go of a dead process's working directory a moment later
+    await removeDir(root);
+  }
+}, 30_000);
+
+test.skipIf(process.platform !== 'win32')('on Windows a program is left alone that got the number of a listed one since', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'since-')));
+  const [listed, since] = await Promise.all([leftBehind(root), leftBehind(root)]);
+  try {
+    const ended = await withListing((p) => (p.pid === since.pid ? { started: p.started! - 1000 } : {}), () => endProcessesIn(root));
+    expect(ended).toEqual([listed.pid]);
+    expect([listed.runs(), since.runs()]).toEqual([false, true]);
+  } finally {
+    for (const p of [listed, since]) p.end();
     await removeDir(root);
   }
 }, 30_000);

@@ -96,7 +96,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   'owner.ts': { why: "the owner's key file, read, made or replaced at startup; two starts at once wait 10 ms for each other", calls: { chmodSync: 1, readFileSync: 1, renameSync: 1, sleepSync: 1, statSync: 1, writeFileSync: 2 } },
   'path.ts': { why: "startup: which installer directories exist, for the PATH; server path, cheap: a path's real path (realPath: the read tree's worktree checked, a workspace's files, a repository found again after a landing)", calls: { existsSync: 1, realpathSync: 1 } },
   'personal-site.ts': { why: "the owner's personal site settings, a small file read and written when they change", calls: { existsSync: 1, mkdirSync: 2, readFileSync: 2, rmSync: 1, statSync: 1, writeFileSync: 2 } },
-  'process-start.ts': { why: 'the scripts and the tests ask whether a process they know still runs, not the server', calls: { spawnSync: 1 } },
+  'process-start.ts': { why: 'the scripts and the tests ask whether a process they know still runs; the server only on Windows, where no process is started for it', calls: { spawnSync: 1 } },
   'push.ts': { why: 'the push notification keys, read or made once per server', calls: { chmodSync: 1, existsSync: 1, readFileSync: 1, writeFileSync: 1 } },
   'read-tree.ts': {
     why: "server path, cheap by design: the seals of a repository's refs and HEAD (refsSeal, headSeal) are a few stats and small reads instead of a git call, and so is whether git is at work in the read tree (gitAtWork, a few stats in its git directory before the plan docs are read)",

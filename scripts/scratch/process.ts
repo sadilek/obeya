@@ -2,11 +2,12 @@
 // whether a scratch dir's server runs, stopping it with what it started, and the sweep of those
 // whose code does not end them by itself.
 
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { commandWords, descendants, localProcesses, type Running } from '../../src/server/folder-processes';
 import { runs, startOf } from '../../src/server/process-start';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
+import { windowsEnd, windowsProcesses } from '../../src/server/windows-processes';
 import { alive, machineScratchBase, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
 
 const { fail } = script('scratch-obeya');
@@ -190,11 +191,17 @@ function pidOf(file: string) {
  * server.pid was written; a scratch dir outlives a reboot, so by now the number may be another program's.
  */
 export function serverIn(d: string) {
+  return serverOf(d)?.pid;
+}
+
+/** The scratch server of `d`, while it runs, with the time it had started by (ms since the epoch). */
+function serverOf(d: string) {
   const file = join(d, 'server.pid');
   const pid = pidOf(file);
   try {
     // a second for the file time's precision
-    return pid && runs(pid, statSync(file).mtimeMs + 1000) ? pid : undefined;
+    const by = statSync(file).mtimeMs + 1000;
+    return pid && runs(pid, by) ? { pid, by } : undefined;
   } catch {
     return undefined;
   }
@@ -299,21 +306,29 @@ export function stop(d: string) {
 
 /** Ends the scratch server of `d` with its process group (its tree on Windows); whether it is gone then. */
 function stopServer(d: string) {
-  const pid = serverIn(d);
-  if (!pid) return true;
-  if (process.platform === 'win32') stopTree(pid);
-  else end(-pid);
-  return serverIn(d) !== pid;
+  const server = serverOf(d);
+  if (!server) return true;
+  if (process.platform === 'win32') stopTree(server.pid, server.by);
+  else end(-server.pid);
+  return serverIn(d) !== server.pid;
 }
 
-
 /**
- * Windows has no process groups to signal: ends the server's process tree, which a console process
- * without a window lets end only forcefully, and waits until it is gone and lets go of its files.
+ * Windows has no process groups to signal: ends the process tree of the process that had the number
+ * `pid` at the time `by` (ms since the epoch), if it still runs, and waits until it is gone and lets
+ * go of its files. Forcefully, as a console process without a window ends no other way. Not with
+ * `taskkill`, which takes the number alone: by the time it runs, that may be another program's.
  */
-function stopTree(pid: number) {
-  spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' });
-  for (let i = 0; i < 50 && alive(pid); i++) Bun.sleepSync(100);
+function stopTree(pid: number, by: number) {
+  // who started whom, without what each runs, which takes long to read
+  const all = windowsProcesses(Infinity, 0);
+  const root = all.find((p) => p.pid === pid);
+  if (root?.started === undefined || root.started > by) return;
+  const below = descendants(all, [pid]);
+  // this process itself, should an agent of that server run it, sees the stop through
+  below.delete(process.pid);
+  windowsEnd([root, ...all.filter((p) => below.has(p.pid))]);
+  for (let i = 0; i < 50 && runs(pid, by); i++) Bun.sleepSync(100);
 }
 
 /**
@@ -325,7 +340,6 @@ function stopTree(pid: number) {
 export async function sweep() {
   // how long one may run before it is stopped (design: Scratch Obeyas): it cannot tell when it was last used, and a take stages afresh
   const UNTOLD_MS = 12 * 3600_000;
-  const { commandWords, descendants, localProcesses } = await import('../../src/server/folder-processes');
   const all = await localProcesses();
   const isServer = (cmd: string) => commandWords(cmd).some((w) => /(^|[\\/])src[\\/]server[\\/]main\.ts$/.test(w));
   const staged = new Map(scratchDirs().map((d) => [serverIn(d), d] as const).filter(([pid]) => pid !== undefined));
@@ -338,15 +352,17 @@ export async function sweep() {
     if (servers.some((q) => q.pid === p.ppid)) continue;
     const d = staged.get(p.pid) ?? scratchDir(scratchPortIn(`${p.cmd} ${p.cwd}`)!);
     if (staged.get(p.pid) && stagedIn(d)?.endsItself) continue;
-    const started = startOf(p.pid);
+    // the listing's, where it tells: the number may be another program's by now
+    const started = p.started ?? startOf(p.pid);
     const why = p.cwd && !existsSync(p.cwd) ? `${p.cwd}, which it ran from, is gone` : started !== undefined && Date.now() - started > UNTOLD_MS ? `it ran for ${Math.round((Date.now() - started) / 3600_000)} hours` : null;
     if (!why) continue;
     const below = descendants(all, [p.pid]);
+    // Windows may have given the number of one that ended since the listing to another program
+    const stopListed = (q: Running) => (process.platform !== 'win32' ? end(q.pid) : q.started !== undefined && stopTree(q.pid, q.started));
     if (staged.get(p.pid)) stop(d);
-    else if (process.platform === 'win32') stopTree(p.pid);
-    else end(p.pid);
+    else stopListed(p);
     // what it started that did not end with it (a sidecar of its own, an agent)
-    for (const pid of below) if (pid !== p.pid && alive(pid)) process.platform === 'win32' ? stopTree(pid) : end(pid);
+    for (const q of all) if (below.has(q.pid) && q.pid !== p.pid && alive(q.pid)) stopListed(q);
     lines.push(`${new Date().toISOString()} stopped the scratch Obeya of ${d} (process ${p.pid}): ${why}`);
   }
   if (lines.length) appendFileSync(join(scratchBase(), 'obeya-scratch-sweep.log'), `${lines.join('\n')}\n`);

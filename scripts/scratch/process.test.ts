@@ -8,9 +8,10 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitRepo, leftBehind, PATIENCE, type Program, program, removeDir, until } from '../../src/server/testing';
+import { startOf } from '../../src/server/process-start';
+import { gitRepo, leftBehind, PATIENCE, type Program, program, removeDir, until, withListing } from '../../src/server/testing';
 import { git, machineScratchBase, ROOT, scratchBase, scratchDir } from '../common';
-import { foreignOwnerMessage, letGo, listRunning, reserve, stagedBefore, stop } from './process';
+import { foreignOwnerMessage, letGo, listRunning, reserve, stagedBefore, stop, sweep } from './process';
 import { chooseCode, stagedFrom } from './stage';
 
 const script = join(ROOT, 'scripts/scratch-obeya.ts');
@@ -273,6 +274,29 @@ test.skipIf(process.platform === 'win32')('--sweep stops a scratch Obeya of olde
   await ended;
   expect(kept.ran.runs()).toBe(true);
   expect(readFileSync(join(base, 'obeya-scratch-sweep.log'), 'utf8')).toMatch(new RegExp(`^\\S+ stopped the scratch Obeya of ${scratchDir(4481)} \\(process ${gone.p.pid}\\): .*, which it ran from, is gone\n$`));
+}, 30_000 * PATIENCE);
+
+// on Windows the folder a server runs from cannot go: the listing says it has
+test.skipIf(process.platform !== 'win32')('on Windows a sweep ends a server with what it started, and no program that got one of their numbers since the listing', async () => {
+  const childPid = join(base, 'child');
+  const server = await running(`
+    const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    require('fs').writeFileSync(${JSON.stringify(childPid)}, String(c.pid));
+  `);
+  await until(() => existsSync(childPid) && readFileSync(childPid, 'utf8'), 10_000 * PATIENCE);
+  const child = program(Number(readFileSync(childPid, 'utf8')));
+  started.push(child);
+  // one has the number of another server by now, one that of another child
+  const [asServer, asChild] = await Promise.all([running(), running()]);
+  const serves = (port: number) => ({ cmd: `bun src/server/main.ts --config ${join(scratchDir(port), 'canvases.json')}`, cwd: join(base, 'gone') });
+  const serverStart = startOf(server.pid)!;
+  await withListing((p) => {
+    if (p.pid === server.pid) return serves(4481);
+    if (p.pid === asServer.pid) return { ...serves(4482), started: serverStart };
+    return p.pid === asChild.pid ? { ppid: server.pid, started: serverStart } : {};
+  }, sweep);
+  await until(() => !child.runs(), 5000);
+  expect([server, asServer, asChild].map((p) => p.runs())).toEqual([false, true, true]);
 }, 30_000 * PATIENCE);
 
 test('--code runs the files of that commit, with the libraries of the checkout', () => {

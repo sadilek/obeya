@@ -22,6 +22,7 @@ function loadKernel() {
     OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.u64 },
     ReadProcessMemory: { args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
     GetProcessTimes: { args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    TerminateProcess: { args: [FFIType.u64, FFIType.u32], returns: FFIType.i32 },
     CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
   });
   const nt = dlopen('ntdll.dll', {
@@ -36,12 +37,16 @@ const fileTimeMs = (t: bigint) => Number(t - 116_444_736_000_000_000n) / 10_000;
 const INVALID_HANDLE = 0xffffffffffffffffn;
 /** PROCESS_QUERY_LIMITED_INFORMATION */
 const QUERY_LIMITED = 0x1000;
+/** PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE */
+const QUERY_AND_END = QUERY_LIMITED | 0x0001;
 /** PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ */
 const QUERY_AND_READ = QUERY_LIMITED | 0x0010;
 /** PROCESSENTRY32W on 64-bit Windows: its size, and where the process ID, its parent's and the program's name lie. */
 const ENTRY = { size: 568, pid: 8, ppid: 32, name: 44 };
 /** Where the 64-bit PEB points to its RTL_USER_PROCESS_PARAMETERS, and where those hold the working directory, the program, the command line, and the environment with its size. */
 const PEB_PARAMS = 0x20;
+/** PROCESS_BASIC_INFORMATION: its size, and where the PEB's address and the parent's ID lie. */
+const BASIC = { size: 48, peb: 8, ppid: 40 };
 const PARAMS = { cwd: 0x38, exe: 0x60, cmd: 0x70, env: 0x80, envSize: 0x3f0 };
 /** An environment larger than this is none: what was read there is no size. */
 const MAX_ENV = 4 << 20;
@@ -65,7 +70,7 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
       const pid = entry.readUInt32LE(ENTRY.pid);
       const ppid = entry.readUInt32LE(ENTRY.ppid);
       if (pid === 0) continue;
-      all.push({ pid, ppid, exe: '', cmd: '', cwd: '', card: '', started: startedMs(k, pid) });
+      all.push({ pid, ppid, exe: '', cmd: '', cwd: '', card: '', ...origin(k, pid) });
     }
   } finally {
     k.CloseHandle(snap);
@@ -85,18 +90,52 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
 /** When the process `pid` started (ms since the epoch); undefined where Windows does not tell: it is gone, or another user's. */
 export function windowsStarted(pid: number): number | undefined {
   kernel ??= loadKernel();
-  return startedMs(kernel, pid);
+  const k = kernel;
+  return opened(k, QUERY_LIMITED, pid, (h) => startedMs(k, h));
 }
 
-function startedMs(k: Kernel, pid: number): number | undefined {
-  const h = k.OpenProcess(QUERY_LIMITED, 0, pid) as bigint;
+/**
+ * Ends, forcefully, those of `listed` that still run, and returns the IDs of those it ended. A
+ * process that has the ID of a listed one by now, told by its start, is left alone: each is asked
+ * and ended through one handle, and while that is open Windows gives the ID to no other process.
+ * One listed without its start is left too: Windows keeps that one from us. Takes no process of its
+ * own and no wait, so the server's thread can call it; the processes are gone a moment later.
+ */
+export function windowsEnd(listed: Pick<Running, 'pid' | 'started'>[]): number[] {
+  kernel ??= loadKernel();
+  const k = kernel;
+  return listed.filter((p) => p.started !== undefined && opened(k, QUERY_AND_END, p.pid, (h) => startedMs(k, h) === p.started && k.TerminateProcess(h, 1) !== 0)).map((p) => p.pid);
+}
+
+/** What `use` gives for a handle to the process `pid`, closed after it; undefined where Windows gives none. */
+function opened<T>(k: Kernel, access: number, pid: number, use: (h: bigint) => T): T | undefined {
+  const h = k.OpenProcess(access, 0, pid) as bigint;
   if (!h) return undefined;
   try {
-    const times = Buffer.alloc(32);
-    return k.GetProcessTimes(h, ptr(times), ptr(times, 8), ptr(times, 16), ptr(times, 24)) ? fileTimeMs(times.readBigUInt64LE(0)) : undefined;
+    return use(h);
   } finally {
     k.CloseHandle(h);
   }
+}
+
+function startedMs(k: Kernel, h: bigint): number | undefined {
+  const times = Buffer.alloc(32);
+  return k.GetProcessTimes(h, ptr(times), ptr(times, 8), ptr(times, 16), ptr(times, 24)) ? fileTimeMs(times.readBigUInt64LE(0)) : undefined;
+}
+
+/**
+ * When the process `pid` started and which one started it, as far as it tells. Both from the process
+ * itself: since the snapshot the ID may have gone to another, which would pass for a child of the
+ * earlier one's parent.
+ */
+function origin(k: Kernel, pid: number): Pick<Running, 'started'> & Partial<Pick<Running, 'ppid'>> {
+  return (
+    opened(k, QUERY_LIMITED, pid, (h) => {
+      const basic = Buffer.alloc(BASIC.size);
+      const told = k.NtQueryInformationProcess(h, 0, ptr(basic), BASIC.size, null) === 0;
+      return { started: startedMs(k, h), ...(told ? { ppid: basic.readUInt32LE(BASIC.ppid) } : {}) };
+    }) ?? {}
+  );
 }
 
 function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'started'> {
@@ -112,9 +151,9 @@ function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'sta
       const b = Buffer.alloc(size);
       return k.ReadProcessMemory(h, at, ptr(b), BigInt(size), null) ? b : null;
     };
-    const basic = Buffer.alloc(48);
-    if (k.NtQueryInformationProcess(h, 0, ptr(basic), 48, null) !== 0) return untold;
-    const peb = basic.readBigUInt64LE(8);
+    const basic = Buffer.alloc(BASIC.size);
+    if (k.NtQueryInformationProcess(h, 0, ptr(basic), BASIC.size, null) !== 0) return untold;
+    const peb = basic.readBigUInt64LE(BASIC.peb);
     // one of the kernel's own, which has no environment
     if (!peb) return none;
     const params = read(peb + BigInt(PEB_PARAMS), 8)?.readBigUInt64LE(0);
