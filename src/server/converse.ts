@@ -492,6 +492,8 @@ export class Conversation {
         if (t.cancelled) return false;
         t.sentOut = true;
         t.log.to = `agent of “${open.title}”`;
+        // news from before these words is out of date with them
+        this.events = this.events.filter((e) => e.card !== open.id);
         this.c.tell(open.id, t.text, [], true);
         this.send({ type: 'sent', turn: t.n, to: 'agent', title: open.title });
         // said by the server, once it is true
