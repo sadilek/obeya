@@ -470,6 +470,9 @@ describe('an order to the Coordinator', () => {
     expect(canvas.board.items()).toEqual([]);
     // the Coordinator's exchange stands as the Coordinator wrote it
     expect(canvas.board.snapshot().talk[0]).toMatchObject({ said: 'Make a card for Excel', reply: 'New task “Excel”.', aloud: 'command', undone: true });
+    // the answerer, which took no part in it, knows too
+    await page.say('What is planned?');
+    expect(await asked(3)).toContain('[The owner took back “Make a card for Excel”: nothing of it happened]');
   });
 
   test('waits while the owner speaks, and then for no longer than it would have', async () => {

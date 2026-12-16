@@ -162,6 +162,8 @@ export class Conversation implements Listener {
   private paused: { token: string; left: number } | undefined;
   /** What the answerer hears with the next message. */
   private note = '';
+  /** The orders it heard the Coordinator's reply to: it also hears which of them the owner took back, in words or with a click. */
+  private ordered = new Set<number>();
   /** The cards as it last heard of them. */
   private cards = '';
   /** What was said last, for a new answerer. */
@@ -528,6 +530,7 @@ export class Conversation implements Listener {
         // its agent may have read them already when the owner wants them back
         if (mine === undefined || !this.c.board.events(card.id).some((e) => e.id === mine && e.unread)) return false;
         this.c.press(card.id, { action: 'unsay', id: mine });
+        this.note += `[The owner took back what was passed on to the agent of “${card.title}”]\n`;
         return true;
       },
     };
@@ -727,7 +730,10 @@ export class Conversation implements Listener {
     if (answer !== true) this.lapse();
     if (answer === null) return void this.take(t, '[They did not say yes or no to the question, so nothing was done]\n');
     t.taken = true;
-    if (!answer) return this.finish(t, this.lines.left);
+    if (!answer) {
+      this.note += '[The owner said no to the question: nothing was done]\n';
+      return this.finish(t, this.lines.left);
+    }
     t.out = true;
     clearTimeout(c.timer);
     this.confirm = null;
@@ -784,6 +790,7 @@ export class Conversation implements Listener {
     t.out = true;
     const { token } = heard;
     this.note += `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
+    if (talk !== undefined) this.ordered.add(talk);
     const all = sentences(heard.confirm, true).done;
     const grave = token ? commander.grave(token) : [];
     if (token && grave.length) {
@@ -837,8 +844,12 @@ export class Conversation implements Listener {
   // ------------------------------------------------------------ what it knows
 
   private takeNote(): string {
-    const n = this.note;
+    let n = this.note;
     this.note = '';
+    for (const x of this.c.board.snapshot().talk) {
+      if (!x.undone || !this.ordered.delete(x.id)) continue;
+      n += `[The owner took back “${clip(oneLine(x.said), 200)}”: nothing of it happened]\n`;
+    }
     return n;
   }
 
