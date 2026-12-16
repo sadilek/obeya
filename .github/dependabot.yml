@@ -13,7 +13,8 @@ updates:
     directory: /app
     schedule: { interval: weekly, day: monday, time: '08:00' }
   - package-ecosystem: github-actions
-    directory: /
+    # / covers the workflows only, not the repository's own actions
+    directories: ['/', '/.github/actions/*']
     schedule: { interval: weekly, day: monday, time: '08:00' }
     groups:
       actions: { patterns: ['*'] }

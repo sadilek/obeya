@@ -1,0 +1,20 @@
+# What the suite needs on a runner, for the tests of build.yml and of tests.yml alike: Bun with the
+# dependencies, uv and ffmpeg for the demo voice's tests (they run its sidecars through uv, and
+# ffmpeg makes their WAVs), and an identity for git. setup-uv tags only whole versions since v8. No
+# cache for it: the sidecars' few dependencies come with `uv run --with`, so there is no lock or
+# requirements file to key one on.
+name: Test setup
+description: Bun, the dependencies, uv, ffmpeg and a git identity for running the tests
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with: { bun-version-file: .bun-version }
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with: { enable-cache: false }
+    - uses: ./.github/actions/ffmpeg
+    - shell: bash
+      run: |
+        bun install --frozen-lockfile
+        git config --global user.name CI
+        git config --global user.email ci@example.com

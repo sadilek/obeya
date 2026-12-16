@@ -4,6 +4,7 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PREFIX } from './ci-tests';
 import { BRANCH } from './libraries-land';
 import { SIGNING } from './release-status';
 
@@ -107,6 +108,32 @@ test('a failed build starts again from the code on main, unless it is the librar
   // the token may start runs: the build's own code, from whatever branch, stays out
   expect(job.steps.map((s) => s.run ?? s.uses!.split('@')[0])).toEqual(['actions/checkout', 'actions/setup-node', 'node scripts/build-again.ts']);
   expect((job.steps[0] as { with?: unknown }).with).toEqual({ 'persist-credentials': false });
+});
+
+test('the Tests workflow starts by hand only, reads only, and takes its inputs through the environment', () => {
+  const w = workflow('workflows/tests.yml');
+  expect(Object.keys(w.on as object)).toEqual(['workflow_dispatch']);
+  expect(w.permissions).toEqual({ contents: 'read' });
+  const { steps, ...job } = w.jobs.test!;
+  expect(job.permissions).toBeUndefined();
+  expect(job.strategy).toEqual({ 'fail-fast': false, matrix: { os: ['ubuntu-latest', 'windows-latest', 'macos-latest'] } });
+  expect((steps[0] as { with?: Record<string, unknown> }).with?.['persist-credentials']).toBe(false);
+  // in a script, an input would run as code
+  for (const { run } of steps) expect(run ?? '').not.toContain('${{');
+  // set up as the tests of a build are
+  const setup = './.github/actions/test-setup';
+  expect(steps.map((s) => s.uses)).toContain(setup);
+  expect(build.jobs.test!.steps.map((s) => s.uses)).toContain(setup);
+});
+
+test('the temporary branch scripts/ci-tests.ts pushes starts no workflow', () => {
+  for (const file of files.filter((f) => f.startsWith('workflows/'))) {
+    const on = workflow(file).on as { push?: { branches?: string[] } | null; create?: unknown };
+    expect('create' in on, file).toBe(false);
+    if (!('push' in on)) continue;
+    expect(on.push?.branches, file).toBeDefined();
+    for (const pattern of on.push!.branches!) expect(new Bun.Glob(pattern).match(`${PREFIX}0123abcd-01234567`), `${file}: ${pattern}`).toBe(false);
+  }
 });
 
 type With = Record<string, unknown>;

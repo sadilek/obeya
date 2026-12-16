@@ -885,7 +885,7 @@ let launcher: string | undefined;
  * `.cmd` refuses arguments with `&` or `|`), so there it is a small program compiled once per
  * test process that imports the script beside it of its own name.
  */
-function bunProgram(dir: string, name: string, script: string): string {
+export function bunProgram(dir: string, name: string, script: string): string {
   const source = join(dir, `${name}.ts`);
   writeFileSync(source, script);
   if (process.platform !== 'win32') return executable(join(dir, name), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$0.ts" "$@"\n`);

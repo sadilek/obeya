@@ -72,21 +72,9 @@ jobs:
         run: |
           version="v$(node -p "require('./package.json').version")"
           [ "$GITHUB_REF_NAME" = "$version" ] || { echo "::error::tag $GITHUB_REF_NAME, but package.json says $version"; exit 1; }
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with: { bun-version-file: .bun-version }
-      # the demo voice's tests run its sidecars through uv, and ffmpeg makes their WAVs; setup-uv
-      # tags only whole versions since v8. No cache: the sidecars' few dependencies come with
-      # `uv run --with`, so there is no lock or requirements file to key one on.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { enable-cache: false }
-      - uses: ./.github/actions/ffmpeg
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/test-setup
       - run: bun run typecheck
-      - name: bun run test
-        run: |
-          git config --global user.name CI
-          git config --global user.email ci@example.com
-          bun run test
+      - run: bun run test
 
   # the local demo voices Obeya installs on request (Kokoro, Piper) install and speak on each
   # platform, downloaded afresh (scripts/check-voice.ts); a clip becomes its WAV through ffmpeg

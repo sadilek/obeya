@@ -62,6 +62,16 @@ export function script(name: string) {
   return { fail, args, run, retry };
 }
 
+/**
+ * Aborts on Ctrl-C or when the script is asked to end, for one that has to tidy up first. Any
+ * further signal is ignored, so that the tidying gets done.
+ */
+export function interruption(): AbortSignal {
+  const controller = new AbortController();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => controller.abort(new Error('interrupted')));
+  return controller.signal;
+}
+
 /** What `git -C <cwd> <args>` prints, trimmed, or null when it fails. */
 export const git = (cwd: string, ...args: string[]): string | null => {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

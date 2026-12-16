@@ -1,0 +1,54 @@
+# The tests on each platform Obeya runs on, for a commit that has not landed: started by hand only,
+# mostly by scripts/ci-tests.ts, on a temporary branch it pushes and deletes again. Without inputs
+# the type check and the whole suite; with files only those; with an earlier commit too, how long
+# they take there and now (scripts/test-times.ts).
+name: Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: Test files, separated by spaces (all, with the type check, when empty)
+        type: string
+      before:
+        description: An earlier commit to compare the files' times with
+        type: string
+      repeat:
+        description: How often each version runs for that
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # a comparison runs its files several times
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # the whole history where an earlier commit is needed
+          fetch-depth: ${{ inputs.before == '' && 1 || 0 }}
+      - uses: ./.github/actions/test-setup
+      - if: inputs.files == ''
+        run: bun run typecheck
+      - name: Tests
+        env:
+          FILES: ${{ inputs.files }}
+          BEFORE: ${{ inputs.before }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          read -r -a files <<< "$FILES"
+          if [ -n "$BEFORE" ]; then
+            bun scripts/test-times.ts --before "$BEFORE" --repeat "${REPEAT:-3}" "${files[@]}"
+          else
+            bun run test "${files[@]}"
+          fi

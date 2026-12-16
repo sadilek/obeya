@@ -216,6 +216,12 @@ builds again by itself. GitHub starts this workflow after every attempt, also af
 workflow's own token started, which its documentation leaves open; it takes the workflow from the
 default branch, for tags too.
 
+A commit that has not landed is tested on the three systems without a build: the workflow
+`tests.yml`, started by hand only, runs the type check and the suite, or single test files, or
+compares how long these take at an earlier commit and now. `scripts/ci-tests.ts` starts it on a
+temporary branch `ci-tests/…`, which starts no build, and deletes that branch again. The workflow
+reads the repository only and sees no key, since it runs code nobody has approved yet.
+
 The build runs on a push to `main` that changes code (the same paths the self-update ignores are
 left out, except the build workflow itself), keeping the installers a week as artifacts, and on a
 tag `v<version>` matching `package.json`. A tag makes a draft GitHub Release with every installer,
