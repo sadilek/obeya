@@ -32,7 +32,8 @@ Persistent (SQLite):
   card was dismissed so it is not proposed again; on a card, the issue it was made from;
 - card events (the conversation log, with the owner's screenshots and agents' mocks), workspaces
   and their leases, what a card changed in a folder without git and its undo there;
-- the Coordinator's conversation with the owner and the threads of looked-up questions (the
+- the Coordinator's conversation with the owner (with what was said in the conversation mode, marked
+  as such), the cards whose agents the owner told something aloud, and the threads of looked-up questions (the
   question, its answer and files, the card it moved onto, the step to take once the answer is in),
   and the cards that left the canvas for another;
 - confirmed commands waiting out their undo window;

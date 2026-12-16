@@ -1,6 +1,5 @@
 // Voice in: a sidecar on this machine transcribes (Parakeet by default, Whisper where asked for),
-// or a cloud service where the owner chose one (voice-cloud.ts). Obeya does not speak; its
-// confirmations and answers are written.
+// or a cloud service where the owner chose one (voice-cloud.ts).
 
 import type { Subprocess } from 'bun';
 import { join } from 'node:path';

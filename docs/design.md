@@ -67,7 +67,8 @@ touches, and keep those current in the same change.
   Obeya's makers.
 - [Voice](design/voice.md) — voice in (dictating or sending, drafts, the microphone), speech
   recognition (Parakeet, Whisper, a cloud service, the settings), who hears the words, commands to
-  the Coordinator with confirmation and undo, voice latency, voice out (walkthroughs only).
+  the Coordinator with confirmation and undo, voice latency, the conversation mode (talking without a
+  key, Obeya answering by voice, a spoken yes before anything grave), voice out.
 - [Demos](design/demos.md) — making and showing demos: the demo skill, the demo settings and
   voices, what a render needs, recording a demo (cutting waits, re-voicing, frames, highlights),
   the demo on the card (watching it, comments in the video, earlier demos), UI checks in a
@@ -113,10 +114,12 @@ on the walls and decisions are made in front of the wall.
   answer) is an HTML artifact instead of a video; the worker picks, the video where either would
   do. There is no handover without one, except for a change to documents alone, where the card
   shows the text that changed.
-- **Voice first, mouse welcome.** Push-to-talk in Obeya's window; buttons for the obvious actions.
+- **Voice first, mouse welcome.** Push-to-talk in Obeya's window, or talking with an open microphone
+  in the conversation mode; buttons for the obvious actions.
   No live transcript: what the owner says to an open card's agent shows in its conversation, a
   command to Obeya gets a short written confirmation with undo. What was said and answered stays in
-  the conversation of the open card, or in the Coordinator's sheet. Obeya does not speak.
+  the conversation of the open card, or in the Coordinator's sheet. Obeya speaks only its
+  walkthroughs and in the conversation mode.
 - **Repo-agnostic core.** Project specifics live in the repository's settings: in the repository
   itself (`.obeya/settings.json`), or set for this machine in the configuration.
 
