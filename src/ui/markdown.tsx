@@ -8,7 +8,7 @@ import { createContext, Fragment, memo, type ReactNode, useContext, useRef } fro
 import { CopyIcon } from './cardNumber';
 import { useCopied } from './copy';
 import { t } from './strings';
-import { FENCE, HEADING, LIST_ITEM, RULE, TOKEN } from '../core/plain';
+import { FENCE, HEADING, LIST_ITEM, RULE, TOKEN, withoutComments } from '../core/plain';
 
 export { excerpt, plain } from '../core/plain';
 
@@ -141,7 +141,7 @@ type ListItem = { text: string; mark: '' | 'open' | 'done'; children: List[] };
  * message; a document joins wrapped lines.
  */
 export function blocks(md: string, { breaks = false } = {}): Block[] {
-  const lines = md.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const lines = withoutComments(md.replace(/\r\n/g, '\n')).split('\n');
   const out: Block[] = [];
   let i = 0;
   const startsBlock = (l: string) => !l.trim() || FENCE.test(l) || HEADING.test(l) || RULE.test(l) || /^\s*>/.test(l) || /^\s*\|/.test(l) || LIST_ITEM.test(l);

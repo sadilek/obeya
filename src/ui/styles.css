@@ -31,7 +31,7 @@
   --planned: #a0978a; --working: #1d5fe0; --waiting: #f27405; --approved: #3d9a1f; --inPr: #08888e; --live: #b4ab98; --proposal: #7b4fd6; --idea: #dc2f5e; --question: #4f7896;
   --on-ink: #fff; --error: #c42b1c; --warn: #a3520a; --check: #c08a00;
   --dep-line: #aaa190; --container: rgba(255,252,242,.45); --container-line: rgba(120,105,75,.22);
-  --dim: rgba(40,32,18,.34); --panel: #fdfbf5; --chip: #f0ebdf;
+  --dim: rgba(40,32,18,.34); --panel: #fdfbf5; --chip: #f0ebdf; --slip: #fff6cf;
   --s: 1;
   /* native controls, and the pages in a frame (prefers-color-scheme), take the look chosen */
   color-scheme: light;
@@ -44,7 +44,7 @@
   --planned: #8a8274; --working: #5b95ff; --waiting: #ff8a1c; --approved: #78c448; --inPr: #27b9b6; --live: #5f594e; --proposal: #a587ff; --idea: #ff6289; --question: #8db3cf;
   --on-ink: #16140f; --error: #ff7a63; --warn: #f0a85a; --check: #f0c445;
   --dep-line: #5c564c; --container: rgba(255,250,235,.035); --container-line: rgba(255,250,235,.10);
-  --dim: rgba(0,0,0,.55); --panel: #1f1d1a; --chip: #2c2925;
+  --dim: rgba(0,0,0,.55); --panel: #1f1d1a; --chip: #2c2925; --slip: #37311c;
   color-scheme: dark;
 } }
 :root[data-theme="dark"] {
@@ -54,7 +54,7 @@
   --planned: #8a8274; --working: #5b95ff; --waiting: #ff8a1c; --approved: #78c448; --inPr: #27b9b6; --live: #5f594e; --proposal: #a587ff; --idea: #ff6289; --question: #8db3cf;
   --on-ink: #16140f; --error: #ff7a63; --warn: #f0a85a; --check: #f0c445;
   --dep-line: #5c564c; --container: rgba(255,250,235,.035); --container-line: rgba(255,250,235,.10);
-  --dim: rgba(0,0,0,.55); --panel: #1f1d1a; --chip: #2c2925;
+  --dim: rgba(0,0,0,.55); --panel: #1f1d1a; --chip: #2c2925; --slip: #37311c;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -101,6 +101,44 @@ h1, h2, .cfg-head h3, .p-title, .project > .head .ttl, .timeline .a-ttl { font-f
 .plan-dir .pd-file { flex: 1; min-width: 0; padding: 3px 0; }
 .plan-dir .pd-name { display: block; font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-dir .btn.small { margin-top: 0; padding: 3px 9px; flex: none; }
+/* the note the issues or pull requests Obeya proposes hang under: a yellow slip, as wide as their cards, its list over the canvas */
+.entry-note { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 8px 0 14px; border-radius: 2px;
+  background: var(--slip); border: 1px solid color-mix(in srgb, var(--ink) 45%, var(--slip)); box-shadow: var(--shadow); color: var(--ink); cursor: grab; -webkit-user-select: none; user-select: none; }
+.entry-note:hover { box-shadow: var(--lift); }
+.entry-note.dragging { cursor: grabbing; box-shadow: var(--lift); z-index: 5; }
+.entry-note b { flex: none; font: 600 17px/1.2 var(--serif); letter-spacing: -.003em; }
+.entry-note .en-side { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; font-size: 12.5px; line-height: 1.25; color: var(--muted); }
+.entry-note .en-side > span { padding: 0 6px; }
+.entry-note .en-side button { padding: 3px 6px; border: 0; border-radius: 3px; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+.entry-note .en-side button:hover, .entry-note .en-side button[aria-expanded="true"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.entry-note .en-side button + button { margin-top: -2px; }
+.entry-note .en-side .en-failed, .entry-note .en-side .en-failed:hover { color: var(--error); }
+.entry-list { position: fixed; z-index: 30; overflow-y: auto; overscroll-behavior: contain; padding: 10px 8px; border-radius: 3px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--lift); }
+.entry-list > :is(.hint, .p-error, .en-why, .en-older) { margin: 0 8px 8px; }
+.entry-list .en-why { font-size: 13px; color: var(--error); }
+.entry-list .en-why code { display: block; margin-top: 6px; padding: 6px 8px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry-list .en-older { display: inline-block; margin: 8px 8px 2px; font-size: 13px; color: var(--muted); }
+.en-lines { list-style: none; margin: 0; padding: 0; }
+.en-lines > li + li { border-top: 1px solid var(--line); }
+.en-lines button { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 7px 8px; border: 0; border-radius: 2px; background: none; text-align: left; font: inherit; color: var(--ink); cursor: pointer; }
+.en-lines button:hover { background: var(--chip); }
+.en-lines button[aria-busy="true"] { opacity: .55; }
+.en-lines .en-who { font-size: 12px; color: var(--muted); }
+.en-lines .en-ttl { font: 600 15px/1.25 var(--serif); overflow-wrap: anywhere; }
+/* on the phone the new ones in a panel of their own */
+.en-fresh { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px calc(24px + env(safe-area-inset-bottom)); }
+.en-fresh .en-lines button { padding: 12px 8px; }
+.en-fresh .en-lines .en-who { font-size: 13px; }
+.en-fresh .en-lines .en-ttl { font-size: 17px; }
+.en-fresh .ph-none { padding: 8px; }
+/* a proposal from the forge says how old its issue is, where others say their state */
+.card.from-forge .state { color: var(--muted); font-weight: 500; }
+/* the offer to propose new issues or pull requests by itself, on the first card about one */
+.entry-offer { margin: 12px 0; padding: 11px 14px 12px; border-radius: 3px; border: 1px solid color-mix(in srgb, var(--approved) 45%, transparent); background: color-mix(in srgb, var(--approved) 8%, var(--panel)); }
+.entry-offer p { margin: 0; font-size: 14px; }
+.entry-offer .eo-acts { display: flex; align-items: center; gap: 16px; margin-top: 9px; }
+.entry-offer .eo-acts .btn { margin: 0; background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.entry-offer .eo-acts .link { color: var(--muted); font-size: 13.5px; }
 .project { border-radius: 4px; background: var(--container); border: 1.5px solid var(--container-line);
   backdrop-filter: blur(2px); }
 .project > .head { position: absolute; left: 0; right: 0; top: 0; min-height: 58px; padding: 16px 22px 0 12px;

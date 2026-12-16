@@ -1,7 +1,7 @@
 // What a card's row (`CardRow` in db.ts) stores in its JSON columns: the shape of each, and how it
 // is read.
 
-import type { AdoptedPr, ChangeRoute, Contribution, Demo, DemoKind, HeldChanges, Idea, Mock, NewRepo, NextStep, PageTags, PlannedPrototype, PrReviewEntry, PrWait, Question, SettledPart } from '../core/types';
+import type { AdoptedPr, ChangeRoute, Contribution, Demo, DemoKind, Entry, HeldChanges, Idea, Mock, NewRepo, NextStep, PageTags, PlannedPrototype, PrReviewEntry, PrWait, Question, SettledPart } from '../core/types';
 import type { CardLanding } from '../core/config';
 import type { PullStopped } from './workspaces';
 
@@ -65,6 +65,16 @@ export interface ApproveAfter {
 export interface Scope {
   files: string[];
   reason: string;
+}
+
+/** The issue or pull request of the forge a card was proposed from (`CardRow.entry`). */
+export interface StoredEntry extends Entry {
+  /** The owner brought it onto the canvas from the note's list: it stays beside those Obeya picked. */
+  picked?: true;
+  /** When the entry last changed on the forge, as the card's words have it. */
+  read: string;
+  /** When the owner last opened the proposal: for a while it does not go for a newer one. */
+  opened?: string;
 }
 
 /** What Obeya keeps about a card's pull request; `url` is null until the worker opened it. */

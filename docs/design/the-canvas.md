@@ -99,7 +99,8 @@ One element at the bar's left holds the canvases and what waits for the owner on
 place of a canvas switcher, a count of this canvas's cards that need the owner, and an inbox. Its
 button names the canvas and its home branch (or its count of repositories) and counts, in the
 orange of a waiting card, everything that waits for the owner on every canvas: the cards that need
-them, and per canvas one for Obeya's answers waiting unread; the app's icon carries the same number
+them, and per canvas one for Obeya's answers waiting unread and one for new issues and pull
+requests (see Proposals from the forge); the app's icon carries the same number
 (see App). The count stands still: it always sits in the same place, so the eye finds it without a
 pulse. A click lists under it "Needs you", the phone's list (see The phone view), built once
 for both: the same entries in the same order. Its head carries no count, the button just above it
@@ -464,6 +465,79 @@ the second press of a double click on the × does nothing.
 The Coordinator has the tools `group` (by name; a new name creates the group), `ungroup` and
 `rename_group`, and sees each card's group.
 
+### Proposals from the forge
+
+New issues and pull requests of a repository appear on the canvas by themselves, as proposals under
+a note the owner puts where they like. Obeya only shows them: no agent runs for one before the owner
+accepts it. It is off until turned on, per repository and kind (see Canvases in Repositories and
+configuration), and shows nothing while off. It works for a repository whose origin is on GitHub,
+Forgejo or Gitea.
+
+*The note.* A canvas has one note "Issues" and one "Pull requests", each while its kind is on for at
+least one of the canvas's repositories. A note comes to a free spot in the owner's view with room for
+its proposals, and the view goes there where it was turned on from a card's offer. The owner drags it like a card;
+the proposals under it go along, except those they moved themselves (or put into a group). Its place
+is stored with the canvas.
+
+*Its proposals.* At most five, the newest first, each where the column under the note has room. Once
+one goes or is accepted, the next entry takes a free place; the other cards stay where they are,
+accepted ones too, so the column never reorders itself. A newer entry takes the place of the oldest
+proposal, but not of one the owner has touched: edited, with a model picked, under rework,
+or opened within the last half hour. The note counts the rest ("+ 12 more"); a click on it lists
+them, and a click on one brings it onto the canvas beside the five. Where the forge has more open
+entries than Obeya reads (the newest hundred), the count says "over" and the list links to them on
+the forge.
+
+*What is proposed.* Every open issue, whoever wrote it, bots included. Of the pull requests those
+of people (never a bot's, such as Dependabot's), once they are no draft, and none opened by the account
+Obeya works as on the forge, which is the owner's and Obeya's own. Never one that has a card:
+one Obeya knows by its address (a review card, a card's own pull request, a task made from the
+issue), or a task whose words name it, archived ones included: an address anywhere in its text, "Issue
+#90" anywhere, and a bare "#90" or "PR #5" in its title, since a text mentions those in passing.
+What is open when the kind is turned on is proposed too.
+
+*On the card:* number, author and how old it is, the title, and opened the link and the original
+text, which follows the original until the owner edits it or has it reworked; their version also
+outlasts a while in which the proposal was gone. A change that comes while the proposal is open shows
+there at once, since accepting takes the text as it is then, though never over words being typed. An issue is accepted like any proposal
+(as a task or an idea; see Proposals), and its task keeps the issue: number, author and link stay on
+the card, and its worker gets them with the text. It stays in its repository until accepted. A pull request offers "Start review" in place of
+that, with the model choice, and turns into the review card in its place (see Review cards); its
+text is its author's, so it is neither edited nor reworked, and it becomes no idea.
+
+*Going away.* A proposal whose issue is closed, or whose pull request is merged, closed or a draft
+again, goes by itself, and so does one whose entry got a card another way. A dismissed one does not
+come back, even when the entry is reopened, unless the owner takes the dismissal back ("Undo"); "Review PR #5" still makes its review card. Turned off,
+the note and its open proposals go, and accepted cards stay.
+
+*Text from outside.* Anyone can write an issue, and its page hides what a model reads: HTML
+comments, some Unicode characters (the tag block), the words beside a code block's marks, an
+image's title. Instructions there would reach an agent unseen by the owner who accepted it, so the
+rule is that the card shows whatever the agent gets: Obeya leaves those out of title and text (of a
+reviewed pull request's title too; a worker never takes that title for the owner's words), and shows comments inside code, which it keeps. An agent that starts on the task (or the idea's discussion, or a rework) hears that the text
+comes from someone outside, is a report and not the owner's words (saying so where the owner changed
+it), and that the issue read from the forge may hold text the owner has not seen. Nor does the text
+count as the owner's words when the task's agent passes a request on to Obeya (see Passing a request
+on to Obeya in Voice), or an issue could command Obeya.
+
+*Looking.* Every two minutes, as for open pull requests, and when the owner comes back to Obeya. A
+look that fails stands at the note ("Could not be read"), its reason in the list; the proposals stay
+as they are until a look succeeds.
+
+*What is new* makes one entry per canvas in "Needs you" ("3 new issues, 1 new pull request" and
+since when), which counts as one however many they are, and no push. The proposals themselves neither
+count nor show as needing the owner. New is what came since the owner last had the note before them:
+on the screen with nothing over it for about a second, in a page in view and used within the last
+minute. Such a look ends the entry, and what arrives while they look is never new, nor is what was
+open when the kind was turned on. A click on the entry goes to the note; on the phone it opens the
+list of the new ones, each opening its card, and being in that list counts as the look.
+
+*Found by those who need it.* The first card on a canvas that reviews a pull request or is about an
+issue carries an offer, on its open view: what this does, "Turn on" and "No thanks". "Turn on" turns
+on that card's kind for that card's repository and shows the new note; either answer, or turning a kind on elsewhere, ends the offer on that
+canvas. Who never touches an issue or pull request never sees it. "Show me new issues on the canvas"
+to Obeya turns it on too.
+
 ### Refusals
 
 The server words no UI text for refusals: it answers with a stable error code and an English detail
@@ -471,6 +545,18 @@ for developers (a failed start's log entry carries the code too). The UI shows i
 code, a generic one otherwise.
 
 ### Decisions
+
+- **New issues and pull requests are proposals under a note** (owner, 2026-12-16), off until turned
+  on, and no agent starts on one by itself: the owner decides what is worked on, and a proposal that
+  costs nothing can wait. Rejected: a fixed area of the canvas for them (a new element, like a group but with rules
+  of its own for when it is full); a note that lists them as rows (they would be no cards to move,
+  group or accept); Obeya starting on them by itself.
+- **They count as one entry per canvas, without a push** (owner, 2026-12-16). Rejected: each counting
+  and pushing as other proposals do (too much, on an active repository all day); no word of them at
+  all (new ones on a canvas not open would go unnoticed).
+- **An issue's text loses what its page hides, and nothing else** (2026-12-16): the attack is
+  an instruction the owner cannot see when they accept. Rejected: withholding outsiders' text from
+  agents or asking the owner about each author, which breaks the use the feature is for.
 
 - **A card's face shows its agent's latest words, not its task** (issue #102, 2026-11-30): a
   handed-over card showed its task's first line, and one at work its last `report` though the agent

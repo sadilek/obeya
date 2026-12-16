@@ -39,6 +39,7 @@ interface ListProps {
   onPin: (on: boolean) => void;
   onOpen: (canvas: string, i: Item) => void;
   onObeya: (canvas: string) => void;
+  onEntries: (canvas: string) => void;
 }
 
 // The canvases whose sections are folded, per browser as pinning is; shared by the list under the
@@ -68,7 +69,7 @@ export function NavPill(p: ListProps) {
       </button>
       {open && (
         <div className="nav-menu">
-          <NavList {...p} onOpen={close(p.onOpen)} onObeya={close(p.onObeya)} onPin={close(p.onPin)} />
+          <NavList {...p} onOpen={close(p.onOpen)} onObeya={close(p.onObeya)} onEntries={close(p.onEntries)} onPin={close(p.onPin)} />
         </div>
       )}
     </div>
@@ -92,13 +93,13 @@ export function NavSheet({ on, ...p }: ListProps & { on: boolean }) {
  * Docked as the sidebar, its head counts what waits on every canvas, in the bar's button's stead; under
  * the button it leaves that to the button just above. Each canvas's head counts what waits on it.
  */
-function NavList({ canvas, canvases, waiting, underway, open, pinned, pinnable, onPin, onOpen, onObeya, docked, titlebar }: ListProps & { docked?: boolean; titlebar?: boolean }) {
+function NavList({ canvas, canvases, waiting, underway, open, pinned, pinnable, onPin, onOpen, onObeya, onEntries, docked, titlebar }: ListProps & { docked?: boolean; titlebar?: boolean }) {
   // with one canvas, its name heads the list only where the bar's button with the name is not there
   const several = canvases.length > 1 || pinned;
   const n = forYouTotal(canvases, waiting, underway);
   const fold = useFolded(FOLD_KEY);
   const none: Waiting = { items: [], talk: [] };
-  const rows = (c: CanvasInfo) => <ForYouRows light waiting={waiting[c.id] ?? none} canvas={c.id} underway={underway} open={c.id === canvas.id ? open : undefined} onOpen={(i) => onOpen(c.id, i)} onObeya={onObeya} />;
+  const rows = (c: CanvasInfo) => <ForYouRows light waiting={waiting[c.id] ?? none} canvas={c.id} underway={underway} open={c.id === canvas.id ? open : undefined} onOpen={(i) => onOpen(c.id, i)} onObeya={onObeya} onEntries={onEntries} />;
   return (
     <>
       <div className="nav-head" {...(titlebar ? { 'data-tauri-drag-region': '' } : {})}>
@@ -123,7 +124,7 @@ function NavList({ canvas, canvases, waiting, underway, open, pinned, pinnable, 
         canvases.map((c) => {
           const w = waiting[c.id] ?? none;
           const listed = forYouOf(w, underway);
-          const has = listed.cards.length > 0 || !!listed.obeya;
+          const has = listed.cards.length > 0 || !!listed.obeya || !!listed.fresh;
           const shut = fold.includes(c.id);
           const count = forYouCount(w, underway);
           return (

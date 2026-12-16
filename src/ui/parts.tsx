@@ -7,7 +7,9 @@ import { clip } from '../core/text';
 import { gist } from '../core/plain';
 import type { Item, PullRequest } from '../core/types';
 import { answering, archiveRefusal, finishingUp, handedOver, needsYou, openQuestions, pausable, halted, titleFrom } from '../core/card';
+import { entryProposal } from '../core/entries';
 import { api } from './api';
+import { Ago } from './entries';
 import type { Cam, Sides } from './camera';
 import type { Shape } from './groups';
 import { excerpt, Inline, plain } from './markdown';
@@ -147,6 +149,7 @@ export const cardClass = (item: Item, underway?: string) =>
     'card',
     `s-${item.state}`,
     item.idea && `idea-${item.idea.status}`,
+    entryProposal(item) && 'from-forge',
     item.kind === 'question' && 'q-card',
     (item.idea?.thinking || item.proposal?.revising || item.thread?.thinking) && 'thinking',
     item.idea && needsYou(item) && 'your-turn',
@@ -180,11 +183,13 @@ const CheckMeta = ({ note }: { note: string }) => (
  * right corner, so the state line starts with the state.
  */
 export function CardFace({ item, where, underway, since, chip, inButton }: { item: Item; where?: string; underway?: string; since?: string; chip?: boolean; inButton?: boolean }) {
+  // an issue or pull request Obeya proposes by itself: whose it is and how old, not a line of its text
+  const entry = entryProposal(item) ? item.entry : undefined;
   const kind =
     item.label ??
-    (item.contribution ? t.review.kind(item.contribution.number, item.contribution.author) : item.parent ? t.kind.workstream : kindLabel(item));
+    (item.entry && !item.contribution ? t.entries.kind(item.entry) : item.contribution ? t.review.kind(item.contribution.number, item.contribution.author) : item.parent ? t.kind.workstream : kindLabel(item));
   // a plain task says nothing of its kind: that it is one shows
-  const label = [item.state === 'proposal' && t.proposalMark, where, kind].filter(Boolean).join(' · ');
+  const label = entry ? `✦ ${[where, kind].filter(Boolean).join(' · ')}` : [item.state === 'proposal' && t.proposalMark, where, kind].filter(Boolean).join(' · ');
   // a card whose agent finishes after the landing, opens its PR or takes in the owner's words on its handover shows its line like one at work: the usage limit it waits on, its reports
   // a review card waiting for the contributor says so in its state; what its review found shows while it waits for the owner
   const results = item.contribution?.results && handedOver(item) && !answering(item) ? item.contribution.results : undefined;
@@ -215,7 +220,7 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
     (item.queue && 'paused' in item.queue ? t.queue.pausedWhy : undefined) ??
     status ??
     (item.check !== undefined ? <CheckMeta note={item.check} /> : undefined) ??
-    (item.idea ? firstLine(item.idea.brief) || firstLine(item.body) : firstLine(item.body));
+    (entry ? undefined : item.idea ? firstLine(item.idea.brief) || firstLine(item.body) : firstLine(item.body));
   return (
     <>
       {label && (
@@ -232,7 +237,7 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
         {item.snoozed && !underway && <ClockMark />}
         {/* one line on the card, cut short rather than running into the text above it */}
         <span className="state-text">
-          {underway ?? (revising ? t.revisingShort : item.approvesAfterReply ? t.approvesAfterReplyShort : stateLabel(item))}
+          {underway ?? (revising ? t.revisingShort : item.approvesAfterReply ? t.approvesAfterReplyShort : entry ? <Ago at={entry.at} /> : stateLabel(item))}
           {item.landedPart && <span className="landed-part">{t.landedPart.short} · {landedRef(item.landedPart)}</span>}
           {item.buildProposal && ` · ${t.idea.proposesBuild}`}
           {item.proposal?.acceptAfterRevision && ` · ${t.acceptsAfterRevision}`}

@@ -173,7 +173,17 @@ export interface Stage {
    * looks at them every `prPoll` seconds (default 10). The file is <dir>/forge.json, which a demo
    * edits to play the contributor (a comment, a push).
    */
-  pulls?: { number: number; title: string; author: string; files: Record<string, string>; canModify?: boolean; checks?: { name: string; state: 'pending' | 'success' | 'failure' }[]; body?: string }[];
+  pulls?: { number: number; title: string; author: string; files: Record<string, string>; canModify?: boolean; checks?: { name: string; state: 'pending' | 'success' | 'failure' }[]; body?: string; draft?: boolean; minutesAgo?: number }[];
+  /**
+   * Issues open on the same forge, with or without `pulls` (numbered together, as on a forge), each
+   * opened `minutesAgo` minutes before the staging, as a pull request may be too (unset: long ago).
+   * A demo edits <dir>/forge.json to play a new one, one closed (`"state": "CLOSED"`) or a forge out
+   * of reach (`"down": "<why>"`).
+   */
+  issues?: { number: number; title: string; author: string; body?: string; minutesAgo?: number }[];
+  /** Obeya proposes the repository's issues and pull requests by itself from the start ("Propose new issues", "Propose new pull requests" in its configuration); a place puts their note there, where Obeya puts it in a free spot before the cards exist. */
+  proposeIssues?: boolean | { x: number; y: number };
+  proposePrs?: boolean | { x: number; y: number };
   forgeRepo?: string;
   /**
    * The repository's `origin` where it has no forge of its own (no `pulls`, no pool checkout or
@@ -337,6 +347,7 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   const moves = refreshes(db, ctx, allCanvases);
   db.close();
   for (const [on, id, at] of moves) await api('PATCH', `/cards/${id}`, at, on);
+  for (const [kind, at] of [['issue', stage.proposeIssues], ['pr', stage.proposePrs]] as const) if (typeof at === 'object') await api('PATCH', `/entries/${kind}`, at);
   for (const g of stage.groups ?? []) await api('POST', '/groups', { name: g.name, cards: g.cards.map((k) => ctx.ids[k] ?? fail(`group ${g.name}: card ${k} does not exist`)) });
 
   return done({
@@ -413,7 +424,7 @@ function makeRepositories(stage: Stage, dir: string) {
   if (stage.upstream && !folder) makeUpstream(stage.upstream, dir, repo, mainBranch);
   const prHeads = makePulls(stage, dir, repo, forge);
   if (stage.branches?.length && !folder) makeBranches(stage, dir, repo, mainBranch);
-  if (stage.origin && !stage.pulls?.length && !stage.poolCheckout && !stage.hosts?.length) git(repo, 'remote', 'add', 'origin', stage.origin);
+  if (stage.origin && !forged(stage) && !stage.poolCheckout && !stage.hosts?.length) git(repo, 'remote', 'add', 'origin', stage.origin);
   const others = (stage.repos ?? []).map((r) => {
     const path = join(dir, r.name);
     writeFiles(path, r.files && Object.keys(r.files).length ? r.files : { 'README.md': `# ${r.name}\n` });
@@ -461,7 +472,7 @@ function makeUpstream(u: NonNullable<Stage['upstream']>, dir: string, repo: stri
 
 /** The owner's branches (`Stage.branches`), the origin they are pushed to, and the forge file of their pull requests. */
 function makeBranches(stage: Stage, dir: string, repo: string, mainBranch: string) {
-  if (stage.pulls?.length || stage.upstream || stage.poolCheckout || stage.hosts?.length) fail('branches go with none of pulls, upstream, poolCheckout or hosts');
+  if (forged(stage) || stage.upstream || stage.poolCheckout || stage.hosts?.length) fail('branches go with none of pulls, upstream, poolCheckout or hosts');
   const slug = stage.forgeRepo ?? `owner/${basename(repo)}`;
   const bare = join(dir, 'origin.git');
   const url = `git@github.com:${slug}.git`;
@@ -486,12 +497,18 @@ function makeBranches(stage: Stage, dir: string, repo: string, mainBranch: strin
   writeFileSync(join(dir, 'forge.json'), `${JSON.stringify({ repo: bare, viewer: 'owner', prs: prs.filter(Boolean) }, null, 2)}\n`);
 }
 
-/** The pull requests of people outside, for the forge the file plays (<dir>/forge.json): each PR's head by its number. */
+/** Whether the repository's own forge is played by a file: it has pull requests or issues of people outside. */
+const forged = (stage: Stage) => !!stage.pulls?.length || !!stage.issues;
+
+/** When an entry of the forge was opened, for the file. */
+const opened = (minutesAgo: number | undefined) => (minutesAgo === undefined ? {} : { at: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+
+/** The pull requests and issues of people outside, for the forge the file plays (<dir>/forge.json): each PR's head by its number. */
 function makePulls(stage: Stage, dir: string, repo: string, forge: { slug: string; repo: string }) {
   const prHeads = new Map<number, string>();
-  if (!stage.pulls?.length) return prHeads;
+  if (!forged(stage)) return prHeads;
   const mainBranch = stage.mainBranch ?? 'main';
-  const prs = stage.pulls.map((p) => {
+  const prs = (stage.pulls ?? []).map((p) => {
     git(repo, 'checkout', '-q', '-b', `pr-${p.number}`);
     writeFiles(repo, p.files);
     git(repo, 'add', '-A');
@@ -501,8 +518,9 @@ function makePulls(stage: Stage, dir: string, repo: string, forge: { slug: strin
     git(repo, 'checkout', '-q', mainBranch);
     git(repo, 'branch', '-q', '-D', `pr-${p.number}`);
     prHeads.set(p.number, head);
-    return { url: `https://github.com/${forge.slug}/pull/${p.number}`, number: p.number, title: p.title, author: p.author, head, canModify: p.canModify ?? true, headRepo: `https://github.com/${p.author}/${basename(forge.slug)}.git`, headRef: `pr-${p.number}`, checks: p.checks ?? [], comments: [], ...(p.body ? { body: p.body } : {}) };
+    return { url: `https://github.com/${forge.slug}/pull/${p.number}`, number: p.number, title: p.title, author: p.author, head, canModify: p.canModify ?? true, headRepo: `https://github.com/${p.author}/${basename(forge.slug)}.git`, headRef: `pr-${p.number}`, checks: p.checks ?? [], comments: [], ...(p.body ? { body: p.body } : {}), ...(p.draft ? { draft: true } : {}), ...opened(p.minutesAgo) };
   });
+  const issues = (stage.issues ?? []).map(({ minutesAgo, ...i }) => ({ url: `https://github.com/${forge.slug}/issues/${i.number}`, ...i, ...opened(minutesAgo) }));
   // a remote of its own, which what lands on the local main reaches only once pushed: a clone with the PRs' heads
   if (stage.forgeClone) {
     git(dir, 'clone', '-q', repo, forge.repo);
@@ -512,7 +530,7 @@ function makePulls(stage: Stage, dir: string, repo: string, forge: { slug: strin
     writeFileSync(join(forge.repo, '.git', 'hooks', 'post-receive'), '#!/bin/sh\nwhile read old new ref; do case "$ref" in refs/heads/pr-*) git update-ref "refs/pull/${ref#refs/heads/pr-}/head" "$new";; esac; done\n', { mode: 0o755 });
     git(forge.repo, 'fetch', '-q', repo, '+refs/pull/*:refs/pull/*');
   }
-  writeFileSync(join(dir, 'forge.json'), `${JSON.stringify({ repo: forge.repo, viewer: stage.forgeViewer ?? 'owner', prs }, null, 2)}\n`);
+  writeFileSync(join(dir, 'forge.json'), `${JSON.stringify({ repo: forge.repo, viewer: stage.forgeViewer ?? 'owner', prs, ...(issues.length ? { issues } : {}) }, null, 2)}\n`);
   // its origin is the forge's repository, which git of the scratch Obeya finds in the repository itself
   if (!stage.poolCheckout && !stage.hosts?.length) git(repo, 'remote', 'add', 'origin', `git@github.com:${forge.slug}.git`);
   return prHeads;
@@ -572,7 +590,7 @@ function gitConfig(pairs: (readonly [string, string])[]): Record<string, string>
 
 /** The configuration of the canvases, where the command line cannot give it (a pool's workspaces, say): its file, else none. */
 function writeConfiguration(stage: Stage, dir: string, { repo, folder, others, further }: Repositories) {
-  const configured = folder || !!stage.poolCheckout || !!stage.settings || stage.slots !== undefined || !!stage.hosts?.length || !!stage.name || further.length > 0 || others.length > 0;
+  const configured = folder || !!stage.poolCheckout || !!stage.settings || stage.slots !== undefined || !!stage.hosts?.length || !!stage.name || !!stage.proposeIssues || !!stage.proposePrs || further.length > 0 || others.length > 0;
   if (!configured) return undefined;
   const file = join(dir, 'canvases.json');
   const first = {
@@ -582,6 +600,8 @@ function writeConfiguration(stage: Stage, dir: string, { repo, folder, others, f
     ...(stage.poolCheckout ? { workspaces: [repo] } : {}),
     ...(stage.settings ? { settings: stage.settings } : {}),
     ...(stage.slots !== undefined ? { slots: stage.slots } : {}),
+    ...(stage.proposeIssues ? { proposeIssues: true } : {}),
+    ...(stage.proposePrs ? { proposePrs: true } : {}),
     ...(stage.hosts?.length ? { hosts: stage.hosts.map(({ gone: _, ...h }) => ({ ...h, root: rootOn(h, dir) })) } : {}),
   };
   writeFileSync(file, JSON.stringify([{ ...(stage.name ? { name: stage.name } : {}), repos: [first, ...others] }, ...further], null, 2));
@@ -607,14 +627,14 @@ async function startServer(
     ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[0].startsWith('OBEYA_') && e[0] !== 'OBEYA_SUPERVISED' && e[1] !== undefined)),
     OBEYA_HOME: s.home,
     OBEYA_SCRATCH: currentCheckout(),
-    ...((stage.upstream || stage.branches?.length) && !stage.pulls?.length ? { OBEYA_FORGE_FILE: join(s.dir, 'forge.json'), OBEYA_PR_POLL: String(stage.prPoll ?? 10) } : {}),
-    ...(stage.pulls?.length
+    ...((stage.upstream || stage.branches?.length) && !forged(stage) ? { OBEYA_FORGE_FILE: join(s.dir, 'forge.json'), OBEYA_PR_POLL: String(stage.prPoll ?? 10) } : {}),
+    ...(forged(stage)
       ? {
           OBEYA_FORGE_FILE: join(s.dir, 'forge.json'),
           OBEYA_PR_POLL: String(stage.prPoll ?? 10),
           // the forge's repository is the remote's, and with a clone of its own the contributors' too: a push onto a PR's branch moves its head
           ...gitConfig(
-            [`git@github.com:${forge.slug}.git`, ...(stage.forgeClone ? stage.pulls.map((p) => `https://github.com/${p.author}/${basename(forge.slug)}.git`) : [])].map((url) => [`url.${forge.repo}.insteadOf`, url] as const),
+            [`git@github.com:${forge.slug}.git`, ...(stage.forgeClone ? (stage.pulls ?? []).map((p) => `https://github.com/${p.author}/${basename(forge.slug)}.git`) : [])].map((url) => [`url.${forge.repo}.insteadOf`, url] as const),
           ),
         }
       : {}),

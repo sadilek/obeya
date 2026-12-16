@@ -2,7 +2,7 @@
 
 import { type Language, LANGUAGES } from './locale';
 import { MESSAGES, type Messages } from './messages';
-import type { Awaited, AwaitedState, CanvasSnapshot, CardEvent, CardState, Demo, Item, Question, Talk } from './types';
+import type { Awaited, AwaitedState, CanvasSnapshot, CardEvent, CardState, Demo, EntryAnchor, Item, Question, Talk } from './types';
 
 /** How many lines of a card's log a page of it brings: the latest when the conversation opens, earlier ones as the owner scrolls back. */
 export const LOG_PAGE = 500;
@@ -167,10 +167,10 @@ export const answering = (i: Pick<Item, 'state' | 'need' | 'answering'>) => hand
  * work, waiting, in a pull request, finishing after the landing, or one a question resumes on a
  * finished card), an idea's exploration agent, or the agent that reworks a proposal (while it
  * does, the words wait for the rework after it). The words then go straight to it; on any other
- * card they go to the Coordinator.
+ * card, a proposed pull request among them, they go to the Coordinator.
  */
-export const agentListens = (i: Pick<Item, 'kind' | 'state' | 'branch' | 'prototypeOf' | 'archivedAt' | 'finishing'>) =>
-  !i.archivedAt && (i.kind === 'question' || i.state === 'idea' || i.state === 'proposal' || i.state === 'working' || i.state === 'waiting' || i.state === 'inPr' || !!i.finishing || askable(i));
+export const agentListens = (i: Pick<Item, 'kind' | 'state' | 'branch' | 'prototypeOf' | 'archivedAt' | 'finishing' | 'entry'>) =>
+  !i.archivedAt && (i.kind === 'question' || i.state === 'idea' || (i.state === 'proposal' && i.entry?.kind !== 'pr') || i.state === 'working' || i.state === 'waiting' || i.state === 'inPr' || !!i.finishing || askable(i));
 
 /**
  * A card the owner left without a title but with a task (text or screenshots): Obeya names it from
@@ -204,13 +204,14 @@ export function openQuestions(i: Pick<Item, 'archivedAt' | 'state' | 'need' | 'q
 
 /**
  * A card needs the owner: it waits (but not while its worker takes in what the owner wrote on its
- * handover, nor once they approved it and its work lands), is a proposal or an accepted one its agent withdrew or
+ * handover, nor once they approved it and its work lands), is a proposal (but not an issue or pull
+ * request Obeya proposes by itself: those count together, `freshEntries`) or an accepted one its agent withdrew or
  * replaced since, has a pull request that only waits for the owner's merge, or is an open idea whose agent has replied
  * and is done.
  */
 export const needsYou = (i: Item) =>
   !i.snoozed &&
-  (!!i.thread?.modelQuestion || (i.state === 'waiting' && !answering(i) && !i.landing) || (i.state === 'proposal' && !i.proposal?.revising) || !!i.superseded || (i.state === 'inPr' && [i.pr, ...(i.morePrs ?? [])].some((p) => p?.ready && !p.merged && !p.closed)) || (!!i.idea && i.idea.status === 'open' && i.idea.yourTurn && !i.idea.thinking));
+  (!!i.thread?.modelQuestion || (i.state === 'waiting' && !answering(i) && !i.landing) || (i.state === 'proposal' && !i.proposal?.revising && (!i.entry || !!i.proposal?.questions.length)) || !!i.superseded || (i.state === 'inPr' && [i.pr, ...(i.morePrs ?? [])].some((p) => p?.ready && !p.merged && !p.closed)) || (!!i.idea && i.idea.status === 'open' && i.idea.yourTurn && !i.idea.thinking));
 
 /**
  * Whether the card a snoozed worker waits on gets it to wake: `reached` the state it waits for;
@@ -262,29 +263,32 @@ export function unreadPerProject(talk: Talk[]): Map<string, number> {
 /** A card "Needs you" lists: one that needs the owner, or one they marked to check by hand. */
 export const forYou = (i: Item) => needsYou(i) || toCheck(i);
 
-/** What on a canvas waits for the owner: the cards "Needs you" lists, and the Coordinator while an answer waits unread. */
-export const waitingOn = (s: Pick<CanvasSnapshot, 'items' | 'talk'>) => s.items.filter(forYou).length + (unreadAnswers(s.talk) ? 1 : 0);
+/** The notes whose proposals from the forge have new ones the owner has not seen (`EntryAnchor.fresh`): "Needs you" lists them in one row. */
+export const freshEntries = (anchors: EntryAnchor[] | undefined) => (anchors ?? []).filter((a) => a.fresh);
+
+/** What on a canvas waits for the owner: the cards "Needs you" lists, the Coordinator while an answer waits unread, and new issues and pull requests, all of them as one. */
+export const waitingOn = (s: Pick<CanvasSnapshot, 'items' | 'talk' | 'anchors'>) => s.items.filter(forYou).length + (unreadAnswers(s.talk) ? 1 : 0) + (freshEntries(s.anchors).length ? 1 : 0);
 
 /**
  * What of a canvas "Needs you" lists (the phone's, and the navigation on every other canvas's page):
  * the cards that need the owner (none snoozed, which are put off), those they marked to check by
- * hand, and the Coordinator's answers that wait unread.
+ * hand, the Coordinator's answers that wait unread, and the notes with new issues or pull requests.
  */
-export type Waiting = Pick<CanvasSnapshot, 'items' | 'talk'>;
-export const waitingIn = (s: Pick<CanvasSnapshot, 'items' | 'talk'>): Waiting => ({
-  items: s.items.filter(forYou),
-  talk: s.talk.filter((x) => x.unread),
-});
+export type Waiting = Pick<CanvasSnapshot, 'items' | 'talk' | 'anchors'>;
+export const waitingIn = (s: Waiting): Waiting => {
+  const anchors = freshEntries(s.anchors);
+  return { items: s.items.filter(forYou), talk: s.talk.filter((x) => x.unread), ...(anchors.length ? { anchors } : {}) };
+};
 
 /**
  * Who wrote a card's task: the owner (also through the Coordinator, from their words), the plan doc
- * of its workstream, Obeya (the work retrospective), the idea a prototype is for, or a worker whose
- * proposal the owner accepted. A decided idea's task is its brief, the idea's agent's.
+ * of its workstream, Obeya (the work retrospective), the idea a prototype is for, a worker whose
+ * proposal the owner accepted, or someone outside, whose issue or pull request it is. A decided idea's task is its brief, the idea's agent's.
  */
-export type TaskAuthor = 'owner' | 'plan' | 'coordinator' | 'idea' | 'proposal';
+export type TaskAuthor = 'owner' | 'plan' | 'coordinator' | 'idea' | 'proposal' | 'outside';
 
-export const taskAuthor = (item: Pick<Item, 'source' | 'prototypeOf' | 'retro' | 'proposed' | 'brief'>): TaskAuthor =>
-  item.source === 'plan' ? 'plan' : item.prototypeOf || item.brief !== undefined ? 'idea' : item.retro ? 'coordinator' : item.proposed ? 'proposal' : 'owner';
+export const taskAuthor = (item: Pick<Item, 'source' | 'prototypeOf' | 'retro' | 'proposed' | 'brief' | 'entry'>): TaskAuthor =>
+  item.source === 'plan' ? 'plan' : item.prototypeOf || item.brief !== undefined ? 'idea' : item.entry ? 'outside' : item.retro ? 'coordinator' : item.proposed ? 'proposal' : 'owner';
 
 /** A year: no card is snoozed longer, nor set to start later than that. */
 const SNOOZE_LIMIT = 366 * 24 * 60 * 60_000;

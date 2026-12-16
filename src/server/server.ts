@@ -3,7 +3,7 @@
 
 import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
-import { type CardAction, type CardPatch, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
+import { ENTRY_KINDS, type CardAction, type CardPatch, type EntryKind, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
 import { HARNESSES } from '../core/agents';
 import index from '../ui/index.html';
 import { type Gate, guarded, LOCAL_HOSTS, refusal } from './access';
@@ -617,6 +617,12 @@ function configRoutes(x: Routing) {
   });
 }
 
+const entryKind = (kind: string | undefined): EntryKind => {
+  const k = ENTRY_KINDS.find((x) => x === kind);
+  if (!k) throw new BadRequest('invalid', 'the kind is issue or pr');
+  return k;
+};
+
 /** A canvas, its cards and groups, and what a card's work did. */
 function canvasRoutes(x: Routing) {
   const { pages, on } = x;
@@ -648,6 +654,25 @@ function canvasRoutes(x: Routing) {
     '/api/c/:canvas/plan-dirs/:repo': {
       PATCH: on(async (c, req) => c.board.movePlanDirNote(req.params.repo!, await req.json())),
     },
+    // the note of the issues or pull requests Obeya proposes by itself: moved by the owner, and its list
+    '/api/c/:canvas/entries/:kind': {
+      GET: on((c, req) => c.entries.list(entryKind(req.params.kind))),
+      PATCH: on(async (c, req) => c.entries.move(entryKind(req.params.kind), await req.json())),
+    },
+    // the owner has the note or its new entries (`urls`: those listed) in view: none of them is new any more
+    '/api/c/:canvas/entries/:kind/seen': {
+      POST: on(async (c, req) => {
+        const { urls } = await fields(req);
+        return c.entries.seen(entryKind(req.params.kind), Array.isArray(urls) ? urls.map(String) : undefined);
+      }),
+    },
+    // the owner picks one from the note's list: it comes onto the canvas as a proposal
+    '/api/c/:canvas/entries/:kind/bring': { POST: on(async (c, req) => ({ card: await c.entries.bring(entryKind(req.params.kind), String((await fields(req)).url)) })) },
+    // the owner opened one of its proposals
+    '/api/c/:canvas/entries/:kind/open': { POST: on(async (c, req) => c.entries.open(String((await fields(req)).card))) },
+    // "Turn on" where a card offers it, for that card's repository; and "No thanks"
+    '/api/c/:canvas/entries/:kind/on': { POST: on(async (c, req) => c.proposeEntries(entryKind(req.params.kind), String((await fields(req)).repo))) },
+    '/api/c/:canvas/entry-hint': { DELETE: on((c) => c.entries.endHint()) },
     '/api/c/:canvas/cards/:id': {
       PATCH: on(async (c, req) => c.patch(req.params.id!, (await fields(req)) as CardPatch)),
       DELETE: on((c, req) => click(c, c.remove(req.params.id!))),

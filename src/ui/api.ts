@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
-import type { AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
+import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
 import type { Waiting } from '../core/card';
 import type { AgentFallback, AgentRole, AgentSetting, Harness, AgentsView } from '../core/agents';
 import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigChecked, PersonalSiteView, SiteSetupJob, TagProposalJob, RepoTrust, SettingsShared } from '../core/config';
@@ -279,6 +279,20 @@ export const api = {
   adapterSetup: (canvas: string, repo: string) => call<Item>('POST', canvasApi(canvas, '/adapter-setup'), { repo }),
   /** The note on a repository's plan directory stays where the owner put it (its top left). */
   movePlanDirNote: (repo: string, to: { x: number; y: number }) => call<void>('PATCH', at(`/plan-dirs/${encodeURIComponent(repo)}`), to),
+  /** What the note of the issues or pull requests Obeya proposes by itself stands for; on the canvas `canvas`, not necessarily the shown one. */
+  entries: (canvas: string, kind: EntryKind) => call<EntryList>('GET', canvasApi(canvas, `/entries/${kind}`)),
+  /** That note stays where the owner put it (its top left), and the proposals under it they have not moved themselves go with it. */
+  moveEntryNote: (kind: EntryKind, to: { x: number; y: number }) => call<void>('PATCH', at(`/entries/${kind}`), to),
+  /** The owner has the note, or its new entries, in view. */
+  /** `urls`: only these, as a list showed them; else all its note stands for. */
+  entriesSeen: (canvas: string, kind: EntryKind, urls?: string[]) => call<void>('POST', canvasApi(canvas, `/entries/${kind}/seen`), urls ? { urls } : {}),
+  /** Brings an entry of the note's list onto the canvas as a proposal; its card. */
+  bringEntry: (canvas: string, kind: EntryKind, url: string) => call<{ card: string }>('POST', canvasApi(canvas, `/entries/${kind}/bring`), { url }),
+  /** The owner opened a proposal of an entry: it stays while they may be at it. */
+  entryOpened: (card: string, kind: EntryKind) => call<void>('POST', canvasApi(canvasOf(card), `/entries/${kind}/open`), { card }),
+  /** Turns on the proposals of a kind for a repository, as offered on the card `card`. */
+  proposeEntries: (card: string, kind: EntryKind, repo: string) => call<void>('POST', canvasApi(canvasOf(card), `/entries/${kind}/on`), { repo }),
+  declineEntries: (card: string) => call<void>('DELETE', canvasApi(canvasOf(card), '/entry-hint')),
   /** "Commit to a new branch and free the clone" on a clone uncommitted changes block: the branch they went to, '' where there was nothing to keep. */
   keepLeftovers: (repo: string, host: string, path: string) => call<{ branch: string }>('POST', at('/workspaces/leftovers'), { repo, host, path }),
   preparePlanDoc: (canvas: string, repo: string, file: string) => call<Item>('POST', canvasApi(canvas, '/prepare-plan-doc'), { repo, file }),

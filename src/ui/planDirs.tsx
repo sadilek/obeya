@@ -3,27 +3,10 @@
 // repository has no plan doc yet, where the first one goes (which the owner can hide).
 
 import { useCallback } from 'react';
-import { type Bounds, PLAN_DIR_NOTE_W, planDirNoteBox, planDirNoteHeight, unionBounds } from '../core/layout';
-import type { Item, PlanDir } from '../core/types';
+import type { Bounds } from '../core/layout';
+import type { PlanDir } from '../core/types';
 import { t } from './strings';
 import { useStoredState } from './stored';
-
-/** Between the note and the projects below it. */
-const NOTE_GAP = 40;
-
-/**
- * Where each note stands: where the owner put it, else side by side above the top left of the
- * projects (of all cards, while there are none), so that a card started from a note, which goes
- * right of everything, leaves it where it was. One that stands above the projects stands on the
- * bottom of its box, which is as tall as the camera takes it for to keep it in sight.
- */
-export function planDirBoxes(dirs: PlanDir[], placed: { item: Item; b: Bounds }[]): Bounds[] {
-  const top = placed.filter(({ item }) => !item.parent);
-  const projects = top.filter(({ item }) => item.kind === 'project');
-  const at = unionBounds((projects.length ? projects : top).map((p) => p.b)) ?? { x: 0, y: 0, w: 0, h: 0 };
-  const h = Math.max(...dirs.map(planDirNoteHeight));
-  return dirs.map((d, n) => planDirNoteBox(d) ?? { x: at.x + n * (PLAN_DIR_NOTE_W + NOTE_GAP), y: at.y - NOTE_GAP - h, w: PLAN_DIR_NOTE_W, h });
-}
 
 /**
  * The empty notes the owner has hidden, per canvas in this browser: a hidden note stays away while

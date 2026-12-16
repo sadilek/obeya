@@ -6,29 +6,32 @@
 // conversation in view.
 
 import { type ReactNode, useRef, useState } from 'react';
-import type { CanvasInfo, Item, Talk } from '../core/types';
-import { forYou, needsYou, snoozable, type Waiting, waitingOn } from '../core/card';
+import type { CanvasInfo, EntryAnchor, Item, Talk } from '../core/types';
+import { forYou, freshEntries, needsYou, snoozable, type Waiting, waitingOn } from '../core/card';
 import { Aside, SWIPED_CARD } from './aside';
 import { plain } from './markdown';
 import { excerpt } from '../core/plain';
+import { freshRow } from './entries';
 import { ClockMark, SnoozeFor } from './snooze';
 import { CardFace, cardClass, shownTitle } from './parts';
-import { stateLabel, t, when } from './strings';
+import { sinceWhen, stateLabel, t, when } from './strings';
 
 /**
  * One canvas's entries in Tab's order: the cards that need the owner (but none they just acted on,
  * `underway`, nor any snoozed, which are put off until they come back), then those they marked to
- * check by hand; and Obeya's latest answer while answers wait unread in its conversation.
+ * check by hand; Obeya's latest answer while answers wait unread in its conversation; and the notes
+ * with new issues and pull requests (`fresh`), which stand in one row.
  */
-export function forYouOf(w: Waiting, underway: (id: string) => boolean): { cards: Item[]; obeya?: Talk } {
+export function forYouOf(w: Waiting, underway: (id: string) => boolean): { cards: Item[]; obeya?: Talk; fresh?: EntryAnchor[] } {
   const listed = w.items.filter((i) => forYou(i) && !underway(i.id));
   const cards = [...listed.filter(needsYou), ...listed.filter((i) => !needsYou(i))];
   const unread = w.talk.filter((x) => x.unread);
-  return unread.length ? { cards, obeya: unread.at(-1)! } : { cards };
+  const fresh = freshEntries(w.anchors);
+  return { cards, ...(unread.length ? { obeya: unread.at(-1)! } : {}), ...(fresh.length ? { fresh } : {}) };
 }
 
-/** How much of a canvas's entries waits for the owner: the cards listed, and one for Obeya's answers waiting unread. */
-export const forYouCount = (w: Waiting, underway: (id: string) => boolean) => waitingOn({ items: w.items.filter((i) => !underway(i.id)), talk: w.talk });
+/** How much of a canvas's entries waits for the owner: the cards listed, one for Obeya's answers waiting unread, and one for what is new from the forge. */
+export const forYouCount = (w: Waiting, underway: (id: string) => boolean) => waitingOn({ items: w.items.filter((i) => !underway(i.id)), talk: w.talk, ...(w.anchors ? { anchors: w.anchors } : {}) });
 
 /** The same on every canvas: what the bar's button and the head of "Needs you" count. */
 export const forYouTotal = (canvases: CanvasInfo[], waiting: Record<string, Waiting | undefined>, underway: (id: string) => boolean) =>
@@ -108,6 +111,7 @@ export function ForYouRows({
   swipe,
   onOpen,
   onObeya,
+  onEntries,
 }: {
   waiting: Waiting;
   canvas: string;
@@ -117,8 +121,11 @@ export function ForYouRows({
   swipe?: Swipe;
   onOpen: (i: Item) => void;
   onObeya: (canvas: string) => void;
+  /** Goes to the notes with new issues and pull requests, on the phone to the list of them. */
+  onEntries: (canvas: string) => void;
 }) {
-  const { cards, obeya } = forYouOf(waiting, underway);
+  const { cards, obeya, fresh } = forYouOf(waiting, underway);
+  const row = fresh && freshRow(fresh);
   if (light)
     return (
       <>
@@ -143,6 +150,14 @@ export function ForYouRows({
             </button>
           </li>
         )}
+        {row && (
+          <li key={`entries:${canvas}`}>
+            <button className="fy-row" onClick={() => onEntries(canvas)}>
+              <span className="fy-ttl">{row.text}</span>
+              <span className="fy-state">{t.phone.since(sinceWhen(row.since))}</span>
+            </button>
+          </li>
+        )}
       </>
     );
   return (
@@ -161,6 +176,14 @@ export function ForYouRows({
               {t.phone.obeyaAnswered}
               <span className="since"> · {t.phone.since(when(obeya.at))}</span>
             </div>
+          </button>
+        </li>
+      )}
+      {row && (
+        <li key={`entries:${canvas}`}>
+          <button className="card s-proposal ph-card ph-entries" onClick={() => onEntries(canvas)}>
+            <div className="ttl">{row.text}</div>
+            <div className="state">{t.phone.since(sinceWhen(row.since))}</div>
           </button>
         </li>
       )}

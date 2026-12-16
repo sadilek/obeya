@@ -594,3 +594,28 @@ test('a merge uses the method the repository allows, and only the commit that wa
   await forge.merge('/repo', url, 'abc');
   expect(calls[4]).toEqual(['pr', 'merge', url, '--merge', '--match-head-commit', 'abc']);
 });
+
+test('GitHub’s open entries: issues and pull requests with who opened them, and one read whole', async () => {
+  const calls: string[][] = [];
+  const node = (n: number, author: object | null, more = {}) => ({ url: `https://github.com/acme/shop/issues/${n}`, number: n, title: `T${n}`, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', author, ...more });
+  const nodes = [node(3, { login: 'octocat', __typename: 'User' }, { isDraft: true }), node(2, { login: 'dependabot', __typename: 'Bot' }), node(1, null)];
+  const forge = makeGhForge(
+    (_at, ...a) => {
+      calls.push(a);
+      if (a[1] === 'graphql') return JSON.stringify({ data: { viewer: { login: 'me' }, repository: { [a.at(-1)!.includes('pullRequests(') ? 'pullRequests' : 'issues']: { pageInfo: { hasNextPage: true }, nodes } } } });
+      if (a[1]!.endsWith('/9')) throw new Error('gh api: gh: Not Found (HTTP 404)');
+      // an issue moved to another repository answers from there
+      const repo = a[1]!.endsWith('/8') ? 'acme/other' : 'acme/shop';
+      return JSON.stringify({ html_url: `https://github.com/${repo}/issues/${a[1]!.split('/').at(-1)}`, number: 3, title: 'T3', body: null, state: 'open', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z', user: { login: 'octocat', type: 'User' } });
+    },
+    async () => ({ host: 'github.com', owner: 'acme', repo: 'shop' }),
+  );
+  const list = await forge.entries!('/repo', 'pr');
+  expect(list).toMatchObject({ viewer: 'me', more: true });
+  expect(list.entries.map((e) => [e.number, e.author, !!e.bot, !!e.draft])).toEqual([[3, 'octocat', false, true], [2, 'dependabot', true, false], [1, 'ghost', false, false]]);
+  expect(calls[0]!.at(-1)).toContain('orderBy: {field: CREATED_AT, direction: DESC}');
+  expect((await forge.entries!('/repo', 'issue')).entries).toHaveLength(3);
+  expect(await forge.entry!('/repo', 'issue', 'https://github.com/acme/shop/issues/3')).toMatchObject({ open: true, body: '', author: 'octocat' });
+  expect(await forge.entry!('/repo', 'issue', 'https://github.com/acme/shop/issues/8')).toBeNull();
+  expect(await forge.entry!('/repo', 'issue', 'https://github.com/acme/shop/issues/9')).toBeNull();
+});

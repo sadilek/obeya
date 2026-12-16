@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enterpriseServer, ghHosts, onGitHub, parseRemote } from './repo';
 import { spawnOutput } from './spawn';
+import { messageOf } from '../core/text';
 import { gitTry, LOGIN_TTL } from './git';
 import type { GithubLogin } from './hosts';
-import type { AdoptedPr } from '../core/types';
+import type { AdoptedPr, EntryKind } from '../core/types';
 
 export interface PrStatus {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
@@ -103,7 +104,41 @@ export interface Forge {
   branchPr?(cwd: string, branch: string): Promise<AdoptedPr | null>;
   /** Whether the account Obeya acts as may merge the pull request at `url` (it may push to its repository); null where the forge cannot tell. */
   mayMerge?(cwd: string, url: string): Promise<boolean | null>;
+  /** The open issues or pull requests of the repository at `cwd`'s origin, newest first. */
+  entries?(cwd: string, kind: EntryKind): Promise<ForgeEntries>;
+  /** One issue or pull request as it stands, its text included; null where it is gone (deleted, moved to another repository). */
+  entry?(cwd: string, kind: EntryKind, url: string): Promise<(ForgeEntry & { open: boolean; body: string }) | null>;
 }
+
+/** An open issue or pull request as the forge lists it (`Forge.entries`). */
+export interface ForgeEntry {
+  url: string;
+  number: number;
+  title: string;
+  author: string;
+  /** When it was opened, and last changed, in UTC. */
+  at: string;
+  updated: string;
+  /** Its author is a program (Dependabot, Renovate). */
+  bot?: true;
+  draft?: true;
+  /** Its text, where the list brings it along; else `Forge.entry` has it. */
+  body?: string;
+}
+
+export interface ForgeEntries {
+  /** The account Obeya acts as on the forge (the owner's), where the forge says. */
+  viewer?: string;
+  entries: ForgeEntry[];
+  /** More are open than the list names: these are the newest. */
+  more?: true;
+}
+
+/** Whether an account is a program's by its name, where the forge does not say so itself (Forgejo, a bot run with a person's account). */
+export const botName = (login: string) => /\[bot\]$|[-_]bot$|^(dependabot|renovate|github-actions|forgejo-actions)\b/i.test(login);
+
+/** How many open entries of a kind Obeya reads of a repository: the newest, enough for what the canvas shows and counts. */
+const LISTED = 100;
 
 /** A pull request a review card takes on (`Forge.contribution`). */
 export interface ContributionInfo {
@@ -197,6 +232,16 @@ export const routedForge = (github: Forge, forgejo: Forge, origin: (cwd: string)
     mayMerge: async (cwd, url) => {
       const f = of(url);
       return f.mayMerge ? f.mayMerge(cwd, url) : null;
+    },
+    entries: async (cwd, kind) => {
+      const f = await byOrigin(cwd);
+      if (!f?.entries) throw new Error('no forge at origin');
+      return f.entries(cwd, kind);
+    },
+    entry: async (cwd, kind, url) => {
+      const f = await byOrigin(cwd);
+      if (!f?.entry) throw new Error('no forge at origin');
+      return f.entry(cwd, kind, url);
     },
   };
 };
@@ -414,6 +459,47 @@ interface GhPr {
  */
 export const refInPath = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
 
+/** The number an issue's or pull request's address ends with. */
+export const entryNumber = (url: string) => Number(/\/(\d+)\/?$/.exec(url)?.[1]);
+
+/** An issue or pull request as the REST API's issues answer with it, alike on GitHub, Forgejo and Gitea. */
+export interface RestIssue {
+  html_url: string;
+  number: number;
+  title: string;
+  body?: string | null;
+  state: string;
+  created_at: string;
+  updated_at: string;
+  user: { login: string; type?: string } | null;
+  draft?: boolean;
+  pull_request?: { draft?: boolean; html_url?: string } | null;
+}
+
+/** A forge's time in one form: GitHub's two interfaces write it differently, and Obeya compares them as texts. */
+const isoTime = (t: string) => (Number.isNaN(Date.parse(t)) ? t : new Date(t).toISOString());
+
+/** `RestIssue` as Obeya reads it; null where `url`, asked for, led to another repository's (it moved there). */
+export function restEntry(i: RestIssue, kind: EntryKind, url?: string): (ForgeEntry & { open: boolean; body: string }) | null {
+  // Forgejo gives a pull request of its issue list the issue's address
+  const own = kind === 'pr' ? (i.pull_request?.html_url ?? i.html_url) : i.html_url;
+  const repo = (u: string) => u.replace(/\/(issues|pulls?)\/\d+\/?$/, '').toLowerCase();
+  if (url && repo(own) !== repo(url)) return null;
+  const author = i.user?.login ?? 'ghost';
+  return {
+    url: own,
+    number: i.number,
+    title: i.title,
+    author,
+    at: isoTime(i.created_at),
+    updated: isoTime(i.updated_at),
+    ...(i.user?.type === 'Bot' || botName(author) ? { bot: true as const } : {}),
+    ...(i.draft || i.pull_request?.draft ? { draft: true as const } : {}),
+    open: i.state === 'open',
+    body: i.body ?? '',
+  };
+}
+
 /** GitHub through a `gh` runner (the real CLI, or canned output in tests). */
 export const makeGhForge = (
   run: (at: GhAt, ...args: string[]) => string | Promise<string>,
@@ -495,6 +581,62 @@ export const makeGhForge = (
       const ref = prRef(url);
       const push = (await run(atPr(cwd, url), 'api', `repos/${ref.owner}/${ref.repo}`, '--jq', '.permissions.push')).trim();
       return push === 'true' ? true : push === 'false' ? false : null;
+    },
+    async entries(cwd, kind) {
+      const at = await atOrigin(cwd);
+      if (!at.owner || !at.repo) throw new Error('no GitHub repository at origin');
+      const list = kind === 'issue' ? 'issues' : 'pullRequests';
+      // without their texts: only the few the canvas shows need theirs
+      const out = await run(
+        at,
+        'api',
+        'graphql',
+        '-f',
+        `owner=${at.owner}`,
+        '-f',
+        `repo=${at.repo}`,
+        '-f',
+        `query=query($owner: String!, $repo: String!) { viewer { login } repository(owner: $owner, name: $repo) { ${list}(first: ${LISTED}, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { pageInfo { hasNextPage } nodes { url number title createdAt updatedAt${kind === 'pr' ? ' isDraft' : ''} author { login __typename } } } } }`,
+      );
+      interface Node {
+        url: string;
+        number: number;
+        title: string;
+        createdAt: string;
+        updatedAt: string;
+        isDraft?: boolean;
+        author: { login: string; __typename: string } | null;
+      }
+      const { data } = JSON.parse(out) as { data: { viewer: { login: string }; repository: Record<string, { pageInfo: { hasNextPage: boolean }; nodes: Node[] }> } };
+      const { nodes, pageInfo } = data.repository[list]!;
+      return {
+        viewer: data.viewer.login,
+        entries: nodes.map((n) => ({
+          url: n.url,
+          number: n.number,
+          title: n.title,
+          // a deleted account's
+          author: n.author?.login ?? 'ghost',
+          at: isoTime(n.createdAt),
+          updated: isoTime(n.updatedAt),
+          ...(n.author && (n.author.__typename === 'Bot' || botName(n.author.login)) ? { bot: true as const } : {}),
+          ...(n.isDraft ? { draft: true as const } : {}),
+        })),
+        ...(pageInfo.hasNextPage ? { more: true as const } : {}),
+      };
+    },
+    async entry(cwd, kind, url) {
+      const at = await atOrigin(cwd);
+      const number = entryNumber(url);
+      let out: string;
+      try {
+        // the issues' path answers for pull requests too
+        out = await run(at, 'api', `repos/${at.owner}/${at.repo}/issues/${number}`);
+      } catch (e) {
+        if (/HTTP (404|410)/.test(messageOf(e))) return null;
+        throw e;
+      }
+      return restEntry(JSON.parse(out) as RestIssue, kind, url);
     },
     async contribution(cwd, url) {
       const ref = prRef(url);

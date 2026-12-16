@@ -2,7 +2,7 @@
 // the login git has for the host. Tests use canned answers.
 
 import { messageOf } from '../core/text';
-import { editedAt, type Forge, type PrStatus, parsePrUrl, refInPath, reviewComment, withBodyFile } from './forge';
+import { editedAt, entryNumber, type Forge, type PrStatus, parsePrUrl, refInPath, type RestIssue, restEntry, reviewComment, withBodyFile } from './forge';
 import { spawnOutput } from './spawn';
 import { gitCredential, gitTry, LOGIN_TTL } from './git';
 
@@ -129,9 +129,9 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
    * Every page of a list (the server's page size may be smaller than asked); `pick` finds the list
    * in an answer that wraps it.
    */
-  const all = async <T>(cwd: string, base: string, path: string, pick = (answer: unknown) => answer as T[] | undefined): Promise<T[]> => {
+  const all = async <T>(cwd: string, base: string, path: string, pick = (answer: unknown) => answer as T[] | undefined, pages = 20): Promise<T[]> => {
     const out: T[] = [];
-    for (let page = 1; page <= 20; page++) {
+    for (let page = 1; page <= pages; page++) {
       const got = pick(await api(cwd, base, 'GET', `${path}${path.includes('?') ? '&' : '?'}limit=50&page=${page}`));
       if (!got?.length) break;
       out.push(...got);
@@ -293,6 +293,40 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
       const { base, repo } = where(url);
       const r = (await api(cwd, base, 'GET', repo)) as { permissions?: { push?: boolean } } | undefined;
       return typeof r?.permissions?.push === 'boolean' ? r.permissions.push : null;
+    },
+    async entries(cwd, kind) {
+      const at = await originRepo(cwd);
+      const pages = 4;
+      let last = 0;
+      const [open, viewer] = await Promise.all([
+        all<RestIssue>(
+          cwd,
+          at.base,
+          // both lists start with the newest; a pull request's draft stands only in the pull requests' own
+          kind === 'issue' ? `${at.repo}/issues?state=open&type=issues` : `${at.repo}/pulls?state=open`,
+          (answer) => {
+            const got = answer as RestIssue[] | undefined;
+            if (got?.length) last++;
+            return got;
+          },
+          pages,
+        ),
+        (api(cwd, at.base, 'GET', 'user') as Promise<FjUser | undefined>).then((u) => u?.login, () => undefined),
+      ]);
+      return {
+        ...(viewer ? { viewer } : {}),
+        entries: open.flatMap((i) => restEntry(i, kind) ?? []).map(({ open: _, ...e }) => e),
+        ...(last === pages ? { more: true as const } : {}),
+      };
+    },
+    async entry(cwd, kind, url) {
+      const at = await originRepo(cwd);
+      try {
+        return restEntry((await api(cwd, at.base, 'GET', `${at.repo}/${kind === 'issue' ? 'issues' : 'pulls'}/${entryNumber(url)}`)) as RestIssue, kind, url);
+      } catch (e) {
+        if (e instanceof ForgeError && (e.code === 404 || e.code === 410)) return null;
+        throw e;
+      }
     },
     async urlOf(cwd, n) {
       const at = await originRepo(cwd);

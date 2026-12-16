@@ -50,7 +50,8 @@ touches, and keep those current in the same change.
 - [The canvas](design/the-canvas.md) — the UI around the cards: the bar, the navigation, creating
   cards, cards on the canvas (a project arranged by its dependencies), moving around, unfolding a
   card, addresses (a card's permalink, Back and Forward), card numbers (`K42`), sheets, visual
-  identity, groups on the canvas, refusals.
+  identity, groups on the canvas, new issues and pull requests as proposals (Proposals from the
+  forge), refusals.
 - [Agents and workspaces](design/agents-and-workspaces.md) — how agents run and where: agents
   (Claude Code, Codex, Gemini and OpenCode through ACP, local models included), harnesses, models and effort (updating Claude Code and Codex at a click, here and on hosts; a fallback at the limit, "Continue with Codex"), workspaces (taking a card's workspace, slots,
   the pool in the bar, leftovers in a free clone), folders without git, parking, resting agents (an idle agent's process goes

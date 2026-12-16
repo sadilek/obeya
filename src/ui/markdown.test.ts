@@ -81,6 +81,17 @@ describe('plan docs as documents', () => {
     ]);
   });
 
+  test('a comment in code shows, as the agent reading the text meets it there', () => {
+    expect(blocks('```html\n<!-- shown -->\n```\nAfter <!-- gone -->`<!-- shown -->`')).toEqual([
+      { t: 'code', text: '<!-- shown -->' },
+      { t: 'p', text: 'After `<!-- shown -->`' },
+    ]);
+    // one line fenced is code within a line, not the head of a block
+    expect(blocks('```all of it``` after')).toEqual([{ t: 'p', text: '```all of it``` after' }]);
+    // one never closed stays as it is written
+    expect(blocks('a\n\n<!-- b')).toEqual([{ t: 'p', text: 'a' }, { t: 'p', text: '<!-- b' }]);
+  });
+
   test('a checklist with wrapped items and nested sub-items, across a blank line', () => {
     const md = [
       '- [x] **W1:** Parser. Reads the doc',

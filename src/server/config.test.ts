@@ -4,7 +4,7 @@ import os, { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { DemoSettingsView, LanguageView } from '../core/types';
-import { blocksSaving, type CanvasConfig, type ConfigView, type RepoConfig } from '../core/config';
+import { blocksSaving, type CanvasConfig, type ConfigView, type RepoConfig, repoShape } from '../core/config';
 import { Board } from './board';
 import { CanvasRuntime, type StartFailure } from './canvas';
 import { Config, readConfigFile } from './config';
@@ -216,6 +216,19 @@ describe("Obeya's configuration", () => {
     Bun.spawnSync(['git', '-C', api, 'remote', 'add', 'origin', 'https://github.com/acme/api.git']);
     expect((await check([{ path: web, hosts: [host] }, { path: api, hosts: [{ ...host, ssh: 'other@box.local' }] }])).problems).toEqual([{ code: 'hostName', canvas: 0, repo: 1, detail: expect.stringContaining('me@box.local') }]);
     expect((await check([{ path: web, hosts: [{ ...host, name: 'a/b' }] }])).problems.map((p) => p.code)).toEqual(['invalid']);
+  });
+
+  test('proposing issues and pull requests is offered where the forge can list them, kept only while on', async () => {
+    const [api, lab] = [repo('api'), repo('lab')];
+    const c = config('file', []);
+    Bun.spawnSync(['git', '-C', web, 'remote', 'add', 'origin', 'git@github.com:acme/web.git']);
+    Bun.spawnSync(['git', '-C', lab, 'remote', 'add', 'origin', 'https://gitlab.com/acme/lab.git']);
+    const got = await c.check([{ repos: [{ path: web, proposeIssues: true, proposePrs: false }, { path: api }, { path: lab }] }]);
+    expect(got.problems).toEqual([]);
+    expect(got.canvases[0]!.repos[0]).toEqual({ path: web, proposeIssues: true });
+    expect(got.resolved[0]!.repos.map((r) => !!r.entries)).toEqual([true, false, false]);
+    // turned on or off, the repository's agents work on
+    expect(repoShape({ path: web, proposeIssues: true })).toBe(repoShape({ path: web }));
   });
 
   test("a repository on GitHub offers the accounts gh is logged into there; one set that gh lacks is a problem that blocks nothing; it stays this machine's", async () => {

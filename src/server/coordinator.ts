@@ -8,7 +8,8 @@ import type { RepoAdapter } from '../adapters/types';
 import { cardTag } from '../core/card-number';
 import { drawnWaits, inQueue, movable, notStarted, queueOrder, reach, startable, waitsOn } from '../core/queue';
 import { type Item, machineOf, UNDO_HOLD_MS, type Wait } from '../core/types';
-import { finished, landedWork, nameless, titleFrom } from '../core/card';
+import { finished, landedWork, nameless, taskAuthor, titleFrom } from '../core/card';
+import { outsideNote, outsideText } from './worker-texts';
 import { BadRequest, type Board, TITLE_MAX } from './board';
 import { ACTIVE } from './items';
 import { fromJson, toJson } from './row';
@@ -1012,7 +1013,7 @@ export class Coordinator {
     const siblings = [...active, ...ahead].filter((a) => a.parent === card.parent).map((a) => cardTag(a.number));
     const lines = [
       `The card to start: ${card.kind} "${card.title}".`,
-      card.body.trim(),
+      card.entry && taskAuthor(card) === 'outside' ? `${outsideNote(card.entry)}\n\n${outsideText(card.body)}` : card.body.trim(),
       this.o.questionHistory?.(card.id) ?? '',
       project?.plan ? `It is workstream ${card.label ?? ''} of the project "${project.title}"; plan doc ${project.plan.file}.` : '',
       ...(await this.others(card, active, ahead)),

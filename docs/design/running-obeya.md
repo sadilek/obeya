@@ -191,7 +191,8 @@ does once its canvas is gone. It shows five lists:
   for (its state line: "Demo ready", "Question for you" …) and since when (the server keeps that across
   restarts). After those of a canvas come its cards the owner marked to check by hand, "⚑ To check"
   and the note in place of the state line (see Marked to check by hand). A card the owner snoozed leaves it until it comes back (see Snoozing a card), and so
-  does one set aside on the phone (below). Its heading counts what it shows. The canvas's
+  does one set aside on the phone (below). New issues and pull requests of a canvas are one row there,
+  which opens a panel listing them (see Proposals from the forge in The canvas). Its heading counts what it shows. The canvas's
   navigation shows the same entries in the same order, built once for both, as light rows, those
   set aside on the phone among them (see The navigation).
 - **"Running"**: the cards an agent or Obeya is at that wait for nobody (working, taking in the owner's

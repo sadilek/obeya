@@ -15,7 +15,9 @@ import { type CanvasConfig, type ConfigProblemCode, type DemoSite, layerSettings
 import { branchCommit, branchSetting, UPSTREAM_REMOTE, emptyAt, defaultBranchCommit, detectBranch, markFolder, readBranches, detectUpstream, remoteUrls } from './branches';
 import type { Store } from './db';
 import { gitTry, gitUnanswered } from './git';
-import { parseRemote } from './repo';
+import { githubRepo } from './forge';
+import { remoteRepo } from './forgejo';
+import { onGitHub, parseRemote, remoteHost } from './repo';
 import { allowedHere, approvedHere, personalDemoSite, readPersonal } from './personal-site';
 import { gitDirs, headSeal, refsSeal } from './read-tree';
 import { siteIncomplete, siteMissing, siteName } from './site';
@@ -416,14 +418,25 @@ function onServer(info: RepoInfo): boolean {
   return !!url && (/^(https?|ssh|git):\/\//i.test(url) || /^[^/\\\s:]{2,}:/.test(url));
 }
 
+/** Forges of another kind, whose issues Obeya cannot read: GitLab, Bitbucket, Azure DevOps, AWS CodeCommit, SourceHut. */
+const OTHER_FORGE = /(^|\.)(gitlab|bitbucket)\.|(^|\.)(dev\.azure\.com|visualstudio\.com|sr\.ht)$|^git-codecommit\./;
+
+/** Whether Obeya can list the issues and pull requests of the repository's `origin`: on GitHub, else on a server that can be Forgejo or Gitea. */
+export function listsEntries(info: RepoInfo): boolean {
+  if (info.folder || !onServer(info)) return false;
+  const url = originUrl(info)!;
+  return onGitHub(url) ? !!githubRepo(url) : !!remoteRepo(url) && !OTHER_FORGE.test(remoteHost(url) ?? '');
+}
+
 /** What a repository's ref says of its settings, which may change while the canvas runs: its main branch, how work lands. */
-export function settled(info: RepoInfo, adapter: RepoAdapter): Pick<RepoRef, 'branch' | 'pullRequests' | 'direct' | 'folder' | 'forge' | 'upstream'> {
+export function settled(info: RepoInfo, adapter: RepoAdapter): Pick<RepoRef, 'branch' | 'pullRequests' | 'direct' | 'folder' | 'forge' | 'entries' | 'upstream'> {
   if (info.folder) return { branch: '', folder: true };
   const upstream = upstreamOf(info, adapter);
   return {
     branch: info.branch,
     // an origin on a server (not a directory on this machine) may get pull requests of others
     ...(onServer(info) ? { forge: true } : {}),
+    ...(listsEntries(info) ? { entries: true } : {}),
     ...(adapter.land === 'pr' ? { pullRequests: true, ...(adapter.direct ? { direct: true } : {}) } : {}),
     ...(upstream ? { upstream } : {}),
   };

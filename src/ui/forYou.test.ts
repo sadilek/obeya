@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { CanvasInfo, Item, Talk } from '../core/types';
+import type { CanvasInfo, EntryAnchor, Item, Talk } from '../core/types';
 import { waitingIn } from '../core/card';
 import { forYouCount, forYouOf, forYouTotal } from './forYou';
+import { freshRow } from './entries';
+import { setLanguage } from './strings';
 import { testItem } from './testing';
 
 const card = (id: string, more: Partial<Item> = {}) => testItem({ id, state: 'working', title: id, ...more });
@@ -43,4 +45,21 @@ test('the count leaves out snoozed cards and those underway, and counts unread a
   expect(forYouCount(a, (id) => id === 'review')).toBe(2);
   const canvases = [{ id: 'a' }, { id: 'b' }, { id: 'c' }] as CanvasInfo[];
   expect(forYouTotal(canvases, { a, b }, () => false)).toBe(4);
+});
+
+test('what is new from the forge stands as one row and counts as one, its proposals not at all', () => {
+  const proposed = card('issue', { state: 'proposal', entry: { kind: 'issue', url: 'https://github.com/acme/shop/issues/5', number: 5, author: 'octocat', at: '2026-11-02T09:00:00Z' } });
+  const note = (kind: EntryAnchor['kind'], fresh?: EntryAnchor['fresh']): EntryAnchor => ({ kind, x: 0, y: 0, rev: '', more: 3, ...(fresh ? { fresh } : {}) });
+  const both = [note('issue', { n: 3, since: '2026-11-02T09:00:00Z' }), note('pr', { n: 1, since: '2026-11-01T09:00:00Z' })];
+  const w = waitingIn({ items: [proposed], talk: [], anchors: both });
+  expect(forYouOf(w, () => false)).toEqual({ cards: [], fresh: both });
+  expect(forYouCount(w, () => false)).toBe(1);
+  setLanguage('en', []);
+  expect(freshRow(both)).toEqual({ text: '3 new issues, 1 new pull request', since: '2026-11-01T09:00:00Z' });
+  setLanguage('de', []);
+  expect(freshRow(both).text).toBe('3 neue Issues, 1 neuer Pull Request');
+  // a note the owner has seen is not among them
+  const seen = waitingIn({ items: [proposed], talk: [], anchors: [note('issue')] });
+  expect(seen).not.toHaveProperty('anchors');
+  expect(forYouCount(seen, () => false)).toBe(0);
 });

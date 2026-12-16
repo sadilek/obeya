@@ -6,7 +6,7 @@
 // that branch is not mergeable, unless the file says otherwise.
 
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { ContributionInfo, Forge, PrStatus } from './forge';
+import { botName, type ContributionInfo, type Forge, type ForgeEntry, type PrStatus } from './forge';
 import { gitAsync } from './git';
 
 /** One pull request in the file. */
@@ -29,6 +29,22 @@ export interface FilePr {
   body?: string;
   /** `owner/name` of the repository it is in, where that is another than the file's (a fork's pull request to the original): its maintainers merge it. */
   base?: string;
+  draft?: boolean;
+  /** When it was opened and last changed; unset: long ago. */
+  at?: string;
+  updated?: string;
+}
+
+/** One issue in the file. */
+export interface FileIssue {
+  url: string;
+  number: number;
+  title: string;
+  author: string;
+  state?: 'OPEN' | 'CLOSED';
+  at?: string;
+  updated?: string;
+  body?: string;
 }
 
 /** The file: the repository its PRs are of, the account Obeya acts as, the PRs. */
@@ -36,7 +52,26 @@ export interface ForgeFile {
   repo: string;
   viewer: string;
   prs: FilePr[];
+  issues?: FileIssue[];
+  /** Set, the forge's list of entries fails with it, as one out of reach does. */
+  down?: string;
 }
+
+/** An entry without a time in the file: older than every other. */
+const LONG_AGO = '2020-01-01T00:00:00.000Z';
+
+const listed = (e: FilePr | FileIssue): ForgeEntry & { body: string } => ({
+  url: e.url,
+  number: e.number,
+  title: e.title,
+  author: e.author,
+  at: e.at ?? LONG_AGO,
+  updated: e.updated ?? e.at ?? LONG_AGO,
+  ...(botName(e.author) ? { bot: true as const } : {}),
+  ...('draft' in e && e.draft ? { draft: true as const } : {}),
+  body: e.body ?? '',
+});
+const isOpen = (e: FilePr | FileIssue) => (e.state ?? 'OPEN') === 'OPEN';
 
 export function fileForge(path: string): Forge {
   const read = () => JSON.parse(readFileSync(path, 'utf8')) as ForgeFile;
@@ -117,6 +152,17 @@ export function fileForge(path: string): Forge {
     async mayMerge(_cwd, url) {
       const p = read().prs.find((x) => x.url === url);
       return p ? !p.base : null;
+    },
+    async entries(_cwd, kind) {
+      const f = read();
+      if (f.down) throw new Error(f.down);
+      const open = (kind === 'issue' ? (f.issues ?? []) : f.prs.filter((p) => !p.base)).filter(isOpen).map(listed);
+      return { viewer: f.viewer, entries: open.sort((a, b) => b.at.localeCompare(a.at)) };
+    },
+    async entry(_cwd, kind, url) {
+      const f = read();
+      const e = (kind === 'issue' ? (f.issues ?? []) : f.prs).find((x) => x.url === url);
+      return e ? { ...listed(e), open: isOpen(e) } : null;
     },
     async urlOf(_cwd, n) {
       const p = read().prs.find((x) => x.number === n);

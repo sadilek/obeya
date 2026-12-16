@@ -11,6 +11,7 @@ import { hostOf, machineOf, type PoolHost, type RepoMachine, type RepoRef } from
 import { hostName } from './hosts';
 import { chosenLine, modelsLine, runsOn, type RunsOn } from './runs-on';
 import { blocksSaving, type CanvasConfig } from '../core/config';
+import { proposedPr } from '../core/entries';
 import { holdsNotes, notStarted, startable } from '../core/queue';
 import { answerTag, fromAnswerTag } from './answers';
 import { cardNumbersIn, cardTag, NUMBERS_SINCE, numberOfTag } from '../core/card-number';
@@ -1065,7 +1066,7 @@ export class Commander {
               {
                 name: 'config',
                 description: [
-                  "Read Obeya's configuration: the canvases this Obeya serves (canvases), each with its repositories (path; git: false for a folder without git, whose cards work in it directly, with neither clones nor hosts; clones: clones to create, workspaces: existing clones to use, slots: how many of its workers may be busy at once on this machine (as many as there are clones when left out, any number for repositories whose workers use worktrees), hosts: other machines over SSH its workers run on (name, ssh target, root directory there, clones, slots), a new card going to the first machine with a free slot, this one first; all but slots only for repositories whose workers use clones; settings: the values the owner set for this machine in front of the repository's .obeya/settings.json: main branch (branch), how approved work lands (land: main or pr; push: true where each landing on main is pushed to origin; upstream: in a fork, the original's main branch as <remote>/<branch>, which cards may go to as a pull request too; direct; autoMerge: false where the people on the forge merge a ready pull request instead of Obeya), checks, askBefore (the commands the owner is asked about before an agent runs one, each by how it starts: git push also covers git push --force origin main), setup, planDocs, softPaths, workspaces, prNoise, app (run: the recipe for running the app that every worker reads, in prose; stop and keep: the commands Obeya runs to stop a waiting card's app), language (of what lands in the repository: code, docs, commit messages; en or de, English when left out), demo's language, demo's site (title, url, deploy command line with {dir}, env, headers, maxFile, publish: approved where each approved card's latest demo goes on the site by itself; without one, \"Teilen\" exports a demo as a ZIP or one HTML file)), what they amount to (resolved: canvas id, as in /c/<id>, name, repository ids, whether workers use clones or worktrees, adapterGone where the repository still has an adapter module Obeya no longer reads, trust where commands of its settings or its own Claude Code settings are new or changed on its default branch and wait for the owner to trust them in the Konfiguration dialog (by group: the commands, trusted where others were trusted before, and the files they bring that are new, changed or gone, with size and hash; their text is shown in the dialog), and values: each setting as it stands without this machine's, with its source, only with canvas or repo, or where there is one canvas), problems, which canvases run now (running), where it is saved (file; source: whether the running canvases come from that file or from the command line), and the server's settings from its command line (port, data directory, the agents' permission mode, whether it restarts by itself).",
+                  "Read Obeya's configuration: the canvases this Obeya serves (canvases), each with its repositories (path; git: false for a folder without git, whose cards work in it directly, with neither clones nor hosts; clones: clones to create, workspaces: existing clones to use, slots: how many of its workers may be busy at once on this machine (as many as there are clones when left out, any number for repositories whose workers use worktrees), hosts: other machines over SSH its workers run on (name, ssh target, root directory there, clones, slots), a new card going to the first machine with a free slot, this one first; all but slots only for repositories whose workers use clones; githubAccount: the GitHub CLI's account for it; proposeIssues, proposePrs: true where new issues, new pull requests of others on its forge come onto the canvas by themselves as proposed cards under a note, on this machine only; settings: the values the owner set for this machine in front of the repository's .obeya/settings.json: main branch (branch), how approved work lands (land: main or pr; push: true where each landing on main is pushed to origin; upstream: in a fork, the original's main branch as <remote>/<branch>, which cards may go to as a pull request too; direct; autoMerge: false where the people on the forge merge a ready pull request instead of Obeya), checks, askBefore (the commands the owner is asked about before an agent runs one, each by how it starts: git push also covers git push --force origin main), setup, planDocs, softPaths, workspaces, prNoise, app (run: the recipe for running the app that every worker reads, in prose; stop and keep: the commands Obeya runs to stop a waiting card's app), language (of what lands in the repository: code, docs, commit messages; en or de, English when left out), demo's language, demo's site (title, url, deploy command line with {dir}, env, headers, maxFile, publish: approved where each approved card's latest demo goes on the site by itself; without one, \"Teilen\" exports a demo as a ZIP or one HTML file)), what they amount to (resolved: canvas id, as in /c/<id>, name, repository ids, whether workers use clones or worktrees, adapterGone where the repository still has an adapter module Obeya no longer reads, trust where commands of its settings or its own Claude Code settings are new or changed on its default branch and wait for the owner to trust them in the Konfiguration dialog (by group: the commands, trusted where others were trusted before, and the files they bring that are new, changed or gone, with size and hash; their text is shown in the dialog), and values: each setting as it stands without this machine's, with its source, only with canvas or repo, or where there is one canvas), problems, which canvases run now (running), where it is saved (file; source: whether the running canvases come from that file or from the command line), and the server's settings from its command line (port, data directory, the agents' permission mode, whether it restarts by itself).",
                   "canvas (an id or name) or repo (a path or id): only that canvas or repository, with its values. Left out: all of them in short.",
                   'Call it for any question about the configuration, and before configure.',
                 ].join('\n'),
@@ -1084,6 +1085,7 @@ export class Commander {
                 description: [
                   "Change Obeya's configuration on the owner's word: changes names only what changes, everything else stays as it is. It is saved after the undo window and applies while Obeya runs, without a restart: a new canvas or repository starts at once; a repository whose agents now work elsewhere (clones, workspaces, slots, hosts, workspaces in its settings) or that leaves has its agents restarted or stopped once they paused, the others working on.",
                   "changes: one entry per canvas: canvas (its id from resolved; left out for a new canvas, which takes name and add), name (a new name; the canvas keeps its id and cards), add (repositories to add, each in the shape config shows under canvases, {\"path\": …} at least), change (repo: the path or id of one of its repositories; set: the fields of its entry to set, nested ones merged, null takes one out, a list replaces the whole list: {\"clones\": 3, \"settings\": {\"land\": \"pr\", \"checks\": null}}), remove (the paths or ids of repositories that leave it). Moving a repository: remove on one canvas, add on the other.",
+                  "New issues or pull requests on the canvas by themselves („zeig mir neue Issues auf der Leinwand“, “show me new pull requests as they come in”) is set with {\"proposeIssues\": true} or {\"proposePrs\": true}, only the kind the owner names, for the repository they name, else the open card's, else every one of this canvas; null turns it off again. It works for a repository on GitHub, Forgejo or Gitea (entries in resolved).",
                   "canvases, in place of changes: the whole new list as config shows it without canvas and repo, only to put the canvases in another order.",
                   "delete: the ids (from resolved) of the canvases the owner asked to delete or remove; each goes with all its cards, their conversations and workspaces (its repositories or folders stay as they are), refused while an agent works on it, and confirm says so. With canvases, those are left out of it and every other canvas stays in it.",
                   "A canvas's id follows its name (without one, the first repository's name), unless id is set: to rename a canvas with canvases, set id to its current id (from resolved). The first repository a canvas was served with stays its home and must stay listed. Server settings (port, permission mode) are not part of it; they come from the command line.",
@@ -1378,11 +1380,13 @@ export class Commander {
         // passed on by its reviser, accepting waits for the reworked text, as the button does
         if (a.do === 'accept' && card.proposal?.revising && card.id !== s.reading?.from)
           return 'the proposal is being reworked by what the owner said; accepting it goes by a click, which waits for the new text: drop this action and say so in confirm';
+        if (a.do === 'accept' && a.idea && proposedPr(card)) return 'a proposed pull request becomes a review card, not an idea';
         if (a.do === 'accept' && a.idea) return { do: 'accept', card: card.id, idea: true };
         break;
       case 'revise':
         if (card.state !== 'proposal') return `only a proposed card can be revised (${is})`;
         if (!a.text?.trim()) return 'the text is missing';
+        if (proposedPr(card)) return `the text of pull request #${card.entry!.number} is its author's and is not revised: what the owner wants looked at goes with review_pr, which starts its review`;
         if (card.proposal?.revising) return 'the proposal is still being reworked by what the owner said before; reply that the new text comes in a moment, and to say it again then';
         return { do: 'revise', card: card.id, text: a.text.trim() };
       case 'stop':
@@ -1670,7 +1674,9 @@ export class Commander {
             ? card.contribution
               ? `new review card for PR #${card.contribution.number}`
               : 'new card'
-            : 'proposed by an agent'
+            : card.entry
+              ? `${card.entry.kind === 'issue' ? 'issue' : 'pull request'} #${card.entry.number} on the forge, proposed by Obeya`
+              : 'proposed by an agent'
           : `${STEP[m.kind] ?? ''}${clip(oneLine(m.text), 200)}`;
       return [`- ${when(m.at)} ${tag(m.cardId)} "${card.title}": ${what}`];
     };
@@ -1856,6 +1862,12 @@ function cardLine(i: Item, c: LineContext): string {
   const became = i.prototypeOf ? items.find((x) => x.kind === 'project' && x.origin === i.prototypeOf) : undefined;
   const parts = [`${tag(i.id)} [${stateOf(i, items)}${pauseOf(i)}] "${i.title}"`];
   if (c.repos.length > 1) parts.push(` in ${i.repo}`);
+  if (i.entry)
+    parts.push(
+      proposedPr(i)
+        ? ` (pull request #${i.entry.number} by ${i.entry.author}, proposed for a review by Obeya: accept starts it, review_pr with the owner's words on it too; its text is not revised)`
+        : ` (${i.state === 'proposal' ? 'proposed by Obeya from ' : 'from '}issue #${i.entry.number} by ${i.entry.author})`,
+    );
   if (i.contribution) parts.push(` (review card for PR #${i.contribution.number} by ${i.contribution.author})`);
   if (project) parts.push(` (project "${project.title}")`);
   if (group) parts.push(` (group "${group}")`);

@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
-import { clock, day, kindLabel, madeOn, setLanguage, snoozeWhen, stamp, stateLabel, t } from './strings';
+import { ago, clock, day, kindLabel, madeOn, setLanguage, snoozeWhen, stamp, stateLabel, t } from './strings';
 
 afterEach(() => setLanguage('de', []));
 
@@ -113,4 +113,18 @@ test('an idea says what it is in its state line, not in a line above its title; 
   expect(kindLabel({ kind: 'task', idea: { status: 'open' } as never })).toBe('');
   expect(kindLabel({ kind: 'task', proposal: { idea: true } as never })).toBe('Idea');
   expect(kindLabel({ kind: 'question' })).toBe('Question');
+});
+
+test('how long ago something was', () => {
+  const now = new Date(2026, 11, 16, 14, 0).getTime();
+  const at = (minutes: number) => ago(now - minutes * 60_000, now);
+  setLanguage('en', []);
+  expect([0, 1, 20, 59, 125].map(at)).toEqual(['now', '1 minute ago', '20 minutes ago', '59 minutes ago', '2 hours ago']);
+  // by the calendar's days once it was not today or last night
+  expect(at(23 * 60)).toBe('23 hours ago');
+  expect(at(26 * 60)).toBe('yesterday');
+  expect(at(47 * 60)).toBe('2 days ago');
+  expect(at(40 * 24 * 60)).toBe('Nov 6');
+  setLanguage('de', []);
+  expect(at(20)).toBe('vor 20 Minuten');
 });

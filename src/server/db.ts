@@ -1,12 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AdoptedBranch, BrowserView, CardEvent, CardMachine, ChangeSize, DeviceView, CardKind, CardState, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
+import type { AdoptedBranch, BrowserView, CardEvent, CardMachine, ChangeSize, DeviceView, CardKind, CardState, EntryKind, Need, Preference, PreferenceState, Proposal, ProposedSetting, Queue, SettingProposal, SettingProposalState, Snooze } from '../core/types';
 import type { CardAgent } from '../core/agents';
 import type { RepoCommands } from '../core/config';
 import type { CardFile } from '../core/files';
 import type { PlanDoc } from '../core/plan-doc';
-import type { ApproveAfter, Detail, HeldComment, Json, LandedState, PageHeard, PausedState, PrState, Scope, Shipped, StoredContribution, StoredDemo, StoredDeps, StoredIdea, StoredNewRepo, StoredPrototype, StoredShare, StoredThread, Unheard } from './row';
+import type { ApproveAfter, Detail, HeldComment, Json, LandedState, PageHeard, PausedState, PrState, Scope, Shipped, StoredContribution, StoredDemo, StoredDeps, StoredEntry, StoredIdea, StoredNewRepo, StoredPrototype, StoredShare, StoredThread, Unheard } from './row';
 
 /** Where a page of the archive ends (`Store.archivePage`): the last card's archiving, creation and id. */
 export interface ArchiveCursor {
@@ -60,6 +60,8 @@ export interface CardRow {
   status_line: string | null;
   /** The open question, or the handover's summary. */
   detail: Json<Detail> | null;
+  /** The issue or pull request of the forge the card was proposed from. */
+  entry: Json<StoredEntry> | null;
   /** A proposal's source card. */
   from_id: string | null;
   /** The Coordinator's estimate of the files the card changes. */
@@ -688,7 +690,42 @@ export const MIGRATIONS = [
   'ALTER TABLE talk ADD COLUMN model_offer TEXT; ALTER TABLE talk ADD COLUMN thread_model TEXT;',
   // the machine the owner chose for a card's workspace (`CardRow.machine`)
   'ALTER TABLE cards ADD COLUMN machine TEXT;',
+  // the issue or pull request of the forge a card was proposed from (`CardRow.entry`), and those Obeya proposes by itself (entries.ts)
+  `ALTER TABLE cards ADD COLUMN entry TEXT;
+   CREATE TABLE forge_entries (
+     canvas_id TEXT NOT NULL,
+     url TEXT NOT NULL,
+     repo TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     number INTEGER NOT NULL,
+     title TEXT NOT NULL,
+     author TEXT NOT NULL,
+     at TEXT NOT NULL,
+     updated TEXT NOT NULL,
+     open INTEGER NOT NULL,
+     fresh TEXT,
+     card_id TEXT,
+     PRIMARY KEY (canvas_id, url)
+   );`,
 ];
+
+/** An issue or pull request of a repository's forge that Obeya proposes by itself, as it stood at the last look. */
+export interface ForgeEntryRow {
+  url: string;
+  repo: string;
+  kind: EntryKind;
+  number: number;
+  title: string;
+  author: string;
+  at: string;
+  updated: string;
+  /** Open on the forge; a closed one stays only for its card's sake (what the owner dismissed does not come back). */
+  open: 0 | 1;
+  /** Since when it waits for the owner to see it under its note; null once they did. */
+  fresh: string | null;
+  /** The card made from it, also one that went since. */
+  card_id: string | null;
+}
 
 /**
  * How each optional field of a log line is stored, in the column of its name in snake case: empty
@@ -734,7 +771,7 @@ function eventOf(r: EventRow): CardEvent {
 }
 
 export type NewRow = Pick<CardRow, 'canvas_id' | 'kind' | 'x' | 'y'> &
-  Partial<Pick<CardRow, 'state' | 'title' | 'body' | 'parent_id' | 'plan_ref' | 'from_id' | 'repo' | 'idea' | 'prototype_of' | 'prototype' | 'images' | 'retro' | 'proposal' | 'group_id'>>;
+  Partial<Pick<CardRow, 'state' | 'title' | 'body' | 'parent_id' | 'plan_ref' | 'from_id' | 'repo' | 'idea' | 'prototype_of' | 'prototype' | 'images' | 'retro' | 'proposal' | 'group_id' | 'entry'>>;
 
 /**
  * The columns whose change the owner sees happen at the card (`changed_at`): its state, its words,
@@ -861,7 +898,7 @@ export class Store {
       for (const table of ['decisions', 'friction', 'spend', 'workspaces']) run(`DELETE FROM ${table} WHERE canvas_id = $c OR card_id IN ${mine}`);
       run(`DELETE FROM decisions WHERE project_id IN ${mine}`);
       run('UPDATE preferences SET replaces = NULL WHERE canvas_id = $c');
-      for (const table of ['preferences', 'talk', 'commands', 'setting_proposals', 'settings']) run(`DELETE FROM ${table} WHERE canvas_id = $c`);
+      for (const table of ['preferences', 'talk', 'commands', 'setting_proposals', 'settings', 'forge_entries']) run(`DELETE FROM ${table} WHERE canvas_id = $c`);
       run(`INSERT INTO numbers_gone (id, number) SELECT 1, max(number) FROM cards WHERE canvas_id = $c HAVING max(number) IS NOT NULL
            ON CONFLICT(id) DO UPDATE SET number = max(number, excluded.number)`);
       run('DELETE FROM cards WHERE canvas_id = $c');
@@ -1102,8 +1139,8 @@ export class Store {
 
   insert(rows: NewRow[]): CardRow[] {
     const stmt = this.db.query(
-      `INSERT INTO cards (id, short, number, canvas_id, kind, state, title, body, x, y, parent_id, plan_ref, from_id, repo, idea, prototype_of, prototype, images, retro, proposal, group_id, created_at, updated_at, changed_at)
-       VALUES ($id, $short, (SELECT max(coalesce((SELECT max(number) FROM cards), 0), coalesce((SELECT number FROM numbers_gone), 0)) + 1), $canvas_id, $kind, $state, $title, $body, $x, $y, $parent_id, $plan_ref, $from_id, $repo, $idea, $prototype_of, $prototype, $images, $retro, $proposal, $group_id, $now, $now, $now)`,
+      `INSERT INTO cards (id, short, number, canvas_id, kind, state, title, body, x, y, parent_id, plan_ref, from_id, repo, idea, prototype_of, prototype, images, retro, proposal, group_id, entry, created_at, updated_at, changed_at)
+       VALUES ($id, $short, (SELECT max(coalesce((SELECT max(number) FROM cards), 0), coalesce((SELECT number FROM numbers_gone), 0)) + 1), $canvas_id, $kind, $state, $title, $body, $x, $y, $parent_id, $plan_ref, $from_id, $repo, $idea, $prototype_of, $prototype, $images, $retro, $proposal, $group_id, $entry, $now, $now, $now)`,
     );
     const taken = this.db.query('SELECT 1 FROM cards WHERE short = $s');
     const ids = this.db.transaction(() =>
@@ -1134,6 +1171,7 @@ export class Store {
           retro: r.retro ?? null,
           proposal: r.proposal ?? null,
           group_id: r.group_id ?? null,
+          entry: r.entry ?? null,
           now: now(),
         });
         return id;
@@ -1590,6 +1628,41 @@ export class Store {
     this.db
       .query('INSERT INTO settings (canvas_id, key, value) VALUES ($c, $key, $value) ON CONFLICT(canvas_id, key) DO UPDATE SET value = $value')
       .run({ c: canvasId, key, value });
+  }
+
+  settingKeys(canvasId: string, prefix: string): string[] {
+    return (this.db.query('SELECT key FROM settings WHERE canvas_id = $c AND substr(key, 1, $n) = $prefix').all({ c: canvasId, prefix, n: prefix.length }) as { key: string }[]).map((r) => r.key);
+  }
+
+  dropSetting(canvasId: string, key: string) {
+    this.db.query('DELETE FROM settings WHERE canvas_id = $c AND key = $key').run({ c: canvasId, key });
+  }
+
+  // ---------------------------------------------------------------- issues and pull requests of the forge
+
+  forgeEntries(canvasId: string): ForgeEntryRow[] {
+    return this.db.query('SELECT url, repo, kind, number, title, author, at, updated, open, fresh, card_id FROM forge_entries WHERE canvas_id = $c ORDER BY at DESC, number DESC').all({ c: canvasId }) as ForgeEntryRow[];
+  }
+
+  saveForgeEntries(canvasId: string, rows: ForgeEntryRow[]) {
+    const q = this.db.query(
+      `INSERT OR REPLACE INTO forge_entries (canvas_id, url, repo, kind, number, title, author, at, updated, open, fresh, card_id)
+       VALUES ($c, $url, $repo, $kind, $number, $title, $author, $at, $updated, $open, $fresh, $card_id)`,
+    );
+    this.db.transaction(() => {
+      for (const r of rows) q.run({ c: canvasId, ...r });
+    })();
+  }
+
+  dropForgeEntries(canvasId: string, urls: string[]) {
+    this.db.query('DELETE FROM forge_entries WHERE canvas_id = $c AND url IN (SELECT value FROM json_each($urls))').run({ c: canvasId, urls: JSON.stringify(urls) });
+  }
+
+  /** The canvas's archived cards with what tells which issue or pull request each is about. */
+  archivedSubjects(canvasId: string): Pick<CardRow, 'repo' | 'title' | 'body' | 'entry' | 'contribution' | 'pr' | 'adopted'>[] {
+    return this.db
+      .query('SELECT repo, title, body, entry, contribution, pr, adopted FROM cards WHERE canvas_id = $c AND deleted_at IS NULL AND archived_at IS NOT NULL')
+      .all({ c: canvasId }) as Pick<CardRow, 'repo' | 'title' | 'body' | 'entry' | 'contribution' | 'pr' | 'adopted'>[];
   }
 
   // ---------------------------------------------------------------- trusted commands

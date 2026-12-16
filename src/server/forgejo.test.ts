@@ -200,3 +200,24 @@ test('a failed check on a later page of the head’s statuses keeps the PR from 
   expect(s.checks.at(-1)).toEqual({ name: 'e2e', state: 'failure' });
   expect(waitsOf(s)).toEqual(['checksFailed']);
 });
+
+test('Forgejo’s open issues and pull requests, with their texts', async () => {
+  const entry = (n: number, path: string, more = {}) => ({ html_url: `https://codeberg.org/acme/app/${path}/${n}`, number: n, title: `T${n}`, body: `B${n}`, state: 'open', created_at: '2026-01-01T02:00:00+02:00', updated_at: '2026-01-02T02:00:00+02:00', user: { login: 'visitor' }, ...more });
+  const { forge, calls } = server(
+    {
+      'GET user': { login: 'owner' },
+      'GET repos/acme/app/issues': [entry(4, 'issues')],
+      'GET repos/acme/app/pulls': [entry(6, 'pulls', { draft: true }), entry(5, 'pulls', { user: { login: 'renovate-bot' } })],
+      'GET repos/acme/app/issues/4': entry(4, 'issues', { state: 'closed' }),
+      'GET repos/acme/app/pulls/7': new ForgeError('not found', 'GET', 404),
+    },
+    'git@codeberg.org:acme/app.git',
+  );
+  const issues = await forge.entries!('/repo', 'issue');
+  expect(issues).toEqual({ viewer: 'owner', entries: [{ url: 'https://codeberg.org/acme/app/issues/4', number: 4, title: 'T4', author: 'visitor', at: '2026-01-01T00:00:00.000Z', updated: '2026-01-02T00:00:00.000Z', body: 'B4' }] });
+  // the server lists pull requests among the issues unless told not to
+  expect(calls.some((c) => c.path.includes('type=issues'))).toBe(true);
+  expect((await forge.entries!('/repo', 'pr')).entries.map((e) => [e.number, !!e.draft, !!e.bot])).toEqual([[6, true, false], [5, false, true]]);
+  expect((await forge.entry!('/repo', 'issue', 'https://codeberg.org/acme/app/issues/4'))!.open).toBe(false);
+  expect(await forge.entry!('/repo', 'pr', 'https://codeberg.org/acme/app/pulls/7')).toBeNull();
+});

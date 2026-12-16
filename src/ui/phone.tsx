@@ -11,6 +11,7 @@ import type { CanvasInfo, CanvasSnapshot, ClonePool, Item, RepoRef, TalkRef, Usa
 import { finishedArchivable, forYou, needsYou, openQuestions, toCheck, unreadAnswers } from '../core/card';
 import { api, cardsOn, onNotice, phoneInUse, setCanvas, useEveryCanvas, type Where } from './api';
 import { enterBreaksLines } from './composer';
+import { FreshEntries } from './entries';
 import { forYouCount, forYouOf, ForYouRows, forYouTotal, PhoneCard, type Swipe } from './forYou';
 import { SWIPED_CARD, swipedOnce } from './aside';
 import { FoldArrow, toggleFolded, useFolded } from './fold';
@@ -61,8 +62,10 @@ const CANVASES_FOLDED = 'obeya-phone-folded';
 /** The card the address names, by its code or its id. */
 const cardInAddress = () => readAddress().card ?? null;
 const talkInAddress = () => new URLSearchParams(location.search).has('talk');
-/** What a step in the browser's history opened: a card, or the conversation of what is in view. */
-type Step = 'card' | 'talk';
+/** The canvas whose new issues and pull requests the address lists; a card in it opened from the list, over it. */
+const newsInAddress = () => (new URLSearchParams(location.search).has('entries') && !cardInAddress() ? (readAddress().canvas ?? null) : null);
+/** What a step in the browser's history opened: a card, the conversation of what is in view, or the list of new issues and pull requests. */
+type Step = 'card' | 'talk' | 'news';
 /** The open card's demo video, on its page. */
 const pageVideo = () => document.querySelector<HTMLVideoElement>('#ph-card .demo-view video');
 
@@ -199,23 +202,31 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
   };
 
   // ---------------------------------------------------------------- what is open
-  const { open, talk, openRef, talkRef, looked, openId, back, home, openTalk, closeTalk, follow } = usePhoneSteps({
+  const { open, talk, openRef, talkRef, looked, openId, back, home, openTalk, closeTalk, news, openNews, closeNews, follow } = usePhoneSteps({
     cards: allRef,
     obeyaCanvas: obeyaRef,
     leave: () => void flushEdit().catch(console.error),
   });
   const openCard = (i: Item) => openId(i.id);
+  /** Opens a card the server made just now, once its canvas's snapshot holds it: the address names it by its canvas. */
+  const openOnceThere = async (id: string) => {
+    for (let k = 0; k < 30 && !byId(id); k++) await new Promise((r) => setTimeout(r, 100));
+    openId(id);
+  };
   // an open card that moved to another canvas (built in a new repository there) stays open, and the address follows it there
   useEffect(follow, [all]);
   // the panel sliding out: the button offers it again at once
   const [leaving, setLeaving, leavingRef] = useLive(false);
-  if (!talk && leaving) setLeaving(false);
+  if (!talk && !news && leaving) setLeaving(false);
   /** Closes the open panel as dragging it down does, sliding out for `ms`. */
-  const leaveTalk = (ms = 200) => {
+  const leave = (close: () => void) => (ms = 200) => {
     if (leavingRef.current) return;
     setLeaving(true);
-    setTimeout(closeTalk, ms);
+    setTimeout(close, ms);
   };
+  const leaveTalk = leave(closeTalk);
+  // what the lists of new issues and pull requests show, by canvas, also after a card of theirs was open
+  const newsKept = useRef(new Map<string, Set<string>>()).current;
   // a tapped push: its card (or "Needs you" for several) in the app that is open already
   useEffect(() => {
     registerWorker();
@@ -340,6 +351,19 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
     if (!talkRef.current && opensWithTalk(opened.item)) openTalk();
   }, [open, !!opened]);
 
+  /** On a canvas's first card about an issue or pull request: the offer to propose new ones by itself. */
+  const offerOn = (o: typeof opened) => {
+    const h = o && snaps[o.canvas.id]?.entryHint;
+    if (!h || h.card !== o.item.id) return undefined;
+    return {
+      kind: h.kind,
+      onTurnOn: async () => {
+        await api.proposeEntries(h.card, h.kind, o.item.repo);
+        showAck(t.entries.turnedOn[h.kind]);
+      },
+      onDecline: () => api.declineEntries(h.card),
+    };
+  };
   const banner = useQuiet(quietSince);
   const several = canvases.length > 1;
   const panel = { talk, shown: talk && !leaving, leaving, openTalk, leaveTalk, banner };
@@ -361,6 +385,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
           onOpen={openCard}
           onEdit={onEdit}
           flush={flushEdit}
+          offer={offerOn(opened)}
           onDelete={() => void deleteOpen()}
           onDone={onDone}
           onTell={(text, images, field, replyTo, spoken) => tellTyped(text, images, { card: opened!.item.id }, { field, replyTo, spoken })}
@@ -381,7 +406,24 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
           bringBack={bringBack}
           onObeya={setObeyaCanvas}
           onTell={(text, images, replyTo, draft, spoken) => void tellTyped(text, images, null, { replyTo, draft, spoken })}
+          onEntries={(c) => {
+            newsKept.delete(c);
+            openNews(c);
+          }}
         />
+      )}
+      {news && !open && !talk && (
+        <TalkPanel title={t.entries.freshTitle} label={t.entries.freshTitle} banner={banner} leaving={leaving} onLeave={leave(closeNews)}>
+          {snaps[news] && (
+            <FreshEntries
+              canvas={news}
+              anchors={snaps[news].anchors ?? []}
+              repos={snaps[news].canvas.repos}
+              kept={newsKept}
+              onOpen={(card) => void openOnceThere(card)}
+            />
+          )}
+        </TalkPanel>
       )}
       {/* made afresh as a card opens or closes: what waits beside the microphone for Obeya stays in Obeya's draft */}
       <Fragment key={open ? 'card' : 'home'}>
@@ -420,6 +462,7 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
   const openRef = useLatest(open);
   const [talk, setTalk] = useState(talkInAddress);
   const talkRef = useLatest(talk);
+  const [news, setNews] = useState(newsInAddress);
   /**
    * The address with `card` open on its canvas (or the canvas of Obeya's conversation with none),
    * and that conversation open or not, keeping what else it holds (`?view=phone`, say).
@@ -428,7 +471,7 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
     const x = card ? cards.current.find((c) => c.item.id === card) : undefined;
     // a card not known yet (the snapshots still on their way) keeps the address that named it
     const path = !card ? canvasPath(obeyaCanvas.current) : x ? cardPath(x.canvas.id, x.item) : location.pathname;
-    const q = queryWithout(location.search, 'c', 'card', 'talk');
+    const q = queryWithout(location.search, 'c', 'card', 'talk', 'entries');
     return `${path}${talk ? (q ? `${q}&talk` : '?talk') : q}`;
   };
   const resolve = (code: string | null) => resolveIn(cards.current, code);
@@ -476,6 +519,17 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
     setTalk(true);
   };
   const closeTalk = () => talkRef.current && stepBack('talk', { card: openRef.current, talk: false });
+  /** The list of what is new from the forge on a canvas, a panel over the list; a card opened from it closes back to it. */
+  const openNews = (canvas: string) => {
+    const q = queryWithout(location.search, 'c', 'card', 'talk', 'entries');
+    history.pushState({ steps: [...steps(), 'news'] }, '', `${canvasPath(canvas)}${q ? `${q}&entries` : '?entries'}`);
+    setNews(canvas);
+  };
+  const closeNews = () => {
+    if (steps().at(-1) === 'news') return history.back();
+    history.replaceState(history.state, '', addressWith({ card: null, talk: false }));
+    setNews(null);
+  };
   /** Back to the list, from a card and the panel alike. */
   const home = () => {
     leaveNow.current();
@@ -484,6 +538,7 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
     history.replaceState(null, '', addressWith({ card: null, talk: false }));
     setOpenState(null);
     setTalk(false);
+    setNews(null);
   };
   /**
    * A card the address names by its code: its id once the snapshots hold it, and its address by the
@@ -514,12 +569,13 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
       talkRef.current = talkInAddress();
       setOpenState(openRef.current);
       setTalk(talkRef.current);
+      setNews(newsInAddress());
       followNow.current();
     };
     addEventListener('popstate', pop);
     return () => removeEventListener('popstate', pop);
   }, []);
-  return { open, talk, openRef, talkRef, looked, openId, back, home, openTalk, closeTalk, follow };
+  return { open, talk, openRef, talkRef, looked, openId, back, home, openTalk, closeTalk, news, openNews, closeNews, follow };
 }
 
 /** How long the server may not answer before the view says so: a phone back from its lock screen reconnects within this. */
@@ -597,7 +653,7 @@ function PhoneCardPage({
   panel: Panel;
   back: () => void;
   onOpen: (i: Item) => void;
-} & Pick<ComponentProps<typeof Detail>, 'onEdit' | 'flush' | 'onDelete' | 'onDone' | 'onTell'>) {
+} & Pick<ComponentProps<typeof Detail>, 'onEdit' | 'flush' | 'offer' | 'onDelete' | 'onDone' | 'onTell'>) {
   const { talk, openTalk, banner } = panel;
   const c = opened?.canvas;
   const i = opened?.item;
@@ -699,6 +755,7 @@ function PhoneHome({
   bringBack,
   onObeya,
   onTell,
+  onEntries,
 }: {
   canvases: CanvasInfo[];
   snaps: Record<string, CanvasSnapshot>;
@@ -716,6 +773,8 @@ function PhoneHome({
   bringBack: (i: Item) => void;
   onObeya: (canvas: string) => void;
   onTell: (text: string, images: string[] | undefined, replyTo?: number | TalkRef, draft?: string, spoken?: boolean) => void;
+  /** Opens the list of what is new from the forge on a canvas. */
+  onEntries: (canvas: string) => void;
 }) {
   const { talk, shown, openTalk, leaveTalk, banner } = panel;
   const homeRef = useRef<HTMLDivElement>(null);
@@ -798,6 +857,7 @@ function PhoneHome({
                   onObeya(id);
                   openTalk();
                 }}
+                onEntries={onEntries}
               />
             )}
           </ByCanvas>

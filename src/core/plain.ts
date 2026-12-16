@@ -4,9 +4,61 @@
 export const TOKEN = /`([^`]+)`|\*\*(.+?)\*\*(?!\*)|~~(.+?)~~|(?<![\w])_(.+?)_(?![\w])|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\w/])(https?:\/\/[^\s<>`"]+)|!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
 export const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/;
-export const FENCE = /^\s*(```|~~~)/;
+/** What opens a code block; ```` ```one line``` ```` is code within a line. */
+export const FENCE = /^\s*(```(?!`*[^`\n]+`)|~~~)/;
 export const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 export const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+
+const CODE_SPAN = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)/g;
+const COMMENT = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)|<!--[\s\S]*?-->/g;
+/** One never closed runs to the end where it starts a line of its own, as a forge's page hides it. */
+const COMMENT_OR_OPEN = /(`+)(?!`)[^\n]*?[^`\n]\1(?!`)|<!--[\s\S]*?-->|^ {0,3}<!--[\s\S]*/gm;
+
+/**
+ * Markdown without its HTML comments; code, in blocks and in lines, keeps its own. `unclosed`: one
+ * that is never closed goes too, with all after it. `text` and `fence` change what is outside code
+ * blocks and the line that opens one.
+ */
+export function withoutComments(md: string, { unclosed = false, text: outside, fence: head }: { unclosed?: boolean; text?: (t: string) => string; fence?: (line: string) => string } = {}): string {
+  if (!md.includes('<!--') && !outside && !head) return md;
+  const out: string[] = [];
+  let fence: string | undefined;
+  let text: string[] = [];
+  let comment = false;
+  const flush = () => {
+    if (text.length) {
+      const t = text.join('\n').replace(unclosed ? COMMENT_OR_OPEN : COMMENT, (m) => (m.startsWith('`') ? m : ''));
+      out.push(outside ? outside(t) : t);
+    }
+    text = [];
+  };
+  const opens = (line: string) => line.lastIndexOf('<!--') > line.lastIndexOf('-->');
+  const lines = md.split('\n');
+  // a comment never closed hides nothing unless `unclosed`: the code after it is code
+  const lastEnd = unclosed ? lines.length : lines.findLastIndex((l) => l.includes('-->'));
+  lines.forEach((line, n) => {
+    if (comment) {
+      // an open comment runs on over whatever looks like code in it
+      text.push(line);
+      if (line.includes('-->')) comment = opens(line) && n < lastEnd;
+      return;
+    }
+    const open = FENCE.exec(line)?.[1];
+    if (fence) {
+      out.push(line);
+      if (line.trim().startsWith(fence)) fence = undefined;
+    } else if (open) {
+      flush();
+      fence = open;
+      out.push(head ? head(line) : line);
+    } else {
+      text.push(line);
+      comment = opens(line.replace(CODE_SPAN, '')) && n < lastEnd;
+    }
+  });
+  flush();
+  return out.join('\n');
+}
 
 /**
  * Plain text for places that clamp or truncate: without the marks of inline markdown nor those of

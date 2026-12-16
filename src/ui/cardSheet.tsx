@@ -18,7 +18,7 @@ import { clock as time, snoozeWhen, stateLabel, t } from './strings';
 /**
  * What the panel does after an action: fold the card and confirm (with undo, when it has one), or stay open.
  * With `pending`, the card folds at once, before the server has answered, and says so until it has.
- * `ackFor`: with `pending`, the confirmation as the server's answer has it, where that differs from `ack`.
+ * `ack` is empty where the server's own line confirms it. `ackFor`: with `pending`, the confirmation as the server's answer has it, where that differs from `ack`.
  */
 export type ActDone =
   | { close: true; ack: string; ackFor?: (result: unknown) => string | undefined; undo?: () => unknown; pending?: string }
@@ -214,10 +214,10 @@ function ManualTitle({ item, onEdit }: { item: Item; onEdit: (p: CardPatch) => v
   // one line of text that wraps: a long title shows in full instead of running out of the box
   const ref = useRef<HTMLTextAreaElement>(null);
   useFitHeight(ref, title);
-  // the title Obeya gave the card while it is open shows, unless the owner has typed in the field
+  // a title given while the card is open shows (Obeya named it, an issue's author renamed it), unless the owner has typed in the field
   const typed = useRef(false);
   useEffect(() => {
-    if (!typed.current && !title && item.title) setTitle(item.title);
+    if (!typed.current && item.title && (!title || item.entry)) setTitle(item.title);
   }, [item.title]);
   return (
     <textarea

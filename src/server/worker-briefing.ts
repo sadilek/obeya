@@ -16,6 +16,7 @@ import { HOST_DIR, hostName, remote } from './hosts';
 import { fromJson, type StoredContribution } from './row';
 import { TO_OBEYA } from './to-obeya';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
+import { outsideNote, outsideText } from './worker-texts';
 import type { AdoptStart } from './workspaces';
 
 
@@ -63,7 +64,7 @@ export class WorkerBriefing {
       ? ownersLanguage(conversation, "their words in the card's conversation as a question")
       : by === 'plan'
         ? `${ownersLanguage(conversation)} ${PLAN_TASK}`
-        : by
+        : by && by !== 'outside'
           ? ownersLanguage(conversation, "the card's task", writtenIn(ownWords(card!.body)))
           : ownersLanguage(conversation);
     const folder = !!this.folder;
@@ -142,7 +143,10 @@ ${idea.idea.brief}` : '',
           .filter(Boolean)
           .join('\n\n'),
       );
-    if (card.body.trim()) parts.push(`${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`);
+    const outside = taskAuthor(card) === 'outside';
+    if (card.entry) parts.push(outside ? outsideNote(card.entry) : `It goes back to issue #${card.entry.number} by ${card.entry.author}: ${card.entry.url}`);
+    if (outside) parts.push(outsideText(card.body));
+    else if (card.body.trim()) parts.push(`${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`);
     // a Question card made a task: its conversation is the task
     const asked = this.o.questionHistory?.(card.id);
     if (asked)

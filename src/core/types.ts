@@ -193,6 +193,12 @@ export interface Item {
   proposal?: Proposal;
   /** An agent's proposal the owner accepted: its text is that agent's. */
   proposed?: true;
+  /**
+   * The issue or pull request on the forge Obeya made this proposal from by itself (`EntryAnchor`),
+   * and still the issue of the task or idea the owner made of it. Its text is its author's, someone
+   * outside.
+   */
+  entry?: Entry;
   /** An accepted proposal its agent withdrew or replaced since, while the card is not finished: the owner removes it or keeps it. */
   superseded?: Superseded;
   /** The repository the card belongs to (an id from the canvas's `repos`). */
@@ -484,6 +490,67 @@ export interface Superseded {
   title?: string;
   /** Why, in the agent's words. */
   why?: string;
+}
+
+/** What Obeya proposes by itself from a repository's forge: its issues, its pull requests. */
+export const ENTRY_KINDS = ['issue', 'pr'] as const;
+export type EntryKind = (typeof ENTRY_KINDS)[number];
+
+/** An issue or pull request of the forge, as a card made from it names it. */
+export interface Entry {
+  kind: EntryKind;
+  url: string;
+  number: number;
+  author: string;
+  /** When it was opened. */
+  at: string;
+  /** Its proposal hangs under its note (`EntryAnchor`) and goes with it, until the owner moves the card; see `underNote`. */
+  under?: true;
+  /** The owner changed the card's words, or had them reworked: they are no longer the author's alone, and what changes on the forge does not overwrite them. */
+  own?: true;
+}
+
+/**
+ * The note the proposals from the forge hang under, one for each kind on a canvas, for all its
+ * repositories that have them on (`RepoConfig.proposeIssues`, `proposePrs`): where the owner put
+ * it, and what of it no card shows.
+ */
+export interface EntryAnchor {
+  kind: EntryKind;
+  x: number;
+  y: number;
+  /** Open entries no card shows: the note's list has them (`EntryLine`). */
+  more: number;
+  /** More than those are open: Obeya reads only the newest. */
+  older?: true;
+  /** The entries of one of its repositories have not been read yet since the kind was turned on. */
+  reading?: true;
+  /** The forge of one of its repositories could not be read at the last look: why. */
+  failed?: string;
+  /** Changes with what the note's list shows. */
+  rev: string;
+  /** What arrived since the owner last had the note in view: how many, and since when. */
+  fresh?: { n: number; since: string };
+}
+
+/** An open entry in the list of a note (`EntryAnchor`), the newest first. */
+export interface EntryLine {
+  kind: EntryKind;
+  repo: string;
+  url: string;
+  number: number;
+  title: string;
+  author: string;
+  at: string;
+  /** Its proposal on the canvas. */
+  card?: string;
+  fresh?: true;
+}
+
+/** What a note's list shows: the entries, and where the forge has more than them (its own list of them, by repository). */
+export interface EntryList {
+  lines: EntryLine[];
+  older: { repo: string; url: string }[];
 }
 
 /** The owner's words a proposal is reworked by, with the screenshots that came with them (image ids). */
@@ -1047,6 +1114,8 @@ export interface RepoRef {
   pullRequests?: boolean;
   /** Its `origin` is on a server, where others may open pull requests ("Review PR #5"). */
   forge?: true;
+  /** That server is one whose issues and pull requests Obeya can list (GitHub, Forgejo, Gitea). */
+  entries?: true;
   /** With `pullRequests`: the owner may have approved work pushed directly onto the default branch instead (`direct` of its settings). */
   direct?: boolean;
   /** A fork whose work lands on its main branch: the original repository its cards may go to as a pull request too (`upstream` of its settings). */
@@ -1225,6 +1294,13 @@ export interface CanvasSnapshot {
   reshare?: Reshare;
   /** The plan directories the canvas has a note about (`PlanDir`); none when it has none. */
   planDirs?: PlanDir[];
+  /** The notes of the issues and pull requests Obeya proposes by itself; none while that is off. */
+  anchors?: EntryAnchor[];
+  /**
+   * A card on which Obeya offers to propose the forge's entries of that kind by itself: the first
+   * on the canvas about one, until the owner answered the offer.
+   */
+  entryHint?: { card: string; kind: EntryKind };
   /** A mark of the archive that changes with anything it lists: the page reads what it shows of the archive again only then. */
   archive?: string;
   /** What all agents on the canvas cost so far in US dollars (its cards', archived ones too, and its own agents', the Coordinator's); none before any reported a cost. */
@@ -1705,6 +1781,8 @@ export type CardAction =
  */
 export type ErrorCode =
   | 'unknownCard'
+  /** An issue or pull request picked from its note's list that is closed by now, has a card, or cannot be read. */
+  | 'entryGone'
   /** Pairing a device while other devices do not reach Obeya. */
   | 'notReachable'
   /** From another device that is not paired (status 401). */

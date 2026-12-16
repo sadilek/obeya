@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { arrangeWorkstreams, type Bounds, boundsOf, CARD_SIZE, freeSpotNear, GAP, type Place, PROJECT_HEAD, placeProjects, planDirNoteBox, placeWorkstreams, projectSize, sizeOf, unionBounds } from '../core/layout';
+import { entryNoteBox } from '../core/entries';
 import { answerText, validPicks } from '../core/answer';
 import { cardNumbersIn, cardTag } from '../core/card-number';
 import type { Language } from '../core/locale';
@@ -27,7 +28,7 @@ import { docOfRef, keyOfRef, repoOfRef, workstreamRef } from './plan-ref';
 import { PageNotice } from './shared-pages';
 import { Archive } from './archive';
 import { PlanFollower } from './plan-follow';
-import { fromJson, type PausedState, type Shipped, type StoredDeps, type StoredIdea, type StoredNewRepo, type StoredThread, toJson } from './row';
+import { fromJson, type PausedState, type Shipped, type StoredContribution, type StoredDeps, type StoredEntry, type StoredIdea, type StoredNewRepo, type StoredThread, toJson } from './row';
 import type { Images } from './images';
 import { clip, messageOf, oneLine } from '../core/text';
 
@@ -676,7 +677,7 @@ export class Board {
     return freeSpotNear(
       want,
       CARD_SIZE.task,
-      items.filter((i) => !i.parent).map((i) => boundsOf(i, items)),
+      [...items.filter((i) => !i.parent).map((i) => boundsOf(i, items)), ...(this.entriesNow?.().anchors ?? []).map(entryNoteBox)],
       view,
     );
   }
@@ -759,6 +760,74 @@ export class Board {
   /** Stores what card `id` proposes, with the other changes to its row that go with it. */
   private setProposal(id: string, proposal: Proposal, fields: RowUpdate = {}) {
     this.store.update(id, { ...fields, proposal: toJson(proposal) });
+    this.changed();
+  }
+
+  // ---------------------------------------------------------------- proposals from the forge (entries.ts)
+
+  /** The notes of the issues and pull requests Obeya proposes by itself, and the offer to turn that on (`showEntries`). */
+  private entriesNow?: () => Pick<CanvasSnapshot, 'anchors' | 'entryHint'>;
+
+  /** Who says what those notes are; what changes in them ends in `changed`, so the cache holds. */
+  showEntries(now: () => Pick<CanvasSnapshot, 'anchors' | 'entryHint'>) {
+    this.entriesNow = now;
+    this.changed();
+  }
+
+  /**
+   * A proposal of an issue or pull request at `at`, on its card `id` from before where it had one
+   * (withdrawn since), so the card keeps its number and conversation.
+   */
+  proposeEntry(id: string | null, p: { repo: string; title: string; body: string; entry: StoredEntry; at: { x: number; y: number } }): string {
+    const fields = {
+      state: 'proposal' as const,
+      title: p.title.slice(0, TITLE_MAX),
+      body: p.body.slice(0, BODY_MAX),
+      x: p.at.x,
+      y: p.at.y,
+      proposal: toJson<Proposal>({ questions: [] }),
+      entry: toJson<StoredEntry>(p.entry),
+    };
+    const had = id ? this.store.card(id) : null;
+    if (had && had.canvas_id === this.canvas.id) {
+      const was = fromJson(had.entry);
+      // what the owner made of it before it went stays theirs
+      const { superseded: _, revising: __, acceptAfterRevision: ___, ...proposal } = fromJson(had.proposal) ?? ({ questions: [] } as Proposal);
+      const own = was?.own && had.state === 'proposal' ? { title: had.title, body: had.body, proposal: toJson<Proposal>(proposal), entry: toJson<StoredEntry>({ ...p.entry, own: true }) } : {};
+      this.store.update(had.id, { ...fields, ...own, deleted_at: null });
+      this.changed();
+      return had.id;
+    }
+    const [row] = this.store.insert([{ canvas_id: this.canvas.id, kind: 'task', repo: this.repoColumn(p.repo), ...fields }]);
+    this.changed();
+    return row!.id;
+  }
+
+  /** An entry's proposal changes: its place under its note, its words as the forge has them now. */
+  changeEntry(id: string, entry: Partial<StoredEntry>, fields: Partial<Pick<CardRow, 'x' | 'y' | 'title' | 'body'>> = {}) {
+    const row = this.own(id);
+    this.store.update(id, {
+      ...fields,
+      ...(fields.title !== undefined ? { title: fields.title!.slice(0, TITLE_MAX) } : {}),
+      ...(fields.body !== undefined ? { body: fields.body!.slice(0, BODY_MAX) } : {}),
+      entry: toJson<StoredEntry>({ ...fromJson(row.entry)!, ...entry }),
+    });
+    this.changed();
+  }
+
+  /** An entry's proposal goes without the owner: it was closed or merged, has a card by now, or left its place to a newer one. */
+  withdrawEntry(id: string) {
+    this.withdrawOwn(id);
+  }
+
+  /**
+   * The owner takes a proposed pull request: its card becomes the review card, in its place, with
+   * what the owner says to it (`text`) as its task; the contributor's text stays on the forge.
+   */
+  reviewEntry(id: string, p: { title: string; text: string; contribution: StoredContribution }) {
+    const { row } = this.proposalOn(id);
+    if (!row.entry) throw new BadRequest('notProposal', 'not a proposal from the forge');
+    this.store.update(id, { state: 'planned', title: p.title.slice(0, TITLE_MAX), body: p.text, proposal: null, entry: null, contribution: toJson(p.contribution) });
     this.changed();
   }
 
@@ -1067,10 +1136,12 @@ export class Board {
     const { row } = this.proposalOn(id);
     const proposal = fromJson(row.proposal);
     if (proposal?.revising) throw new BadRequest('revising', 'the proposal is being reworked');
+    // the task keeps the issue it came from, whose author's words it has; under the note it is no more
+    const { under: _, picked: __, ...entry } = fromJson(row.entry) ?? ({} as StoredEntry);
     // an agent's proposal keeps that it was one: its task is not the owner's words; Obeya's setup card is as if the owner made it
-    const kept = proposal && !proposal.setup && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), questions: [] });
+    const kept = proposal && !proposal.setup && !row.entry && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), questions: [] });
     const questions = proposal?.questions ?? [];
-    this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', questions, validPicks(questions, picks), this.t), proposal: kept || null });
+    this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', questions, validPicks(questions, picks), this.t), proposal: kept || null, ...(row.entry ? { entry: toJson<StoredEntry>(entry) } : {}) });
     this.pickedAlong(id, questions, picks);
     this.changed();
   }
@@ -1206,7 +1277,7 @@ export class Board {
     this.setProposal(
       id,
       { ...proposal, ...next },
-      { ...(p ? { title: p.title.slice(0, TITLE_MAX), body: p.task.slice(0, BODY_MAX) } : {}), ...(p?.images ? { images: p.images.length ? toJson(p.images) : null } : {}) },
+      { ...(p ? { title: p.title.slice(0, TITLE_MAX), body: p.task.slice(0, BODY_MAX), ...ownWordsNow(row) } : {}), ...(p?.images ? { images: p.images.length ? toJson(p.images) : null } : {}) },
     );
     return true;
   }
@@ -1443,6 +1514,7 @@ export class Board {
       ...(pools.length ? { workspaces: pools } : {}),
       ...(reshare ? { reshare } : {}),
       ...(planDirs.length ? { planDirs } : {}),
+      ...this.entriesNow?.(),
       archive: this.store.archiveRev(this.canvas.id),
       ...(spent ? { spent } : {}),
     };
@@ -2185,8 +2257,17 @@ export class Board {
       // its workspace and branch belong to the repository it started in
       if (begun(row)) throw new BadRequest('invalid', 'a card changes repository only before work begins');
     }
+    // a proposal from the forge: moved by the owner it no longer hangs under its note, and its words changed are theirs
+    const entry = fromJson(row.entry);
+    const proposed = row.state === 'proposal';
+    if (proposed && entry?.kind === 'pr' && (p.title !== undefined || p.body !== undefined)) throw new BadRequest('invalid', "a proposed pull request's text is its author's");
+    if (proposed && entry && repo !== undefined) throw new BadRequest('invalid', 'an issue stays in its repository');
+    const moved = entry && ((p.x !== undefined && p.x !== row.x) || (p.y !== undefined && p.y !== row.y));
+    const reworded = entry && ((p.title !== undefined && p.title !== row.title) || (p.body !== undefined && p.body !== row.body));
+    const { under: _, picked: __, ...loose } = entry ?? ({} as StoredEntry);
     this.store.update(id, {
       ...fields,
+      ...(moved || reworded ? { entry: toJson<StoredEntry>({ ...(moved ? loose : entry!), ...(reworded ? { own: true as const } : {}) }) } : {}),
       // a repository of the canvas picked instead of a new one: the owner's pick, which the idea's agent leaves
       // a branch taken is the old repository's
       ...(repo !== undefined ? { repo: this.repoColumn(repo), ...(row.repo !== this.repoColumn(repo) ? { adopted: null } : {}) } : {}),
@@ -2244,13 +2325,18 @@ export class Board {
   /**
    * Merges tasks into the first (`keep`), titled `title`; the caller checks they may be merged and
    * removes the others. Their texts go in unchanged, each a section under its old title, with their
-   * screenshots and the owner's notes they held. What followed up on them, and review findings that
+   * screenshots and the owner's notes they held, an issue's under its link; the merged task is then
+   * the issue's, its text someone else's. What followed up on them, and review findings that
    * linked them, now point at the first.
    */
   merge(keep: string, others: string[], title: string) {
     const first = this.own(keep);
     const rest = others.map((id) => this.own(id));
-    const section = (r: CardRow) => `## ${r.title ?? ""}\n\n${r.body ?? ''}`.trim();
+    const section = (r: CardRow) => {
+      const e = fromJson(r.entry);
+      return [`## ${r.title ?? ''}`, e && `[#${e.number}](${e.url}) · ${e.author}`, r.body].filter(Boolean).join('\n\n').trim();
+    };
+    const issue = fromJson([first, ...rest].find((r) => r.entry)?.entry ?? null);
     const body = [first, ...rest].map(section).filter(Boolean).join('\n\n');
     checkText(body, 'the merged text', BODY_MAX);
     const list = (r: CardRow) => (fromJson(r.images) ?? []);
@@ -2264,7 +2350,7 @@ export class Board {
     const buildsOn = merged(queued.flatMap((q) => q.buildsOn ?? []));
     const manualWait = merged(queued.flatMap((q) => q.manualWait ?? []));
     const queue = behind.length ? toJson<Queue>({ behind, reason: queued[0]!.reason, ...(buildsOn.length && { buildsOn }), ...(manualWait.length && { manualWait }), since: queued.map((q) => q.since).sort()[0]! }) : null;
-    this.store.update(keep, { title, body, images: images.length ? toJson(images) : null, ...(notes.length ? { unheard: toJson(notes) } : {}), ...(queue ? { queue } : {}) });
+    this.store.update(keep, { title, body, images: images.length ? toJson(images) : null, ...(notes.length ? { unheard: toJson(notes) } : {}), ...(queue ? { queue } : {}), entry: issue ? toJson<StoredEntry>({ ...issue, own: true }) : null });
     for (const r of this.store.cards(this.canvas.id)) {
       if (r.from_id && gone.has(r.from_id) && r.id !== keep) this.store.update(r.id, { from_id: keep });
       // a card that waited for one that goes waits for the merged task instead
@@ -2580,6 +2666,9 @@ export type Retracted =
   | { kind: 'unknown'; mine: { title: string; state: CardState; gone: boolean }[] };
 
 /** A proposal as an agent made it: whether it is an idea, why, and at most five questions. */
+/** The proposal of an issue whose words are changed here: the forge's no longer overwrite them. */
+const ownWordsNow = (row: CardRow): Pick<RowUpdate, 'entry'> => (row.entry ? { entry: toJson<StoredEntry>({ ...fromJson(row.entry)!, own: true }) } : {});
+
 const proposalOf = (p: { reason?: string; idea?: boolean; questions?: Question[]; startAt?: string }): Proposal => ({
   ...(p.idea ? { idea: true } : {}),
   ...(p.reason?.trim() ? { reason: p.reason.trim().slice(0, NOTE_MAX) } : {}),

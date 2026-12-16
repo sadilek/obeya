@@ -8,7 +8,7 @@ and the repositories already know is read from them, not stored.
 Persistent (SQLite):
 
 - canvases, their per-canvas settings (home repository, whether the owner paused its agents, the card collecting each repository's
-  CLAUDE.md rules, the retrospective's and work retrospective's counts and when they last ran), groups
+  CLAUDE.md rules, the places of the notes for issues and pull requests and whether the owner answered the offer of them, the retrospective's and work retrospective's counts and when they last ran), groups
   and each card's group; owner-drawn dependencies between cards;
 - cards with everything shown on them or needed to resume them: kind, state, position, parent, the
   card they came from; the agent session, workspace, branch and status line; the open question or
@@ -27,6 +27,9 @@ Persistent (SQLite):
   and outcome; a project's plan doc as last read and the plan docs its landed work added; its short
   code for addresses (see Addresses in The canvas), unique across the database, and its number
   (see Card numbers in The canvas);
+- each canvas's open issues and pull requests as last read from the forge (address, number, title,
+  author, dates), which of them are new to the owner, and the card made from each, kept after the
+  card was dismissed so it is not proposed again; on a card, the issue it was made from;
 - card events (the conversation log, with the owner's screenshots and agents' mocks), workspaces
   and their leases, what a card changed in a folder without git and its undo there;
 - the Coordinator's conversation with the owner and the threads of looked-up questions (the

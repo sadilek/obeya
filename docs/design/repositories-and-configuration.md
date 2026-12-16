@@ -508,7 +508,9 @@ stays as it was. A command that deleted its own canvas ends the commands said wi
 A repository's page is its path, its problems, then its settings in groups under a small heading
 each, always shown: where its agents work ("Agents work in": worktrees or clones, with its
 source, the clones, slots and other machines), GitHub (its "GitHub account", only where `origin`
-is on GitHub, see GitHub account), branch and landing (main branch, landing, direct,
+is on GitHub, see GitHub account), issues and pull requests ("Propose new issues" and "Propose new
+pull requests", both off at first and only where `origin` is on GitHub, Forgejo or Gitea; see
+Proposals from the forge in The canvas), branch and landing (main branch, landing, direct,
 auto-merge, accounts without review, soft paths), app and checks (setup, checks, "How to run the
 app" in a large text field, "Stop while a card waits", the keep condition once there is
 one), plans and language (plan docs, "Repository language"), demos ("Demo language",

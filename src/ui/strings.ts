@@ -7,7 +7,7 @@ import { type Language, languageOf } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { OutdatedBy } from '../core/page-changes';
 import type { NotAProject } from '../core/plan-doc';
-import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type Awaited, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
+import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type EntryKind, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type Awaited, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
 import { stopped } from '../core/card';
 import type { AgentEffort, AgentModel, AgentRole, Harness } from '../core/agents';
 import type { ConfigProblemCode, LeavingClone } from '../core/config';
@@ -236,6 +236,40 @@ const de = {
     change: 'Ordner ändern',
     hide: 'Ausblenden',
     changeHint: 'Wo die Plan-Docs liegen, legen die Einstellungen des Repositorys in der Konfiguration fest (Plan-Dokumente).',
+  },
+  /** Issues and pull requests of the forge Obeya proposes by itself: the note they hang under, its list, their cards, and the offer to turn it on. */
+  entries: {
+    note: { issue: 'Issues', pr: 'Pull Requests' } satisfies Record<EntryKind, string>,
+    /** An issue or pull request by its number and author, above its title. */
+    kind: (e: { kind: EntryKind; number: number; author: string }) => `${e.kind === 'issue' ? 'Issue' : 'PR'} #${e.number} · ${e.author}`,
+    link: (e: { kind: EntryKind; number: number }) => `${e.kind === 'issue' ? 'Issue' : 'PR'} #${e.number}`,
+    by: (author: string) => `von ${author}`,
+    move: 'Ziehen verschiebt den Zettel mit den Vorschlägen darunter',
+    more: (n: number, older: boolean) => (older ? `+ über ${n} weitere` : `+ ${n} weitere`),
+    none: 'nichts offen',
+    reading: 'wird gelesen …',
+    failed: 'Abfrage hat nicht geklappt',
+    failedLong: 'Die letzte Abfrage hat nicht geklappt. Obeya versucht es alle zwei Minuten wieder.',
+    bringHint: 'Ein Klick holt den Eintrag als Vorschlag auf die Leinwand.',
+    older: (repo: string | undefined) => `Ältere${repo ? ` von ${repo}` : ''} ansehen ↗`,
+    open: 'Original ansehen',
+    /** In "Needs you": all that is new on a canvas, in one row. */
+    fresh: (issues: number, prs: number) =>
+      [...(issues ? [issues === 1 ? '1 neues Issue' : `${issues} neue Issues`] : []), ...(prs ? [prs === 1 ? '1 neuer Pull Request' : `${prs} neue Pull Requests`] : [])].join(', '),
+    freshTitle: 'Neu von außen',
+    freshGone: 'Hier ist nichts Neues mehr.',
+    startReview: 'Review starten',
+    startReviewHint: 'Ein Agent prüft den Pull Request; die Karte wird zur Review-Karte.',
+    offer: {
+      issue: 'Obeya kann neue Issues von selbst als Vorschläge auf die Leinwand legen. Gearbeitet wird erst, wenn du einen übernimmst.',
+      pr: 'Obeya kann neue Pull Requests von selbst als Vorschläge auf die Leinwand legen. Gearbeitet wird erst, wenn du einen übernimmst.',
+    } satisfies Record<EntryKind, string>,
+    turnOn: 'Einschalten',
+    decline: 'Nein danke',
+    turnedOn: {
+      issue: 'Neue Issues erscheinen jetzt als Vorschläge auf der Leinwand.',
+      pr: 'Neue Pull Requests erscheinen jetzt als Vorschläge auf der Leinwand.',
+    } satisfies Record<EntryKind, string>,
   },
   archivedProject: 'Projekt · Archiv',
   fromIdea: 'Entstanden aus der Idee',
@@ -551,7 +585,7 @@ const de = {
     withdraw: 'Zurücknehmen: Der Agent bekommt es nicht; ist dein Feld leer, steht der Text wieder darin',
     demoQuestion: 'Frage im Demo-Bericht:',
     // who the task an agent started on comes from, at the top of its conversation
-    opening: { owner: 'Du', plan: 'Plan-Doc', coordinator: 'Obeya', idea: 'Idee', proposal: 'Vorschlag' },
+    opening: { owner: 'Du', plan: 'Plan-Doc', coordinator: 'Obeya', idea: 'Idee', proposal: 'Vorschlag', outside: 'Von außen' },
     more: 'mehr',
     less: 'weniger',
     // replying to one message of the conversation, shown as a quote above the words
@@ -914,6 +948,7 @@ const de = {
     notOwner: 'Dieser Browser ist nicht mehr bei Obeya angemeldet.',
     onlyHere: 'Das geht nur am Rechner, auf dem Obeya läuft.',
     onlyDevices: 'Benachrichtigungen gehen nur an verbundene Geräte, nicht an diesen Rechner.',
+    entryGone: 'Der Eintrag ist inzwischen geschlossen, hat schon eine Karte oder lässt sich gerade nicht lesen.',
     invalid: 'Das hat nicht geklappt. Der Server hat die Aktion abgelehnt.',
   } satisfies Record<ErrorCode, string>,
   offlineError: 'Der Server ist nicht erreichbar.',
@@ -1630,7 +1665,7 @@ const de = {
     newRepo: 'Neues Repository',
     repos: 'Repositories',
     savesAll: 'Speichern nimmt die Änderungen aller Leinwände mit; links markiert.',
-    groups: { workspaces: 'Wo die Agenten arbeiten', landing: 'Branch und Landen', github: 'GitHub', app: 'App und Prüfungen', plans: 'Pläne und Sprache', demos: 'Demos' },
+    groups: { workspaces: 'Wo die Agenten arbeiten', landing: 'Branch und Landen', github: 'GitHub', entries: 'Issues und Pull Requests', app: 'App und Prüfungen', plans: 'Pläne und Sprache', demos: 'Demos' },
     trust: {
       app: 'App stoppen und behalten (app.stop, app.keep) mit den Skripten dahinter: Obeya führt sie aus, wenn eine Karte wartet oder ihr Workspace aufgeräumt wird. Wo es eine Sandbox gibt (macOS, Linux mit bubblewrap), ändern sie nur Dateien im Workspace, sonst laufen sie mit deinen Rechten. Bis dahin bleibt die App laufen.',
       site: 'Demo-Seite (demo.site): Obeya veröffentlicht mit diesem Befehl und liest die Seite unter dieser Adresse. Bis dahin werden Demos exportiert.',
@@ -1693,6 +1728,12 @@ const de = {
     hosts: 'Weitere Rechner (über SSH), wenn hier alle Slots belegt sind',
     hostsHint: 'Obeya legt die Klone dort selbst an und startet die Agenten dort über ssh. Die Anmeldung bei Claude (claude-token in Obeyas Verzeichnis) und bei GitHub gehen bei jedem Start mit und bleiben dort nicht liegen.',
     hostName: 'Name',
+    proposals: {
+      label: 'Neues von außen',
+      issues: 'Neue Issues vorschlagen',
+      prs: 'Neue Pull Requests vorschlagen',
+      hint: 'Offene Einträge erscheinen als Vorschläge auf der Leinwand, unter einem Zettel, den du hinziehst, wo du willst. Ein Agent arbeitet erst daran, wenn du einen übernimmst. Gilt nur auf diesem Rechner.',
+    },
     githubAccount: 'GitHub-Konto',
     githubAccountHint: (host: string) =>
       `Als welches Konto der GitHub-Kommandozeile (gh) Obeya und die Agenten dieses Repositorys auf ${host} arbeiten: Pull Requests öffnen, lesen und kommentieren. Gilt nur auf diesem Rechner und kommt nicht ins Repository. Zur Auswahl stehen die Konten, bei denen gh angemeldet ist (gh auth login). Automatisch: das Konto, dem das Repository gehört, wenn gh dort angemeldet ist, sonst das in gh aktive Konto.`,
@@ -2829,7 +2870,37 @@ const en: Strings = {
     hide: 'Hide',
     changeHint: 'The repository’s settings in the configuration say where plan docs are (Plan docs).',
   },
-
+  entries: {
+    note: { issue: 'Issues', pr: 'Pull requests' },
+    kind: (e: { kind: EntryKind; number: number; author: string }) => `${e.kind === 'issue' ? 'Issue' : 'PR'} #${e.number} · ${e.author}`,
+    link: (e: { kind: EntryKind; number: number }) => `${e.kind === 'issue' ? 'Issue' : 'PR'} #${e.number}`,
+    by: (author: string) => `by ${author}`,
+    move: 'Drag to move the note with the proposals under it',
+    more: (n: number, older: boolean) => (older ? `+ over ${n} more` : `+ ${n} more`),
+    none: 'none open',
+    reading: 'reading …',
+    failed: 'Could not be read',
+    failedLong: 'The last look at them failed. Obeya tries again every two minutes.',
+    bringHint: 'A click brings an entry onto the canvas as a proposal.',
+    older: (repo: string | undefined) => `See older ones${repo ? ` of ${repo}` : ''} ↗`,
+    open: 'See the original',
+    fresh: (issues: number, prs: number) =>
+      [...(issues ? [issues === 1 ? '1 new issue' : `${issues} new issues`] : []), ...(prs ? [prs === 1 ? '1 new pull request' : `${prs} new pull requests`] : [])].join(', '),
+    freshTitle: 'New from outside',
+    freshGone: 'Nothing new here any more.',
+    startReview: 'Start review',
+    startReviewHint: 'An agent reviews the pull request; the card becomes its review card.',
+    offer: {
+      issue: 'Obeya can put new issues onto the canvas as proposals by itself. Work starts only when you accept one.',
+      pr: 'Obeya can put new pull requests onto the canvas as proposals by itself. Work starts only when you accept one.',
+    },
+    turnOn: 'Turn on',
+    decline: 'No thanks',
+    turnedOn: {
+      issue: 'New issues now appear on the canvas as proposals.',
+      pr: 'New pull requests now appear on the canvas as proposals.',
+    },
+  },
   archivedProject: 'Project · Archive',
   fromIdea: 'Came from the idea',
   decisions: 'Decisions',
@@ -3087,7 +3158,7 @@ const en: Strings = {
     unread: (when: 'step' | 'start' | 'reply') => `Not read yet · ${{ step: 'at its next step', start: 'once the agent starts', reply: 'after its current reply' }[when]}`,
     withdraw: 'Take back: the agent does not get it; if your field is empty, the text goes back into it',
     demoQuestion: 'Question in the demo report:',
-    opening: { owner: 'You', plan: 'Plan doc', coordinator: 'Obeya', idea: 'Idea', proposal: 'Proposal' },
+    opening: { owner: 'You', plan: 'Plan doc', coordinator: 'Obeya', idea: 'Idea', proposal: 'Proposal', outside: 'From outside' },
     more: 'more',
     less: 'less',
     reply: 'Reply',
@@ -3425,6 +3496,7 @@ const en: Strings = {
     notOwner: 'This browser is no longer signed in to Obeya.',
     onlyHere: 'Only on the computer Obeya runs on.',
     onlyDevices: 'Notifications go only to connected devices, not to this computer.',
+    entryGone: 'That entry is closed by now, has a card already, or cannot be read right now.',
     invalid: 'That did not work. The server refused the action.',
   },
   offlineError: 'The server cannot be reached.',
@@ -4081,7 +4153,7 @@ const en: Strings = {
     newRepo: 'New repository',
     repos: 'Repositories',
     savesAll: 'Saving takes the changes of all canvases; marked on the left.',
-    groups: { workspaces: 'Where agents work', landing: 'Branch and landing', github: 'GitHub', app: 'App and checks', plans: 'Plans and language', demos: 'Demos' },
+    groups: { workspaces: 'Where agents work', landing: 'Branch and landing', github: 'GitHub', entries: 'Issues and pull requests', app: 'App and checks', plans: 'Plans and language', demos: 'Demos' },
     trust: {
       app: 'Stopping and keeping the app (app.stop, app.keep), with the scripts behind them: Obeya runs them while a card waits or its workspace is cleaned up. Where there is a sandbox (macOS, Linux with bubblewrap) they only change files in the workspace, elsewhere they run with your rights. Until then the app keeps running.',
       site: 'Demo site (demo.site): Obeya deploys with this command and reads the site at this address. Until then demos are exported.',
@@ -4145,6 +4217,12 @@ const en: Strings = {
     hosts: 'Other machines (over SSH), once all slots here are taken',
     hostsHint: 'Obeya creates the clones there itself and starts the agents there through ssh. The Claude login (claude-token in Obeya’s directory) and the GitHub login go along with each start and are not left there.',
     hostName: 'Name',
+    proposals: {
+      label: 'New from outside',
+      issues: 'Propose new issues',
+      prs: 'Propose new pull requests',
+      hint: 'Open ones appear on the canvas as proposals, under a note you drag wherever you like. An agent works on one only once you accept it. Applies on this machine only.',
+    },
     githubAccount: 'GitHub account',
     githubAccountHint: (host: string) =>
       `Which account of the GitHub CLI (gh) Obeya and this repository’s agents work as on ${host}: opening, reading and commenting on pull requests. Applies on this machine only and never goes into the repository. The choices are the accounts gh is logged into (gh auth login). Automatic: the account that owns the repository where gh is logged into it, else the account active in gh.`,
@@ -5097,6 +5175,24 @@ export const day = (d: Date | string | number) => {
 export const stamp = (d: Date | string | number) => (new Date(d).toDateString() === new Date().toDateString() ? clock(d) : `${day(d)}, ${clock(d)}`);
 /** When a card was made, in full: its weekday, date and time. */
 export const madeOn = (d: string) => t.cardNumber.created(`${longDay(new Date(d), new Date())}, ${clock(d)}`);
+/** How long ago something was, up to a month; else its day: „vor 20 Minuten“, „gestern“, „13. Nov.“. */
+export const ago = (d: string | number, now = Date.now()) => {
+  const at = new Date(d).getTime();
+  const min = Math.max(0, Math.round((now - at) / 60_000));
+  const said = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  if (min < 60) return min ? said.format(-min, 'minute') : said.format(0, 'second');
+  const midnight = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  if (min < 24 * 60 && days < 2) return said.format(-Math.round(min / 60), 'hour');
+  return days < 31 ? said.format(-days, 'day') : day(at);
+};
+/** When something began, after "since": the time today, "yesterday", else the day. */
+export const sinceWhen = (d: string | number) => {
+  const at = new Date(d).toDateString();
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  return at === yesterday.toDateString() ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-1, 'day') : when(d);
+};
 /** When something began: the time today, else the day. */
 export const when = (d: string | number) => (new Date(d).toDateString() === new Date().toDateString() ? clock(d) : shortDay(d));
 /** A long date with its weekday; the year only when it is not this one. */
@@ -5112,7 +5208,7 @@ export const money = (usd: number) => usd.toLocaleString(locale, { style: 'curre
 export const landingLabel = (i: { contribution?: { held?: unknown } }) => (i.contribution ? (i.contribution.held ? t.review.pushingHeld : t.review.merging) : t.approving);
 
 /** What a card's state line says: the first that holds of what is listed, in this order. */
-export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean; modelQuestion?: unknown }; state: CardState; need?: Need; pr?: unknown; contribution?: { held?: unknown }; landing?: true; queue?: Queue; idea?: Idea; question?: unknown; answering?: true; answered?: true; finishing?: boolean; followUp?: boolean; paused?: true; restartPaused?: true; pausing?: true; snoozed?: Snooze; prototypeEnd?: 'discarded' | 'built'; retro?: string; proposal?: { setup?: true }; branch?: string }): string {
+export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean; modelQuestion?: unknown }; state: CardState; need?: Need; pr?: unknown; contribution?: { held?: unknown }; landing?: true; queue?: Queue; idea?: Idea; question?: unknown; answering?: true; answered?: true; finishing?: boolean; followUp?: boolean; paused?: true; restartPaused?: true; pausing?: true; snoozed?: Snooze; prototypeEnd?: 'discarded' | 'built'; retro?: string; entry?: unknown; proposal?: { setup?: true }; branch?: string }): string {
   if (i.snoozed) {
     const { on, contributor, until } = i.snoozed;
     if (on) return t.snooze.on(on.title, on.state, until && snoozeWhen(until));
@@ -5138,7 +5234,7 @@ export function stateLabel(i: { kind?: string; thread?: { thinking?: boolean; mo
   }
   if (i.state === 'inPr' && i.contribution) return t.review.waits;
   if (i.state === 'inPr' && !i.pr) return t.openingPr;
-  if (i.state === 'proposal' && (i.retro || i.proposal?.setup)) return t.proposalByObeya;
+  if (i.state === 'proposal' && (i.retro || i.entry || i.proposal?.setup)) return t.proposalByObeya;
   if (stopped(i)) return t.stoppedState;
   return t.state[i.state];
 }

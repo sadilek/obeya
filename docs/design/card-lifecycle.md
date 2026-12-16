@@ -11,7 +11,7 @@ A worker proposes a card with `propose_card` (see A worker's tools). Its text is
 agent that will take the card on, as the owner would write a card (no "I", other cards named by
 their title). Apart from it come a reason, for the owner only, beside the card that proposed it, and
 what the owner has to decide, as questions with options. The owner can edit the proposal and pick
-options on it. "Accept and start" starts it like a started planned card, through the
+options on it; "Dismiss" takes it off the canvas, with "Undo". "Accept and start" starts it like a started planned card, through the
 Coordinator; "Accept" only plans it. Accepting writes the questions into the text, picked ones
 under "Decided:", the rest under "Open questions:", so the new worker reads what is settled and
 asks the rest. The picks also stand ticked in the conversation as the owner's answer: shown as
@@ -19,7 +19,8 @@ asks the rest. The picks also stand ticked in the conversation as the owner's an
 (2026-12-11).
 
 Obeya proposes cards of its own too ("Proposed by Obeya"): the work retrospective's, and the card
-that fills in the settings of a repository that has none (see Canvases).
+that fills in the settings of a repository that has none (see Canvases). Where the owner turned it
+on, new issues and pull requests come as proposals too (see Proposals from the forge in The canvas).
 
 A proposed idea ("✦ Proposal · Idea") is for something to think through first: "Accept and
 discuss" makes it an open idea whose exploration agent opens the discussion with the text and its

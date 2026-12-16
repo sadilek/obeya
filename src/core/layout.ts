@@ -96,6 +96,8 @@ export function boundsOf(i: Item, all: Item[]): Bounds {
 /** The middle of `b`. */
 export const centre = (b: Bounds) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 
+export const overlaps = (a: Bounds, b: Bounds) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
 export function unionBounds(bs: Bounds[]): Bounds | null {
   if (!bs.length) return null;
   const x1 = Math.min(...bs.map((b) => b.x));
@@ -266,6 +268,32 @@ export function planDirNoteHeight(d: PlanDir): number {
 
 /** Where the owner put the note on a plan directory, about; none while it stands beside the projects. */
 export const planDirNoteBox = (d: PlanDir): Bounds | undefined => d.at && { ...d.at, w: PLAN_DIR_NOTE_W, h: planDirNoteHeight(d) };
+
+/** Between the note on a plan directory and the projects below it. */
+const PLAN_DIR_NOTE_GAP = 40;
+
+/**
+ * Where each note on a plan directory stands: where the owner put it, else side by side above the
+ * top left of the projects (of all cards, while there are none), so that a card started from a note,
+ * which goes right of everything, leaves it where it was. Proposals from the forge do not count: they
+ * come and go with their own notes (`entryNotes`), which these go clear of. One that stands above the projects stands on the bottom of its
+ * box, which is as tall as the camera takes it for to keep it in sight.
+ */
+export function planDirBoxes(dirs: PlanDir[], cards: { item: Item; b: Bounds }[], entryNotes: Bounds[] = []): Bounds[] {
+  if (!dirs.length) return [];
+  const top = cards.filter(({ item }) => !item.parent && !(item.state === 'proposal' && item.entry));
+  const projects = top.filter(({ item }) => item.kind === 'project');
+  const at = unionBounds((projects.length ? projects : top).map((p) => p.b)) ?? { x: 0, y: 0, w: 0, h: 0 };
+  const h = Math.max(...dirs.map(planDirNoteHeight));
+  return dirs.map((d, n) => {
+    const own = planDirNoteBox(d);
+    if (own) return own;
+    const box = { x: at.x + n * (PLAN_DIR_NOTE_W + PLAN_DIR_NOTE_GAP), y: at.y - PLAN_DIR_NOTE_GAP - h, w: PLAN_DIR_NOTE_W, h };
+    // from the lowest up, so that one pass clears them all
+    for (const e of [...entryNotes].sort((a, b) => b.y - a.y)) if (overlaps(e, box)) box.y = e.y - PLAN_DIR_NOTE_GAP - h;
+    return box;
+  });
+}
 
 /** Places new projects in a roughly square grid of columns below everything already on the canvas. */
 export function placeProjects(existing: Bounds | null, sizes: [number, number][]): { x: number; y: number }[] {

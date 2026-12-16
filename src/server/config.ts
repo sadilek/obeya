@@ -16,7 +16,7 @@ import { blocksSaving, type CanvasConfig, type CanvasDeletion, type DemoSite, ty
 import { expandHome } from '../../plugin/skills/demo/lib/settings.ts';
 import { BadRequest } from './board';
 import { type StartFailure } from './canvas';
-import { ConfigError, readRepos, resolveCanvas } from './canvas-config';
+import { ConfigError, listsEntries, readRepos, resolveCanvas } from './canvas-config';
 import type { Store } from './db';
 import { ghAccounts, sameRemote } from './repo';
 import { type Forge, githubRepo } from './forge';
@@ -135,6 +135,8 @@ const repoShape = z
       )
       .optional(),
     githubAccount: z.string().optional(),
+    proposeIssues: z.boolean().optional(),
+    proposePrs: z.boolean().optional(),
     settings: settingsShape.optional(),
   })
   .strict();
@@ -175,6 +177,8 @@ function tidy(canvases: z.infer<typeof configShape>): CanvasConfig[] {
         ...(r.slots !== undefined ? { slots: r.slots } : {}),
         ...(hosts.length ? { hosts } : {}),
         ...(account ? { githubAccount: account } : {}),
+        ...(r.proposeIssues ? { proposeIssues: true as const } : {}),
+        ...(r.proposePrs ? { proposePrs: true as const } : {}),
         ...(settings ? { settings } : {}),
       };
     }),
@@ -596,6 +600,7 @@ export class Config {
             shareTo: adapter.land === 'main' ? 'main' : 'pr',
             ...(adapter.land === 'pr' && adapter.direct ? { shareDirect: true } : {}),
             ...(leaving.length ? { leaving } : {}),
+            ...(listsEntries(got.info) ? { entries: true as const } : {}),
             ...(gh ? { github: { host: gh.host, owner: gh.owner, ...ghAccounts(gh.host) } } : {}),
             };
           }),

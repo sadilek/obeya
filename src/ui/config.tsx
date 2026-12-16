@@ -4,7 +4,8 @@
 // own settings come from its command line and show read-only.
 
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type DemoSettings, type DemoSettingsView, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
+import { ENTRY_SETTING } from '../core/entries';
+import { type DemoSettings, type DemoSettingsView, ENTRY_KINDS, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
 import { AGENT_ROLES, type AgentRole, HARNESSES, unsandboxed } from '../core/agents';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, changedFiles, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
 import { diffLength } from '../core/diff';
@@ -2001,6 +2002,23 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
           ) : (
             slots(t.config.slotsWorktreesHint, t.config.slotsAny)
           )}
+        </div>
+      )}
+      {resolved?.entries && (
+        <div className="cfg-group">
+          <h5 className="cfg-group-head">{t.config.groups.entries}</h5>
+          <div className="cfg-field cfg-setting">
+            <div className="cfg-label">{t.config.proposals.label}</div>
+            <div className="cfg-control">
+              {ENTRY_KINDS.map((k) => (
+                <label key={k} className="c-check">
+                  <input type="checkbox" checked={!!repo[ENTRY_SETTING[k]]} onChange={(e) => onChange(without(ENTRY_SETTING[k], e.target.checked || undefined))} />
+                  {k === 'issue' ? t.config.proposals.issues : t.config.proposals.prs}
+                </label>
+              ))}
+              <p className="hint">{t.config.proposals.hint}</p>
+            </div>
+          </div>
         </div>
       )}
       {!folder && resolved?.github && <GithubAccount github={resolved.github} value={repo.githubAccount} onChange={(a) => onChange(without('githubAccount', a))} />}

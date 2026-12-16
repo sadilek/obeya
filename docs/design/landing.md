@@ -324,8 +324,9 @@ of the owner's):
 "Review PR #5" to Obeya, typed or said, or the PR's link (see Other commands). What the owner says
 with it („schau besonders auf Security“, „die Demo nur auf dem Handy“) becomes the card's task, on
 top of the fixed review below. A PR that has a card already opens that card, and the words go to its
-worker; one closed or merged gets none. Obeya never makes such a card by itself and does not list
-open PRs. The card starts as any (see Scheduling) and names the PR's number, author and link above
+worker; one closed or merged gets none. Obeya never makes such a card by itself; where the owner
+turned that on, it proposes open PRs, and "Start review" on one makes its review card (see Proposals
+from the forge in The canvas). The card starts as any (see Scheduling) and names the PR's number, author and link above
 its title, on the canvas and opened.
 
 Its workspace stands on the PR's head (`refs/pull/<n>/head`, which GitHub and Forgejo both keep),

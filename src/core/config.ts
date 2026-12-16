@@ -31,6 +31,13 @@ export interface RepoConfig {
    * one person and machine to the next, so it never goes into the repository's settings.
    */
   githubAccount?: string;
+  /**
+   * New issues, new pull requests of the repository's forge come onto the canvas by themselves as
+   * proposed cards (design: The canvas, Proposals from the forge). Off unless set, and this machine's alone: in the
+   * repository's settings it would give every colleague cards they did not ask for.
+   */
+  proposeIssues?: true;
+  proposePrs?: true;
   /** The settings the owner set for this machine in the configuration dialog; each goes before the repository's `.obeya/settings.json`. */
   settings?: RepoSettings;
 }
@@ -327,7 +334,7 @@ export type RepoValues = { [K in Exclude<keyof RepoSettings, NestedSetting>]-?: 
  * A repository's entry in the configuration without what applies as it is read (its settings but
  * where its workers work): where it differs, the repository's agents restart with it.
  */
-export function repoShape({ settings, ...r }: RepoConfig): string {
+export function repoShape({ settings, proposeIssues: _, proposePrs: __, ...r }: RepoConfig): string {
   return JSON.stringify({ ...r, workIn: settings?.workspaces });
 }
 
@@ -387,6 +394,8 @@ export interface ResolvedCanvas {
      * into there (what `githubAccount` may name) and the one it has active.
      */
     github?: { host: string; owner: string; accounts: string[]; active?: string };
+    /** Its `origin` is on a forge whose issues and pull requests Obeya can list (`proposeIssues`, `proposePrs`). */
+    entries?: true;
     /**
      * On a canvas that runs: the clones its pool loses with this configuration (path on its machine,
      * the host where not here, the number where Obeya made it, the title of the card that holds it).

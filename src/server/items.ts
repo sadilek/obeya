@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PlanDoc } from '../core/plan-doc';
-import { type CardState, type Demo, draftsOnly, type EarlierDemo, type Idea, type Item, type PullRequest, type Superseded, type Thread } from '../core/types';
+import { type CardState, type Demo, draftsOnly, type EarlierDemo, type Entry, type Idea, type Item, type PullRequest, type Superseded, type Thread } from '../core/types';
 import { finished } from '../core/card';
 import { type AgentEffort, cardAgentOf } from '../core/agents';
 import type { CardRow } from './db';
@@ -22,6 +22,12 @@ const shownDemo = ({ dir, kept: _, ...d }: StoredDemo): Demo => (d.kind !== 'htm
 
 /** The earlier demos at hand (`atHand`) as the UI gets them, each with its place among them. */
 const earlierDemos = (r: CardRow): EarlierDemo[] => atHand(r).map(({ d, n }) => ({ ...shownDemo(d), n }));
+
+/** The issue or pull request a card was proposed from, as the UI gets it. */
+function entryOf(r: CardRow): Entry {
+  const { picked: _, read: __, opened: ___, ...e } = fromJson(r.entry)!;
+  return e;
+}
 
 /** Visible items: projects first, their workstreams in doc order, then manual cards. */
 export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?: Worked, themeNow?: ThemeNow): Item[] {
@@ -61,6 +67,7 @@ export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?:
         ...(r.images ? { images: fromJson(r.images) } : {}),
         ...(r.retro ? { retro: r.retro } : {}),
         ...(r.proposal ? (r.state === 'proposal' ? { proposal: fromJson(r.proposal)! } : { proposed: true as const, ...supersededOf(r) }) : {}),
+        ...(r.entry ? { entry: entryOf(r) } : {}),
         ...(r.group_id ? { group: r.group_id } : {}),
         ...(r.check_note !== null && r.check_note !== undefined ? { check: r.check_note } : {}),
         ...newRepoOf(r),

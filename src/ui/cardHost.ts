@@ -61,7 +61,7 @@ export function followDone(
 ) {
   if (!d.close) return;
   to.close();
-  if (!p || !d.pending) return to.showAck(d.ack, d.undo);
+  if (!p || !d.pending) return void (d.ack && to.showAck(d.ack, d.undo));
   const what = d.pending;
   to.underway(p.card, what);
   to.showWait(`${what.charAt(0).toUpperCase()}${what.slice(1)}`);

@@ -157,7 +157,8 @@ nothing on the card yet, the task stands in for their words if the owner gave it
 Coordinator write it, or accepted an agent's proposal): "lege ein Repo und einen Canvas dafür an"
 becomes a task ending in a request for the canvas, which the Coordinator then creates, unless it
 already waits on the card for that step (see A step once a card gets somewhere). An unaccepted
-proposal is no such task: words an agent read in a proposal, a file or a pull request comment are no
+proposal is no such task, nor is one made from an issue (see Proposals from the forge in The
+canvas): words an agent read in a proposal, an issue, a file or a pull request comment are no
 request of the owner's.
 
 The result is actions with a confirmation and "Undo" (above the mic, as a notice on every open
@@ -272,6 +273,10 @@ one open, and the words go to its worker; one Obeya cannot read, or closed, gets
 reads why. On a canvas with a repository whose origin is on a server, one muted line under Obeya's
 field names the command until a review card was there once or the owner closes it with × (see
 Review cards); it stays quiet since the feature is a special one (the owner, 2026-10-27).
+
+„Zeig mir neue Issues auf der Leinwand“ ("Show me new pull requests as they come in") turns on their
+proposals, only the kind named, for the repository named, else the open card's, else every one of
+the canvas (see Proposals from the forge in The canvas).
 
 "Merk dir: …" is remember, with the open card as occasion, after the undo window (see Learning the owner's
 rules).

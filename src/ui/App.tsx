@@ -3,8 +3,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { cardTag } from '../core/card-number';
-import { type Bounds, boundsOf, CARD_SIZE, onCanvas, type Place, PROJECT_HEAD, PROJECT_PAD, unionBounds } from '../core/layout';
-import type { CanvasInfo, CanvasSnapshot, CardPatch, Item, PendingRestart, AppUpdate, SourceUpdate, Usage } from '../core/types';
+import { type Bounds, boundsOf, CARD_SIZE, onCanvas, type Place, planDirBoxes, PROJECT_HEAD, PROJECT_PAD, unionBounds } from '../core/layout';
+import { entryNoteBox, entryProposal, underNote } from '../core/entries';
+import type { CanvasInfo, CanvasSnapshot, CardPatch, EntryAnchor, EntryKind, Item, PendingRestart, AppUpdate, SourceUpdate, Usage } from '../core/types';
 import { MAX_MESSAGE_CHARS } from '../core/types';
 import { archivedWithDone, nameless, needsYou, titleFrom, unreadAnswers, unreadPerProject, type Waiting, waitingIn } from '../core/card';
 import type { ConfigProblem } from '../core/config';
@@ -39,7 +40,8 @@ import { DOUBLE_CLICK_KNOWN, Help, HelpButton, HELP_KEY_KNOWN, HowToHint, SEARCH
 import { local, readJson, writeJson, useKnown } from './stored';
 import { movesWith, shifted } from './selection';
 import { closeWish, keepWish, openWish, useWish, WishDialog } from './wish';
-import { PlanDirNote, planDirBoxes, useHiddenEmptyNotes } from './planDirs';
+import { EntryListMenu, EntryNote, useNotesSeen } from './entries';
+import { PlanDirNote, useHiddenEmptyNotes } from './planDirs';
 import { pastedShots, pastedText } from './pasteHint';
 import { filesTo, imageFiles, textAsFile } from './shots';
 import { cardDraft, drafted, fieldOn, focusedDraft, insertPasted, keepDrafts, fieldOrMic, OBEYA_DRAFT, takesImages, withPasted } from './draft';
@@ -213,11 +215,11 @@ function Live({ canvases: loaded, start, seen }: { canvases: CanvasInfo[]; start
 /** What is open, and the view to go back to: `prevCam` laid out beside the panels `prevSide`. */
 type Focus = { type: 'project'; id: string; prevCam: Cam; prevSide: Sides } | { type: 'card'; id: string; prevCam: Cam; prevSide: Sides; project: Focus | null };
 /**
- * A card dragged (or the note on a plan directory, by its repository, with where it is now);
- * `with`: the other marked cards, which move by as much; `shift`: a Shift + click marks the card
+ * A card dragged (or a note, with where it is now: on a plan directory, by its repository, or on the
+ * forge's entries, by their kind); `with`: the other marked cards, or the proposals under the note, which move by as much; `shift`: a Shift + click marks the card
  * instead of opening it.
  */
-type Drag = { id: string; note?: string; to?: Pos; with: { id: string; start: Pos }[]; shift: boolean; x: number; y: number; px: number; py: number; grab: Pos; start: Pos; limit: Bounds; moved: boolean; frame: number; last: number };
+type Drag = { id: string; note?: string; entries?: EntryKind; to?: Pos; with: { id: string; start: Pos }[]; shift: boolean; x: number; y: number; px: number; py: number; grab: Pos; start: Pos; limit: Bounds; moved: boolean; frame: number; last: number };
 
 // opening a card takes FLY_MS + UNFOLD_MS (300 ms) and closing the same: fast, yet still a visible move
 const FLY_MS = 130;
@@ -260,7 +262,7 @@ function Canvas({
   // ---------------------------------------------------------------- items
   // a dragged card follows the world point it was picked up at, also while the view scrolls under it
   const dragRef = useRef<Drag | null>(null);
-  const { items, itemsRef, setMoved, setFolded, setPending, underway, setUnderway, notesMoved, setNotesMoved } = useOptimisticItems(snapshot, dragRef);
+  const { items, itemsRef, setMoved, setFolded, setPending, underway, setUnderway, notesMoved, setNotesMoved, entriesMoved, setEntriesMoved } = useOptimisticItems(snapshot, dragRef);
   const snapshotRef = useLatest(snapshot);
   // the workstreams of a collapsed project are not on the canvas: its marks stand for them
   const placed = useMemo(() => onCanvas(items).map((item) => ({ item, b: boundsOf(item, items) })), [items]);
@@ -277,10 +279,15 @@ function Canvas({
     const shown = snapshot.planDirs?.filter((d) => !noteHidden(d)).map((d) => (notesMoved[d.repo] ? { ...d, at: notesMoved[d.repo] } : d));
     return shown?.length ? shown : undefined;
   }, [snapshot.planDirs, noteHidden, notesMoved]);
-  const notes = useMemo(() => (planDirs ? planDirBoxes(planDirs, placed) : []), [planDirs, placed]);
-  const all: Bounds = useMemo(() => unionBounds([...placed.map((p) => p.b), ...notes]) ?? { x: 0, y: 0, w: 1000, h: 600 }, [placed, notes]);
-  // what the view keeps in sight: the cards, a project only while it shows none, and the notes on plan directories
-  const content = useMemo(() => [...placed.filter(({ item }) => item.collapsed || !kidsOf.has(item.id)).map((p) => p.b), ...notes], [placed, kidsOf, notes]);
+  // the notes the proposals from the forge hang under
+  const anchors = useMemo(() => (snapshot.anchors ?? []).map((a) => ({ ...a, ...entriesMoved[a.kind] })), [snapshot.anchors, entriesMoved]);
+  const notes = useMemo(() => (planDirs ? planDirBoxes(planDirs, placed, anchors.map(entryNoteBox)) : []), [planDirs, placed, anchors]);
+  const allNotes = useMemo(() => [...notes, ...anchors.map(entryNoteBox)], [notes, anchors]);
+  /** The proposals under a note that go with it. */
+  const under = (kind: EntryKind) => itemsRef.current.filter((i) => underNote(i, kind));
+  const all: Bounds = useMemo(() => unionBounds([...placed.map((p) => p.b), ...allNotes]) ?? { x: 0, y: 0, w: 1000, h: 600 }, [placed, allNotes]);
+  // what the view keeps in sight: the cards, a project only while it shows none, and the notes
+  const content = useMemo(() => [...placed.filter(({ item }) => item.collapsed || !kidsOf.has(item.id)).map((p) => p.b), ...allNotes], [placed, kidsOf, allNotes]);
   const contentRef = useLatest(content);
   const byId = (id: string) => itemsRef.current.find((i) => i.id === id);
   /** Where a card stands on the canvas; a workstream of a collapsed project, where its project does. */
@@ -315,7 +322,7 @@ function Canvas({
     const h = setTimeout(() => writeJson(local, camKey(snapshot.canvas.id), besideSheet(cam, camSide.current, NO_SIDES)), 300);
     return () => clearTimeout(h);
   }, [cam, snapshot.canvas.id]);
-  const groupNames = useGroupNames(territories.shapes, placed, notes, cam.s);
+  const groupNames = useGroupNames(territories.shapes, placed, allNotes, cam.s);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const onResize = () => setTick((n) => n + 1);
@@ -383,6 +390,9 @@ function Canvas({
     setCOn(false);
     if (!kOn) talkCoordinator();
   };
+  // the note whose list of further issues or pull requests is open
+  const [listed, setListed] = useState<EntryKind | null>(null);
+  const listedNote = anchors.find((a) => a.kind === listed);
   const [helpOn, setHelpOn] = useState(false);
   // "Connect a phone", from the section "Other devices" of the configuration
   const [phoneOn, setPhoneOn] = useState(false);
@@ -598,6 +608,28 @@ function Canvas({
     await open(i);
   }
 
+  /** Opens the proposal of an entry picked from its note's list, once the canvas has it. */
+  async function openBrought(card: string) {
+    setListed(null);
+    const i = await soon(() => byId(card));
+    if (i) await openFresh(i);
+  }
+
+  /** On the canvas's first card about an issue or pull request: the offer to propose new ones by itself; turned on, the view goes to their new note. */
+  function offerOn(i: Item) {
+    const h = snapshot.entryHint;
+    if (h?.card !== i.id || !i.repo) return undefined;
+    return {
+      kind: h.kind,
+      onTurnOn: async () => {
+        await api.proposeEntries(i.id, h.kind, i.repo);
+        await soon(() => snapshotRef.current.anchors?.find((a) => a.kind === h.kind));
+        await toEntries(h.kind);
+      },
+      onDecline: () => api.declineEntries(i.id),
+    };
+  }
+
   async function openProject(p: Item, quick = false) {
     // an archived project is not on the canvas: its sheet takes the archive list's place
     await projectSheet(p, null, quick, !p.archivedAt);
@@ -693,13 +725,16 @@ function Canvas({
     const k = takeKept(sessionStorage, snapshot.canvas.id);
     const sheetLeft = takeSheetLeft(sessionStorage, snapshot.canvas.id);
     // the canvas's own address, where the page came without one or with another canvas's; `?talk`
-    // (Obeya's answer in another canvas's navigation) opens Obeya's sheet, once
+    // (Obeya's answer in another canvas's navigation) opens Obeya's sheet, once, and `?entries` (the
+    // new issues and pull requests there) goes to their notes
     const a = readAddress();
     const code = !a.canvas || a.canvas === snapshot.canvas.id ? a.card : undefined;
-    const talk = new URLSearchParams(location.search).has('talk');
-    history.replaceState(history.state, '', `${code ? cardPath(snapshot.canvas.id, code) : canvasPath(snapshot.canvas.id)}${queryWithout(location.search, 'c', 'card', 'talk')}`);
+    const query = new URLSearchParams(location.search);
+    const talk = query.has('talk');
+    history.replaceState(history.state, '', `${code ? cardPath(snapshot.canvas.id, code) : canvasPath(snapshot.canvas.id)}${queryWithout(location.search, 'c', 'card', 'talk', 'entries')}`);
     // what comes back is what the address names already
     if (k) return address.load(() => reopen(k));
+    if (query.has('entries')) return address.load(() => toEntries(undefined, true));
     if (sheetLeft || talk) {
       // beside the sheet at once, as the canvas comes back
       quickSide.current = Date.now() + 2000;
@@ -1028,6 +1063,7 @@ function Canvas({
     if (sel && !sel.isCollapsed) sel.removeAllRanges();
     const el = (e.target as Element).closest<HTMLElement>('.item');
     const note = (e.target as Element).closest<HTMLElement>('.plan-dir');
+    const entryNote = (e.target as Element).closest<HTMLElement>('.entry-note');
     if (note) {
       // it moves by its top left as it stands now: one above the projects stands on its bottom
       const repo = note.dataset.repo!;
@@ -1037,6 +1073,16 @@ function Canvas({
       const content = unionBounds(placed.map((p) => p.b)) ?? b;
       const grab = toWorld(camRef.current, e.clientX, e.clientY);
       dragRef.current = { id: `note:${repo}`, note: repo, with: [], shift: false, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab, start, limit: dragLimit(content, b), moved: false, frame: 0, last: 0 };
+    } else if (entryNote) {
+      // the proposals under it go along
+      const kind = entryNote.dataset.kind as EntryKind;
+      const a = anchors.find((x) => x.kind === kind)!;
+      const along = under(kind).map((i) => ({ id: i.id, start: { x: i.x, y: i.y } }));
+      const moving = new Set(along.map((w) => w.id));
+      const b = unionBounds([entryNoteBox(a), ...along.map((w) => bounds(byId(w.id)!))])!;
+      const content = unionBounds(placed.filter((p) => !moving.has(p.item.id)).map((p) => p.b)) ?? b;
+      const grab = toWorld(camRef.current, e.clientX, e.clientY);
+      dragRef.current = { id: `entries:${kind}`, entries: kind, with: along, shift: false, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab, start: { x: a.x, y: a.y }, limit: dragLimit(content, b), moved: false, frame: 0, last: 0 };
     } else if (el && (!el.classList.contains('project') || (e.target as Element).closest('.head'))) {
       const i = byId(el.dataset.id!);
       if (!i) return;
@@ -1072,6 +1118,11 @@ function Canvas({
     if (d.note) {
       d.to = p;
       return setNotesMoved((m) => ({ ...m, [d.note!]: p }));
+    }
+    if (d.entries) {
+      d.to = p;
+      setMoved((m) => ({ ...m, ...shifted(d.with, { x: p.x - d.start.x, y: p.y - d.start.y }) }));
+      return setEntriesMoved((m) => ({ ...m, [d.entries!]: p }));
     }
     // workstreams stay inside their project
     if (byId(d.id)?.parent) p = { x: Math.max(PROJECT_PAD, p.x), y: Math.max(PROJECT_HEAD, p.y) };
@@ -1140,6 +1191,18 @@ function Canvas({
           });
         return;
       }
+      const kind = d.entries;
+      if (kind) {
+        if (d.moved && d.to)
+          api.moveEntryNote(kind, d.to).catch((err) => {
+            console.error(err);
+            setEntriesMoved(({ [kind]: _, ...rest }) => rest);
+            setMoved((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !d.with.some((w) => w.id === id))));
+          });
+        // a click on the note opens its list, as its button does
+        else if (!d.moved && anchors.some((a) => a.kind === kind && (a.more || a.failed))) setListed(kind);
+        return;
+      }
       const i = byId(d.id);
       if (!i) return;
       if (d.moved) {
@@ -1162,7 +1225,7 @@ function Canvas({
 
   function onDoubleClick(e: React.MouseEvent) {
     // the pointer capture retargets the event to the viewport, so look at what is under the pointer
-    if (focusRef.current || document.elementFromPoint(e.clientX, e.clientY)?.closest('.item, .plan-dir, .gname')) return;
+    if (focusRef.current || document.elementFromPoint(e.clientX, e.clientY)?.closest('.item, .plan-dir, .entry-note, .gname')) return;
     createAt(toWorld(camRef.current, e.clientX, e.clientY));
     if (!dblKnown) {
       knowDbl();
@@ -1190,9 +1253,16 @@ function Canvas({
   const yours = (i: Item) => needsYou(i) && !underwayRef.current[i.id];
   // answers in Obeya's sheet the owner has not seen: Obeya waits for them like a card
   const unread = kOn ? 0 : unreadAnswers(snapshot.talk);
+  // the notes of the forge's entries before the owner's eyes: on the screen, with nothing open over them
+  const seen = useNotesSeen(
+    snapshot.canvas.id,
+    anchors,
+    focus?.type === 'card' || cOn || panning ? [] : anchors.filter((a) => shows(cam, viewNow(), entryNoteBox(a))).map((a) => a.kind),
+  );
   // what waits on each canvas, for the navigation: this one's as this page sees it, without what the
-  // owner just acted on and without answers in Obeya's sheet while it is open
-  const navWaiting = { ...waiting, [snapshot.canvas.id]: waitingIn({ items: items.filter((i) => !underway[i.id]), talk: kOn ? [] : snapshot.talk }) };
+  // owner just acted on, without answers in Obeya's sheet while it is open and without new entries of
+  // a note before their eyes
+  const navWaiting = { ...waiting, [snapshot.canvas.id]: waitingIn({ items: items.filter((i) => !underway[i.id]), talk: kOn ? [] : snapshot.talk, anchors: anchors.filter((a) => !seen(a.kind)) }) };
   const nav = {
     canvas: snapshot.canvas,
     canvases,
@@ -1204,23 +1274,43 @@ function Canvas({
     onPin: pin,
     onOpen: (c: string, i: Item) => (c === snapshot.canvas.id ? void openFresh(i) : goTo(cardPath(c, i))),
     onObeya: (c: string) => (c === snapshot.canvas.id ? kOnRef.current || toggleCoordinator() : goTo(`${canvasPath(c)}?talk`)),
+    onEntries: (c: string) => (c === snapshot.canvas.id ? void toEntries() : goTo(`${canvasPath(c)}?entries`)),
   };
+  /** Shows the notes with new issues and pull requests (`kind`: that one), each with the proposals under it. Where that is too much at a readable size, the notes stand at the top and the lowest proposals stay out of sight: the notes in view are what counts as seen. */
+  async function toEntries(kind?: EntryKind, quick = false) {
+    if (focusRef.current?.type === 'card') await closeCard();
+    else if (focusRef.current?.type === 'project') await closeProject(false);
+    const now = snapshotRef.current.anchors ?? [];
+    const fresh = now.filter((a) => (kind ? a.kind === kind : a.fresh));
+    const all = fresh.length ? fresh : now;
+    if (!all.length) return;
+    const fit = (b: Bounds) => camFor(b, sideNow()).s;
+    const notes = (of: EntryAnchor[]) => unionBounds(of.map(entryNoteBox))!;
+    // notes too far apart for one view: the first
+    const to = fit(notes(all)) >= FAR ? all : all.slice(0, 1);
+    const b = unionBounds([notes(to), ...to.flatMap((a) => under(a.kind).map((i) => bounds(i)))])!;
+    const whole = fit(b) >= FAR;
+    const cam = centreOn(b, whole ? Math.min(1, fit(b)) : FAR, sideNow());
+    await flyOrJump(kept(whole ? cam : { ...cam, y: TOP + 24 - notes(to).y * cam.s }), 700, quick);
+  }
   const proposalCount = snapshot.preferences.filter((p) => p.state === 'proposed').length + (snapshot.settingProposals?.length ?? 0);
   const doneCount = items.filter(archivedWithDone).length;
   const attnLast = useRef<string | null>(null);
-  /** The next card that needs the owner, in turn, and Obeya's sheet among them while an answer waits there. */
+  /** The next card that needs the owner, in turn, and among them Obeya's sheet while an answer waits there and the notes with new issues and pull requests. */
   function nextAttention() {
     const coordinator = !kOnRef.current && unreadAnswers(snapshotRef.current.talk) > 0;
     const all = itemsRef.current;
-    const list: (Item | 'k')[] = [...all.filter(yours), ...(coordinator ? ['k' as const] : [])];
+    const entries = (navWaiting[snapshot.canvas.id]?.anchors ?? []).length > 0;
+    const list: (Item | 'k' | 'entries')[] = [...all.filter(yours), ...(coordinator ? ['k' as const] : []), ...(entries ? ['entries' as const] : [])];
     if (!list.length || focusRef.current?.type === 'card') return;
     // the one after the card Tab opened last, by its place on the canvas: that card may need the owner no longer
-    const key = (x: Item | 'k') => (x === 'k' ? 'k' : x.id);
-    const at = (id: string | null) => (id === 'k' ? all.length : all.findIndex((i) => i.id === id));
+    const key = (x: Item | 'k' | 'entries') => (typeof x === 'string' ? x : x.id);
+    const at = (id: string | null) => (id === 'k' ? all.length : id === 'entries' ? all.length + 1 : all.findIndex((i) => i.id === id));
     const last = at(attnLast.current);
     const next = list.find((x) => at(key(x)) > last) ?? list[0]!;
     attnLast.current = key(next);
     if (next === 'k') toggleCoordinator();
+    else if (next === 'entries') void toEntries();
     else open(next);
   }
   const keys = useLatest((e: KeyboardEvent) => {
@@ -1279,7 +1369,7 @@ function Canvas({
     if (e.key === 'Escape' && dep.cancel()) return;
     if (e.key === 'Escape') {
       // a screenshot or demo shown large closes first, a card's diff, the queue's list, the navigation's and the menu of what a card's agent runs on; the card stays open
-      if (document.querySelector('.lightbox, .demo-zoom, .queue-menu, .nav-menu, .diff-view, .agent-menu')) return;
+      if (document.querySelector('.lightbox, .demo-zoom, .entry-list, .queue-menu, .nav-menu, .diff-view, .agent-menu')) return;
       // so does the quote of a message the owner was replying to: in the field with the cursor, the open card's, the sidebar's
       const quoting = [focusedDraft(), f?.type === 'card' || f?.type === 'project' ? cardDraft(f.id) : null, kOnRef.current ? OBEYA_DRAFT : null].find((k) => k && fieldOn(k) && replyOn(k));
       if (quoting) return setReply(quoting, null);
@@ -1451,11 +1541,22 @@ function Canvas({
                 onHide={() => hideNote(d)}
               />
             ))}
+            {anchors.map((a) => (
+              <EntryNote
+                key={a.kind}
+                a={a}
+                b={entryNoteBox(a)}
+                none={!items.some((i) => entryProposal(i) && i.entry!.kind === a.kind)}
+                dragging={dragId === `entries:${a.kind}`}
+                listed={listed === a.kind}
+                onList={() => setListed(listed === a.kind ? null : a.kind)}
+              />
+            ))}
           </div>
         </div>
-        {/* on an empty canvas the camera centres the notes on the plan directories: the hint stands above them, with space between */}
+        {/* on an empty canvas the camera centres the notes: the hint stands above them, with space between */}
         {!items.length && (
-          <div className={notes.length ? 'empty above-note' : 'empty'} {...(notes.length ? { style: { top: cam.y + Math.min(...notes.map((b) => b.y)) * cam.s - 48 } } : {})}>
+          <div className={allNotes.length ? 'empty above-note' : 'empty'} {...(allNotes.length ? { style: { top: cam.y + Math.min(...allNotes.map((b) => b.y)) * cam.s - 48 } } : {})}>
             <p className="none">{t.empty.none}</p>
             <p>{t.empty.speak}</p>
             <p className="where">{t.empty.where}</p>
@@ -1464,6 +1565,17 @@ function Canvas({
         )}
         <MarkingLayer m={marking} placed={placed} cam={cam} side={side} still={!!dragId || focus?.type === 'card'} groups={snapshot.groups} items={snapshot.items} />
         <ConnectionHint dep={dep} cam={cam} />
+        {listedNote && focus?.type !== 'card' && (
+          <EntryListMenu
+            key={listedNote.kind}
+            canvas={snapshot.canvas.id}
+            a={listedNote}
+            at={{ left: cam.x + listedNote.x * cam.s, top: cam.y + listedNote.y * cam.s, bottom: cam.y + (listedNote.y + entryNoteBox(listedNote).h) * cam.s, view: { left: side.left, top: TOP, right: innerWidth - side.right, bottom: innerHeight } }}
+            repos={snapshot.canvas.repos}
+            onOpen={(card) => void openBrought(card)}
+            onClose={() => setListed(null)}
+          />
+        )}
         {(!focus || focus.type === 'project') && <Edges cam={cam} targets={edgeTargets} side={side} onOpen={open} lit={litEdge?.item.id} cover={drop === 'search' ? searchCover : undefined} />}
         {/* in the app on a Mac the bar is the window's title bar: it moves the window (app/src/main.rs); beside the pinned navigation, the traffic lights sit in that */}
         <header id="bar" ref={barRef} {...(window.obeyaApp?.platform === 'macos' ? { className: side.left ? 'titlebar beside-nav' : 'titlebar', 'data-tauri-drag-region': '' } : {})}>
@@ -1591,6 +1703,7 @@ function Canvas({
                     setCOn(true);
                   }}
                   onEdit={onEdit}
+                  offer={offerOn(openItem)}
                   flush={flushEdit}
                   onDelete={deleteOpen}
                   onDone={onDone}

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type Arrangeable, arrangeWorkstreams, type Bounds, collapsedSize, dependencyColumns, dependencyOrder, freeSpotNear, GAP, PROJECT_COLLAPSED, PROJECT_HEAD, PROJECT_PAD, projectSize, shapeOf } from './layout';
+import { type Arrangeable, arrangeWorkstreams, type Bounds, collapsedSize, dependencyColumns, dependencyOrder, freeSpotNear, GAP, planDirBoxes, PROJECT_COLLAPSED, PROJECT_HEAD, PROJECT_PAD, projectSize, shapeOf } from './layout';
+import type { Item, PlanDir } from './types';
 
 const clear = (a: Bounds, b: Bounds) => a.x + a.w + GAP <= b.x || b.x + b.w + GAP <= a.x || a.y + a.h + GAP <= b.y || b.y + b.h + GAP <= a.y;
 
@@ -136,4 +137,16 @@ describe('arranging workstreams by their dependencies', () => {
     });
     for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(clear(a, b)).toBe(true);
   });
+});
+
+test('planDirBoxes: above the cards, clear of the notes of proposals, whose cards do not move it', () => {
+  const dir = [{ repo: 'web', path: 'docs/plan', empty: true, others: [] }] as unknown as PlanDir[];
+  const card = (over: Partial<Item>, b: { x: number; y: number }) => ({ item: { kind: 'task', state: 'planned', ...over } as Item, b: { ...b, w: 300, h: 136 } });
+  const cards = [card({}, { x: 400, y: 300 }), card({ state: 'proposal', entry: { kind: 'issue' } as Item['entry'] }, { x: 0, y: 0 })];
+  const [free] = planDirBoxes(dir, cards);
+  expect(free!.x).toBe(400);
+  expect(free!.y + free!.h).toBeLessThan(300);
+  const note = { x: 400, y: free!.y + 20, w: 300, h: 48 };
+  const [clear] = planDirBoxes(dir, cards, [note]);
+  expect(clear!.y + clear!.h).toBeLessThan(note.y);
 });

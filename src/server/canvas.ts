@@ -10,7 +10,7 @@ import type { TrustedProgram } from './app-command';
 import { readProgram } from './app-program';
 import { Answers, answersDir, answerTag, questionTask } from './answers';
 import type { CanvasRemains } from './canvas-delete';
-import { type DefaultRead, keepCanvasId, keepRepoIds, listedClones, machineSettings, namesClones, originUrl, readRepos, readTreeOf, type RepoReads, type Resolved, resolveCanvas, setShare, SHARE_FIELDS, settled, shareRef, siteOf, upstreamOf, visibilityKey } from './canvas-config';
+import { type DefaultRead, keepCanvasId, keepRepoIds, listedClones, listsEntries, machineSettings, namesClones, originUrl, readRepos, readTreeOf, type RepoReads, type Resolved, resolveCanvas, setShare, SHARE_FIELDS, settled, shareRef, siteOf, upstreamOf, visibilityKey } from './canvas-config';
 import type { Voicing } from './walkthrough';
 import { demoDirectory, expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
 import { demoFile } from './demo-files';
@@ -18,9 +18,10 @@ import { openWithSystem } from './machine';
 import type { RepoAdapter, RepoInfo } from '../adapters/types';
 import type { CardDiff } from '../core/diff';
 import type { Language } from '../core/locale';
-import type { Awaited, CardAction, CardPatch, Item, PendingRestart, RepoRef, ProposedSetting, Skill, SpotInput } from '../core/types';
+import type { Awaited, CardAction, CardPatch, EntryKind, Item, PendingRestart, RepoRef, ProposedSetting, Skill, SpotInput } from '../core/types';
+import { ENTRY_SETTING, entryKey, visibleText } from '../core/entries';
 import { pickedAlong } from '../core/answer';
-import { agentListens, awaited, awaitsContributorNext, deletable, untouched, finished, nameless, needsYou, pausable, pausableNow, halted, snoozable, laterTime, plannedToStart, stoppable } from '../core/card';
+import { agentListens, awaited, awaitsContributorNext, deletable, finished, halted, laterTime, nameless, needsYou, pausable, pausableNow, plannedToStart, snoozable, stoppable, taskAuthor, untouched } from '../core/card';
 import { AGENT_DEFAULTS, agentDefault, type AgentRole, type AgentSetting, type Harness, HARNESSES, type HarnessView, replacement } from '../core/agents';
 import { type CanvasConfig, type CanvasDeletion, layerSettings, type RepoConfig, repoShape, type RepoSettings, type SettingsShared, SHARED_FIELDS, type DemoSite } from '../core/config';
 import { holdsNotes, startable } from '../core/queue';
@@ -33,6 +34,7 @@ import { MAX_MESSAGE_CHARS } from '../core/types';
 import { type Command, Commander, type Executed, reaches } from './commands';
 import type { Config } from './config';
 import type { Store } from './db';
+import { Entries, type EntryRepo } from './entries';
 import { Explorers } from './explorers';
 import { Files } from './files';
 import { IdeaActions } from './idea-actions';
@@ -67,7 +69,7 @@ import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
-import { messageOf } from '../core/text';
+import { messageOf, oneLine } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
 
@@ -362,6 +364,7 @@ export class CanvasRuntime {
     const resolved = this.resolve(config, reads);
     const { id, name, repos, stored, namedAfter } = resolved;
     this.config = resolved.config;
+    this.entryRepos = entryReposOf(resolved);
     const images = (this.images = new Images(join(deps.home, 'images', id)));
     this.files = new Files(join(deps.home, 'files', id));
     this.board = new Board(
@@ -616,7 +619,15 @@ export class CanvasRuntime {
     };
     this.countAgents();
     this.ideas.settleLater();
+    this.entries = new Entries({ board, store: deps.store, forge: deps.forge, repos: () => this.entryRepos, inView: () => this.inView });
+    this.entries.follow();
+    if (deps.watch) this.entries.start(deps.prPollMs);
   }
+
+  /** The issues and pull requests of the repositories' forges Obeya proposes by itself. */
+  entries!: Entries;
+  /** The canvas's repositories as `entries` needs them, also one that does not run now. */
+  private entryRepos: EntryRepo[] = [];
 
   /** Looks for snoozed cards whose time has come. */
   private waker: ReturnType<typeof setInterval>;
@@ -1112,6 +1123,7 @@ export class CanvasRuntime {
     }
     keepRepoIds(this.deps.store, this.id, resolved.repos.map((x) => x.ref));
     this.config = resolved.config;
+    this.entryRepos = entryReposOf(resolved);
     if (resolved.name !== this.board.canvas.name) {
       this.board.canvas.name = resolved.name;
       this.deps.store.ensureCanvas(this.id, resolved.name);
@@ -1146,6 +1158,7 @@ export class CanvasRuntime {
       r.workers.resumeAll(true);
       ready.push(r.ready);
     });
+    this.entries.follow();
     // settles once the new ones' clones are made too
     return Promise.all([this.settingsChanged(), ...ready]).then(() => {});
   }
@@ -1777,10 +1790,11 @@ export class CanvasRuntime {
     // a step Obeya waits to take on this card itself, which its agent read in its task
     const steps = this.commander.waitsOn(cardId);
     // without them, the card's task once the owner gave it (typed it, the Coordinator wrote it from
-    // their words, or they accepted an agent's proposal), not while it is a proposal; a step of the
-    // task Obeya waits to take is Obeya's
+    // their words, or they accepted an agent's proposal), not while it is a proposal, nor one whose
+    // text is an issue's author's, nor a pull request's title: it would speak to Obeya as the owner. A step of the task Obeya
+    // waits to take is Obeya's
     const card = this.board.item(cardId);
-    const task = !steps.length && card && card.state !== 'proposal' && (card.body.trim() || card.title.trim());
+    const task = !steps.length && card && card.state !== 'proposal' && taskAuthor(card) !== 'outside' && (card.body.trim() || (!card.contribution && card.title.trim()));
     const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: false } : task ? { text: task, spoken: false, task: true } : undefined);
     const later = steps.length ? ` Obeya itself takes these steps once your card ${steps.map((w) => `${reaches(w.state)}: ${w.then.replace(/[.\s]+$/, '')}`).join('; ')}. If you asked for one of them, it is not missing: leave it to Obeya.` : '';
     if (!said) return `${NOTHING_PASSED} the owner has said nothing on your card. to_obeya passes on the owner's own words.${later}`;
@@ -1939,6 +1953,10 @@ export class CanvasRuntime {
       case 'editHeld':
         return this.repoOf(cardId).workers.editHeld(cardId, a.body);
       case 'accept':
+        if (card?.entry?.kind === 'pr' && card.state === 'proposal') {
+          if (a.idea) throw new BadRequest('invalid', 'a proposed pull request becomes a review card, not an idea');
+          return this.reviewProposed(card);
+        }
         return this.ideas.accept(cardId, a.picks, a.start !== false, a.idea);
       case 'unaccept':
         return this.ideas.unaccept(cardId);
@@ -1951,6 +1969,7 @@ export class CanvasRuntime {
         return this.board.keep(cardId);
       case 'revise': {
         // said while it is reworked, they wait for the next rework, unread until then
+        if (card?.entry?.kind === 'pr') throw new BadRequest('invalid', "a proposed pull request's text is its author's: accept it, and what the owner says goes to its review");
         const later = !!card?.proposal?.revising;
         const said = log ? this.board.log(cardId, 'say', 'owner', text.trim(), { images, replyTo, unread: later }).id : undefined;
         return this.revisions.revise(cardId, `${replyNote(this.board.quoted(cardId, replyTo), 'coordinator')}${text.trim()}`, !!a.spoken, said, images);
@@ -2115,6 +2134,10 @@ export class CanvasRuntime {
   restore(cardId: string) {
     this.board.restore(cardId);
     if (this.runs(cardId)) this.repoOf(cardId).workers.restored(cardId);
+    // a proposal dismissed during a rework goes on with it
+    if (this.board.item(cardId)?.proposal?.revising) this.revisions.resume();
+    // one from the forge whose kind was turned off meanwhile does not stay
+    if (this.board.item(cardId)?.entry) this.entries.follow();
   }
 
   /**
@@ -2412,7 +2435,8 @@ export class CanvasRuntime {
   /**
    * "Review PR #5": a review card for the pull request someone outside opened, started at once, the
    * owner's words with it as its task. A PR that has a card on the canvas already opens that one, and
-   * the words go to its worker. What goes wrong (no such PR, one closed) the owner hears.
+   * the words go to its worker; one Obeya proposes already (`Entries`) becomes the review card in its
+   * place. What goes wrong (no such PR, one closed) the owner hears.
    */
   async reviewPr(c: Extract<Command, { do: 'reviewPr' }>): Promise<string | undefined> {
     const repo = c.repo ? this.repo(c.repo) : this.repos[0];
@@ -2433,13 +2457,17 @@ export class CanvasRuntime {
     url = ref.url;
     // a card of the PR's own (one of Obeya's workers opened it, or its work went onto it) is the card for it too, also where
     // its URL was recorded in another form (a slash at the end, the host in capitals, `/pull/` on Forgejo)
-    const same = (other?: string) => !!other && (parsePrUrl(other, github)?.url ?? other) === url;
-    const had = this.board.items().find((i) => (same(i.contribution?.url) || same(i.pr?.url) || same(i.adopted?.pr?.url)) && !i.archivedAt);
-    if (had) {
+    const key = entryKey(url);
+    const same = (other?: string) => !!other && entryKey(parsePrUrl(other, github)?.url ?? other) === key;
+    const opened = () => {
+      const had = this.board.items().find((i) => (same(i.contribution?.url) || same(i.pr?.url) || same(i.adopted?.pr?.url)) && !i.archivedAt);
+      if (!had) return undefined;
       if (c.text) this.act(had.id, { action: 'message', text: c.text, spoken: !!c.spoken });
       this.board.notify({ text: t.review.opened(ref.number), cardId: had.id, open: true });
       return had.id;
-    }
+    };
+    const before = opened();
+    if (before) return before;
     const origin = originUrl(repo.info);
     let info: ContributionInfo;
     try {
@@ -2447,32 +2475,65 @@ export class CanvasRuntime {
     } catch (e) {
       return fail(messageOf(e));
     }
-    if (info.state !== 'OPEN') return fail(t.review.notOpen(info.state === 'MERGED'));
+    // asked for twice at once (a click and a word), the other made its card while the forge answered
+    const meanwhile = opened();
+    if (meanwhile) return meanwhile;
+    // what the forge's page does not show of a title would reach the worker unseen
+    info = { ...info, title: oneLine(visibleText(info.title)) };
+    // gone from the canvas too, where Obeya proposed it
+    if (info.state !== 'OPEN') return this.entries.soon(0), fail(t.review.notOpen(info.state === 'MERGED'));
+    const proposed = this.entries.proposalOf(url);
     // the owner's own pull request, from a branch of origin's (also one against the original of a fork): a task goes on with it there
     const head = info.headRepo && /([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(info.headRepo);
-    if (origin && head && info.headRef && sameRepo(origin, head[1]!, head[2]!)) return this.ownPr(repo, url, ref.number, info, c);
+    const ownBranch = !!origin && !!head && !!info.headRef && sameRepo(origin, head[1]!, head[2]!);
+    // one Obeya proposes is someone else's, also from a branch of origin's
+    if (ownBranch && !proposed) return this.ownPr(repo, url, ref.number, info, c);
     // a pull request of another repository would be merged there, from a workspace of this one
     if (origin && !sameRepo(origin, ref.owner, ref.repo)) return fail(t.review.otherRepo(repo.ref.id));
-    const card = this.board.create({ title: `PR #${ref.number}: ${info.title}`.slice(0, TITLE_MAX), body: c.text, repo: repo.ref.id, ...this.board.freeSpot(c.place ?? this.inView) });
     const stored: StoredContribution = {
       url,
       number: ref.number,
       author: info.author,
       title: info.title,
-      canModify: info.canModify,
+      // its branch is in the owner's own repository
+      canModify: info.canModify || ownBranch,
       ...(info.headRepo ? { headRepo: info.headRepo } : {}),
       ...(info.headRef ? { headRef: info.headRef } : {}),
       // the owner's own words with it, which the bare "Review PR #5" leaves empty
       ...(c.text.trim() ? { ownerTask: true as const } : {}),
     };
-    this.board.work(card.id, { contribution: toJson(stored) });
-    this.madeBy(card.id, c);
-    this.chooseNew(card.id, c.on);
+    const title = `PR #${ref.number}: ${info.title}`.slice(0, TITLE_MAX);
+    let id: string;
+    if (proposed) {
+      id = proposed.id;
+      this.board.reviewEntry(id, { title, text: c.text, contribution: stored });
+    } else {
+      id = this.board.create({ title, body: c.text, repo: repo.ref.id, ...this.board.freeSpot(c.place ?? this.inView) }).id;
+      this.board.work(id, { contribution: toJson(stored) });
+      this.madeBy(id, c);
+    }
+    this.chooseNew(id, c.on);
     this.watchPrs(repo);
-    this.coordinator.request(card.id);
+    this.coordinator.request(id);
     // the card opens, so the owner sees its review begin
-    this.board.notify({ text: t.review.started(ref.number, info.author), cardId: card.id, open: true });
-    return card.id;
+    this.board.notify({ text: t.review.started(ref.number, info.author), cardId: id, open: true });
+    return id;
+  }
+
+  /** "Turn on" where Obeya offers it on a card: from now on it proposes the repository's entries of the kind, as the switch in Configuration does. */
+  async proposeEntries(kind: EntryKind, repo: string) {
+    if (!this.deps.config) throw new BadRequest('config', 'this Obeya has no configuration to change');
+    await this.deps.config.change([{ canvas: this.id, change: [{ repo, set: { [ENTRY_SETTING[kind]]: true } }] }]);
+  }
+
+  /** Proposed pull requests being taken on: a second click while the forge answers starts no second review. */
+  private taking = new Set<string>();
+
+  /** "Start review" on a proposed pull request: its card becomes the review card. */
+  private reviewProposed(card: Item) {
+    if (this.taking.has(card.id)) return;
+    this.taking.add(card.id);
+    void this.reviewPr({ do: 'reviewPr', pr: card.entry!.url, text: '', repo: card.repo }).finally(() => this.taking.delete(card.id));
   }
 
   /** The cards whose worker is in the middle of a turn, which a restart would cut off. */
@@ -2597,6 +2658,7 @@ export class CanvasRuntime {
   /** The owner came back to a page of this canvas: its open pull requests are looked at now, and its demo sites. */
   ownerBack() {
     for (const r of this.repos) r.prs?.soon();
+    this.entries.soon();
     this.sharing.soon();
     this.siteCredentials();
   }
@@ -2631,6 +2693,7 @@ export class CanvasRuntime {
     clearInterval(this.waker);
     clearInterval(this.demoLook);
     clearTimeout(this.wakeSoon);
+    this.entries.stop();
     this.ideas.shutdown();
     this.unwatch();
     this.pending?.stop();
@@ -2647,6 +2710,10 @@ export class CanvasRuntime {
 }
 
 
+
+/** The canvas's repositories as its configuration has them propose their forge's entries (`Entries`). */
+const entryReposOf = (resolved: Resolved): EntryRepo[] =>
+  resolved.repos.map((x) => ({ id: x.ref.id, path: x.read.info.path, lists: listsEntries(x.read.info), on: { issue: !!x.config.proposeIssues, pr: !!x.config.proposePrs } }));
 
 /** What `moved` came to (`moved`). */
 type Moved = 'same' | 'follow' | 'due';

@@ -22,7 +22,7 @@ import { clip, tooLong, oneLine } from '../core/text';
 import { openIdea } from '../core/card';
 import { folderPath } from './new-repo';
 import { snoozeTarget } from './snooze-args';
-import { metNote, snoozedUntil, wokeNote } from './worker-texts';
+import { metNote, outsideNote, outsideText, snoozedUntil, wokeNote } from './worker-texts';
 
 export interface ExplorerOptions {
   board: Board;
@@ -685,7 +685,8 @@ export class Explorers {
   private briefing(card: Item, shots: string[], said: number[] = []): string {
     return [
       `The idea: “${card.title}”.`,
-      card.body.trim() && `${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`,
+      card.entry && outsideNote(card.entry),
+      card.body.trim() && (card.entry ? outsideText(card.body) : `${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`),
       shots.length ? `The owner attached ${shots.length === 1 ? 'a screenshot' : `${shots.length} screenshots`} to the card (shown with this message; files: ${shots.join(', ')}).` : '',
       `Decisions on cards without a project so far:\n${decisionLog(this.o.board.decisions(null))}`,
       this.standing(card, said),

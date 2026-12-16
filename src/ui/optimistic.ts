@@ -2,13 +2,13 @@
 // server has not echoed back yet laid over it (positions, folds, new cards, approvals under way).
 
 import { useEffect, useMemo, useState } from 'react';
-import type { CanvasSnapshot, Item } from '../core/types';
+import type { CanvasSnapshot, EntryKind, Item } from '../core/types';
 import { useLatest } from './latest';
 
 export type Pos = { x: number; y: number };
 
-/** What is dragged right now: a card (with the marked cards it takes along), or the note on a plan directory. */
-type Dragged = { readonly current: { id: string; with: { id: string }[]; note?: string } | null };
+/** What is dragged right now: a card (with the marked cards it takes along), the note on a plan directory, or the note of the forge's entries (with the proposals under it). */
+type Dragged = { readonly current: { id: string; with: { id: string }[]; note?: string; entries?: EntryKind } | null };
 
 export function useOptimisticItems(snapshot: CanvasSnapshot, dragRef: Dragged) {
   // Local positions win over the snapshot until the server echoes them back.
@@ -64,5 +64,17 @@ export function useOptimisticItems(snapshot: CanvasSnapshot, dragRef: Dragged) {
     });
   }, [snapshot]);
 
-  return { items, itemsRef, setMoved, setFolded, setPending, underway, setUnderway, notesMoved, setNotesMoved };
+  // the same for the notes of the forge's entries, by kind
+  const [entriesMoved, setEntriesMoved] = useState<Partial<Record<EntryKind, Pos>>>({});
+  useEffect(() => {
+    setEntriesMoved((m) => {
+      const keep = Object.entries(m).filter(([kind, p]) => {
+        const a = snapshot.anchors?.find((x) => x.kind === kind);
+        return dragRef.current?.entries === kind || (a && (a.x !== p.x || a.y !== p.y));
+      });
+      return keep.length === Object.keys(m).length ? m : Object.fromEntries(keep);
+    });
+  }, [snapshot]);
+
+  return { items, itemsRef, setMoved, setFolded, setPending, underway, setUnderway, notesMoved, setNotesMoved, entriesMoved, setEntriesMoved };
 }

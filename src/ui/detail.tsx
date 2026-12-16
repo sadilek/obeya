@@ -1,14 +1,16 @@
 // The unfolded card: what it is, what its worker does, and what the owner decides.
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { type ApproveResult, type CardPatch, type ClonePool, draftsOnly, type Item, type RepoRef, type UpstreamRef } from '../core/types';
+import { type ApproveResult, type CardPatch, type ClonePool, draftsOnly, type EntryKind, type Item, type RepoRef, type UpstreamRef } from '../core/types';
 import { agentListens, answering, archiveRefusal, askable, finished, handedOver, markable, plannableAsProject, snoozable, stoppable, stopped } from '../core/card';
+import { entryProposal, proposedPr } from '../core/entries';
 import { ApiError, api, failText } from './api';
 import { cardPath } from './address';
 import { Naming } from './cardLink';
 import { arrivedOnOpenCard, held, openedWith } from './demoSeen';
 import { Branch, type CardChange, useCardDiff } from './diff';
 import type { CardDiff } from '../core/diff';
+import { EntryOf, EntryOffer, useEntryOpened } from './entries';
 import { ResultFiles } from './files';
 import { DiscardChanges, FolderBox, FolderLine } from './folder';
 import { landedRef, StopMark } from './parts';
@@ -54,6 +56,8 @@ interface Props {
   onClones?: (repo: string, field: 'clones' | 'slots') => void;
   /** Opens the configuration at the owner's personal demo site. */
   onDemoSites?: () => void;
+  /** On the canvas's first card about an issue or pull request: the offer to propose new ones by itself (`CanvasSnapshot.entryHint`). */
+  offer?: { kind: EntryKind; onTurnOn: () => Promise<void>; onDecline: () => Promise<void> } | undefined;
   onTell: Tell;
 }
 
@@ -114,8 +118,9 @@ export function Detail(p: Props) {
   const choice = useRepoChoice(item, p.onEdit);
   const repo = p.repos.find((r) => r.id === item.repo);
   // a proposal being reworked takes the agent's title and text: the fields come back with them, rather than keeping a draft
+  // a proposed pull request's text is its author's
   // a stopped task keeps what it was started with: the task is its conversation's first message
-  const editable = item.source === 'manual' && (item.state === 'planned' || item.state === 'idea' || item.state === 'proposal') && !item.queue && !item.proposal?.revising && !stopped(item);
+  const editable = item.source === 'manual' && (item.state === 'planned' || item.state === 'idea' || item.state === 'proposal') && !item.queue && !item.proposal?.revising && !proposedPr(item) && !stopped(item);
   const v: View = {
     ...p,
     act,
@@ -127,13 +132,17 @@ export function Detail(p: Props) {
     error: error && <p className="p-error">{error}</p>,
   };
   const question = item.kind === 'question' && !!item.thread;
+  useEntryOpened(item);
   const idea = item.state === 'idea' && !!item.idea;
   const kind = [p.repos.length > 1 ? (repo?.name ?? item.repo) : '', parent ? `${plain(parent.title)} · ${item.label ?? ''} · ${t.kind.workstream}` : kindLabel(item)].filter(Boolean).join(' · ');
   return (
     <>
       {/* an idea's title is the owner's to change until it goes into the archive */}
       <CardHead item={item} kind={kind} onEdit={(idea ? !item.archivedAt : editable && !question && !item.prototypeEnd) && p.onEdit} />
-      {question ? <QuestionView {...v} /> : idea ? <IdeaView {...v} /> : item.prototypeEnd ? <EndedPrototypeView {...v} /> : item.state === 'proposal' ? <ProposalView {...v} /> : <TaskView {...v} />}
+      {/* a review card names its pull request where its work stands */}
+      {item.entry && !item.contribution && <EntryOf entry={item.entry} />}
+      {p.offer && <EntryOffer {...p.offer} />}
+      {question ? <QuestionView {...v} /> : idea ? <IdeaView {...v} /> : item.prototypeEnd ? <EndedPrototypeView {...v} /> : proposedPr(item) ? <ProposedPrView {...v} /> : item.state === 'proposal' ? <ProposalView {...v} /> : <TaskView {...v} />}
     </>
   );
 }
@@ -169,6 +178,30 @@ function QuestionView({ item, repo, pools, act, run, onTell, error }: View) {
             <ArchiveButton item={item} run={run} className="btn primary" label={t.question.done} hint={t.question.doneHint} />
           </>
         )}
+      </div>
+      {error}
+    </>
+  );
+}
+
+/**
+ * A pull request Obeya proposes by itself: the contributor's text, and the review the owner starts
+ * from it. No agent reworks it: what the owner says about it Obeya reads.
+ */
+function ProposedPrView({ item, act, repo, pools, error }: View) {
+  return (
+    <>
+      <TaskState item={item} />
+      <RepoDownBox item={item} />
+      <CardText item={item} />
+      <div className="actions">
+        <button className="btn primary" title={t.entries.startReviewHint} onClick={() => act({ action: 'accept' }, { close: true, ack: '' })}>
+          {t.entries.startReview}
+        </button>
+        <CardAgentPick item={item} repo={repo} pools={pools} act={act} />
+        <button className="btn" onClick={() => act({ action: 'dismiss' }, { close: true, ack: t.dismissed, undo: () => api.restore(item.id) })}>
+          {t.dismiss}
+        </button>
       </div>
       {error}
     </>
@@ -250,7 +283,7 @@ function ProposalView({ item, all, from, act, listener, onTell, editable, repo, 
           </button>
         )}
         <CardAgentPick item={item} repo={repo} pools={pools} act={act} />
-        <button className="btn" onClick={() => act({ action: 'dismiss' }, { close: true, ack: t.dismissed })}>
+        <button className="btn" onClick={() => act({ action: 'dismiss' }, { close: true, ack: t.dismissed, undo: () => api.restore(item.id) })}>
           {t.dismiss}
         </button>
         <Later item={item} act={act} />
@@ -288,6 +321,12 @@ function StartAt({ item, act }: { item: Item; act: Act }) {
 function ManualFields({ item, repos, choice, fresh, onEdit, grow }: { item: Item; repos: RepoRef[]; choice: RepoChoice; fresh?: boolean; onEdit: (p: CardPatch) => void; grow?: boolean }) {
   const [body, setBody] = useState(item.body);
   const ref = useRef<HTMLTextAreaElement>(null);
+  // an issue's text changed on the forge shows at once, since accepting takes that one; not over words the owner is typing
+  const shown = useRef(item.body);
+  useEffect(() => {
+    if (item.entry && latest.current === shown.current) setBody(item.body);
+    shown.current = item.body;
+  }, [item.body]);
   // the field's draft holds no text, the card has it: it is where words dictated into the field go
   const key = `body:${item.id}`;
   useEffect(() => () => dropDraft(key), [key]);
@@ -307,7 +346,8 @@ function ManualFields({ item, repos, choice, fresh, onEdit, grow }: { item: Item
   const shots = useShotInput({ initial: item.images, onChange: (images) => onEdit({ images }), put });
   return (
     <>
-      {!item.newRepo?.due && <RepoPick choice={choice} repos={repos} fresh={!!fresh} />}
+      {/* an issue stays in its repository until it is taken on */}
+      {!item.newRepo?.due && !entryProposal(item) && <RepoPick choice={choice} repos={repos} fresh={!!fresh} />}
       {!choice.fresh && !item.adopted && <UpstreamPick item={item} repo={repos.find((r) => r.id === choice.repo)} onEdit={onEdit} />}
       {/* the task's screenshots: the worker gets them with the task when it starts */}
       <div className={`p-body-field${shots.dropping ? ' dropping' : ''}`} {...shots.drop}>
