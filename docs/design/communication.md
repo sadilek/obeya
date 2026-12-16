@@ -314,6 +314,15 @@ judged from the command line) is refused with that reason; a watcher (Monitor) m
 likes. Claude Code also calls a hook matching only `Bash` for a Monitor call, under the name `Bash`
 and with nothing to tell the two apart; a hook matching `Bash|Monitor` gets it once, as `Monitor`.
 
+Subagents (identified in hooks by `agent_id`) follow their own rules. A background subagent — one in
+the live background tasks, or spawned under one — does not block the main agent or hold up the
+owner's notes, so its Bash waits are not refused. A foreground subagent holds up the main agent
+while it runs, so long Bash waits are still refused, but with advice that works for a subagent:
+bounded foreground commands of at most 30 seconds, run again until what it waits for is there.
+Telling a subagent to wait with Monitor or `run_in_background` and end its turn contradicts Claude
+Code, which stops a subagent's watchers when the subagent gives its final response and tells it to
+wait in a foreground Bash command instead.
+
 `timeout N` (or `gtimeout`) bounds the command it starts wherever it stands in the line. Heredoc
 text counts only when a shell runs it (`bash <<EOF`, `ssh host <<EOF`). The refusal names two
 bounded waits that pass, one without `timeout`, which macOS lacks.
@@ -497,3 +506,9 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   it covers, and over-asking costs a click).
 - **Closing words fold under the message they repeat** (2026-10-09). Rejected: dropping them, or
   showing them as a second message after the reply.
+- **Background subagents may wait in Bash loops; foreground subagents get bounded-wait advice**
+  (2026-12-16): a background subagent runs outside the main agent's turn and does not delay the
+  owner's notes, so refusing its wait loops only burns extra turns; a foreground subagent blocks the
+  main agent, and Claude Code stops a subagent's Monitor when it ends its turn, so advising Monitor
+  or `run_in_background` traps it between contradictory instructions. Rejected: refusing all
+  subagents' loops alike, or giving subagents the main agent's refusal text.

@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import type { HookInput, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { HookInput, SDKMessage, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, commandHooks, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
+import { askFirst, askOwner, BackgroundAgents, backgroundWork, chromeAvailable, claudeExecutable, commandHooks, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, SUBAGENT_WAIT_REFUSED, usageLimit, WAIT_REFUSED } from './claude';
 import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { PATIENCE, until } from './testing';
@@ -39,7 +39,66 @@ test('the refusal lets through the bounded waits it suggests and a loop under ti
   expect(refused('until curl -sf localhost:3000; do sleep 2; done')).toBe(true);
   expect(refused(`timeout ${FOREGROUND_SLEEP_LIMIT + 1} bash -c 'until curl -sf localhost:3000; do sleep 2; done'`)).toBe(true);
   const reason = hook('sleep 300').hookSpecificOutput!.permissionDecisionReason;
+  expect(reason).toBe(WAIT_REFUSED);
   for (const command of BOUNDED_WAITS) expect(reason).toContain(command);
+});
+
+test('a foreground subagent gets bounded-wait advice without Monitor or run_in_background; a background subagent is not refused', async () => {
+  const hook = (command: string, agent_id?: string, inBackground = false) =>
+    refuseForegroundWait({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...(agent_id ? { agent_id } : {}) } as unknown as HookInput, inBackground) as {
+      hookSpecificOutput?: { permissionDecisionReason: string };
+    };
+  const loop = 'until [ -f done.txt ]; do sleep 2; done';
+  // main agent: advised to use run_in_background / Monitor and end its turn
+  const mainReason = hook(loop).hookSpecificOutput!.permissionDecisionReason;
+  expect(mainReason).toBe(WAIT_REFUSED);
+  expect(mainReason).toContain('run_in_background');
+  expect(mainReason).toContain('Monitor');
+  expect(mainReason).toContain('end your turn');
+  // foreground subagent: advised to repeat bounded foreground waits, never Monitor / run_in_background
+  const subReason = hook(loop, 'sub-fg').hookSpecificOutput!.permissionDecisionReason;
+  expect(subReason).toBe(SUBAGENT_WAIT_REFUSED);
+  expect(subReason).not.toContain('Monitor');
+  expect(subReason).not.toContain('run_in_background');
+  expect(subReason).not.toContain('end your turn');
+  for (const command of BOUNDED_WAITS) {
+    expect(subReason).toContain(command);
+    expect(hook(command, 'sub-fg').hookSpecificOutput).toBeUndefined();
+  }
+  // background subagent: does not hold up the main agent or owner notes, so loops pass
+  expect(hook(loop, 'sub-bg', true).hookSpecificOutput).toBeUndefined();
+
+  // tracking live background subagents from SDK system messages (including nested and later-backgrounded ones)
+  const bg = new BackgroundAgents();
+  const msg = (m: Record<string, unknown>) => bg.observe(m as unknown as SDKMessage);
+  msg({ type: 'system', subtype: 'task_started', task_id: 'fg1', is_backgrounded: false });
+  msg({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg1', task_type: 'local_agent' }] });
+  msg({ type: 'system', subtype: 'task_started', task_id: 'nested', parent_task_id: 'bg1', is_backgrounded: false });
+  expect(bg.has('fg1')).toBe(false);
+  expect(bg.has('bg1')).toBe(true);
+  expect(bg.has('nested')).toBe(true);
+
+  // commandHooks lets background subagents wait without emitting denied, refuses foreground ones, and still asks before listed commands
+  const events: unknown[] = [];
+  const { hooks } = commandHooks({ onEvent: (e: unknown) => events.push(e), askBefore: () => ['git push'], askOwner: async () => ({ allow: true }) } as unknown as AgentSpec, (id) => bg.has(id));
+  const call = async (command: string, agent_id?: string) => {
+    const outs = await Promise.all(hooks.map((h) => h({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: 't', ...(agent_id ? { agent_id } : {}) } as unknown as HookInput, 't', { signal: new AbortController().signal })));
+    return outs.flatMap((o) => ('hookSpecificOutput' in o && o.hookSpecificOutput?.hookEventName === 'PreToolUse' ? [o.hookSpecificOutput.permissionDecision] : []));
+  };
+  expect(await call(loop, 'bg1')).toEqual([]);
+  expect(await call(loop, 'nested')).toEqual([]);
+  expect(events).toEqual([]);
+  expect(await call(loop, 'fg1')).toEqual(['deny']);
+  expect(events).toEqual([{ type: 'denied', name: 'Bash', input: { command: loop }, by: 'obeya' }]);
+  expect(await call('until git push; do sleep 5; done', 'bg1')).toEqual(['ask']);
+  // a foreground subagent moved to the background mid-run, then finished
+  msg({ type: 'system', subtype: 'task_updated', task_id: 'fg1', patch: { is_backgrounded: true } });
+  expect(bg.has('fg1')).toBe(true);
+  expect(await call(loop, 'fg1')).toEqual([]);
+  msg({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+  expect(bg.has('bg1')).toBe(false);
+  expect(bg.has('fg1')).toBe(false);
+  expect(bg.has('nested')).toBe(false);
 });
 
 test('a watcher (Monitor) may wait in a loop; the same command in the foreground of Bash is refused', async () => {

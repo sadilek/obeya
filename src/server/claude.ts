@@ -9,6 +9,7 @@ import {
   type Options,
   query,
   type Query,
+  type SDKMessage,
   type SDKRateLimitInfo,
   type SDKResultMessage,
   type SDKUserMessage,
@@ -111,6 +112,7 @@ export const sdkRuntime: AgentRuntime = {
     const claude = there ? 'claude' : claudeExecutable();
     // a watched call's end is waited for before the agent goes on
     const watched = spec.watch ? [{ hooks: [async (input: HookInput) => (await spec.watch!.after(toolCall(input)), {})] }] : [];
+    const backgroundAgents = new BackgroundAgents();
     // what Claude Code here last said on stderr, for a session that ends with an error
     let stderr = '';
     const q = query({
@@ -157,7 +159,7 @@ export const sdkRuntime: AgentRuntime = {
           PreToolUse: [
             { matcher: 'mcp__obeya__.*', hooks: [async () => ownToolAllowed] },
             ...(spec.watch ? [{ hooks: [async (input: HookInput) => (await spec.watch!.before(toolCall(input)), {})] }] : []),
-            commandHooks(spec),
+            commandHooks(spec, (id) => backgroundAgents.has(id)),
           ],
           // a subagent's step would pass it to the subagent, which the agent may never hear of
           PostToolUse: [
@@ -185,6 +187,7 @@ export const sdkRuntime: AgentRuntime = {
     const done = (async () => {
       try {
         for await (const m of q) {
+          backgroundAgents.observe(m);
           if (m.type === 'system' && m.subtype === 'init') spec.onEvent({ type: 'session', id: m.session_id, model: m.model, ...(spec.effort ? { effort: spec.effort } : {}) });
           else if (m.type === 'system' && m.subtype === 'background_tasks_changed') {
             const running = backgroundWork(m.tasks);
@@ -451,20 +454,63 @@ export async function askFirst(spec: AgentSpec, call: ToolCall): Promise<HookJSO
 }
 
 /** Why a command that waits too long in the foreground is not run, in Claude Code's terms: its background tasks wake the session. */
-const WAIT_REFUSED = waitRefusal(
+export const WAIT_REFUSED = waitRefusal(
   `Wait in the background instead: run it with run_in_background, or watch for the condition with Monitor, and end your turn; you are woken when it finishes or fires. A short wait may stay in the foreground if bounded to ${FOREGROUND_SLEEP_LIMIT} seconds, e.g. \`${BOUNDED_WAITS[0]}\` or, where \`timeout\` is installed, \`${BOUNDED_WAITS[1]}\`.`,
 );
 
 /**
- * Refuses a foreground Bash command that sleeps longer than the limit: a message sent meanwhile
- * reaches the agent only once the command is done. A watcher's command (Monitor) waits in the
- * background and may take as long as it likes.
+ * Why a foreground subagent's command that waits too long is not run: unlike the main agent, a
+ * subagent's Monitor or background task stops when it gives its final response, so it must wait in
+ * bounded foreground commands repeated until what it waits for is there.
  */
-export function refuseForegroundWait(input: HookInput): HookJSONOutput {
+export const SUBAGENT_WAIT_REFUSED =
+  `Not run: this command sleeps in the foreground for more than ${FOREGROUND_SLEEP_LIMIT} seconds (or in a loop with no bound), which holds up the main agent and any note from the owner. Wait in foreground commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\` or, where \`timeout\` is installed, \`${BOUNDED_WAITS[1]}\`, and run one again until what you wait for is there.`;
+
+/**
+ * Tracks which subagents currently run in the background of the session (their `task_id` matches
+ * `agent_id` in hook inputs), including a foreground subagent spawned under a background one. Such
+ * a subagent does not block the main agent or hold up the owner's notes.
+ */
+export class BackgroundAgents {
+  private live = new Set<string>();
+  private parents = new Map<string, string>();
+
+  observe(m: SDKMessage) {
+    if (m.type !== 'system') return;
+    if (m.subtype === 'background_tasks_changed') {
+      this.live = new Set(m.tasks.map((t) => t.task_id));
+      for (const t of m.tasks) if (t.parent_task_id) this.parents.set(t.task_id, t.parent_task_id);
+    } else if (m.subtype === 'task_started') {
+      if (m.parent_task_id) this.parents.set(m.task_id, m.parent_task_id);
+      if (m.is_backgrounded) this.live.add(m.task_id);
+    } else if (m.subtype === 'task_updated' && m.patch.is_backgrounded) {
+      this.live.add(m.task_id);
+    }
+  }
+
+  has(agentId: string): boolean {
+    const seen = new Set<string>();
+    for (let cur: string | undefined = agentId; cur && !seen.has(cur); cur = this.parents.get(cur)) {
+      if (this.live.has(cur)) return true;
+      seen.add(cur);
+    }
+    return false;
+  }
+}
+
+/**
+ * Refuses a foreground Bash command that sleeps longer than the limit: a message sent meanwhile
+ * reaches the agent only once the command is done. A watcher's command (Monitor) and a command run
+ * by a background subagent (`inBackground`) wait in the background without holding up the main
+ * agent or the owner's notes, so they may take as long as they like. A foreground subagent gets
+ * advice that works for it (`SUBAGENT_WAIT_REFUSED`), since ending its turn stops any Monitor or
+ * background task it started.
+ */
+export function refuseForegroundWait(input: HookInput, inBackground = false): HookJSONOutput {
   if (input.hook_event_name !== 'PreToolUse' || input.tool_name !== 'Bash') return {};
   const { command, run_in_background } = (input.tool_input ?? {}) as { command?: unknown; run_in_background?: unknown };
-  if (run_in_background || typeof command !== 'string') return {};
-  return refuseLongWait(command, WAIT_REFUSED) ?? {};
+  if (run_in_background || (input.agent_id && inBackground) || typeof command !== 'string') return {};
+  return refuseLongWait(command, input.agent_id ? SUBAGENT_WAIT_REFUSED : WAIT_REFUSED) ?? {};
 }
 
 /**
@@ -474,12 +520,12 @@ export function refuseForegroundWait(input: HookInput): HookJSONOutput {
  * that tells it from a foreground command (Claude Code 2.1.348); one that names both gets it once,
  * as `Monitor`.
  */
-export function commandHooks(spec: AgentSpec): HookCallbackMatcher {
+export function commandHooks(spec: AgentSpec, inBackground: (agentId: string) => boolean = () => false): HookCallbackMatcher {
   return {
     matcher: 'Bash|Monitor',
     hooks: [
       async (input) => {
-        const out = refuseForegroundWait(input);
+        const out = refuseForegroundWait(input, Boolean(input.agent_id && inBackground(input.agent_id)));
         if (input.hook_event_name === 'PreToolUse' && 'hookSpecificOutput' in out)
           spec.onEvent({ type: 'denied', name: input.tool_name, input: (input.tool_input ?? {}) as Record<string, unknown>, by: 'obeya' });
         return out;
