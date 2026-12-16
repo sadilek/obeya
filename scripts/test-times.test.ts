@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { alive, gitRepo, until } from '../src/server/testing';
+import { gitRepo, program, until } from '../src/server/testing';
 import { git, ROOT } from './common';
 import { commitOf, filesIn, type Measured, measure, median, report, reportedMs, rounds } from './test-times';
 
@@ -94,12 +94,13 @@ test('interrupted, it ends the tests it runs and removes the earlier checkout', 
   const running = measure({ root, before, repeat: 1, files: ['hang.test.ts'], signal: controller.signal, log: () => {} });
   running.catch(() => {});
   const pid = join(dir, 'pid');
-  await until(() => existsSync(pid));
+  await until(() => existsSync(pid) && readFileSync(pid, 'utf8'));
+  const hanging = program(Number(readFileSync(pid, 'utf8')));
   expect(left()).toHaveLength(1);
   controller.abort(new Error('interrupted'));
   await expect(running).rejects.toThrow('interrupted');
   expect(left()).toEqual([]);
-  await until(() => !alive(Number(readFileSync(pid, 'utf8'))));
+  await until(() => !hanging.runs());
 });
 
 test('refuses a file neither version has, a commit there is none of, and one without the tests\' script', async () => {

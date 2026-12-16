@@ -4,7 +4,7 @@ import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHere } from './runtime';
 import { AGENT_PRIORITY, endThreads, failureText, forTests, hidden, hideConsoleWindows, lowerAutogroup, NOT_STARTED, onStart, OWN_GROUP, spawnOutput } from './spawn';
-import { alive, PATIENCE, removeDir, until } from './testing';
+import { PATIENCE, program, removeDir, until } from './testing';
 
 // first in the file: after other tests have run, Bun no longer shows the wait this test is about (still there in Bun 1.4.4)
 test('what a thread answers settles for expect(…).rejects and .resolves too, not only for await', async () => {
@@ -75,16 +75,20 @@ test('a timeout that ends its tree ends what the process started too, which hold
   const outer = `console.log('started'); await Bun.spawn([process.execPath, '-e', ${JSON.stringify(inner)}], { stdout: 'inherit', stderr: 'inherit' }).exited`;
   // sh has both up in milliseconds, so its timeout can be short
   const windows = process.platform === 'win32';
+  const timeout = windows ? 1000 * PATIENCE : 500 * PATIENCE;
   const t = performance.now();
-  const out = await spawnOutput(windows ? [process.execPath, '-e', outer] : ['sh', '-c', 'echo started; sh -c "echo \\$\\$; exec sleep 60" & wait'], { timeout: windows ? 1000 * PATIENCE : 500 * PATIENCE, tree: true });
+  // both run until then at least
+  const up = Date.now() + timeout;
+  const out = await spawnOutput(windows ? [process.execPath, '-e', outer] : ['sh', '-c', 'echo started; sh -c "echo \\$\\$; exec sleep 60" & wait'], { timeout, tree: true });
   expect(performance.now() - t).toBeLessThan(30_000);
   const [started, pid] = out.stdout.trim().split(/\s+/);
+  const inherited = program(Number(pid), up);
   try {
     expect([started, out.signal]).toEqual(['started', 'SIGTERM']);
     expect(Number(pid)).toBeGreaterThan(0);
-    await until(() => !alive(Number(pid)));
+    await until(() => !inherited.runs());
   } finally {
-    if (Number(pid) && alive(Number(pid))) process.kill(Number(pid), 'SIGKILL');
+    if (inherited.pid) inherited.end();
   }
 }, 60_000);
 

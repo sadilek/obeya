@@ -8,7 +8,7 @@ import type { Board } from './board';
 import { Store } from './db';
 import { runAppCommand, scriptOf } from './app-command';
 import { onStart } from './spawn';
-import { alive, commit, gitClone, gitRepo, identify, leftBehind, ownGlobalGitConfig, PATIENCE, primeCanvasClones, removeDir, searchOnlyForPrograms, syncGitCalls, testBoard, until } from './testing';
+import { commit, gitClone, gitRepo, identify, leftBehind, ownGlobalGitConfig, PATIENCE, primeCanvasClones, type Program, removeDir, searchOnlyForPrograms, syncGitCalls, testBoard, until } from './testing';
 import { addTrailer, originFetch, type Pulled, pushRefusal, statusEntries, unlanded, Workspaces } from './workspaces';
 import { defaultBranch } from './branches';
 import { git, GIT, hasCommit, isAncestor } from './git';
@@ -526,10 +526,10 @@ describe('a workspace git frees', () => {
     try {
       await spaces.removeLanded(a, 'obeya/a');
       expect(readFileSync(log, 'utf8')).toContain('stopped');
-      await until(() => !alive(app), 5000);
+      await until(() => !app.runs(), 5000);
       expect(existsSync(path)).toBe(false);
     } finally {
-      if (alive(app)) process.kill(app, 'SIGKILL');
+      app.end();
     }
   }, 30_000);
 
@@ -1236,9 +1236,9 @@ describe('clones the configuration no longer names', () => {
       await through();
       expect(spaces.pool([])[0]!.kept).toHaveLength(1);
       expect(readFileSync(join(path, 'saved.txt'), 'utf8')).toBe('snapshot');
-      expect(alive(app)).toBe(false);
+      expect(app.runs()).toBe(false);
     } finally {
-      if (alive(app)) process.kill(app, 'SIGKILL');
+      app.end();
     }
   }, 30_000);
 
@@ -1306,12 +1306,12 @@ describe('clones the configuration no longer names', () => {
     const owners = await leftBehind(paths[0]!);
     try {
       await spaces.transfer(a, b, 'obeya/a', 'obeya/b');
-      await until(() => !alive(app), 5000);
-      expect(alive(owners)).toBe(true);
+      await until(() => !app.runs(), 5000);
+      expect(owners.runs()).toBe(true);
       expect(spaces.leasedBy(b)).toBe(paths[0]!);
     } finally {
-      for (const pid of [app, owners]) if (alive(pid)) process.kill(pid, 'SIGKILL');
-      await until(() => !alive(app) && !alive(owners), 5000);
+      for (const p of [app, owners]) p.end();
+      await until(() => !app.runs() && !owners.runs(), 5000);
     }
   }, 30_000);
 
@@ -1324,13 +1324,13 @@ describe('clones the configuration no longer names', () => {
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: ws, stop: WINDOWS ? `echo %OBEYA_CARD%>> "${log}"` : `echo "$OBEYA_CARD" >> "${log}"` });
     spaces.register(own, [origin], { origin });
     const owners = await leftBehind(own);
-    const apps: number[] = [];
+    const apps: Program[] = [];
     const cards: string[] = [];
     /** All the cards so far ran there has ended, each with one stop of its own; what the owner runs there runs. */
     const ended = () => {
-      expect(apps.filter(alive)).toEqual([]);
+      expect(apps.filter((p) => p.runs())).toEqual([]);
       expect(readFileSync(log, 'utf8').trim().split(/\r?\n/)).toEqual(cards);
-      expect(alive(owners)).toBe(true);
+      expect(owners.runs()).toBe(true);
     };
     /** The next card takes the clone, which is ready only once what the one before ran there has ended, and leaves a program running. */
     const works = async (title: string) => {
@@ -1353,12 +1353,12 @@ describe('clones the configuration no longer names', () => {
       spaces.keepOnly(null, []);
       spaces.release(last);
       expect(spaces.list()).toEqual([]);
-      await until(() => !apps.some(alive), 10_000);
+      await until(() => !apps.some((p) => p.runs()), 10_000);
       ended();
       expect(existsSync(own)).toBe(true);
     } finally {
-      for (const pid of [owners, ...apps]) if (alive(pid)) process.kill(pid, 'SIGKILL');
-      await until(() => ![owners, ...apps].some(alive), 5000);
+      for (const p of [owners, ...apps]) p.end();
+      await until(() => ![owners, ...apps].some((p) => p.runs()), 5000);
     }
   }, 60_000);
 

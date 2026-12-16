@@ -10,6 +10,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Forge } from './forge';
 import type { AgentEvent, AgentRuntime, AgentSession, AgentSpec, PermissionAnswer } from './runtime';
 import { PATIENCE } from './patience';
+import { runs } from './process-start';
 import { type CardWorkspaces, type Change, HERE, type Landed, type LandProblem, type Lease, type LeaseOptions, Workspaces } from './workspaces';
 import { GIT, git, WorkspaceError } from './git';
 import { BadRequest, Board } from './board';
@@ -1053,18 +1054,46 @@ export async function cpuTime(run: () => unknown): Promise<number> {
   return cpuNow() - start;
 }
 
-/** Starts a process that runs on in `cwd` the way an app's start script leaves one behind: detached, its starter gone. Its pid. */
-export async function leftBehind(cwd: string, o: { card?: string; code?: string } = {}): Promise<number> {
+/** A program a test knows by its process number, told from another that got the number since. */
+export interface Program {
+  pid: number;
+  runs(): boolean;
+  /** Kills it if it still runs, and no other program. */
+  end(): void;
+}
+
+/**
+ * The program that had the number `pid` at the time `at` (ms since the epoch), when it ran for
+ * certain. Tests ask it rather than the number (`alive`): Windows gives the number of a program that
+ * ended to another within seconds, one of another test's, say, which would then count as this one
+ * still running, or be killed in its place.
+ */
+export function program(pid: number, at = Date.now()): Program {
+  const still = () => runs(pid, at);
+  return {
+    pid,
+    runs: still,
+    end() {
+      if (!still()) return;
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // it ended meanwhile
+      }
+    },
+  };
+}
+
+/** Starts a program that runs on in `cwd` the way an app's start script leaves one behind: detached, its starter gone. */
+export async function leftBehind(cwd: string, o: { card?: string; code?: string } = {}): Promise<Program> {
   programLeft = true;
   const code = o.code ?? 'setInterval(() => {}, 1000)';
   const script = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(code)}], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
   const starter = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', env: { ...process.env, ...(o.card ? cardEnv(o.card) : {}) } });
   const pid = Number((await new Response(starter.stdout).text()).trim());
   await starter.exited;
-  return pid;
+  return program(pid);
 }
-
-export { alive } from './spawn';
 
 /**
  * Waits until `done` holds. A request reaches the server only after a round trip, which on a

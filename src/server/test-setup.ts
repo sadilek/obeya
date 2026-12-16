@@ -4,8 +4,8 @@ import { afterAll } from 'bun:test';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { oneStartAtATime } from './spawn';
-import { alive, removeDir, removeTemplates } from './testing';
+import { alive, oneStartAtATime } from './spawn';
+import { removeDir, removeTemplates } from './testing';
 
 // as the server does: a test's process started next to a slow one does not wait for it (Windows)
 oneStartAtATime();

@@ -5,8 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { runs, startOf } from '../../src/server/process-start';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
-import { windowsStarted } from '../../src/server/windows-processes';
 import { alive, machineScratchBase, ROOT, scratchBase, scratchDir, scratchPortIn, script } from '../common';
 
 const { fail } = script('scratch-obeya');
@@ -198,30 +198,6 @@ export function serverIn(d: string) {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Whether the process that had the number `pid` at the time `at` (ms since the epoch) still runs.
- * The number alone does not tell: it comes again, on Windows within seconds of the process's end
- * while many start. One with the number that started after `at` is another program.
- */
-export function runs(pid: number, at: number): boolean {
-  if (!alive(pid)) return false;
-  const started = startOf(pid);
-  return started !== undefined && started <= at;
-}
-
-/** When process `pid` started (ms since the epoch; on macOS and Linux up to a second early), unless it is gone or not ours to look at. */
-function startOf(pid: number): number | undefined {
-  // asked of Windows itself: PowerShell takes 0.4 s for it, seconds on a busy machine, and where it fails a running server would count as gone
-  if (process.platform === 'win32') return windowsStarted(pid);
-  // the time since it started as [[dd-]hh:]mm:ss, which macOS and Linux both give
-  const r = spawnSync('ps', ['-o', 'etime=', '-p', String(pid)], { encoding: 'utf8' });
-  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(r.stdout ?? '');
-  if (r.status !== 0 || !m) return undefined;
-  const [days, hours, minutes, seconds] = m.slice(1).map((n) => Number(n ?? 0));
-  // whole seconds, so it may have run for almost one more
-  return Date.now() - (((days! * 24 + hours!) * 60 + minutes!) * 60 + seconds! + 1) * 1000;
 }
 
 /** Beside the machine's scratch dirs wherever this one's lie: two stagings must not take one port. */

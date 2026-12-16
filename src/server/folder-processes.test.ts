@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { endLine, endProcessesIn, interactive, listing, localProcesses, ownLine, parsePosix, type Running, runsFrom, toEnd } from './folder-processes';
 import { onHost, registerHost } from './hosts';
 import { spawnOutput } from './spawn';
-import { alive, fakeSsh, leftBehind, removeDir, until } from './testing';
+import { fakeSsh, leftBehind, type Program, removeDir, until } from './testing';
 
 const proc = (o: Partial<Running>): Running => ({ pid: 1, ppid: 0, exe: '', cmd: '', cwd: '', card: '', ...o });
 
@@ -174,28 +174,28 @@ test("ends what a card started in the folder, not the owner's or another card's;
     leftBehind(join(root, 'ws2')),
   ]);
   const all = [mine, retitled, others, owners, outside];
-  const ends = async (path: string, pids: number[], card?: string) => {
-    expect((await endProcessesIn(path, card)).toSorted()).toEqual(pids.toSorted());
-    await until(() => !pids.some(alive), 5000);
+  const ends = async (path: string, programs: Program[], card?: string) => {
+    expect((await endProcessesIn(path, card)).toSorted()).toEqual(programs.map((p) => p.pid).toSorted());
+    await until(() => !programs.some((p) => p.runs()), 5000);
   };
   try {
     await until(() => existsSync(ready), 5000);
     // on Windows each is told apart from an earlier process of its ID by its start
     if (!hosted) {
       const now = Date.now();
-      const started = (await localProcesses()).filter((p) => all.includes(p.pid)).map((p) => Math.abs(now - (p.started ?? 0)) < 60_000);
+      const started = (await localProcesses()).filter((p) => all.some((q) => q.pid === p.pid)).map((p) => Math.abs(now - (p.started ?? 0)) < 60_000);
       expect(started).toEqual(all.map(() => true));
     }
     await ends(hosted ? onHost('cardbox', ws) : ws, [others], 'card-b');
-    expect([mine, retitled, owners, outside].map(alive)).toEqual([true, true, true, true]);
+    expect([mine, retitled, owners, outside].map((p) => p.runs())).toEqual([true, true, true, true]);
     await ends(ws, [mine, retitled], 'card-a');
-    expect([owners, outside].map(alive)).toEqual([true, true]);
+    expect([owners, outside].map((p) => p.runs())).toEqual([true, true]);
     await ends(ws, [owners]);
-    expect(alive(outside)).toBe(true);
+    expect(outside.runs()).toBe(true);
   } finally {
     // the run's temp directory goes after the tests: on Windows not while a process works in it
-    for (const pid of all) if (alive(pid)) process.kill(pid, 'SIGKILL');
-    for (let i = 0; i < 50 && all.some(alive); i++) await Bun.sleep(100);
+    for (const p of all) p.end();
+    for (let i = 0; i < 50 && all.some((p) => p.runs()); i++) await Bun.sleep(100);
     // Windows lets go of a dead process's working directory a moment later
     await removeDir(root);
   }
@@ -211,15 +211,15 @@ test.skipIf(process.platform === 'win32')('a host ends processes as soon as they
   try {
     await until(() => existsSync(ready), 5000);
     // with the whole minute it would wait for one that stays
-    expect((await spawnOutput(['sh', '-c', endLine([goes], 60_000)], { timeout: 20_000 })).code).toBe(0);
-    expect(alive(goes)).toBe(false);
+    expect((await spawnOutput(['sh', '-c', endLine([goes.pid], 60_000)], { timeout: 20_000 })).code).toBe(0);
+    expect(goes.runs()).toBe(false);
     // one of them gone already does not cut the other's time short
     const start = performance.now();
-    await spawnOutput(['sh', '-c', endLine([goes, stays], 300)], { timeout: 20_000 });
+    await spawnOutput(['sh', '-c', endLine([goes.pid, stays.pid], 300)], { timeout: 20_000 });
     expect(performance.now() - start).toBeGreaterThan(300);
-    await until(() => !alive(stays), 5000);
+    await until(() => !stays.runs(), 5000);
   } finally {
-    for (const pid of [goes, stays]) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    for (const p of [goes, stays]) p.end();
     await removeDir(root);
   }
 }, 30_000);

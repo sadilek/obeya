@@ -9,10 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasSnapshot } from '../src/core/types';
 import { ownerHeaders } from '../src/server/owner';
+import { runs } from '../src/server/process-start';
 import { PATIENCE, removeDir, until } from '../src/server/testing';
 import { worked } from '../src/ui/cardState';
 import { ROOT } from './common';
-import { runs } from './scratch/process';
 
 const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));

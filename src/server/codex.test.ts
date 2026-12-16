@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { bareCommand, CodexLogins, codexRuntime, codexUsageOf, itemCalls, limitResets, modelsOf, nearestEffort, notLoggedIn, patchCalls, resolveCodexModel, WAIT_REFUSED } from './codex';
 import type { ToolCall } from './folder';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
-import { alive, removeDir, until } from './testing';
+import { alive } from './spawn';
+import { removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-codex.ts');
 const dirs: string[] = [];

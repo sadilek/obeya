@@ -3,8 +3,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeDir } from '../../../../src/server/testing';
-import { alive } from '../../../lib/process.ts';
+import { program, removeDir } from '../../../../src/server/testing';
 import { connect } from './browser.ts';
 
 // Real browsers, run with plain Node as the skill's commands are; each start takes about a second.
@@ -137,6 +136,7 @@ describe('browser skill', () => {
     const pid = session();
     expect(await browser(pid, 'start', '--window-size', '1000,700')).toContain('muted');
     const { port, pid: holder } = readState(pid);
+    const held = program(holder);
     expect(browserProcess(holder).command).toContain('--mute-audio');
     // start again in the same session: the same browser
     expect(await browser(pid, 'start')).toContain(`Already running on CDP port ${port}`);
@@ -158,7 +158,7 @@ describe('browser skill', () => {
 
     // the session ends: its browser goes with it
     sessions[0]!.kill();
-    await until(() => !alive(holder));
+    await until(() => !held.runs());
     expect(await answers(port)).toBe(false);
     expect(existsSync(state(pid))).toBe(false);
     expect(existsSync(state(pid).replace('.json', '.log'))).toBe(false);
@@ -224,12 +224,13 @@ describe('browser skill', () => {
     const b = session();
     await Promise.all([browser(a, 'start'), browser(b, 'start')]);
     const [sa, sb] = [readState(a), readState(b)];
+    const held = program(sa.pid);
     expect(sa.port).not.toBe(sb.port);
     await Promise.all([browser(a, 'open', 'data:text/html,<p>a</p>'), browser(b, 'open', 'data:text/html,<p>b</p>')]);
     expect(await Promise.all([browser(a, 'text'), browser(b, 'text')])).toEqual(['a', 'b']);
 
     expect(await browser(a, 'stop')).toBe('Browser stopped.');
-    expect(alive(sa.pid)).toBe(false);
+    expect(held.runs()).toBe(false);
     expect(await answers(sa.port)).toBe(false);
     await expect(browser(a, 'text')).rejects.toThrow('run `start` first');
     expect(await browser(b, 'text')).toBe('b');
