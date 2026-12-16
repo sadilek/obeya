@@ -29,9 +29,7 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    ElevenLabs credits; the others come from the clip cache in the render's `.work/`, so the render
    goes to its default directory `obeya-hero/` in the demo directory (`<demos>`: `~/demos` unless
    the demo settings name another), not a new one. The README's and the site's text is read the same
-   way: both name what the release adds that a newcomer should know. Both go public from `main`
-   before the release, so they mark what the released app lacks with "from the release after <last
-   version> on"; those marks go now.
+   way: both name what the release adds that a newcomer should know.
 3. The video, rendered whole from the release's code, with real agents whose run is recorded
    (`--record`), about ten minutes (`scripts/hero-video/README.md`), and its stills checked for the
    three failures the README names. A take on a busy machine stutters, so the render measures the
