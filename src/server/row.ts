@@ -1,7 +1,7 @@
 // What a card's row (`CardRow` in db.ts) stores in its JSON columns: the shape of each, and how it
 // is read.
 
-import type { AdoptedPr, ChangeRoute, Contribution, Demo, DemoKind, Entry, HeldChanges, Idea, Mock, NewRepo, NextStep, PageTags, PlannedPrototype, PrReviewEntry, PrWait, Question, SettledPart } from '../core/types';
+import type { Addendum, AdoptedPr, ChangeRoute, Contribution, Demo, DemoKind, Entry, HeldChanges, Idea, Mock, NewRepo, NextStep, PageTags, PlannedPrototype, PrReviewEntry, PrWait, Question, SettledPart } from '../core/types';
 import type { CardLanding } from '../core/config';
 import type { PullStopped } from './workspaces';
 
@@ -437,6 +437,12 @@ export interface Unheard {
   text: string;
   images: string[];
 }
+
+/**
+ * What another card's agent reported of the same matter (`CardRow.addenda`). An idea's agent hears
+ * it with its next message (`told` once it did), and so that it was taken back (`gone`, kept until then).
+ */
+export type StoredAddendum = Addendum & { told?: true; gone?: true };
 
 /**
  * Where the card's demo page stood when its worker last heard of it (`CardRow.page_heard`): going

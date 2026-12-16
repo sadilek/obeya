@@ -5,7 +5,7 @@ import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { MESSAGES, type Messages } from '../core/messages';
 import { clip } from '../core/text';
 import { failureReason } from './runtime';
-import type { Awaited, Entry, RestartReason, Snooze, Spot } from '../core/types';
+import type { Addendum, Awaited, Entry, Item, RestartReason, Snooze, Spot } from '../core/types';
 import { ownWords } from '../core/card';
 import type { DueRestart } from './workers';
 import { type Harness, HARNESS_NAMES } from '../core/agents';
@@ -251,3 +251,23 @@ export const outsideNote = (e: Entry) =>
 
 /** The text of an issue, marked off from what Obeya and the owner say. */
 export const outsideText = (body: string) => (body.trim() ? `<issue>\n${body.trim().replaceAll(/<\/?issue>/gi, '')}\n</issue>` : 'The issue has no text beyond its title.');
+
+/** What another card's agent reported of the card's matter (`Item.addenda`), as the card's agent hears it while it is at work. */
+export const addendumNote = (a: Pick<Addendum, 'from' | 'title' | 'text'>) =>
+  `The agent of another card, “${a.from.title}”, came upon the matter of your card too and proposed a card for it, “${a.title}”. Obeya made none and passes on to you what that proposal adds; take it in as part of your task:\n\n${a.text}`;
+
+/** What `addendumNote` passed on is another matter after all. */
+export const addendumGone = (a: Pick<Addendum, 'from' | 'title'>) =>
+  `What Obeya passed on to you from the card “${a.from.title}” (“${a.title}”) turned out to be another matter, which has a card of its own or was taken back: it does not belong to your task. Take back what you did for it alone.`;
+
+/** The same for an agent that only starts on the card: the additions below its text; '' where there are none. */
+export const addendaText = (card: Pick<Item, 'addenda'>) => {
+  const told = (card.addenda ?? []).filter((a) => a.text);
+  return told.length ? `The agents of other cards came upon the same matter. What they add to the text above, as part of the task:\n\n${told.map((a) => `- From “${a.from.title}”: ${a.text}`).join('\n')}` : '';
+};
+
+/** The card there already the card shares a part with, for its agent; '' for none. */
+export const overlapText = (card: Pick<Item, 'overlaps'>, tag: string) =>
+  card.overlaps
+    ? `${card.overlaps.objected ? 'It is close to another card but not the same:' : 'It shares a part with another card:'} ${tag ? `${tag} ` : ''}“${card.overlaps.card.title}”. ${card.overlaps.why} What only that card is about is not yours to do.`
+    : '';

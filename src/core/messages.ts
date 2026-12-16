@@ -396,6 +396,14 @@ const de = {
     proposesBuild: (reason: string) => `Schlägt vor, die Idee auf diesem Prototyp zu bauen: ${reason}`,
     proposedIdea: (title: string, canvas?: string) => `Idee vorgeschlagen${canvas ? ` auf der Leinwand „${canvas}“` : ''}: ${title}`,
     proposedCard: (title: string, canvas?: string) => `Aufgabe vorgeschlagen${canvas ? ` auf der Leinwand „${canvas}“` : ''}: ${title}`,
+    /** What the agent proposed as `title` is there already, on `card`: added to it (`adds`: with something it did not say), done there, or dismissed by the owner. */
+    foundThere: (title: string, card: string, how: 'adds' | 'same' | 'covered' | 'dismissed', why: string) =>
+      `Keine neue Karte für „${title}“: ${how === 'dismissed' ? `Du hast „${card}“ verworfen.` : how === 'covered' ? `Die Arbeit von „${card}“ deckt das ab.` : `„${card}“ gibt es schon${how === 'adds' ? ' und bekommt den Nachtrag' : ''}.`}${why ? ` ${why}` : ''}`,
+    /** The agent objects: what Obeya held for the same as `card` is something else, and gets its card. */
+    notTheSame: (title: string, card: string, why: string, takenBack: boolean) => `„${title}“ ist doch etwas anderes als „${card}“: ${why}${takenBack ? ' Der Nachtrag dort ist zurückgenommen.' : ''}`,
+    /** On a card whose agent is at work: another card's agent reported the same. */
+    alsoReported: (by: string, text?: string) => `Auch gemeldet von „${by}“.${text ? ` Nachtrag: ${text}` : ''}`,
+    reportTakenBack: (by: string) => `Die Meldung von „${by}“ gehört doch nicht zu dieser Karte.`,
     /** The agent's own earlier proposal, withdrawn or replaced (`by`: the proposal that takes its place). */
     withdrewProposal: (title: string, why?: string, by?: string) =>
       by ? `Ersetzt den Vorschlag „${title}“ durch „${by}“${why ? `: ${why}` : '.'}` : `Zieht den Vorschlag „${title}“ zurück${why ? `: ${why}` : '.'}`,
@@ -1026,6 +1034,11 @@ const en: Messages = {
     proposesBuild: (reason: string) => `Proposes building the idea on this prototype: ${reason}`,
     proposedIdea: (title: string, canvas?: string) => `Proposed an idea${canvas ? ` on the canvas “${canvas}”` : ''}: ${title}`,
     proposedCard: (title: string, canvas?: string) => `Proposed a task${canvas ? ` on the canvas “${canvas}”` : ''}: ${title}`,
+    foundThere: (title: string, card: string, how: 'adds' | 'same' | 'covered' | 'dismissed', why: string) =>
+      `No new card for “${title}”: ${how === 'dismissed' ? `you dismissed “${card}”.` : how === 'covered' ? `the work of “${card}” covers it.` : `“${card}” is there already${how === 'adds' ? ' and gets the addendum' : ''}.`}${why ? ` ${why}` : ''}`,
+    notTheSame: (title: string, card: string, why: string, takenBack: boolean) => `“${title}” is something else than “${card}” after all: ${why}${takenBack ? ' The addendum there is taken back.' : ''}`,
+    alsoReported: (by: string, text?: string) => `Also reported by “${by}”.${text ? ` Addendum: ${text}` : ''}`,
+    reportTakenBack: (by: string) => `What “${by}” reported does not belong to this card after all.`,
     withdrewProposal: (title: string, why?: string, by?: string) =>
       by ? `Replaces the proposal “${title}” by “${by}”${why ? `: ${why}` : '.'}` : `Withdraws the proposal “${title}”${why ? `: ${why}` : '.'}`,
     superseded: (by?: string, why?: string) =>

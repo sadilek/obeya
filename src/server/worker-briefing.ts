@@ -16,7 +16,7 @@ import { HOST_DIR, hostName, remote } from './hosts';
 import { fromJson, type StoredContribution } from './row';
 import { TO_OBEYA } from './to-obeya';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
-import { outsideNote, outsideText } from './worker-texts';
+import { addendaText, outsideNote, outsideText, overlapText } from './worker-texts';
 import type { AdoptStart } from './workspaces';
 
 
@@ -156,6 +156,7 @@ ${idea.idea.brief}` : '',
       );
     if (card.body.trim() && taskAuthor(card) === 'owner') parts.push('The owner wrote this task themselves.');
     if (card.mocks?.length) parts.push(mocksText(card.mocks));
+    parts.push(...[addendaText(card), overlapText(card, card.overlaps ? this.o.board.tagOf(card.overlaps.card.id) : '')].filter(Boolean));
     if (card.builtOn) parts.push(this.builtOnPrototype(card.builtOn, !!card.parent));
     // the card it follows up on may be on another canvas (a proposal from a worker there)
     const fromOn = (b: Board) => b.item(card.from!) ?? b.archived.entry(card.from!).find((i) => i.id === card.from);

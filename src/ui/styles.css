@@ -900,7 +900,7 @@ textarea.p-body:focus { border-color: var(--muted); }
 /* the scrolling box reaches 2px above its content: a box at the top keeps its top border inside the clip */
 .split-main { overflow: auto; min-height: 0; padding-right: 4px; padding-top: 2px; margin-top: -2px; scrollbar-gutter: stable; }
 .split-main > :first-child { margin-top: 0; }
-.split-main .question, .split-main .p-body-field, .split-main .p-body { max-width: none; }
+.split-main :is(.question, .p-body-field, .p-body, .addenda, .overlap-hint) { max-width: none; }
 .split-talk { display: flex; flex-direction: column; min-height: 0; }
 .split-talk .p-h { margin-top: 0; }
 /* a workstream's text in its plan doc, above what came of it (detail.tsx) */
@@ -915,6 +915,8 @@ textarea.p-body:focus { border-color: var(--muted); }
 /* a proposal's text box grows with the text (detail.tsx) and leaves the reason below it in view */
 .proposal-grid textarea.p-body { min-height: min(360px, calc(100vh - 440px)); max-height: calc(100vh - 440px); resize: none; }
 .proposal-grid .p-body-shown { min-height: min(360px, calc(100vh - 440px)); max-height: calc(100vh - 440px); overflow-y: auto; }
+/* what other cards' agents added below it shows with it, so the box takes no more than its text */
+.proposal-grid .split-main:has(.addenda) .p-body, .split-main:has(.addenda) .p-body { min-height: 96px; }
 .question.brief { border-color: var(--idea); background: color-mix(in srgb, var(--idea) 6%, transparent); }
 /* the settled part "Split off a task" builds, folded under the brief */
 .question.brief.settled { margin-top: 10px; }
@@ -924,6 +926,11 @@ textarea.p-body:focus { border-color: var(--muted); }
 .prototype-demo > summary .hint { font-weight: 400; }
 .prototype-demo[open] > summary { margin-bottom: 8px; }
 .question.proposal { border-style: dashed; border-color: var(--proposal); }
+.addenda { max-width: 76ch; margin-top: 12px; padding: 12px 14px; border-radius: 3px; background: var(--chip); font-size: 13.5px; line-height: 1.45; }
+.addenda > div { margin-top: 8px; }
+.addenda :is(.p-lead, .p-list) { margin-top: 2px; font-size: inherit; max-width: none; }
+.msg .addenda { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.overlap-hint { max-width: 76ch; margin: 12px 0; padding: 8px 14px; border: 1px solid color-mix(in srgb, var(--proposal) 45%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--proposal) 6%, transparent); font-size: 13.5px; line-height: 1.45; }
 .question.superseded { border-color: var(--proposal); background: color-mix(in srgb, var(--proposal) 6%, transparent); }
 .question.repo-down { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .check-toggle { font-weight: 600; }

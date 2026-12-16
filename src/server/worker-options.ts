@@ -10,6 +10,7 @@ import type { LiftNews } from './limits';
 import type { RepoSettings } from '../core/config';
 import type { TrustedProgram } from './app-command';
 import type { Board } from './board';
+import type { Duplicates } from './duplicates';
 import type { FolderWorkspaces } from './folder';
 import type { Forge } from './forge';
 import type { InputContext } from './learner';
@@ -46,6 +47,8 @@ export interface WorkerOptions {
   upstream?: () => UpstreamRef | undefined;
   /** The boards of the other canvases this Obeya runs: a worker proposes a card in their repositories too. */
   otherBoards?: () => Board[];
+  /** Who checks a proposal for a card on `board` against the cards there (duplicates.ts); without it every proposal becomes a card. */
+  duplicates?: (board: Board) => Duplicates | undefined;
   /** The worker reported the card's pull request: a demo shared before gets its link. */
   onPrOpened?: (cardId: string) => void;
   /**

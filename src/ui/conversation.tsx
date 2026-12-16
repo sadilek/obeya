@@ -3,18 +3,18 @@
 
 import { createContext, type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Item, Mock, Question, Spot } from '../core/types';
+import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Item, Mock, Question, Spot, TalkCard } from '../core/types';
 import { finished, LOG_PAGE, openQuestions, parseQuestion, pausableNow, started, taskAuthor } from '../core/card';
 import { mockPage } from '../core/frame';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { answerText, toggle } from '../core/answer';
 import { api, type Field, onCardEvent, onCardEventGone, onReconnect, storedFile } from './api';
 import { linkStoredFiles } from './storedFiles';
-import type { Act, Tell } from './cardSheet';
+import { type Act, Addenda, type Tell } from './cardSheet';
 import { PlayMark, StopMark } from './parts';
 import { holdsNotes } from '../core/queue';
 import { Body, Inline } from './markdown';
-import { ReplyBody } from './cardLink';
+import { NamedCards, ReplyBody } from './cardLink';
 import { goToMessage, Msg, onSought, Quote, Reading, tellable, useAnswer } from './message';
 import { useReportedHeight } from './frame';
 import { cardDraft, giveBack, questionsKey, updateDraft, useDraft } from './draft';
@@ -319,6 +319,8 @@ function Seed({ item, by, who }: { item: Item; by: string; who: string }) {
         <Body md={item.body} />
       </Fold>
       <Shots ids={item.images} />
+      {/* an idea shows them under its brief; what came in while its agent was at work stands where it did */}
+      {!item.idea && <Addenda item={item} />}
     </Msg>
   );
 }
@@ -372,7 +374,7 @@ function Line({
     <SnoozeLine item={snoozed} e={turn.e} at={stamp(turn.e.at)} />
   ) : turn.line ? (
     <div className={`note ev-${turn.e.kind}`} title={turn.e.code ? turn.e.text : undefined}>
-      {stamp(turn.e.at)} · <Linked text={eventText(turn.e)} />
+      {stamp(turn.e.at)} · <Linked text={eventText(turn.e)} cards={turn.e.created} />
       {turn.e.kind === 'error' && !explained && claudeLoginFailed(turn.e.text) && <Reauthenticate token={turn.e.token} />}
       {turn.e.kind === 'error' && !explained && codexLoginLost(turn.e.text) && <CodexLogin host={codexLoginLost(turn.e.text)!.host} />}
       {turn.e.kind === 'error' && !explained && geminiLoginLost(turn.e.text) && <Reauthenticate gemini={geminiLoginLost(turn.e.text)!} />}
@@ -383,13 +385,15 @@ function Line({
   );
 }
 
-/** A line's text with its addresses as links (the comment Obeya or the agent wrote on a pull request, say). */
-function Linked({ text }: { text: string }) {
+/** A line's text with its addresses as links (the comment Obeya or the agent wrote on a pull request, say), and the cards it names; an agent's words in it are Markdown, whose code marks go. */
+function Linked({ text, cards }: { text: string; cards?: TalkCard[] | undefined }) {
   return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).map((part, i) =>
     i % 2 ? (
       <a key={i} className="link" href={part} target="_blank" rel="noreferrer">
         {part.replace(/^https?:\/\/(www\.)?/, '')}
       </a>
+    ) : cards?.length ? (
+      <NamedCards key={i} text={part.replace(/`([^`]+)`/g, '$1')} created={cards} />
     ) : (
       part
     ),

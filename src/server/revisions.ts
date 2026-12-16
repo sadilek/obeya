@@ -14,7 +14,7 @@ import { imageNote, MAX_IMAGES } from './images';
 import { type AgentRuntime, readSession } from './runtime';
 import { toObeyaTool } from './to-obeya';
 import { messageOf } from '../core/text';
-import { outsideNote } from './worker-texts';
+import { addendaText, outsideNote } from './worker-texts';
 import { PROPOSAL_QUESTIONS, proposalQuestions, proposalTask } from './proposals';
 
 export interface RevisionOptions {
@@ -192,6 +192,7 @@ export class Revisions {
       `The proposal as it stands${p.idea ? ' (proposed as an idea)' : ''}:\n\n<title>${card.title}</title>\n\n<task>\n${card.body}\n</task>`,
       card.entry ? `${outsideNote(card.entry)} What you write in its place is the task as the owner wants it: name the issue in it.` : '',
       p.reason ? `Why it was proposed (for the owner only): ${p.reason}` : '',
+      card.addenda?.some((a) => a.text) ? `${addendaText(card)}\n\nThis goes to its agent below the task as it is; the task need not repeat it.` : '',
       card.retro ? `The work retrospective proposed it, resting on: ${card.retro}` : '',
       p.questions.length
         ? `Its questions to the owner:\n${p.questions.map((q) => `- ${q.text}${q.options.length ? ` (options: ${q.options.join(' / ')}${q.multiple ? '; several may be chosen' : ''})` : ''}`).join('\n')}`

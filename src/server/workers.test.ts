@@ -468,7 +468,7 @@ describe('workers', () => {
     const result = s.call('ask', { question: 'Soll das Video Ton haben?', options: ['Ja', 'Nein'] }) as string;
     expect(result).not.toContain('without further work');
     expect(result).toContain('your question waits for the owner on the card');
-    expect(result).toContain('Answer them with reply where they call for an answer');
+    expect(result).toContain("Answer the owner's words with reply where they call for an answer");
     expect(result).toContain('ask it anew');
     expect(result).toContain('Bitte vorher auf main rebasen.');
     // the note stands below the question, where the worker read it, and the step's context carries it no more

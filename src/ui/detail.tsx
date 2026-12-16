@@ -25,7 +25,7 @@ import { makingWords, newRepoWords, type RepoChoice, RepoPick, useRepoChoice } f
 import { ClockMark, SnoozeMenu, snoozeWho } from './snooze';
 import { kindLabel, snoozeWhen, stateLabel, t } from './strings';
 import { agentWorks, ownerField, talkAlone, waitsFirstStart, worked as isWorked } from './cardState';
-import { type Act, type ActDone, CardAgentPick, CardMachinePick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
+import { type Act, type ActDone, Addenda, CardAgentPick, CardMachinePick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, OverlapHint, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
 import { ApproveReview, Findings, heldUpBy, useUnsentComments, useUnsentDecisions } from './review';
 import { IdeaView, PrototypeDemos } from './idea';
 import { Conversation, Fold, LastFailure, Mocks, Split, Talk, TalkColumn, useOpenQuestions, wordsField } from './conversation';
@@ -239,7 +239,9 @@ function ProposalView({ item, all, from, act, listener, onTell, editable, repo, 
         cite={cardDraft(item.id)}
         main={
           <>
+            <OverlapHint item={item} />
             {editable ? <ManualFields item={item} repos={repos} choice={choice} onEdit={onEdit} grow /> : <CardText item={item} />}
+            <Addenda item={item} />
             {/* which of the owner's screenshots go with the task, by their hand or the reviser's pick */}
             {!!item.images?.length && <p className="hint">{t.proposalShots}</p>}
             {!idea && <StartAt item={item} act={act} />}
@@ -501,7 +503,13 @@ function TaskView(v: View) {
 
       <LastFailure item={item} />
 
-      {item.state === 'planned' && !worked && !waits && text({ fresh: true })}
+      {item.state === 'planned' && !worked && !waits && (
+        <>
+          <OverlapHint item={item} />
+          {text({ fresh: true })}
+          <Addenda item={item} />
+        </>
+      )}
 
       {/* what the card changed in a folder without git stays in view: in its left column, or above its conversation where it has none */}
       {worked && inFolder && talkAlone(item) && <FolderBox item={item} diff={change.diff} />}
@@ -510,7 +518,9 @@ function TaskView(v: View) {
           main={
             <>
               <QueueBox item={item} all={all} repo={v.repo} pools={v.pools} act={act} onClones={v.onClones} />
+              <OverlapHint item={item} />
               {text({ fresh: true, grow: true })}
+              <Addenda item={item} />
             </>
           }
           talk={<TaskTalk item={item} act={act} onTell={v.onTell} />}
@@ -786,6 +796,7 @@ function TaskResult({ v, diff, tab, onTab, autoplay }: { v: View; diff: CardDiff
           ) : (
             <Body md={item.body} />
           )}
+          <Addenda item={item} />
         </div>
       )}
       {/* what landed of a workstream the plan doc keeps open comes first: the demo below shows it */}

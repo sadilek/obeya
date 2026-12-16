@@ -21,9 +21,11 @@ visible on a card.
   card. Picks travel apart from the owner's words: the worker reads `They picked “…”.` and below it
   what they `added in their own words`; the log keeps both as one text, picks first. An answer
   stands in the conversation at once and leaves the card open.
-- `propose_card(title, task, reason, idea?, questions?, replaces?, start_at?, repo?)` and
+- `propose_card(title, task, reason, idea?, questions?, replaces?, distinct?, start_at?, repo?)` and
   `withdraw_proposal(title, why, replaced_by?)` (see Proposals): something it noticed outside its
-  task, instead of doing it, or a follow-up due later (`start_at`). `repo` exists wherever Obeya
+  task, instead of doing it, or a follow-up due later (`start_at`). It returns once Obeya has compared
+  the proposal with the cards there, after up to 90 seconds, so a harness must not cut a tool call off
+  before that; `distinct(card, why)` objects to its result (see A proposal another card is about already). `repo` exists wherever Obeya
   runs more than one repository: its description lists the ids and paths of the canvas's own and,
   by canvas, those of the other canvases.
 - `ready_for_review(summary, demo, files, pull_requests)`, whose summary is the report the owner
@@ -109,7 +111,8 @@ the retrospective, the work retrospective). The stopped turn is neither an error
 words meanwhile wait for its next turn. Where the agent waits says until when: under a looked-up
 question "Usage limit · looks this up by itself at 19:20", on a card's face and in its bubble
 "Usage limit · continues at 19:20". After a restart they resume their work and wait anew; ending the
-session (pausing the agent, parking the idea) ends the wait. Two do not wait: a demo page shared
+session (pausing the agent, parking the idea) ends the wait. Three do not wait: the check whether a
+proposal is there already (its card appears unchecked), a demo page shared
 without the worker's text (it takes the card's title and the summary's start) and the draft of a
 wish, whose owner waits in the dialog (see Wishes for Obeya's makers). Obeya's chat: see
 Confirmation and undo.

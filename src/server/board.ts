@@ -15,7 +15,7 @@ import { cardNumbersIn, cardTag } from '../core/card-number';
 import type { Language } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
-import { type CanvasInfo, type CanvasSnapshot, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
+import { type CanvasInfo, type Addendum, type CanvasSnapshot, type Overlap, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
 import { TurnClock } from './turn-clock';
 import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, openIdea, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
@@ -28,8 +28,9 @@ import { docOfRef, keyOfRef, repoOfRef, workstreamRef } from './plan-ref';
 import { PageNotice } from './shared-pages';
 import { Archive } from './archive';
 import { PlanFollower } from './plan-follow';
-import { fromJson, type PausedState, type Shipped, type StoredContribution, type StoredDeps, type StoredEntry, type StoredIdea, type StoredNewRepo, type StoredThread, toJson } from './row';
+import { fromJson, type PausedState, type Shipped, type StoredAddendum, type StoredContribution, type StoredDeps, type StoredEntry, type StoredIdea, type StoredNewRepo, type StoredThread, toJson } from './row';
 import type { Images } from './images';
+import { addendumGone, addendumNote } from './worker-texts';
 import { clip, messageOf, oneLine } from '../core/text';
 
 /** A card's place in the queue where it waits behind other cards; none otherwise. */
@@ -471,11 +472,11 @@ export class Board {
     return events.map((e) => (e.created?.length ? { ...e, created: this.resolveCreated(e.created, locs) } : e));
   }
 
-  /** Invalidates the cached snapshot when any card linked from this canvas's chat changed on another canvas (archived, deleted, restored, moved). */
+  /** Invalidates the cached snapshot when any card linked from this canvas's chat or its cards (`withLinks`) changed on another canvas (archived, deleted, restored, moved). */
   refreshLinked(cardIds: string[]) {
     if (!cardIds.length || !this.cache) return;
     const set = new Set(cardIds);
-    if (this.cache.talk.some((x) => x.created?.some((c) => set.has(c.id)))) this.changed();
+    if (this.cache.talk.some((x) => x.created?.some((c) => set.has(c.id))) || this.cache.items.some((i) => i.addenda?.some((a) => set.has(a.from.id)) || (i.overlaps && set.has(i.overlaps.card.id)))) this.changed();
   }
 
   /**
@@ -691,14 +692,15 @@ export class Board {
   /**
    * An agent's proposal from card `fromId`: in the repository it names (`p.repo`), else in that card's,
    * placed below that card, or at the nearest free spot; its text for the agent that takes it on, and
-   * apart from it why and what the owner has to decide.
+   * apart from it why and what the owner has to decide; `overlaps`, the card there already it shares
+   * a part with.
    */
-  propose(fromId: string, p: { title: string; task: string; reason?: string; idea?: boolean; questions?: Question[]; startAt?: string; repo?: string }): Item {
+  propose(fromId: string, p: { title: string; task: string; reason?: string; idea?: boolean; questions?: Question[]; startAt?: string; repo?: string; overlaps?: Overlap }): Item {
     if (p.repo !== undefined) this.checkRepo(p.repo);
     const items = this.items();
     const from = items.find((i) => i.id === fromId);
     const at = from ? this.nearFree(items, below(boundsOf(from, items))) : this.freeSpot();
-    const proposal = proposalOf(p);
+    const proposal: Proposal = { ...proposalOf(p), ...(p.overlaps ? { overlaps: p.overlaps } : {}) };
     const [row] = this.store.insert([
       {
         canvas_id: this.canvas.id,
@@ -748,6 +750,89 @@ export class Board {
     const { superseded, ...proposal } = fromJson(row.proposal) ?? { questions: [] };
     if (!superseded) throw new BadRequest('notSuperseded', 'its agent has not withdrawn or replaced this card');
     this.setProposal(id, proposal);
+  }
+
+  // ---------------------------------------------------------------- the same matter reported twice (duplicates.ts)
+
+  /**
+   * The repository's tasks and ideas that were finished, or that the owner dismissed, deleted or
+   * archived unfinished, since `since`: when, which of the two, and what its worker last handed over. What its own agent took back is
+   * not among them: the owner decided nothing about it.
+   */
+  overSince(repo: string, since: string): { item: Item; at: string; dismissed: boolean; summary?: string }[] {
+    const gone = this.store.goneSince(this.canvas.id, since);
+    const at = new Map(gone.map((r) => [r.id, (r.deleted_at ?? r.archived_at)!]));
+    const deleted = gone.filter((r) => r.deleted_at && !r.plan_ref && !fromJson(r.proposal)?.superseded).map((r) => this.itemOf(r));
+    const archived = this.archived.entries(gone.filter((r) => !r.deleted_at).map((r) => r.id));
+    const all = [...this.items().filter((i) => finished(i.state)), ...archived, ...deleted].filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && i.title.trim());
+    const changed = this.store.stateChanged(all.filter((i) => finished(i.state)).map((i) => i.id));
+    return all
+      .map((item) => (finished(item.state) ? { item, at: changed.get(item.id) ?? item.changedAt ?? '', dismissed: false } : { item, at: at.get(item.id) ?? at.get(item.parent ?? '') ?? '', dismissed: true }))
+      .filter((x) => x.at >= since)
+      .map((x) => {
+        // a deleted one is not the board's to read any more (`summary`)
+        const summary = fromJson(this.store.card(x.item.id)?.detail ?? null)?.summary;
+        return summary ? { ...x, summary } : x;
+      });
+  }
+
+  /**
+   * Another card's agent reported the matter of card `id` too: the card keeps who did and what it
+   * adds (`a.text`). Its worker, once it has started, hears the addition with its next step, and the
+   * report stands in its conversation; an idea's agent hears it with its next message (explorers.ts).
+   * A card that reported it before, or whose agent proposed this one, is noted again only with something to add.
+   */
+  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text'>) {
+    const row = this.own(id);
+    const all = fromJson(row.addenda) ?? [];
+    if (!a.text && (row.from_id === a.from.id || all.some((x) => x.from.id === a.from.id && !x.gone))) return;
+    const working = row.state === 'working' || row.state === 'waiting';
+    const addendum: StoredAddendum = { id: crypto.randomUUID(), ...a, at: new Date().toISOString(), ...(working ? { noted: true } : {}) };
+    this.work(id, { addenda: toJson([...all, addendum]), ...(working && a.text ? { unheard: toJson([...(fromJson(row.unheard) ?? []), { said: [], text: addendumNote(addendum), images: [] }]) } : {}) });
+    if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), { created: [a.from] });
+  }
+
+  /**
+   * The agent of card `fromId` says that what it proposed as `title` is not what card `id` is about,
+   * or takes that proposal back: what went to the card for it goes again (the latest of that title;
+   * with `any`, else its latest at all), and an agent that has heard it hears that it is not part of
+   * its task. Says whether there was any.
+   */
+  takeBackAddendum(id: string, fromId: string, title: string, any = false): boolean {
+    const row = this.own(id);
+    const all = fromJson(row.addenda) ?? [];
+    const mine = all.filter((a) => a.from.id === fromId && !a.gone);
+    const a = mine.findLast((x) => titleKey(x.title) === titleKey(title)) ?? (any ? mine.at(-1) : undefined);
+    if (!a) return false;
+    const rest = all.filter((x) => x !== a);
+    const kept = (list: StoredAddendum[]) => (list.length ? toJson<StoredAddendum[]>(list) : null);
+    const state = stateOf(row);
+    if (state === 'idea') this.work(id, { addenda: kept(a.told && a.text ? all.map((x) => (x === a ? { ...a, gone: true } : x)) : rest) });
+    else if (state === 'planned' || state === 'proposal' || finished(state)) this.work(id, { addenda: kept(rest) });
+    else {
+      const unheard = fromJson(row.unheard) ?? [];
+      const waiting = unheard.filter((u) => u.text !== addendumNote(a));
+      const heard = !!a.text && waiting.length === unheard.length;
+      if (heard) waiting.push({ said: [], text: addendumGone(a), images: [] });
+      this.work(id, { addenda: kept(rest), unheard: waiting.length ? toJson(waiting) : null });
+      this.log(id, 'state', 'obeya', this.t.worker.reportTakenBack(a.from.title), { created: [a.from] });
+    }
+    return true;
+  }
+
+  /** The cards of this canvas that hold a report of card `fromId`'s agent. */
+  reportedFrom(fromId: string): { card: string; title: string }[] {
+    return this.store.cards(this.canvas.id).flatMap((r) => (fromJson(r.addenda) ?? []).filter((a) => a.from.id === fromId && !a.gone).map((a) => ({ card: r.id, title: a.title })));
+  }
+
+  /** What an idea's agent has not heard yet of what other cards' agents reported of it, as the note it gets with its next message; it has heard it then. */
+  addendaNews(id: string): string {
+    const all = fromJson(this.own(id).addenda) ?? [];
+    const news = all.filter((a) => a.text && (a.gone || !a.told));
+    if (!news.length) return '';
+    const now = all.filter((a) => !a.gone).map((a) => ({ ...a, told: true as const }));
+    this.work(id, { addenda: now.length ? toJson(now) : null });
+    return news.map((a) => (a.gone ? addendumGone(a) : addendumNote(a))).join('\n\n');
   }
 
   /** The open proposal `id` and what it proposes; a card that is no proposal is refused. */
@@ -1139,7 +1224,7 @@ export class Board {
     // the task keeps the issue it came from, whose author's words it has; under the note it is no more
     const { under: _, picked: __, ...entry } = fromJson(row.entry) ?? ({} as StoredEntry);
     // an agent's proposal keeps that it was one: its task is not the owner's words; Obeya's setup card is as if the owner made it
-    const kept = proposal && !proposal.setup && !row.entry && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), questions: [] });
+    const kept = proposal && !proposal.setup && !row.entry && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), ...(proposal.overlaps ? { overlaps: proposal.overlaps } : {}), questions: [] });
     const questions = proposal?.questions ?? [];
     this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', questions, validPicks(questions, picks), this.t), proposal: kept || null, ...(row.entry ? { entry: toJson<StoredEntry>(entry) } : {}) });
     this.pickedAlong(id, questions, picks);
@@ -1273,7 +1358,7 @@ export class Board {
     // what the owner said meanwhile is the next rework's
     const next = done?.next?.length ? { revising: merged(done.next) } : {};
     // when it starts is the owner's to change, not the reviser's
-    const proposal: Proposal = p ? { ...proposalOf({ ...p, startAt: was.startAt }), ...(was.acceptAfterRevision ? { acceptAfterRevision: was.acceptAfterRevision } : {}), ...(was.setup ? { setup: was.setup } : {}) } : was;
+    const proposal: Proposal = p ? { ...proposalOf({ ...p, startAt: was.startAt }), ...(was.acceptAfterRevision ? { acceptAfterRevision: was.acceptAfterRevision } : {}), ...(was.setup ? { setup: was.setup } : {}), ...(was.overlaps ? { overlaps: was.overlaps } : {}) } : was;
     this.setProposal(
       id,
       { ...proposal, ...next },
@@ -1575,6 +1660,7 @@ export class Board {
     items = this.withPrototypes(items);
     items = this.withProjectSpend(items);
     items = this.withElsewhere(items, rows);
+    items = this.withLinks(items);
     // a machine the card's repository has no more (the host left the configuration, the card went to another repository) is no choice
     items = items.map((i) => {
       if (!i.machine) return i;
@@ -1644,6 +1730,19 @@ export class Board {
     let held: { until: string; outage: boolean } | undefined;
     for (const [k, h] of this.limits) if ((k === key || k.startsWith(`${key}#`)) && (!held || h.until > held.until)) held = h;
     return held ? { limitedUntil: held.until, ...(held.outage ? { limitedByOutage: true as const } : {}) } : {};
+  }
+
+  /** The cards that a card's addenda came from, and the one it overlaps with, as they stand now (`resolveCreated`). */
+  private withLinks(items: Item[]): Item[] {
+    const ids = items.flatMap((i) => [...(i.addenda ?? []).map((a) => a.from.id), ...(i.overlaps ? [i.overlaps.card.id] : [])]);
+    if (!ids.length) return items;
+    const locs = this.store.cardLocations([...new Set(ids)]);
+    const now = (c: TalkCard) => this.resolveCreated([c], locs)[0]!;
+    return items.map((i) =>
+      i.addenda || i.overlaps
+        ? { ...i, ...(i.addenda ? { addenda: i.addenda.map((a) => ({ ...a, from: now(a.from) })) } : {}), ...(i.overlaps ? { overlaps: { ...i.overlaps, card: now(i.overlaps.card) } } : {}) }
+        : i,
+    );
   }
 
   /** Cards that come from a card on another canvas name it, with that canvas. */
@@ -2342,6 +2441,7 @@ export class Board {
     const list = (r: CardRow) => (fromJson(r.images) ?? []);
     const images = [...new Set([first, ...rest].flatMap(list))];
     const notes = [first, ...rest].flatMap((r) => (fromJson(r.unheard) ?? []));
+    const addenda = [first, ...rest].flatMap((r) => (fromJson(r.addenda) ?? []));
     const gone = new Set(others);
     // started ones waiting in the queue: the merged task waits for what any of them waited for, in the place of the one queued first
     const queued = [first, ...rest].map(waitOf).filter((q) => !!q);
@@ -2350,7 +2450,7 @@ export class Board {
     const buildsOn = merged(queued.flatMap((q) => q.buildsOn ?? []));
     const manualWait = merged(queued.flatMap((q) => q.manualWait ?? []));
     const queue = behind.length ? toJson<Queue>({ behind, reason: queued[0]!.reason, ...(buildsOn.length && { buildsOn }), ...(manualWait.length && { manualWait }), since: queued.map((q) => q.since).sort()[0]! }) : null;
-    this.store.update(keep, { title, body, images: images.length ? toJson(images) : null, ...(notes.length ? { unheard: toJson(notes) } : {}), ...(queue ? { queue } : {}), entry: issue ? toJson<StoredEntry>({ ...issue, own: true }) : null });
+    this.store.update(keep, { title, body, images: images.length ? toJson(images) : null, ...(notes.length ? { unheard: toJson(notes) } : {}), ...(addenda.length ? { addenda: toJson(addenda) } : {}), ...(queue ? { queue } : {}), entry: issue ? toJson<StoredEntry>({ ...issue, own: true }) : null });
     for (const r of this.store.cards(this.canvas.id)) {
       if (r.from_id && gone.has(r.from_id) && r.id !== keep) this.store.update(r.id, { from_id: keep });
       // a card that waited for one that goes waits for the merged task instead

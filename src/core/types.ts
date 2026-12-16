@@ -201,6 +201,10 @@ export interface Item {
   entry?: Entry;
   /** An accepted proposal its agent withdrew or replaced since, while the card is not finished: the owner removes it or keeps it. */
   superseded?: Superseded;
+  /** What other cards' agents reported of the same matter, in place of cards of their own (duplicates.ts), the first first. */
+  addenda?: Addendum[];
+  /** An agent's proposal that shares a part with a card there already: which, and what the two have in common. */
+  overlaps?: Overlap;
   /** The repository the card belongs to (an id from the canvas's `repos`). */
   repo: string;
   /**
@@ -478,6 +482,34 @@ export interface Proposal {
    * the Configuration dialog makes.
    */
   setup?: true;
+  /** A card there already it shares a part with (`Item.overlaps`); it stays with the card once accepted. */
+  overlaps?: Overlap;
+}
+
+/**
+ * The same matter as the card's, reported by another card's agent: it proposed a card for it, and
+ * Obeya added what that proposal knew to this card instead (duplicates.ts).
+ */
+export interface Addendum {
+  id: string;
+  /** The card whose agent reported it. */
+  from: TalkCard;
+  /** The title of the card it proposed. */
+  title: string;
+  /** What it knows that the card did not say; none where it only reported the same. */
+  text?: string;
+  at: string;
+  /** The card's worker was at work already: its conversation shows the report where it came in. */
+  noted?: true;
+}
+
+/** A card an agent's proposal shares a part with. */
+export interface Overlap {
+  card: TalkCard;
+  /** What they have in common and what only the proposal is about. */
+  why: string;
+  /** Obeya held the two for the same; the proposing agent objected, `why` its reason. */
+  objected?: true;
 }
 
 /**

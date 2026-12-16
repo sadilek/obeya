@@ -28,6 +28,40 @@ questions; "Accept as a task" plans it as a task. "Discuss as an idea" on a prop
 makes it an open idea the same way, whose agent hears that it was proposed to be built and the owner
 wants to think it through first; by voice, „erst als Idee besprechen“.
 
+#### A proposal another card is about already
+
+Agents at work at the same time come upon the same fault, so before a worker's proposal becomes a
+card, a read-only session of the small jobs' group compares it with the repository's open cards
+(proposals, ideas, planned, at work, waiting; workstreams too) and those finished or dismissed in the
+last three days, on whichever canvas the repository is. It gets the proposal's start time, the card it
+comes from and the proposal it replaces, reads a card whole before it calls the proposal its
+duplicate, and is told that in doubt a proposal is new: a wrong duplicate loses a finding. What comes
+of it:
+
+- **New:** the card appears.
+- **It shares a part with a card:** the card appears with that card's link and what the two have in
+  common, which its agent reads too. A follow-up (checking again later, going on from finished work)
+  is new, no duplicate.
+- **A card is about the same:** no new card. A proposal, an idea or a planned card gets what the
+  proposal adds under its text, apart from it, under "Also reported by …" with a link to each card
+  whose agent reported it, and its agent reads that with the task; an idea's agent that has begun
+  hears it with its next message, a worker at work with its next step, where it stands in the
+  conversation. With nothing to add, the card only says who reported it too. Work handed over or
+  finished gets nothing added, and makes a proposal a duplicate only where it covers all of it. What
+  the owner dismissed does not come back as another agent's proposal within the three days. Either
+  way the proposing card's conversation says with a link where the finding went.
+
+The worker waits for the result, which is the tool call's: the number of the card that is there, its
+state, and why the two are the same. Where it disagrees, it proposes again with `distinct` (that
+card's number and why its own is something else): the card appears unchecked with the reason, what was
+added to the other card is taken back, and an agent that has heard it hears that it is not its task.
+Withdrawing a proposal that became an addendum takes the addendum back.
+
+Proposals for one repository are checked one after the other, so that of several made at once the
+later ones meet the first. A check that takes more than 90 seconds, the wait for those before it
+included, fails, or meets the usage limit lets the card appear unchecked. The owner's own cards, and
+proposals from the forge and of Obeya's, are not checked.
+
 #### A proposal that starts later
 
 A follow-up that can only be done later (whether a bank has registered a form, two weeks on) is a
@@ -337,6 +371,12 @@ sheet), lists its decisions and links the idea or task its plan doc came from (s
 - **A proposal is written for the next worker, with its reason and questions apart.** Rejected: one
   first-person text with the questions buried in it, which went to the next worker as if the owner
   had written it.
+- **Obeya checks a proposal for duplicates, and its agent can object** (2026-12-16). Duplicates came
+  from agents that reported the same fault within minutes. Rejected: the agent looking the cards up
+  itself (two proposals came eight seconds apart, and it would hang on every harness following the
+  instruction); the check deciding alone (a fault that only looks alike would be lost); a card marked
+  "probably a duplicate" (the cards still pile up). Over a canvas with about a hundred cards to
+  compare, a check took 5 seconds on average, 13 at most.
 - **A proposal the owner talks about is rewritten by an agent of its own** (2026-10-06). Rejected:
   the proposing worker (may be gone or busy) and the Coordinator's quick turn (a whole card text
   would slow every confirmation).

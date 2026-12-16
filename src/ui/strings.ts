@@ -709,6 +709,13 @@ const de = {
   acceptedIdea: 'Vorschlag als Idee übernommen; der Agent eröffnet die Diskussion.',
   dismissed: 'Vorschlag verworfen.',
   /** An accepted proposal its agent withdrew or replaced since. */
+  /** What other cards' agents reported of the same matter, and the card there already a proposal shares a part with. */
+  addenda: {
+    by: (n: number) => (n === 1 ? 'Auch gemeldet von 1 Karte' : `Auch gemeldet von ${n} Karten`),
+    text: 'Nachtrag:',
+    overlaps: (title: string) => `Überschneidet sich mit „${title}“:`,
+    objected: (title: string) => `Obeya hielt das für dasselbe wie „${title}“. Der Agent widerspricht:`,
+  },
   superseded: {
     by: (title: string) => `Der vorschlagende Agent hat diese Karte ersetzt durch „${title}“.`,
     withdrawn: 'Der vorschlagende Agent hat diese Karte zurückgezogen.',
@@ -1648,7 +1655,7 @@ const de = {
         coordinator: { name: 'Obeya', hint: 'Befehle, Planung, Nachschlagen, Projekt-Agenten, Lernen' },
         worker: { name: 'Agenten an Aufgaben', hint: 'bauen die Aufgaben' },
         explorer: { name: 'Explorations-Agenten', hint: 'denken Ideen mit dir durch' },
-        chores: { name: 'Kleine Aufgaben', hint: 'Arbeitsrückschau, Text geteilter Demos, Titel von Aufgaben ohne einen' },
+        chores: { name: 'Kleine Aufgaben', hint: 'Vorschläge auf Doppelte prüfen, Arbeitsrückschau, Text geteilter Demos, Titel von Aufgaben ohne einen' },
       } satisfies Record<AgentRole, { name: string; hint: string }>,
       models: { default: 'Claude Code Standard', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' } satisfies Record<AgentModel, string>,
       efforts: { low: 'niedrig', medium: 'mittel', high: 'hoch', xhigh: 'sehr hoch', max: 'maximal' } satisfies Record<AgentEffort, string>,
@@ -3276,6 +3283,12 @@ const en: Strings = {
   acceptedLater: (when: string) => `Proposal accepted; it starts ${when}.`,
   acceptedIdea: 'Proposal accepted as an idea; the agent opens the discussion.',
   dismissed: 'Proposal dismissed.',
+  addenda: {
+    by: (n: number) => (n === 1 ? 'Also reported by 1 card' : `Also reported by ${n} cards`),
+    text: 'Addendum:',
+    overlaps: (title: string) => `Overlaps with “${title}”:`,
+    objected: (title: string) => `Obeya held this for the same as “${title}”. The agent objects:`,
+  },
   superseded: {
     by: (title: string) => `The agent that proposed this card replaced it by “${title}”.`,
     withdrawn: 'The agent that proposed this card withdrew it.',
@@ -4136,7 +4149,7 @@ const en: Strings = {
         coordinator: { name: 'Obeya', hint: 'commands, planning, look-ups, project agents, learning' },
         worker: { name: 'Agents on tasks', hint: 'build the tasks' },
         explorer: { name: 'Exploration agents', hint: 'think ideas through with you' },
-        chores: { name: 'Small jobs', hint: 'work retrospective, text of shared demos, titles of tasks without one' },
+        chores: { name: 'Small jobs', hint: 'checking proposals for duplicates, work retrospective, text of shared demos, titles of tasks without one' },
       },
       models: { default: 'Claude Code default', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' },
       efforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'very high', max: 'maximum' },

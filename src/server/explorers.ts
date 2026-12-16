@@ -22,7 +22,7 @@ import { clip, tooLong, oneLine } from '../core/text';
 import { openIdea } from '../core/card';
 import { folderPath } from './new-repo';
 import { snoozeTarget } from './snooze-args';
-import { metNote, outsideNote, outsideText, snoozedUntil, wokeNote } from './worker-texts';
+import { addendaText, metNote, outsideNote, outsideText, overlapText, snoozedUntil, wokeNote } from './worker-texts';
 
 export interface ExplorerOptions {
   board: Board;
@@ -285,7 +285,10 @@ export class Explorers {
     // the owner's words let an agent about to pause after its reply go on, as they do a paused one
     if (owner && this.o.board.row(card.id).pausing) this.o.board.pauseTakenBack(card.id);
     const live = this.live.get(card.id);
-    const message = this.woken(card.id, live, text, owner, o.woke);
+    // what other cards' agents reported of the idea since its agent last heard goes first; a session from scratch reads it in its briefing
+    const news = this.o.board.addendaNews(card.id);
+    const woken = this.woken(card.id, live, text, owner, o.woke);
+    const message = news && (live || this.o.board.row(card.id).session_id) ? `${news}\n\n---\n\n${woken}` : woken;
     if (live) {
       // queued, it goes in with whatever else came, which may well need a reply
       live.queue.push({ text: message, images, said });
@@ -687,6 +690,8 @@ export class Explorers {
       `The idea: “${card.title}”.`,
       card.entry && outsideNote(card.entry),
       card.body.trim() && (card.entry ? outsideText(card.body) : `${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`),
+      addendaText(card),
+      overlapText(card, card.overlaps ? this.o.board.tagOf(card.overlaps.card.id) : ''),
       shots.length ? `The owner attached ${shots.length === 1 ? 'a screenshot' : `${shots.length} screenshots`} to the card (shown with this message; files: ${shots.join(', ')}).` : '',
       `Decisions on cards without a project so far:\n${decisionLog(this.o.board.decisions(null))}`,
       this.standing(card, said),

@@ -10,6 +10,13 @@ import { MESSAGES } from '../core/messages';
 let id = 0;
 const ev = (kind: CardEvent['kind'], author: CardEvent['author'], text: string): CardEvent => ({ id: ++id, cardId: 'c', at: '2026-10-01T10:00:00Z', kind, author, text });
 
+test('where an agent’s finding went, and what another card reported, stands in the conversation as a line, not among the steps', () => {
+  const read = ev('activity', 'worker', 'Reads settings.ts');
+  const went: CardEvent = { ...ev('state', 'obeya', MESSAGES.en.worker.foundThere('Flaky test', 'Settings test fails', 'adds', 'The same test.')), created: [{ id: 'x', title: 'Settings test fails' }] };
+  const { shown, pending } = talkTurns([read, went]);
+  expect([shown, pending]).toEqual([[{ e: went, steps: [], line: true }], [read]]);
+});
+
 test("an idea's conversation folds the agent's steps under the reply they led to", () => {
   const owner = ev('talk', 'owner', 'Was meinst du?');
   const read = ev('activity', 'explorer', 'Liest server/board.ts');

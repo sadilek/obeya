@@ -6,7 +6,7 @@ import type { CardAgent } from '../core/agents';
 import type { RepoCommands } from '../core/config';
 import type { CardFile } from '../core/files';
 import type { PlanDoc } from '../core/plan-doc';
-import type { ApproveAfter, Detail, HeldComment, Json, LandedState, PageHeard, PausedState, PrState, Scope, Shipped, StoredContribution, StoredDemo, StoredDeps, StoredEntry, StoredIdea, StoredNewRepo, StoredPrototype, StoredShare, StoredThread, Unheard } from './row';
+import type { ApproveAfter, Detail, HeldComment, Json, LandedState, PageHeard, PausedState, PrState, Scope, Shipped, StoredAddendum, StoredContribution, StoredDemo, StoredDeps, StoredEntry, StoredIdea, StoredNewRepo, StoredPrototype, StoredShare, StoredThread, Unheard } from './row';
 
 /** Where a page of the archive ends (`Store.archivePage`): the last card's archiving, creation and id. */
 export interface ArchiveCursor {
@@ -104,6 +104,8 @@ export interface CardRow {
   retro: string | null;
   /** While a worker's proposal waits: an idea or a task, why, the questions to decide. */
   proposal: Json<Proposal> | null;
+  /** What other cards' agents reported of the same matter (`Item.addenda`). */
+  addenda: Json<StoredAddendum[]> | null;
   /** The plan docs (plan references) the landed work of a card that was an idea added. */
   plan_docs: Json<string[]> | null;
   /** Prototypes only: how it ended (`end`, once archived) and its worker's proposal to build the idea on it (`proposal`). */
@@ -707,6 +709,8 @@ export const MIGRATIONS = [
      card_id TEXT,
      PRIMARY KEY (canvas_id, url)
    );`,
+  // what other cards' agents reported of a card's matter, in place of cards of their own (`CardRow.addenda`)
+  'ALTER TABLE cards ADD COLUMN addenda TEXT;',
 ];
 
 /** An issue or pull request of a repository's forge that Obeya proposes by itself, as it stood at the last look. */
@@ -778,7 +782,7 @@ export type NewRow = Pick<CardRow, 'canvas_id' | 'kind' | 'x' | 'y'> &
  * what its agent reports and hands over. Its place, its group, its folding and the bookkeeping behind
  * it (session, workspace, queue, what was read or heard) do not count.
  */
-const SEEN = new Set<string>(['state', 'need', 'title', 'body', 'status_line', 'detail', 'demo', 'files', 'idea', 'proposal', 'prototype', 'images', 'pr', 'contribution', 'thread', 'shipped', 'landed', 'archived_at', 'paused', 'snoozed', 'share', 'app', 'plan']);
+const SEEN = new Set<string>(['state', 'need', 'title', 'body', 'status_line', 'detail', 'demo', 'files', 'idea', 'proposal', 'addenda', 'prototype', 'images', 'pr', 'contribution', 'thread', 'shipped', 'landed', 'archived_at', 'paused', 'snoozed', 'share', 'app', 'plan']);
 
 /** What `Store.update` may change on a card: all but what is set once at its creation, and its times. */
 export type RowUpdate = Partial<Omit<CardRow, 'id' | 'canvas_id' | 'parent_id' | 'plan_ref' | 'prototype_of' | 'retro' | 'created_at' | 'updated_at' | 'changed_at'>>;
@@ -1107,6 +1111,21 @@ export class Store {
   /** The proposals an agent made from a card, deleted and archived ones too, oldest first. */
   proposalsFrom(canvasId: string, fromId: string): CardRow[] {
     return this.db.query('SELECT * FROM cards WHERE canvas_id = $c AND from_id = $f AND proposal IS NOT NULL ORDER BY created_at, rowid').all({ c: canvasId, f: fromId }) as CardRow[];
+  }
+
+  /** The canvas's tasks and ideas archived or deleted since `since`; a plan doc's workstreams only as their project's. */
+  goneSince(canvasId: string, since: string): CardRow[] {
+    return this.db
+      .query(`SELECT * FROM cards WHERE canvas_id = $c AND parent_id IS NULL AND prototype_of IS NULL AND kind != 'question' AND coalesce(deleted_at, archived_at) >= $since`)
+      .all({ c: canvasId, since }) as CardRow[];
+  }
+
+  /** When each of these cards last changed its state, as its log says; a card whose log says nothing is left out. */
+  stateChanged(ids: string[]): Map<string, string> {
+    const rows = this.db
+      .query(`SELECT card_id AS card, max(at) AS at FROM events WHERE kind = 'state' AND card_id IN (SELECT value FROM json_each($ids)) GROUP BY card_id`)
+      .all({ ids: JSON.stringify(ids) }) as { card: string; at: string }[];
+    return new Map(rows.map((r) => [r.card, r.at]));
   }
 
   /** Of the given cards, those on another canvas than `canvasId` and not deleted: with their canvas, its name and their title. */

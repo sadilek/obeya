@@ -311,7 +311,7 @@ which also made the host count as unreachable though it answered (2026-12).
 
 Every agent belongs to one of four groups: the Coordinator (voice commands, estimates and schedules,
 look-ups, project agents, learner, retrospective, proposal rewrites), workers, ideas' exploration agents,
-and small jobs (the work retrospective's notes and proposals, a shared demo page's text, a card's
+and small jobs (checking proposals for duplicates, the work retrospective's notes and proposals, a shared demo page's text, a card's
 title). The Configuration dialog's "Agents and models" sets for each group, in column "Runs on", the
 harness (Claude Code, Codex, Gemini or OpenCode; one not installed or not logged in is shown, not offered), the
 model (for Claude Code an alias: Fable, Opus, Sonnet, Haiku; for Codex a model family, Sol, Terra,

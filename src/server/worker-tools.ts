@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { realPath } from './path';
 import { isAbsolute, join } from 'node:path';
 import { type CardFile, normalPath, proseOnly } from '../core/files';
-import { type AdoptedPr, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
+import { type AdoptedPr, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Overlap, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
 import { answering, formatQuestion, laterTime, started } from '../core/card';
 import type { CardLanding } from '../core/config';
 import { type Board, type Retracted, titleKey } from './board';
@@ -17,6 +17,8 @@ import { prototypeBuild, prototypeName } from './idea-actions';
 import { fromJson, type PrState, type Json, type StoredContribution, type StoredDemo, toJson } from './row';
 import { parsePlanDoc } from '../core/plan-doc';
 import { type Asked, withPick } from './advisor';
+import { cardNumbersIn, cardTag } from '../core/card-number';
+import type { Found } from './duplicates';
 import { checkArtifact, readChapters } from './demo';
 import { artifactFiles, keepDemo, videoFacts } from './demo-files';
 import { isPlanDoc, outsidePlanDir, remoteHost } from './repo';
@@ -31,7 +33,7 @@ import { clip, messageOf, tooLong, oneLine } from '../core/text';
 import { gist } from '../core/plain';
 import type { OwnCommits, ReviewCards } from './review-cards';
 import type { WorkerBriefing } from './worker-briefing';
-import { PROPOSAL_QUESTIONS, proposalQuestions, proposalTask, retractedText } from './proposals';
+import { duplicateText, PROPOSAL_QUESTIONS, proposalQuestions, proposalTask, retractedText } from './proposals';
 import { AFTER_LANDING, SESSION_ENDED, snoozedUntil } from './worker-texts';
 import { snoozeTarget } from './snooze-args';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
@@ -236,15 +238,15 @@ export class WorkerTools {
       }
     };
     /**
-     * The result of a call that ends the worker's turn (`plain`). The owner's words that waited for
-     * this step come with the result itself, with what to do about them, so that the worker takes
-     * them in before its turn ends rather than ending it in silence: `stands` is what holds of the
+     * The result of a call that ends the worker's turn (`plain`). What waited for this step, the
+     * owner's words or news from Obeya, comes with the result itself, with what to do about it, so
+     * that the worker takes it in before its turn ends rather than ending it in silence: `stands` is what holds of the
      * call meanwhile, `change` what follows if their words change it.
      */
     const ending = (plain: string, stands: string, change?: string): string => {
       const words = this.w.unheardNow(cardId, live);
       if (!words) return plain;
-      return `${stands} The owner wrote to you while you worked, and their words reach you only now, with this result: take them in as at any other step. Answer them with reply where they call for an answer, and do what they ask${change ? `; ${change}` : ''}. Then end your turn.\n\n${words}`;
+      return `${stands} Something came for you while you worked and reaches you only now, with this result: take it in as at any other step. Answer the owner's words with reply where they call for an answer, and do what they ask${change ? `; ${change}` : ''}. Then end your turn.\n\n${words}`;
     };
     // a session the owner stopped or replaced may still call its tools: those calls change nothing
     const ended = () => this.w.liveOf(cardId) !== live && !live.standIn;
@@ -393,6 +395,8 @@ export class WorkerTools {
               `reason: for the owner only, why you propose it, a sentence or two; it does not go to that agent.`,
               `questions: what the owner has to decide first (product behaviour, a trade-off), each with up to four short options; keep them out of task. The owner may answer them on the proposal; what they decided and what stays open go to the agent with the task.`,
               `replaces: the title of an earlier proposal of yours this one takes the place of; Obeya takes that one off the canvas, or, if the owner has taken it on already, marks it as replaced and offers to remove it.`,
+              `Before the card appears, Obeya compares it with the repository's other cards, which may take a minute, and the result says what became of it: where another card is about the same already, yours is not made, and what it adds goes to that card.`,
+              `distinct: only after such a result, where yours is something else after all: the number of the card it named (K12) and why the two are not the same, a sentence for the owner. The card then appears, and what went to the other one is taken back.`,
               `start_at: when the card is to start, ISO 8601 with your timezone's offset (2026-11-04T08:00:00+01:00), for a task that can only be done later (whether a bank has registered a form two weeks on, say): accepted, it waits until then and starts by itself. Its agent then checks what it can and asks the owner for what only they can see.`,
               ...(anotherRepo
                 ? [
@@ -408,10 +412,11 @@ export class WorkerTools {
               idea: z.boolean().optional(),
               questions: PROPOSAL_QUESTIONS.optional(),
               replaces: z.string().optional(),
+              distinct: z.object({ card: z.string(), why: z.string() }).optional(),
               start_at: z.string().optional(),
               ...(anotherRepo ? { repo: z.string().optional() } : {}),
             },
-            run: ({ title, task, reason, idea, questions, replaces, start_at, repo }) => {
+            run: ({ title, task, reason, idea, questions, replaces, distinct, start_at, repo }) => {
               const wanted = typeof repo === 'string' && repo.trim() ? repo.trim() : undefined;
               const into = wanted ? this.proposalRepo(wanted) : undefined;
               if (typeof into === 'string') return into;
@@ -422,19 +427,23 @@ export class WorkerTools {
               if (when === 'none') return 'Not proposed: give start_at as ISO 8601 with your timezone offset (2026-11-04T08:00:00+01:00).';
               if (when === 'past') return `Not proposed: start_at has passed (it is ${new Date().toISOString()} now).`;
               if (when === 'far') return 'Not proposed: start_at lies more than a year ahead.';
-              const p = board.propose(cardId, {
-                title: String(title),
-                task: String(task),
-                reason: String(reason),
-                idea: !!idea,
-                questions: proposalQuestions(questions as z.infer<typeof PROPOSAL_QUESTIONS> | undefined),
-                ...(named ? { startAt: new Date(at).toISOString() } : {}),
-                ...(into ? { repo: into.repo } : {}),
-              });
-              const there = board === this.o.board ? undefined : board.canvas.name;
-              this.o.board.log(cardId, 'activity', 'worker', idea ? this.o.board.t.worker.proposedIdea(p.title, there) : this.o.board.t.worker.proposedCard(p.title, there));
-              const old = typeof replaces === 'string' && replaces.trim() ? replaces.trim() : undefined;
-              return old ? `Proposed. ${this.retract(cardId, old, { by: p.id, title: p.title })}` : 'Proposed; the owner decides. Continue with your task.';
+              return this.propose(
+                cardId,
+                {
+                  title: String(title),
+                  task: String(task),
+                  reason: String(reason),
+                  idea: !!idea,
+                  questions: proposalQuestions(questions as z.infer<typeof PROPOSAL_QUESTIONS> | undefined),
+                  ...(named ? { startAt: new Date(at).toISOString() } : {}),
+                },
+                {
+                  board,
+                  ...(into ? { repo: into.repo } : {}),
+                  ...(typeof replaces === 'string' && replaces.trim() ? { replaces: replaces.trim() } : {}),
+                  ...(distinct ? { distinct: distinct as { card: string; why: string } } : {}),
+                },
+              );
             },
           },
       // a prototype makes no cards, so it has none to take back
@@ -1059,8 +1068,93 @@ export class WorkerTools {
     return `Not proposed: Obeya has no repository ${wanted}; give one of ${all.join(', ')}.`;
   }
 
+  /**
+   * A worker's proposal for a card on `board`: checked against the cards there (duplicates.ts), it
+   * becomes a card, with the one it overlaps with named on it, or, where one is about the same
+   * already, what it adds goes to that one. `distinct`: the worker says it is not the same as the
+   * card Obeya held it for: it becomes a card unchecked. Returns the tool's result.
+   */
+  private propose(
+    cardId: string,
+    p: Omit<Parameters<Board['propose']>[1], 'repo' | 'overlaps'>,
+    o: { board: Board; repo?: string; replaces?: string; distinct?: { card: string; why: string } },
+  ): string | Promise<string> {
+    const { board } = o;
+    const own = this.o.board;
+    const t = own.t.worker;
+    const self = own.row(cardId);
+    const me = own.item(cardId);
+    const myTitle = me?.title ?? self.title ?? '';
+    const make = (overlaps?: Overlap) => {
+      const made = board.propose(cardId, { ...p, ...(o.repo ? { repo: o.repo } : {}), ...(overlaps ? { overlaps } : {}) });
+      const there = board === own ? undefined : board.canvas.name;
+      own.log(cardId, 'activity', 'worker', p.idea ? t.proposedIdea(made.title, there) : t.proposedCard(made.title, there));
+      return made;
+    };
+    // what it replaces may have gone to another card as an addendum: that is taken back before this one is settled, which may go there too
+    const replaced = (by: Superseded) => (o.replaces ? ` ${this.retract(cardId, o.replaces, by)}` : '');
+    if (o.distinct) {
+      const why = clip(String(o.distinct.why ?? '').trim(), 1000);
+      if (!why) return 'Not proposed: say in distinct why the two are not the same.';
+      const other = board.numbered(cardNumbersIn(String(o.distinct.card))[0] ?? -1)?.row;
+      if (!other) return `Not proposed: there is no card ${o.distinct.card}; give distinct the number Obeya's result named (K12).`;
+      const title = board.item(other.id)?.title ?? other.title ?? '';
+      const takenBack = other.canvas_id === board.canvas.id && board.takeBackAddendum(other.id, cardId, p.title, true);
+      own.log(cardId, 'state', 'obeya', t.notTheSame(p.title, title, why, takenBack), { created: [{ id: other.id, title }] });
+      const made = make({ card: { id: other.id, title }, why, objected: true });
+      return `Proposed; the owner decides.${takenBack ? ` What went to ${cardTag(other.number)} is taken back.` : ''}${replaced({ by: made.id, title: made.title })} Continue with your task.`;
+    }
+    const settle = (found?: Found): string => {
+      const old = o.replaces ? this.takeBackAddenda(cardId, o.replaces) : undefined;
+      const after = (by: Superseded) => (old ? ` ${old}` : replaced(by));
+      if (found?.result !== 'duplicate') {
+        const made = make(found && { card: { id: found.card.id, title: found.card.title }, why: found.why });
+        const beside = found ? ` Obeya notes on it that it shares a part with ${cardTag(found.card.number)} “${found.card.title}”: ${found.why}` : '';
+        return `Proposed; the owner decides.${beside}${after({ by: made.id, title: made.title })} Continue with your task.`;
+      }
+      const { card, why, addendum } = found;
+      if (card.fate === 'takes') board.addAddendum(card.id, { from: { id: cardId, title: myTitle }, title: p.title, ...(addendum ? { text: addendum } : {}) });
+      const how = card.fate === 'covers' ? 'covered' : card.fate === 'dismissed' ? 'dismissed' : addendum ? 'adds' : 'same';
+      own.log(cardId, 'state', 'obeya', t.foundThere(p.title, card.title, how, why), { created: [{ id: card.id, title: card.title }] });
+      return duplicateText(found, after(card.fate === 'dismissed' ? { why } : { by: card.id, title: card.title }));
+    };
+    const checks = this.o.duplicates?.(board);
+    if (!checks) return settle();
+    const old = o.replaces ? board.items().findLast((i) => i.from === cardId && (!!i.proposal || !!i.proposed) && titleKey(i.title) === titleKey(o.replaces!)) : undefined;
+    return checks.check(
+      {
+        repo: o.repo ?? me?.repo ?? self.repo ?? board.home,
+        proposal: {
+          title: p.title,
+          task: p.task,
+          ...(p.reason ? { reason: p.reason } : {}),
+          ...(p.idea ? { idea: true } : {}),
+          ...(p.startAt ? { startAt: p.startAt } : {}),
+          from: { title: myTitle, body: me?.body ?? self.body ?? '' },
+          ...(o.replaces ? { replaces: o.replaces } : {}),
+        },
+        but: [cardId, ...(old ? [old.id] : [])],
+        ...(board === own ? { spendOn: cardId } : {}),
+      },
+      settle,
+    );
+  }
+
+  /** What this card's worker proposed as `title` went to other cards as addenda: those are taken back. Undefined where there are none. */
+  private takeBackAddenda(cardId: string, title: string): string | undefined {
+    const back = this.proposalBoards().flatMap((b) =>
+      b
+        .reportedFrom(cardId)
+        .filter((r) => titleKey(r.title) === titleKey(title))
+        .flatMap((r) => (b.takeBackAddendum(r.card, cardId, title) ? [b.item(r.card)?.title ?? ''] : [])),
+    );
+    return back.length ? `What “${title}” had added to ${back.map((x) => `“${x}”`).join(', ')} is taken back.` : undefined;
+  }
+
   /** The worker takes back one of its proposals by title, or marks it replaced (`s.by`): what became of it, as the tool's result. */
   private retract(cardId: string, title: string, s: Superseded): string {
+    const added = this.takeBackAddenda(cardId, title);
+    if (added) return added;
     // the proposal may be on another canvas: where none of this card's has the title, the next one is asked
     const mine: Extract<Retracted, { kind: 'unknown' }>['mine'] = [];
     let r: Retracted = { kind: 'unknown', mine };

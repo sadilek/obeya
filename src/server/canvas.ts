@@ -35,6 +35,7 @@ import { type Command, Commander, type Executed, reaches } from './commands';
 import type { Config } from './config';
 import type { Store } from './db';
 import { Entries, type EntryRepo } from './entries';
+import { Duplicates } from './duplicates';
 import { Explorers } from './explorers';
 import { Files } from './files';
 import { IdeaActions } from './idea-actions';
@@ -251,6 +252,8 @@ export class CanvasRuntime {
   readonly learner: Learner;
   readonly commander: Commander;
   readonly explorers: Explorers;
+  /** Whether a card an agent proposes for this canvas is there already. */
+  readonly duplicates: Duplicates;
   /** Screenshots the owner attaches to what they write. */
   readonly images: Images;
   /** The other files the owner dropped into what they write, whose paths the agents get. */
@@ -443,6 +446,7 @@ export class CanvasRuntime {
     coordinator.resume();
     // a card whose page closed before Obeya named it
     for (const i of board.items()) if (i.state === 'planned' && !i.queue && nameless(i)) void coordinator.name(i.id);
+    this.duplicates = new Duplicates({ board, runtime: deps.runtime, pathFor: (repo) => (this.repo(repo) ?? this.repos[0]!).read.path });
     this.explorers = new Explorers({
       board,
       runtime: deps.runtime,
@@ -939,6 +943,7 @@ export class CanvasRuntime {
       repo: ref.id,
       upstream: () => upstreamOf(info, adapter),
       otherBoards: () => (deps.canvases?.() ?? []).filter((c) => c !== this).map((c) => c.board),
+      duplicates: (b) => (b === board ? this : (deps.canvases?.() ?? []).find((c) => c.board === b))?.duplicates,
       preferences: this.preferences,
       onOwnerInput: (card, kind, text, context) => this.learner.learn(card, kind, text, context),
       onPrOpened: (cardId) => {
@@ -2695,6 +2700,7 @@ export class CanvasRuntime {
     clearTimeout(this.wakeSoon);
     this.entries.stop();
     this.ideas.shutdown();
+    this.duplicates.shutdown();
     this.unwatch();
     this.pending?.stop();
     this.pending = null;

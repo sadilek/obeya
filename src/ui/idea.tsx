@@ -9,7 +9,7 @@ import { Composer } from './composer';
 import { makingWords, newRepoWords, type RepoChoice, RepoPick } from './repoPick';
 import { snoozeWho } from './snooze';
 import { stateLabel, t } from './strings';
-import { type Act, CardAgentPick, ArchiveButton, Armed, DeleteButton, Later, RepoDownBox, type Run, StateLine, SupersededBox, type Tell } from './cardSheet';
+import { type Act, Addenda, CardAgentPick, ArchiveButton, Armed, DeleteButton, Later, OverlapHint, RepoDownBox, type Run, StateLine, SupersededBox, type Tell } from './cardSheet';
 import { Mocks, Split, Talk, useOpenQuestions, wordsField } from './conversation';
 import { DemoView } from './demo';
 
@@ -73,6 +73,8 @@ export function IdeaView({
               {idea.brief.trim() ? <Body md={idea.brief} /> : <div className="hint">{t.idea.briefEmpty}</div>}
               <Mocks mocks={idea.mocks} />
             </div>
+            <OverlapHint item={item} />
+            <Addenda item={item} />
             {/* what "Split off a task" would build, as its worker's task */}
             {idea.split && !item.archivedAt && (
               // opened at the bottom of the column, it scrolls into view rather than opening out of sight

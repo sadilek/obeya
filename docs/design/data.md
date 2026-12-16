@@ -22,7 +22,7 @@ Persistent (SQLite):
   a waiting card's stopped app, or where its app runs for the owner to try; the clone that keeps a
   card's branch since its workspace was taken from it; the model its session runs on; the files its
   worker named as its result, and the demos of earlier handovers;
-  proposals waiting for the owner; the new repository a card is to be built in, and that Obeya made
+  proposals waiting for the owner; what other cards' agents reported of the same matter; the new repository a card is to be built in, and that Obeya made
   it; an idea's brief, open questions and picks; a prototype's idea
   and outcome; a project's plan doc as last read and the plan docs its landed work added; its short
   code for addresses (see Addresses in The canvas), unique across the database, and its number

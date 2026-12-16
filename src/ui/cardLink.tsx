@@ -144,7 +144,7 @@ export function matchCreatedCards(md: string, created: TalkCard[]): { matches: T
 }
 
 /** A link to a card created by Obeya: live in known items via `CardLink`, on another canvas via its path, plain text once archived or deleted. */
-function CreatedCardLink({ entry, card, title, onOpen }: { entry: TalkCard; card: Item | undefined; title?: string; onOpen?: (i: Item) => void }) {
+export function CreatedCardLink({ entry, card, title, onOpen }: { entry: TalkCard; card: Item | undefined; title?: string; onOpen?: (i: Item) => void }) {
   if (entry.gone) return <>{plain(title ?? entry.title)}</>;
   if (card && !card.archivedAt) return <CardLink card={card} title={title ?? card.title} onOpen={onOpen} />;
   if (entry.canvas) {
@@ -155,6 +155,31 @@ function CreatedCardLink({ entry, card, title, onOpen }: { entry: TalkCard; card
     );
   }
   return <>{plain(title ?? entry.title)}</>;
+}
+
+/** Plain text with the cards of `created` it names as links. */
+function linkedCards(slice: string, created: TalkCard[], items: Item[], onOpen: (i: Item) => void): ReactNode {
+  const hits = matchTextSlice(slice, created);
+  if (!hits.length) return slice;
+  const out: ReactNode[] = [];
+  let last = 0;
+  hits.forEach((h, i) => {
+    if (h.start > last) out.push(slice.slice(last, h.start));
+    out.push(
+      <Fragment key={i}>
+        <CreatedCardLink entry={h.entry} card={items.find((x) => x.id === h.entry.id)} title={h.text} onOpen={onOpen} />
+      </Fragment>,
+    );
+    last = h.end;
+  });
+  if (last < slice.length) out.push(slice.slice(last));
+  return out;
+}
+
+/** A line of plain text that names cards (`CardEvent.created`), each a link. */
+export function NamedCards({ text, created }: { text: string; created: TalkCard[] }) {
+  const { items, open } = useContext(Cards);
+  return <>{linkedCards(text, created, items, open)}</>;
 }
 
 /**
@@ -169,30 +194,13 @@ export function ReplyBody({ md, created, items, onOpen }: { md: string; created?
   const all = items ?? ctx.items;
   const open = onOpen ?? ctx.open;
   const { unmatched } = matchCreatedCards(md, created);
-  const linkSlice = (slice: string): ReactNode => {
-    const hits = matchTextSlice(slice, created);
-    if (!hits.length) return slice;
-    const out: ReactNode[] = [];
-    let last = 0;
-    hits.forEach((h, i) => {
-      if (h.start > last) out.push(slice.slice(last, h.start));
-      out.push(
-        <Fragment key={i}>
-          <CreatedCardLink entry={h.entry} card={all.find((x) => x.id === h.entry.id)} title={h.text} onOpen={open} />
-        </Fragment>,
-      );
-      last = h.end;
-    });
-    if (last < slice.length) out.push(slice.slice(last));
-    return out;
-  };
   const footer = unmatched
     .filter((entry) => !entry.gone)
     .map((entry) => ({ entry, card: all.find((x) => x.id === entry.id) }))
     .filter(({ entry, card }) => !!entry.canvas || (!!card && !card.archivedAt));
   return (
     <>
-      <WordLinks.Provider value={linkSlice}>
+      <WordLinks.Provider value={(slice) => linkedCards(slice, created, all, open)}>
         <Body md={md} />
       </WordLinks.Provider>
       {footer.length > 0 && (

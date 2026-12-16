@@ -127,6 +127,8 @@ const place = (e: CardEvent, prev: CardEvent | undefined): 'owner' | 'agent' | '
     case 'denied':
       return 'line';
     case 'state':
+      // what became of a proposal another card is about already, with the link to that card
+      if (e.created?.length) return 'line';
       return (e.author === 'explorer' && !snoozeLine(e)) || (e.author === 'obeya' && !started(e) && !milestone(e.text) && !limitLine(e) && !wokeLine(e) && !unansweredLine(e) && !waitLine(e)) ? 'step' : 'line';
     default:
       return 'step';

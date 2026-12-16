@@ -1,13 +1,14 @@
 // What the views of an open card share: how an action on it goes, its head and state line, and the
 // boxes and buttons several kinds of card have.
 
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import type { CardAction, CardPatch, ClonePool, Item, RepoRef } from '../core/types';
 import { archiveRefusal, finishingUp, snoozable, stoppable } from '../core/card';
 import { api, type Field } from './api';
-import { Naming } from './cardLink';
+import { CreatedCardLink, Naming } from './cardLink';
 import { CardIdRoom } from './cardNumber';
-import { plain } from './markdown';
+import { Body, Inline, plain } from './markdown';
+import { Cards } from './message';
 import { shownTitle } from './parts';
 import { AgentChoice, ContinueOn } from './agentPick';
 import { MachineChoice } from './machinePick';
@@ -86,6 +87,43 @@ export function SupersededBox({ item, all, act, onDelete }: { item: Item; all: I
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Below the card's text: the cards whose agents reported the same matter, each with what it adds. What
+ * came in while the card's agent was at work stands in its conversation instead (`Addendum.noted`).
+ */
+export function Addenda({ item }: { item: Item }) {
+  const { items } = useContext(Cards);
+  const addenda = item.addenda?.filter((a) => !a.noted);
+  if (!addenda?.length) return null;
+  return (
+    <div className="addenda">
+      <b>{t.addenda.by(new Set(addenda.map((a) => a.from.id)).size)}</b>
+      {addenda.map((a) => (
+        <div key={a.id}>
+          <CreatedCardLink entry={a.from} card={items.find((x) => x.id === a.from.id)} />
+          {/* a list, a heading or a code block starts on a line of its own */}
+          {a.text && <Body md={`${t.addenda.text}${/^(?:[-*+#>|]|\d+[.)]|```)/.test(a.text) ? '\n\n' : ' '}${a.text}`} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** On an agent's proposal, and the card it became while nobody works on it: the card there already it shares a part with. */
+export function OverlapHint({ item }: { item: Item }) {
+  const { items } = useContext(Cards);
+  const o = item.overlaps;
+  if (!o) return null;
+  const [before, after] = (o.objected ? t.addenda.objected : t.addenda.overlaps)('\u0000').split('\u0000');
+  return (
+    <p className="overlap-hint">
+      {before}
+      <CreatedCardLink entry={o.card} card={items.find((x) => x.id === o.card.id)} />
+      {after} <Inline md={o.why} />
+    </p>
   );
 }
 

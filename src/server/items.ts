@@ -67,6 +67,7 @@ export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?:
         ...(r.images ? { images: fromJson(r.images) } : {}),
         ...(r.retro ? { retro: r.retro } : {}),
         ...(r.proposal ? (r.state === 'proposal' ? { proposal: fromJson(r.proposal)! } : { proposed: true as const, ...supersededOf(r) }) : {}),
+        ...overlapsOf(r),
         ...(r.entry ? { entry: entryOf(r) } : {}),
         ...(r.group_id ? { group: r.group_id } : {}),
         ...(r.check_note !== null && r.check_note !== undefined ? { check: r.check_note } : {}),
@@ -218,6 +219,7 @@ function work(r: CardRow, themeNow?: ThemeNow): Partial<Item> {
     ...(pr?.onMain ? { onMain: true as const } : {}),
     ...(contribution ? { contribution: { url: contribution.url, number: contribution.number, author: contribution.author, title: contribution.title, canModify: contribution.canModify, ...(contribution.results ? { results: contribution.results } : {}), ...(contribution.findings ? { findings: contribution.findings } : {}), ...(contribution.requested ? { requested: contribution.requested } : {}), ...(contribution.held ? { held: { body: contribution.held.body, commits: contribution.held.commits, asks: contribution.held.asks } } : {}), ...(contribution.clash ? { clash: contribution.clash } : {}) } } : {}),
     ...(r.status_line ? { statusLine: r.status_line } : {}),
+    ...addendaOf(r),
     ...(detail.question && r.need === 'question' ? { question: detail.question } : {}),
     // a demo's question is as open as a worker's: the owner answers it on the card or by voice
     ...(demo?.question && !demo.answer && r.need === 'demo' ? { question: { text: demo.question, options: demo.options ?? [], ...(demo.multiple ? { multiple: true } : {}), ...(demo.pick ? { pick: demo.pick } : {}) } } : {}),
@@ -293,6 +295,18 @@ const supersededOf = (r: CardRow): { superseded?: Superseded } => {
   const superseded = fromJson(r.proposal)?.superseded;
   return superseded && !r.archived_at && !finished(stateOf(r)) ? { superseded } : {};
 };
+
+/** The card there already an agent's proposal shares a part with, also once it was accepted. */
+const overlapsOf = (r: CardRow): Pick<Item, 'overlaps'> => {
+  const overlaps = fromJson(r.proposal)?.overlaps;
+  return overlaps ? { overlaps } : {};
+};
+
+/** What other cards' agents reported of the card's matter, without what was taken back and what Obeya notes for itself. */
+function addendaOf(r: CardRow): Pick<Item, 'addenda'> {
+  const addenda = (fromJson(r.addenda) ?? []).filter((a) => !a.gone).map(({ told: _, gone: __, ...a }) => a);
+  return addenda.length ? { addenda } : {};
+}
 
 /** A card that was an idea, as decided: the brief with its mocks. */
 function decided(r: CardRow): Pick<Item, 'brief' | 'mocks'> {
