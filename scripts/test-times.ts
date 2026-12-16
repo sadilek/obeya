@@ -4,14 +4,17 @@
 //   bun scripts/test-times.ts --before <commit> [--repeat <n>] <test files…>
 //       e.g. `bun scripts/test-times.ts --before HEAD~1 src/server/workers.test.ts`
 //
-// Each round (three unless --repeat says otherwise) runs every file at both versions, one file at a
-// time, so neither the order nor what else the machine does meanwhile favours a version. It ends
-// with a table: per file the median before and after and the change, the sum over the files both
-// versions have a time for, then every failure with its version and round (the output of a failing
-// run comes as it happens). The times are those of Bun's JUnit report for the file, which leave out
-// starting Bun; a failing round has no part in the median. A file only one version has is listed as
-// such. The exit code is 1 when a file failed in this checkout; failures of the earlier commit are
-// only reported, since the change may be what mends them.
+// First every file runs once at both versions as a warm-up, which does not count: on a machine
+// where nothing has run yet (GitHub's runners), the first run of a file can take more than twice as
+// long as the next. Then each round (three unless --repeat says otherwise) runs every file at both
+// versions, one file at a time, so that what else the machine does meanwhile meets both; which
+// version goes first changes from round to round. It ends with a table: per file the median before
+// and after and the change, the sum over the files both versions have a time for, then every
+// failure with its version and its round or the warm-up (the output of a failing run comes as it
+// happens). The times are those of Bun's JUnit report for the file, which leave out starting Bun; a
+// failing round has no part in the median. A file only one version has is listed as such. The exit
+// code is 1 when a file failed in this checkout, in the warm-up too; failures of the earlier commit
+// are only reported, since the change may be what mends them.
 //
 // The earlier commit is checked out into a temporary directory with dependencies of its own, which
 // goes again at the end, after a failure and Ctrl-C too. Each version's files run through its own
@@ -27,8 +30,8 @@ export type Version = 'before' | 'after';
 const VERSIONS: Version[] = ['before', 'after'];
 /** One run of a file: its time, or the tests that failed (none named where Bun could not load the file). */
 export type Round = { ms: number } | { failed: string[] };
-/** A file's rounds at each version; undefined where that version has no such file. */
-export type Measured = { file: string; before?: Round[]; after?: Round[] };
+/** A file's rounds at each version, undefined where that version has no such file, and its runs before them, which do not count. */
+export type Measured = { file: string; before?: Round[]; after?: Round[]; warmUp: { before?: Round; after?: Round } };
 
 /** The commit `name` stands for in `root`, in full; throws where it stands for none. */
 export function commitOf(root: string, name: string): string {
@@ -104,7 +107,7 @@ type Options = { root: string; before: string; repeat: number; files: string[]; 
 /** Runs `files` (as `filesIn` gives them) at the commit `before` and in the checkout `root`, in turn. */
 export async function measure({ root, before, repeat, files, signal, log }: Options): Promise<Measured[]> {
   const has = (version: Version, file: string) => (version === 'before' ? holds(root, before, file) : existsSync(join(root, file)));
-  const measured: Measured[] = files.map((file) => ({ file, before: has('before', file) ? [] : undefined, after: has('after', file) ? [] : undefined }));
+  const measured: Measured[] = files.map((file) => ({ file, before: has('before', file) ? [] : undefined, after: has('after', file) ? [] : undefined, warmUp: {} }));
   const nowhere = measured.filter((m) => !m.before && !m.after).map((m) => m.file);
   if (nowhere.length) throw new Error(`neither version has ${nowhere.join(', ')}`);
   // in full: on Windows the temp directory may come with a short name, which git spells out
@@ -120,21 +123,20 @@ export async function measure({ root, before, repeat, files, signal, log }: Opti
     await must([process.execPath, 'install', '--frozen-lockfile'], earlier, signal);
     const at = { before: earlier, after: root };
     const report = join(temp, 'report.xml');
-    for (let round = 1; round <= repeat; round++) {
+    // round 0 is the warm-up
+    for (let round = 0; round <= repeat; round++) {
+      const order = round > 0 && round % 2 === 0 ? VERSIONS.toReversed() : VERSIONS;
       for (const m of measured) {
-        for (const version of VERSIONS.filter((v) => m[v])) {
+        for (const version of order.filter((v) => m[v])) {
           rmSync(report, { force: true });
           const test = [process.execPath, join(at[version], 'scripts', 'test.ts'), '--reporter=junit', `--reporter-outfile=${report}`, join(at[version], m.file)];
           const { code, output } = await run(test, at[version], signal);
           const ms = existsSync(report) ? reportedMs(readFileSync(report, 'utf8')) : undefined;
-          const said = `round ${round} of ${repeat}, ${version}: ${m.file}`;
-          if (code === 0 && ms !== undefined) {
-            m[version]!.push({ ms });
-            log(`${said} ${seconds(ms)}`);
-          } else {
-            m[version]!.push({ failed: [...failures(output).values()].flat() });
-            log(`${said} failed:\n${output.trim()}`);
-          }
+          const result: Round = code === 0 && ms !== undefined ? { ms } : { failed: [...failures(output).values()].flat() };
+          if (round) m[version]!.push(result);
+          else m.warmUp[version] = result;
+          const said = `${round ? `round ${round} of ${repeat}` : WARM_UP}, ${version}: ${m.file}`;
+          log('ms' in result ? `${said} ${seconds(result.ms)}` : `${said} failed:\n${output.trim()}`);
         }
       }
     }
@@ -155,6 +157,8 @@ const change = (before: number, after: number) => {
   const percent = before ? Math.round((after / before - 1) * 100) : 0;
   return `${percent > 0 ? '+' : ''}${percent} %`;
 };
+
+const WARM_UP = 'warm-up (not counted)';
 
 /** What the report starts with: `scripts/ci-tests.ts` finds it by that in a job's log. */
 export const HEADING = 'Test times, median of ';
@@ -181,13 +185,13 @@ export function report(measured: Measured[], before: string, repeat: number): st
   const table = rows.map((r) => r.map((c, i) => (i ? c.padStart(widths[i]!) : c.padEnd(widths[i]!))).join('   ').trimEnd());
   const failed = measured.flatMap((m) =>
     VERSIONS.flatMap((version) =>
-      (m[version] ?? []).flatMap((r, i) => ('failed' in r
-        ? [`${version}, round ${i + 1}: ${m.file}`, ...(r.failed.length ? r.failed.map((name) => `  (fail) ${name}`) : ['  no failing test named; the cause is in its output above'])]
+      [m.warmUp[version], ...(m[version] ?? [])].flatMap((r, i) => (r && 'failed' in r
+        ? [`${version}, ${i ? `round ${i}` : WARM_UP}: ${m.file}`, ...(r.failed.length ? r.failed.map((name) => `  (fail) ${name}`) : ['  no failing test named; the cause is in its output above'])]
         : [])),
     ),
   );
   return [
-    `${HEADING}${repeat} round${repeat === 1 ? '' : 's'}: ${before.slice(0, 8)} (before) and this checkout (after)`,
+    `${HEADING}${repeat} round${repeat === 1 ? '' : 's'} after a warm-up: ${before.slice(0, 8)} (before) and this checkout (after)`,
     '',
     ...table,
     '',
@@ -205,7 +209,7 @@ if (import.meta.main) {
     const before = commitOf(ROOT, values.before!);
     const measured = await measure({ root: ROOT, before, repeat, files: filesIn(ROOT, positionals), signal, log: console.log });
     console.log(`\n${report(measured, before, repeat)}`);
-    process.exitCode = measured.some((m) => m.after?.some((r) => 'failed' in r)) ? 1 : 0;
+    process.exitCode = measured.some((m) => [m.warmUp.after, ...(m.after ?? [])].some((r) => r && 'failed' in r)) ? 1 : 0;
   } catch (e) {
     if (signal.aborted) process.exit(130);
     fail((e as Error).message);
