@@ -2,9 +2,9 @@
 # vulnerability, on Mondays all of them. What changed goes to main by itself once the build
 # workflow has passed on it on every platform; what does not pass becomes an issue. So does, on
 # Mondays, what the update could not bring (scripts/libraries-rest.ts): new major versions, pinned
-# and held-back libraries, and the workflows' actions. The job that installs the updated libraries
-# may write nothing; the one that may write takes only their manifests and lockfiles from it, and a
-# list of what is left.
+# and held-back libraries, the workflows' actions, and the ffmpeg they download on Windows. The job
+# that installs the updated libraries may write nothing; the one that may write takes only their
+# manifests and lockfiles from it, and a list of what is left.
 name: Libraries
 
 on:

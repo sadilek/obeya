@@ -295,7 +295,8 @@ nothing of an update that brings any other file, so the run fails instead.
 
 What Monday's update cannot bring it reports as one issue, "Libraries the weekly update can't
 bring", once the update is on `main`: new major versions, pinned libraries, libraries another one holds back,
-and newer releases of the workflows' actions, which the workflow's token may not change. Each line
+and newer releases of the workflows' actions and of the ffmpeg the Windows jobs download (a fixed version,
+checked by its SHA-256), which the workflow's token may not change. Each line
 names the library, the version in use, the newest one that has been out for three days, and why the
 update could not take it, for a held-back library also which one holds it. The worker that takes the
 issue on makes the update with the changes to the code it needs; with "Propose new issues" turned on,
@@ -311,7 +312,7 @@ opened itself count, since anyone can open one with that title.
 An agent works from that issue, and the list of libraries in it comes from the job where the updated
 libraries' code may run. So the landing job takes from the list only names the manifests on `main`
 declare, versions and the three reasons; with anything else in it, the update does not land either.
-The actions it compares itself.
+The actions and ffmpeg it compares itself, with their releases on GitHub.
 
 Dependabot has no settings file here and proposes no updates. The repository's setting "Dependabot
 security updates" stays on: a Rust crate with a known vulnerability gets its pull request at once,

@@ -17,7 +17,7 @@
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { must, ROOT, type Run, runIn, script } from './common.ts';
-import { accepted, type Behind, declaredIn, outdatedActions, report } from './libraries-rest.ts';
+import { accepted, type Behind, declaredIn, outdatedActions, outdatedFfmpeg, report } from './libraries-rest.ts';
 
 export type Kind = 'security' | 'all';
 
@@ -201,7 +201,8 @@ if (import.meta.main) {
     // only of what is on main: what starts over reports then
     if (rest && landed !== 'main moved') {
       const { behind, unversioned } = await outdatedActions(runIn(ROOT), ROOT, halfAMinute);
-      report(runIn(ROOT), [...rest, ...behind], unversioned, thisRun());
+      const ffmpeg = await outdatedFfmpeg(runIn(ROOT), ROOT, halfAMinute);
+      report(runIn(ROOT), [...rest, ...behind, ...ffmpeg], unversioned, thisRun());
     }
   } catch (e) {
     fail((e as Error).message);

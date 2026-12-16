@@ -1,9 +1,9 @@
 // What the weekly update of the libraries could not bring, as an issue on GitHub: new major
 // versions, pinned libraries, libraries another one holds back, and newer versions of the
-// workflows' actions, which the workflow's token may not change. The update job finds the
-// libraries (`behind` in scripts/libraries.ts); the job that lands the update
-// (scripts/libraries-land.ts) finds the actions and opens the issue, under Node and with no
-// libraries but Node's own.
+// workflows' actions and of the ffmpeg they download on Windows, which the workflow's token may not
+// change. The update job finds the libraries (`behind` in scripts/libraries.ts); the job that lands
+// the update (scripts/libraries-land.ts) finds the actions and ffmpeg and opens the issue, under
+// Node and with no libraries but Node's own.
 //
 // The issues are the only record of what was reported. A library named in an open one is not
 // reported again. Closing one means "not now": a library in it comes back with its next major
@@ -14,12 +14,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { must, type Run } from './common.ts';
 
-type Source = 'npm' | 'crate' | 'action';
+type Source = 'npm' | 'crate' | 'action' | 'windows';
 /** A library that is not at its newest version, and why the update could not take it there. */
 export type Behind = { source: Source; name: string; current: string; newest: string; why: 'major' | 'pinned' | 'held'; by?: string };
 
 export const TITLE = "Libraries the weekly update can't bring";
-const SOURCES: Record<Source, string> = { npm: 'npm', crate: 'Rust', action: 'action' };
+const SOURCES: Record<Source, string> = { npm: 'npm', crate: 'Rust', action: 'action', windows: 'Windows' };
+
+/** The action that downloads ffmpeg on Windows, at a version and SHA-256 of its own. */
+export const FFMPEG = '.github/actions/ffmpeg/action.yml';
 
 const MIN_AGE_DAYS = 3;
 /** How long a version has to be out: a hijacked release is usually found within hours. */
@@ -96,10 +99,27 @@ function tagged(tag: string): string | undefined {
   return v && isVersion(v) ? v : undefined;
 }
 
+/** The newest release of the repository `name` that has been out for long enough, or null without any. GitHub is asked up to three times, with `pause` between. */
+async function newestRelease(run: Run, name: string, pause: () => Promise<void>, now: number): Promise<string | null> {
+  // every page: builds between the versions (codexffmpeg has two a week) can fill the first
+  const ask = ['gh', 'api', '--paginate', `repos/${name}/releases?per_page=100`, '--jq', '.[] | select(.draft or .prerelease | not) | [.tag_name, .published_at]'];
+  let answer = run(ask);
+  for (let i = 0; i < 2 && answer.code !== 0; i++) {
+    await pause();
+    answer = run(ask);
+  }
+  if (answer.code !== 0) throw new Error(`the releases of ${name}: ${answer.out.trim()}`);
+  const releases = answer.out.split('\n').filter(Boolean).flatMap((l) => {
+    const [tag, at] = JSON.parse(l) as [string, string];
+    const v = tagged(tag);
+    return v ? [[v, at]] : [];
+  });
+  return newestAged(Object.fromEntries(releases), now);
+}
+
 /**
  * The actions `checkout`'s workflows use that have a newer release, and the names of those without
- * a version to compare (named by a commit of a branch, or without releases). GitHub is asked up to
- * three times, with `pause` between.
+ * a version to compare (named by a commit of a branch, or without releases).
  */
 export async function outdatedActions(run: Run, checkout: string, pause: () => Promise<void>, now = Date.now()): Promise<{ behind: Behind[]; unversioned: string[] }> {
   const github = join(checkout, '.github');
@@ -115,36 +135,37 @@ export async function outdatedActions(run: Run, checkout: string, pause: () => P
   const behind: Behind[] = [];
   const unversioned: string[] = [];
   for (const [name, current] of [...used].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    let newest: string | null = null;
-    if (current) {
-      const ask = ['gh', 'api', `repos/${name}/releases?per_page=100`, '--jq', '[.[] | select(.draft or .prerelease | not) | [.tag_name, .published_at]]'];
-      let answer = run(ask);
-      for (let i = 0; i < 2 && answer.code !== 0; i++) {
-        await pause();
-        answer = run(ask);
-      }
-      if (answer.code !== 0) throw new Error(`the releases of ${name}: ${answer.out.trim()}`);
-      const releases = (JSON.parse(answer.out) as [string, string][]).flatMap(([tag, at]) => {
-        const v = tagged(tag);
-        return v ? [[v, at]] : [];
-      });
-      newest = newestAged(Object.fromEntries(releases), now);
-    }
+    const newest = current ? await newestRelease(run, name, pause, now) : null;
     if (!current || !newest) unversioned.push(name);
     else if (order(newest, current) > 0) behind.push({ source: 'action', name, current, newest, why: 'pinned' });
   }
   return { behind, unversioned };
 }
 
+/** The ffmpeg `checkout`'s action downloads on Windows, when the repository it comes from has a newer release. */
+export async function outdatedFfmpeg(run: Run, checkout: string, pause: () => Promise<void>, now = Date.now()): Promise<Behind[]> {
+  const action = readFileSync(join(checkout, FFMPEG), 'utf8');
+  const current = tagged(/^\s*version=(\S+)$/m.exec(action)?.[1] ?? '');
+  const from = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\/\$version\//.exec(action)?.[1];
+  // the action changed its form: without this, newer versions would silently go unreported
+  if (!current || !from) throw new Error(`${FFMPEG} names no version of ffmpeg, or no GitHub release it comes from`);
+  const newest = await newestRelease(run, from, pause, now);
+  return newest && order(newest, current) > 0 ? [{ source: 'windows', name: 'ffmpeg', current, newest, why: 'pinned' }] : [];
+}
+
 const reason = ({ why, by }: Behind) =>
   why === 'major' ? 'new major version' : why === 'pinned' ? 'pinned' : `held back by ${by ? `\`${by}\`` : 'another library'}`;
 
 // a name stands in code marks: a bare @scope would notify whoever has that login
-export const line = (b: Behind) => `- \`${b.name}\` (${SOURCES[b.source]}) ${b.current} → ${b.newest}: ${reason(b)}`;
+export const line = (b: Behind) => {
+  // as ffmpeg names its releases, and so the files to download: 9.1, not 9.1.0
+  const [current, newest] = [b.current, b.newest].map((v) => (b.source === 'windows' ? v.replace(/^(\d+\.\d+)\.0$/, '$1') : v));
+  return `- \`${b.name}\` (${SOURCES[b.source]}) ${current} → ${newest}: ${reason(b)}`;
+};
 
 /** What an issue names, read back from its lines. */
 const named = (body: string) =>
-  [...body.matchAll(/^- `([^`\s]+)` \((\w+)\) \S+ → (\d+\.\d+\.\d+):/gm)].map(([, name, source, newest]) => ({ key: `${source} ${name}`, newest: newest! }));
+  [...body.matchAll(/^- `([^`\s]+)` \((\w+)\) \S+ → (\d+\.\d+(?:\.\d+)?):/gm)].map(([, name, source, newest]) => ({ key: `${source} ${name}`, newest: tagged(newest!)! }));
 const keyOf = (b: Behind) => `${SOURCES[b.source]} ${b.name}`;
 
 export function issueBody(behind: Behind[], unversioned: string[]): string {
@@ -153,6 +174,7 @@ export function issueBody(behind: Behind[], unversioned: string[]): string {
     'The weekly update takes whatever the declared versions allow. These need a change to what is declared (`package.json`, `app/Cargo.toml`, `.github/`), and maybe to the code:',
     behind.map(line).join('\n'),
     ...(actions ? [`An action stays named by its full commit, with its version as a comment.${unversioned.length ? ` Without a version to compare, and due for their newest commit along with these: ${unversioned.map((n) => `\`${n}\``).join(', ')}.` : ''}`] : []),
+    ...(behind.some((b) => b.source === 'windows') ? [`ffmpeg for Windows is the build the tests and the voice check run with on GitHub: \`version\` and \`sha256\` in \`${FFMPEG}\` change together, to those of the release's \`essentials_build.zip\`.`] : []),
     'Closing this issue without the update means "not now": a library comes back with its next major version, or with its next version if it is pinned or held back. Once everything here is up to date, the Libraries workflow closes it.',
   ].join('\n\n') + '\n';
 }

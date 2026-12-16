@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { gitClone, gitRepo } from '../src/server/testing';
-import { git, type Run, writeFiles } from './common';
+import { git, ROOT, type Run, writeFiles } from './common';
 import { behind, handOver, type Published, runIn, update, vulnerabilities } from './libraries';
 import { land, receive, withoutRunner } from './libraries-land';
-import { type Behind, issueBody, newestAged, outdatedActions, report, TITLE } from './libraries-rest';
+import { type Behind, FFMPEG, issueBody, newestAged, outdatedActions, outdatedFfmpeg, report, TITLE } from './libraries-rest';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-libraries-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -386,9 +386,9 @@ test('actions with a newer release, from every workflow and own action; those wi
   const asked: string[] = [];
   const run: Run = (cmd) => {
     if (hiccups-- > 0) return { code: 1, out: 'HTTP 502' };
-    const name = /^repos\/(.+)\/releases/.exec(cmd[2]!)![1]!;
+    const name = /^repos\/(.+)\/releases/.exec(cmd[3]!)![1]!;
     asked.push(name);
-    return { code: 0, out: JSON.stringify(releases[name]) };
+    return { code: 0, out: releases[name]!.map((r) => `${JSON.stringify(r)}\n`).join('') };
   };
   expect(await outdatedActions(run, dir, none, Date.parse(AT))).toEqual({
     behind: [{ source: 'action', name: 'actions/checkout', current: '7.0.0', newest: '7.1.0', why: 'pinned' }],
@@ -396,6 +396,37 @@ test('actions with a newer release, from every workflow and own action; those wi
   });
   expect(asked).toEqual(['acme/bare', 'acme/cache', 'actions/checkout']);
   await expect(outdatedActions(() => ({ code: 1, out: 'HTTP 502' }), dir, none)).rejects.toThrow('HTTP 502');
+});
+
+/** What is reported of the ffmpeg in the action of `checkout` while its repository has `releases`, and which repository was asked. */
+async function ffmpegWith(checkout: string, releases: [string, string][]) {
+  const asked: string[] = [];
+  const run: Run = (cmd) => {
+    asked.push(cmd[3]!.split('?')[0]!);
+    return { code: 0, out: releases.map((r) => `${JSON.stringify(r)}\n`).join('') };
+  };
+  return { found: await outdatedFfmpeg(run, checkout, none, Date.parse(AT)), asked };
+}
+
+test('a newer ffmpeg for Windows: a version out for three days, not the builds between versions', async () => {
+  const dir = join(tmp, 'ffmpeg');
+  const action = (version: string) => writeFiles(dir, { [FFMPEG]: `      run: |\n            version=${version}\n              "https://github.com/acme/builds/releases/download/$version/$name.zip"\n` });
+  const releases: [string, string][] = [['9.3', '2026-12-15T00:00:00Z'], ['2026-12-01-git-60a52807d7', OLD], ['9.2', OLD], ['9.1.1', OLD], ['9.1', OLD]];
+  action('9.1');
+  expect(await ffmpegWith(dir, releases)).toEqual({
+    found: [{ source: 'windows', name: 'ffmpeg', current: '9.1.0', newest: '9.2.0', why: 'pinned' }],
+    asked: ['repos/acme/builds/releases'],
+  });
+  action('9.2');
+  expect((await ffmpegWith(dir, releases)).found).toEqual([]);
+  action('"$latest"');
+  await expect(ffmpegWith(dir, releases)).rejects.toThrow(FFMPEG);
+});
+
+test('the version and the repository are found in the action as it is', async () => {
+  const { found, asked } = await ffmpegWith(ROOT, [['999.0', OLD]]);
+  expect(found.map((b) => b.newest)).toEqual(['999.0.0']);
+  expect(asked).toEqual(['repos/GyanD/codexffmpeg/releases']);
 });
 
 type Reported = { state: 'open' | 'closed'; names: Behind[] };
@@ -447,6 +478,18 @@ test('closed means not now: back with the next major version, or the next versio
   const ranged: Behind = { ...WEBKIT, current: '0.3.1', newest: '0.4.0' };
   expect(reporting([{ ...ranged, newest: '0.4.1' }], [{ state: 'closed', names: [ranged] }]).names).toEqual([]);
   expect(reporting([{ ...ranged, newest: '0.5.0' }], [{ state: 'closed', names: [ranged] }]).names).toEqual(['webkit2gtk']);
+});
+
+test('ffmpeg stands in the issue as its releases are named, with what to change, and is read back from it', () => {
+  const ffmpeg: Behind = { source: 'windows', name: 'ffmpeg', current: '9.1.0', newest: '9.2.0', why: 'pinned' };
+  expect(issueBody([ffmpeg], [])).toContain('- `ffmpeg` (Windows) 9.1 → 9.2: pinned\n');
+  expect(issueBody([{ ...ffmpeg, current: '9.0.2', newest: '10.0.0' }], [])).toContain(' 9.0.2 → 10.0: ');
+  expect(issueBody([ffmpeg], [])).toContain(FFMPEG);
+  expect(issueBody([WEBKIT], [])).not.toContain(FFMPEG);
+  expect(reporting([{ ...ffmpeg, newest: '9.3.0' }], [{ state: 'open', names: [ffmpeg] }])).toEqual({ closed: [], names: [] });
+  expect(reporting([], [{ state: 'open', names: [ffmpeg] }])).toEqual({ closed: [1], names: [] });
+  expect(reporting([ffmpeg], [{ state: 'closed', names: [ffmpeg] }]).names).toEqual([]);
+  expect(reporting([{ ...ffmpeg, newest: '9.2.1' }], [{ state: 'closed', names: [ffmpeg] }]).names).toEqual(['ffmpeg']);
 });
 
 test('an issue whose libraries are all up to date is closed, and what is newer since is reported anew', () => {
