@@ -212,7 +212,7 @@ export class Conversation implements Listener {
       if (failed && 'limit' in failed) return this.limited();
       if (failed) throw new Error(failed.error);
       this.ready = true;
-      this.send({ type: 'ready', greeting: greeting!, bridge: bridge! });
+      this.send({ type: 'ready', greeting: { text: this.lines.greeting, wav: greeting! }, bridge: { text: this.lines.bridge, wav: bridge! } });
       this.pump();
     } catch (e) {
       if (this.closed) return;

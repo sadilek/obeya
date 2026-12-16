@@ -374,7 +374,8 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
               <div className="note ev-state">
                 {stamp(x.at)} · {t.coordinator.after(x.after.title, x.after.met, x.after.state)}
               </div>
-            ) : x.answered ? null : (
+            ) : // Obeya told something by itself in the conversation mode
+            x.answered || (x.aloud && !x.said) ? null : (
               <Msg by="owner" who={t.author.owner} at={x.at} ev={talkEv({ talk: x.id, part: 'said' })} onReply={reply('said', 'owner', x.said)}>
                 {x.replyTo && !(x.addsTo && x.replyTo.text === x.continues) && <Quote q={talkQuote(x.replyTo)} />}
                 <Body md={x.said} />

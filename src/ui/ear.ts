@@ -1,0 +1,197 @@
+// What the conversation mode hears: the open microphone, cut into utterances right here in the page
+// by Silero's voice activity detection (src/server/vad.ts serves it), with Obeya's own voice out of
+// the loudspeakers told from the owner's.
+
+import { VAD_BASE } from '../core/converse';
+
+/** A frame of the detection: 512 samples at 16 kHz. */
+export const FRAME_MS = 32;
+export const RATE = 16_000;
+const frames = (ms: number) => Math.round(ms / FRAME_MS);
+
+/** The silence after which Obeya begins on the answer, in case the sentence is over. */
+export const DRAFT_MS = 190;
+/**
+ * The silence after which a sentence counts as over. It costs nothing: the answer is begun after
+ * `DRAFT_MS` already, and takes longer than the rest of this pause.
+ */
+export const PAUSE_MS = 700;
+/** What is shorter is a cough or a knock. */
+const SHORTEST_MS = 160;
+/** Kept from before the detection was sure: the first consonant. */
+const BEFORE_MS = 320;
+/** Something that does not end (a radio) is cut here. */
+const LONGEST_MS = 3 * 60_000;
+
+/** What became of the utterance with a frame. */
+export type Cut =
+  | { type: 'start' }
+  /** It was no speech after all. */
+  | { type: 'misfire' }
+  /** A silence of `DRAFT_MS` (or `PAUSE_MS`) after speech: what was said so far, which may be all of it. */
+  | { type: 'pause' | 'end'; frames: Float32Array[]; length: number };
+
+/** Cuts the microphone's frames into utterances, by how likely each holds speech. */
+export class Utterances {
+  private kept: Float32Array[] = [];
+  private speaks = false;
+  private voiced = 0;
+  private silent = 0;
+
+  get on() {
+    return this.speaks;
+  }
+
+  /** Forgets what was begun: the owner dictates meanwhile, say. */
+  reset() {
+    this.kept = [];
+    this.speaks = false;
+    this.voiced = this.silent = 0;
+  }
+
+  /**
+   * `speech`: the detection's probability; `wary`: Obeya speaks, so that only clear speech starts an
+   * utterance; `owner`: the sound is not Obeya's own. Returns what happened with this frame.
+   */
+  push(frame: Float32Array, speech: number, { wary = false, owner = true } = {}): Cut[] {
+    const sure = wary ? 0.7 : 0.5;
+    this.kept.push(frame);
+    if (!this.speaks) {
+      this.kept.splice(0, this.kept.length - frames(BEFORE_MS));
+      if (speech < sure || !owner) return [];
+      this.speaks = true;
+      this.voiced = 1;
+      this.silent = 0;
+      return [{ type: 'start' }];
+    }
+    if (speech >= 0.5) {
+      this.voiced++;
+      this.silent = 0;
+    } else if (speech < 0.35) this.silent++;
+    const said = (type: 'pause' | 'end'): Cut => ({ type, frames: [...this.kept], length: Math.max(0, this.kept.length - this.silent) * FRAME_MS });
+    if (this.silent === frames(DRAFT_MS)) {
+      if (this.voiced < frames(SHORTEST_MS)) {
+        this.reset();
+        return [{ type: 'misfire' }];
+      }
+      return speech < 0.35 ? [said('pause')] : [];
+    }
+    if (this.silent < frames(PAUSE_MS) && this.kept.length < frames(LONGEST_MS)) return [];
+    // one cut for its length was not begun on yet
+    const cuts = this.silent < frames(DRAFT_MS) ? [said('pause'), said('end')] : [said('end')];
+    this.reset();
+    return cuts;
+  }
+}
+
+/** How long the sound Obeya makes still counts after it: the way through the loudspeaker, the room and a wireless link. */
+const ECHO_MS = 400;
+/** Below it nothing plays. */
+const SILENCE = 0.001;
+/** So much louder than Obeya's own voice usually comes back, it is the owner's. */
+const LOUDER = 2.5;
+/** The frames it listens to before it believes that somebody cuts in. */
+const LEARNED = 15;
+/** It goes by the last five seconds of Obeya's voice. */
+const REMEMBERED = frames(5000);
+
+/**
+ * Tells the owner's voice from Obeya's own out of the loudspeakers, by how loud the microphone is
+ * beside what plays: an echo keeps about the same proportion to it, which is learned while Obeya
+ * speaks, and the owner comes on top of it. What the browser's echo cancellation leaves is judged,
+ * so with headphones hardly anything of Obeya's is there to be told apart.
+ */
+export class EchoGate {
+  private played: number[] = [];
+  private echoes: number[] = [];
+  private passed = 0;
+
+  /** Obeya is heard, or was a moment ago. */
+  get sounds() {
+    return this.played.some((p) => p > SILENCE);
+  }
+
+  /** `mic` and `out`: how loud the microphone and what plays are in this frame. Whether the sound may be the owner's. */
+  push(mic: number, out: number): boolean {
+    this.played = [...this.played, out].slice(-frames(ECHO_MS));
+    const loudest = Math.max(...this.played);
+    if (loudest <= SILENCE) return true;
+    const echo = mic / loudest;
+    const sorted = [...this.echoes].sort((a, b) => a - b);
+    const usual = sorted[Math.floor(sorted.length * 0.85)] ?? Infinity;
+    const owner = this.echoes.length >= LEARNED && echo > usual * LOUDER;
+    // the owner's own voice is no echo; now and then one counts all the same, so that a loudspeaker turned up is learned
+    if (!owner || ++this.passed % 8 === 0) this.echoes = [...this.echoes, echo].slice(-REMEMBERED);
+    return owner;
+  }
+}
+
+/** How loud a frame is (its root mean square). */
+export const loudness = (frame: Float32Array) => Math.sqrt(frame.reduce((s, x) => s + x * x, 0) / (frame.length || 1));
+
+interface MicVad {
+  start(): Promise<void>;
+  destroy(): Promise<void>;
+}
+declare global {
+  interface Window {
+    vad?: { MicVAD: { new: (o: Record<string, unknown>) => Promise<MicVad> } };
+  }
+}
+
+const loaded = new Map<string, Promise<void>>();
+/** A script of the detection, loaded once, when the mode is first turned on. */
+function script(name: string): Promise<void> {
+  const had = loaded.get(name);
+  if (had) return had;
+  const loading = new Promise<void>((done, fail) => {
+    const el = document.createElement('script');
+    el.src = VAD_BASE + name;
+    el.onload = () => done();
+    el.onerror = () => {
+      loaded.delete(name);
+      el.remove();
+      fail(new Error(`${name} did not load`));
+    };
+    document.head.append(el);
+  });
+  loaded.set(name, loading);
+  return loading;
+}
+
+export interface Ear {
+  /** Runs once the page may hear: a page opened anew has to be clicked first. */
+  ctx: AudioContext;
+  close(): void;
+}
+
+/** Opens the microphone's `stream` for the detection: `onFrame` gets each frame with how likely it holds speech. */
+export async function openEar(stream: MediaStream, onFrame: (frame: Float32Array, speech: number) => void): Promise<Ear> {
+  // the detection expects the runtime as a global
+  await script('ort.js');
+  await script('vad.js');
+  const ctx = new AudioContext();
+  const vad = await window.vad!.MicVAD.new({
+    model: 'v6',
+    baseAssetPath: VAD_BASE,
+    onnxWASMBasePath: VAD_BASE,
+    audioContext: ctx,
+    startOnLoad: false,
+    getStream: async () => stream,
+    // the microphone is the mode's, not the detection's
+    pauseStream: async () => {},
+    resumeStream: async () => stream,
+    // its own cutting is not used
+    onFrameProcessed: ({ isSpeech }: { isSpeech: number }, frame: Float32Array) => onFrame(frame.slice(), isSpeech),
+  });
+  await vad.start();
+  return {
+    ctx,
+    close: () => {
+      void vad
+        .destroy()
+        .catch(() => {})
+        .finally(() => void ctx.close().catch(() => {}));
+    },
+  };
+}

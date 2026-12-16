@@ -1,0 +1,353 @@
+// A conversation of the conversation mode as the page leads it: the microphone stays open (ear.ts),
+// what the owner says goes to the server (src/server/converse.ts), and Obeya's answer plays sentence
+// by sentence (player.ts). The owner speaking stops it at once: it goes on after a cough, and is gone
+// after words. While the owner dictates or a video plays, the conversation does not listen.
+
+import type { ConverseEvent, ConverseSignal } from '../core/converse';
+import { api, type Where } from './api';
+import { DRAFT_MS, type Ear, EchoGate, loudness, openEar, PAUSE_MS, RATE, Utterances } from './ear';
+import { Player } from './player';
+import { wav } from './recorder';
+import { sounding } from './sounding';
+
+/** How long after the owner's last word Obeya says "One moment.", if nothing was heard of the answer yet. */
+const BRIDGE_MS = 2000;
+/** A stream that broke (Obeya started again) is begun anew, after so long, so many times in a row. */
+const AGAIN_MS = 2000;
+const AGAIN = 15;
+
+/** A line of the conversation as the panel shows it. */
+export interface Line {
+  who: 'you' | 'obeya';
+  turn: number;
+  text: string[];
+  /** The sentence being spoken. */
+  at?: number;
+  /** Where the words went: a card's agent (by its title), or the Coordinator (null). */
+  to?: string | null;
+}
+
+/** Why it is over: the server's word for it, or the microphone was not to be had. */
+export type Over = { why: (ConverseEvent & { type: 'over' })['why'] | 'noMic'; detail?: string };
+
+export interface View {
+  /**
+   * `asleep`: the browser lets a page make no sound before its first click; `held`: the owner
+   * dictates (`dictating`) or a video plays.
+   */
+  phase: 'loading' | 'asleep' | 'open' | 'hearing' | 'thinking' | 'speaking';
+  held: 'dictating' | 'video' | null;
+  /** The voice is being fetched, once: megabytes. */
+  installing: number | null;
+  lines: Line[];
+  /** What Obeya waits for a yes to. */
+  question: string | null;
+  over: Over | null;
+}
+
+export const FRESH: View = { phase: 'loading', held: null, installing: null, lines: [], question: null, over: null };
+
+/** The lines kept: from the owner's last words on, or Obeya's last news. */
+const shown = (lines: Line[]) => {
+  const from = lines.findLastIndex((l) => l.who === 'you');
+  return lines.slice(Math.max(from, lines.length - 3, 0));
+};
+
+/** The panel's view after an event of the server's. */
+export function after(v: View, e: ConverseEvent): View {
+  switch (e.type) {
+    case 'installing':
+      return { ...v, installing: e.mb };
+    case 'ready':
+      return { ...v, installing: null, phase: 'open' };
+    case 'heard':
+      return { ...v, phase: 'thinking', lines: shown([...v.lines, { who: 'you', turn: e.turn, text: [e.text] }]) };
+    case 'nothing':
+      // not meant for Obeya: it does not stay on the screen either
+      return e.turn === undefined ? v : { ...v, lines: v.lines.filter((l) => l.turn !== e.turn) };
+    case 'sent':
+      return { ...v, lines: v.lines.map((l) => (l.who === 'you' && l.turn === e.turn ? { ...l, to: e.title ?? null } : l)) };
+    case 'confirm':
+      return { ...v, question: e.question };
+    case 'audio': {
+      const had = v.lines.find((l) => l.who === 'obeya' && l.turn === e.turn);
+      return { ...v, lines: had ? v.lines.map((l) => (l === had ? { ...l, text: [...l.text, e.text] } : l)) : shown([...v.lines, { who: 'obeya', turn: e.turn, text: [e.text] }]) };
+    }
+    default:
+      return v;
+  }
+}
+
+export class Conversing {
+  private view: View = FRESH;
+  private gone = false;
+  private abort = new AbortController();
+  private id = '';
+  /** What the page tells, one after the other: on a busy machine one request overtakes another. */
+  private telling: Promise<unknown> = Promise.resolve();
+  private stream?: MediaStream;
+  private ear?: Ear;
+  private player: Player;
+  private utterances = new Utterances();
+  private gate = new EchoGate();
+  private ready = false;
+  private dictating = false;
+  private video = false;
+  private frames = 0;
+  private drafts = 0;
+  /** When the owner last stopped speaking, and by turn for the answers not heard yet. */
+  private lastEnd = 0;
+  private ends = new Map<number, number>();
+  private bridge?: { text: string; buffer: AudioBuffer };
+  private bridging?: { turn: number; timer: ReturnType<typeof setTimeout> };
+
+  constructor(
+    private where: () => Where,
+    private show: (v: View) => void,
+    /** How loud the microphone is, from 0 to 1. */
+    private level: (n: number) => void,
+  ) {
+    this.player = new Player(
+      (clip, at) => {
+        if (clip.turn) {
+          this.set({ phase: 'speaking', lines: this.view.lines.map((l) => (l.who === 'obeya' && l.turn === clip.turn ? { ...l, at: l.text.indexOf(clip.text) } : l)) });
+          this.endBridge(clip.turn);
+          const end = this.ends.get(clip.turn);
+          this.ends.delete(clip.turn);
+          if (end !== undefined) this.signal({ type: 'sounded', turn: clip.turn, ms: at - end });
+        }
+      },
+      (done) => {
+        this.set({ ...(this.view.phase === 'speaking' ? { phase: 'open' as const } : {}), lines: this.view.lines.map(({ at: _, ...l }) => l) });
+        this.signal({ type: 'idle', clip: done });
+        this.leaveWhenQuiet();
+      },
+    );
+    for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, this.wake, { capture: true, signal: this.abort.signal });
+    void this.run();
+  }
+
+  private set(v: Partial<View>) {
+    this.view = { ...this.view, ...v };
+    if (!this.gone) this.show(this.view);
+  }
+
+  /** The page may make sound now that the owner clicked. */
+  private wake = () => {
+    void this.ear?.ctx.resume();
+    if (!this.held) this.player.resume('held');
+    if (this.view.phase === 'asleep') this.set({ phase: 'open' });
+  };
+
+  private get held() {
+    return this.dictating || this.video;
+  }
+
+  /** The owner dictates, or is done with it. */
+  dictate(on: boolean) {
+    if (this.dictating === on) return;
+    this.hold(() => (this.dictating = on));
+  }
+
+  private hold(change: () => void) {
+    const before = this.held;
+    change();
+    this.set({ held: this.dictating ? 'dictating' : this.video ? 'video' : null });
+    if (before === this.held) return;
+    this.utterances.reset();
+    if (this.held) {
+      // to the server the owner is busy: no news now
+      this.player.hush('held');
+      this.signal({ type: 'speaking' });
+    } else {
+      this.player.resume('held');
+      this.heardNothing();
+    }
+  }
+
+  private signal(s: ConverseSignal) {
+    if (!this.ready) return;
+    const { id } = this;
+    this.telling = this.telling.then(() => api.converseSignal(id, s)).catch(() => {});
+  }
+
+  /** What was being said goes on. */
+  private heardNothing() {
+    this.signal({ type: 'quiet' });
+    this.player.resume('speech');
+    this.set({ phase: this.player.busy ? 'speaking' : 'open' });
+  }
+
+  private async run() {
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch {
+      return this.end({ why: 'noMic' });
+    }
+    if (this.gone) return this.stream.getTracks().forEach((track) => track.stop());
+    try {
+      this.ear = await openEar(this.stream, (frame, speech) => this.hear(frame, speech));
+      if (this.gone) return this.ear.close();
+      let tries = 0;
+      while (!this.gone && !this.view.over) {
+        const began = performance.now();
+        const broke = await this.converse().then(
+          () => new Error('the connection ended'),
+          (e: unknown) => e,
+        );
+        if (this.gone || this.view.over) return;
+        // what was begun is lost with the server's side of it
+        this.ready = false;
+        this.utterances.reset();
+        this.player.drop(Infinity);
+        this.endBridge();
+        this.set({ ...FRESH, held: this.view.held });
+        tries = performance.now() - began > 30_000 ? 1 : tries + 1;
+        if (tries > AGAIN) throw broke;
+        await new Promise((r) => setTimeout(r, AGAIN_MS));
+      }
+    } catch (e) {
+      console.error('conversation mode:', e);
+      this.end({ why: 'failed' });
+    }
+  }
+
+  /** Follows a conversation until its stream ends. */
+  private async converse() {
+    this.id = crypto.randomUUID();
+    const res = await api.converse(this.id, this.abort.signal);
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      text += value;
+      let at: number;
+      while ((at = text.indexOf('\n\n')) >= 0) {
+        const e = JSON.parse(text.slice('data: '.length, at)) as ConverseEvent;
+        text = text.slice(at + 2);
+        if (this.gone) return;
+        await this.take(e);
+      }
+    }
+  }
+
+  private async take(e: ConverseEvent) {
+    if (e.type === 'over') {
+      this.ready = false;
+      this.view = { ...this.view, over: { why: e.why, ...(e.detail ? { detail: e.detail } : {}) } };
+      // what it says last is heard first
+      return this.leaveWhenQuiet();
+    }
+    if (e.type === 'ready') {
+      const [greeting, bridge] = await Promise.all([this.player.decode(e.greeting.wav), this.player.decode(e.bridge.wav)]);
+      this.bridge = { text: e.bridge.text, buffer: bridge };
+      this.ready = true;
+      this.set(after(this.view, e));
+      if (this.held) this.signal({ type: 'speaking' });
+      // a page opened anew makes no sound before a click, and then hears nothing either
+      if (this.player.ctx.state !== 'running' || this.ear!.ctx.state !== 'running') {
+        await Promise.race([Promise.all([this.held ? undefined : this.player.ctx.resume(), this.ear!.ctx.resume()]), new Promise((r) => setTimeout(r, 300))]);
+        if (this.ear!.ctx.state !== 'running') this.set({ phase: 'asleep' });
+      }
+      return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
+    }
+    if (e.type === 'audio') {
+      const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
+      this.set(after(this.view, e));
+      return this.player.add({ turn: e.turn, clip: e.clip, text: e.text, buffer });
+    }
+    if (e.type === 'heard') {
+      this.player.drop(e.turn);
+      if (!this.utterances.on) this.player.resume('speech');
+      this.ends = new Map([[e.turn, this.lastEnd]]);
+      this.bridgeFor(e.turn);
+    }
+    this.set(after(this.view, e));
+    if (e.type === 'nothing') {
+      if (e.turn !== undefined) this.endBridge(e.turn);
+      // the owner may be speaking again
+      if (!this.utterances.on) {
+        this.player.resume('speech');
+        this.set({ phase: this.player.busy ? 'speaking' : 'open' });
+      }
+    } else if (e.type === 'end') {
+      this.endBridge(e.turn);
+      if (this.view.phase === 'thinking' && !this.player.busy) this.set({ phase: 'open' });
+    }
+  }
+
+  /** Says "One moment." once the answer to `turn` has been a while in coming. */
+  private bridgeFor(turn: number) {
+    this.endBridge();
+    const timer = setTimeout(
+      () => {
+        if (!this.bridge || this.held || this.utterances.on || this.player.busy) return;
+        this.player.add({ turn: 0, clip: 0, ...this.bridge });
+      },
+      Math.max(0, this.lastEnd + BRIDGE_MS - performance.now()),
+    );
+    this.bridging = { turn, timer };
+  }
+
+  private endBridge(turn?: number) {
+    if (turn === undefined || this.bridging?.turn === turn) clearTimeout(this.bridging?.timer);
+  }
+
+  /** A frame of the microphone. */
+  private hear(frame: Float32Array, speech: number) {
+    if (!this.ready) return;
+    const loud = loudness(frame);
+    const owner = this.gate.push(loud, this.player.level());
+    // looking through the page for a video takes longer than a frame should
+    if (++this.frames % 8 === 0) {
+      const video = sounding();
+      if (video !== this.video) this.hold(() => (this.video = video));
+    }
+    if (this.held) return;
+    this.level(Math.min(1, loud * 12));
+    for (const cut of this.utterances.push(frame, speech, { wary: this.gate.sounds, owner })) {
+      if (cut.type === 'start') {
+        // at once, before anybody knows what is being said
+        this.cutInto = this.player.saying();
+        this.player.hush('speech');
+        this.set({ phase: 'hearing' });
+        this.signal({ type: 'speaking' });
+      } else if (cut.type === 'misfire') this.heardNothing();
+      else if (cut.type === 'pause') this.say(cut.frames, cut.length);
+      else {
+        this.lastEnd = performance.now() - PAUSE_MS;
+        this.set({ phase: 'thinking' });
+        this.signal({ type: 'done', draft: this.drafts });
+      }
+    }
+  }
+  /** What Obeya was saying when the owner began to speak. */
+  private cutInto = '';
+
+  /** Sends what was said so far, for Obeya to begin on the answer. */
+  private say(frames: Float32Array[], length: number) {
+    const ended = performance.now() - DRAFT_MS;
+    const [id, draft, audio, where, over] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
+    this.telling = this.telling.then(() => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, ...(over ? { over } : {}) })).catch((e: unknown) => console.error('conversation mode:', e));
+  }
+
+  private leaveWhenQuiet() {
+    if (this.view.over && !this.player.busy) this.end(this.view.over);
+  }
+
+  private end(over: Over) {
+    this.set({ over });
+    this.close();
+  }
+
+  close() {
+    if (this.gone) return;
+    this.gone = true;
+    this.abort.abort();
+    this.endBridge();
+    this.player.close();
+    this.ear?.close();
+    this.stream?.getTracks().forEach((track) => track.stop());
+  }
+}

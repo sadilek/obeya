@@ -182,7 +182,7 @@ describe('starting', () => {
     expect(page.of('ready')).toEqual([]);
     loaded();
     await until(() => page.of('ready').length);
-    expect(page.of('ready')[0]).toEqual({ type: 'ready', greeting: clip, bridge: clip });
+    expect(page.of('ready')[0]).toEqual({ type: 'ready', greeting: { text: 'I’m listening.', wav: clip }, bridge: { text: 'One moment.', wav: clip } });
     expect(spoken).toContain('I’m listening.');
   });
 

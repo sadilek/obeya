@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ConverseSignal, Spoken } from '../core/converse';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
 import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
@@ -408,12 +409,12 @@ export const api = {
     const res = await raw(whereAt(where, `/voice${query(where)}${q && (where ? '&' : '?')}${q}`), { method: 'POST', body });
     return (await res.json()) as Heard;
   },
-  /** The conversation mode (converse.tsx): what Obeya says, as server-sent events, until `signal`. */
-  converse: (signal: AbortSignal) => raw(at('/converse'), { signal }),
-  /** An utterance of the conversation that may be over, with how long ago it ended, its length, and what was heard of the answer it cut off. */
-  converseSay: (draft: number, audio: Blob, where: Where, o: { ended: number; length: number; cut?: string }) =>
-    raw(at(`/converse/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}${o.cut ? `&cut=${encodeURIComponent(o.cut)}` : ''}`), { method: 'POST', body: audio }),
-  converseSignal: (signal: Record<string, unknown>) => ownFetch(at('/converse/signal'), { method: 'POST', body: JSON.stringify(signal) }).catch(() => {}),
+  /** A conversation of the conversation mode (conversing.ts), named `id`: what Obeya says and does, as server-sent events, until `signal`. */
+  converse: (id: string, signal: AbortSignal) => raw(at(`/converse/${id}`), { signal }),
+  /** An utterance in it that may be over. */
+  converseSay: (id: string, draft: number, audio: Blob, where: Where, o: Spoken) =>
+    raw(at(`/converse/${id}/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}${o.over ? `&over=${encodeURIComponent(o.over)}` : ''}`), { method: 'POST', body: audio }),
+  converseSignal: (id: string, signal: ConverseSignal) => raw(at(`/converse/${id}/signal`), { method: 'POST', body: JSON.stringify(signal) }),
   /** Whether the recording `voice` sent as `sent` arrived whole. */
   voiceArrived: async (sent: string) => (await call<{ arrived: boolean }>('GET', at(`/voice/arrived/${encodeURIComponent(sent)}`))).arrived,
   /** The owner started speaking, or with `ahead` may speak or type a command soon: Obeya gets ready to read it. */

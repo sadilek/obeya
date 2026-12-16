@@ -90,6 +90,9 @@ const PERSONAL_SHOW_KEY = 'obeya-config-personal';
 /** Opens the dialog at "Other devices" next time, as from "Connect a phone". */
 export const showDevicesSection = () => write(session, SECTION_KEY, 'devices');
 
+/** Opens the dialog at "Voice input" next time, where the conversation mode lacks what that sets up. */
+export const showVoiceSection = () => write(session, SECTION_KEY, 'voice');
+
 /** The section this tab showed last, if any. */
 const keptSection = () => {
   const s = read(session, SECTION_KEY) as Section | null;

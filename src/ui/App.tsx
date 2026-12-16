@@ -25,7 +25,7 @@ import { ArchivePill } from './archive';
 import { useBarFit } from './barFit';
 import { UsagePill } from './usage';
 import { CostsPill } from './costs';
-import { ConfigDialog, Problem, reopensConfig, showCanvasesSection, showDemosSection, showDevicesSection, showRepoClones } from './config';
+import { ConfigDialog, Problem, reopensConfig, showCanvasesSection, showDemosSection, showDevicesSection, showRepoClones, showVoiceSection } from './config';
 import { PhoneDialog } from './access';
 import { Setup } from './setup';
 import { Phone, phoneView } from './phone';
@@ -1761,7 +1761,15 @@ function Canvas({
           field={draftFor(where())}
           onDown={() => press(false)}
         />
-        <Conversation where={where} held={ptt.phase === 'listening'} tell={showAck} />
+        <Conversation
+          key={`converse ${snapshot.canvas.id}`}
+          where={where}
+          dictating={ptt.phase === 'listening'}
+          onSetUp={() => {
+            showVoiceSection();
+            setCOn(true);
+          }}
+        />
         <Sheet
           project={sheetProject}
           kids={sheetKids}

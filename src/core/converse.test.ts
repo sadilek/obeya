@@ -1,0 +1,56 @@
+import { describe, expect, test } from 'bun:test';
+import { LINES, ownVoice, routeOf, sentences, takesBack, yesOrNo } from './converse';
+
+test('a reply says with its tag where the words go, once enough of it is there', () => {
+  expect(routeOf('@s', false)).toBeNull();
+  expect(routeOf('@say', false)).toBeNull();
+  expect(routeOf('@say Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
+  expect(routeOf('@say — Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
+  expect(routeOf('@agent', true)).toEqual({ route: { to: 'agent' }, rest: '' });
+  // a number may still go on
+  expect(routeOf('@approve K1', false)).toBeNull();
+  expect(routeOf('@approve K12\n', false)).toEqual({ route: { to: 'approve', card: 12 }, rest: '' });
+  expect(routeOf('@stop 4', true)).toEqual({ route: { to: 'stop', card: 4 }, rest: '' });
+  // without one, or with one that does not exist, it is an answer
+  expect(routeOf('Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
+  expect(routeOf('@unknown Two cards', true)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
+  expect(routeOf('  ', true)).toBeNull();
+});
+
+test('sentences end where one is said to end', () => {
+  expect(sentences('It runs. And the ', false)).toEqual({ done: ['It runs.'], rest: 'And the ' });
+  expect(sentences('Am 3. Mai, z. B. früh. Dann', false)).toEqual({ done: ['Am 3. Mai, z. B. früh.'], rest: 'Dann' });
+  expect(sentences('Since 2026. Then', false).done).toEqual(['Since 2026.']);
+  expect(sentences('“Export” is done!', true)).toEqual({ done: ['“Export” is done!'], rest: '' });
+  expect(sentences('', true)).toEqual({ done: [], rest: '' });
+});
+
+describe('a yes or a no', () => {
+  test.each(['Ja.', 'Ja, bitte', 'Yes!', 'Yeah, bitter', 'Okay, mach das', 'Go ahead', 'Sure'])('%p is a yes', (s) => expect(yesOrNo(s)).toBe(true));
+  test.each(['Nein.', 'Nee, lieber nicht', 'No', 'Ja nicht!', 'Don’t', 'Stopp', 'Yes, no, wait'])('%p is a no', (s) => expect(yesOrNo(s)).toBe(false));
+  test.each(['', 'Was hat sich geändert?', 'Januar', 'Ja also das mit dem Export ist mir noch unklar', 'Jahrelang schon'])('%p is neither', (s) => expect(yesOrNo(s)).toBeNull());
+});
+
+test('the plainest words take back what went out last', () => {
+  for (const s of ['Nimm das zurück.', 'Nein, mach das bitte rückgängig', 'Undo', 'Undo that, please', 'Take it back']) expect(takesBack(s)).toBe(true);
+  for (const s of ['Nimm das zurück in die Planung', 'Undo button missing', 'Zurück']) expect(takesBack(s)).toBe(false);
+});
+
+describe("Obeya's own voice out of the loudspeakers", () => {
+  const saying = 'The export is waiting for you. It writes CSV files now.';
+  test('is known by its words, also with one misheard or missing', () => {
+    expect(ownVoice('export is waiting for you', saying)).toBe(true);
+    expect(ownVoice('The expert is waiting for you, it writes', saying)).toBe(true);
+  });
+  test('is not what the owner says into it', () => {
+    expect(ownVoice('Wait, does it write Excel too?', saying)).toBe(false);
+    expect(ownVoice('stop the export', saying)).toBe(false);
+    expect(ownVoice('', saying)).toBe(false);
+    expect(ownVoice('Yes', 'Yes, it runs.')).toBe(false);
+  });
+});
+
+test('both languages have the same lines', () => {
+  const shape = (o: object): unknown => Object.entries(o).map(([k, v]) => [k, typeof v === 'object' ? shape(v) : typeof v]);
+  expect(shape(LINES.en)).toEqual(shape(LINES.de));
+});

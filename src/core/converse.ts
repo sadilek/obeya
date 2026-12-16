@@ -13,8 +13,8 @@ export const VAD_BASE = `/vad/${vadVersion}-${ortVersion}/`;
 export type ConverseEvent =
   /** The voice is being fetched, once: about this many megabytes. */
   | { type: 'installing'; mb: number }
-  /** Everything is loaded. `greeting` and `bridge`: what Obeya says now, and where an answer is slow in coming (base64 WAV). */
-  | { type: 'ready'; greeting: string; bridge: string }
+  /** Everything is loaded. `greeting` and `bridge`: what Obeya says now, and where an answer is slow in coming (`wav`: base64). */
+  | { type: 'ready'; greeting: { text: string; wav: string }; bridge: { text: string; wav: string } }
   /** The conversation ends: the usage limit, another window that took it over, or why it did not start. */
   | { type: 'over'; why: 'limit' | 'elsewhere' | 'noUv' | 'failed'; detail?: string }
   /** What the owner said counts, as turn `turn`. */
@@ -78,7 +78,7 @@ export function sentences(text: string, whole: boolean): { done: string[]; rest:
   let rest = text;
   for (;;) {
     // not after an ordinal or an abbreviation ("am 3. Mai", "z. B.")
-    const m = /^([\s\S]*?(?:[^\d\s.][.!?…]|\d[!?…]|\d{4}\.)["“”»)]?)\s+(?=\S)/.exec(rest);
+    const m = /^([\s\S]*?(?:[^\d\s.][!?…]|(?:\p{L}{2}|[^\p{L}\d\s.])\.|\d[!?…]|\d{4}\.)["“”»)]?)\s+(?=\S)/u.exec(rest);
     if (!m || (m[1]!.trim().length < 4 && !whole)) break;
     done.push(m[1]!.trim());
     rest = rest.slice(m[0].length);
@@ -100,7 +100,7 @@ export function yesOrNo(text: string): boolean | null {
   return YES.test(s) && s.split(/\s+/).length <= 6 ? true : null;
 }
 
-const TAKES_BACK = /^(nein,? |no,? )?(bitte |please )?((nimm|mach) (das|es) (bitte )?(wieder )?(zurück|rückgängig)|rückgängig( machen)?|undo( (that|it))?|take (that|it) back)( bitte| please)?[.!]?$/i;
+const TAKES_BACK = /^(nein,? |no,? )?(bitte |please )?((nimm|mach) (das|es) (bitte )?(wieder )?(zurück|rückgängig)|rückgängig( machen)?|undo( (that|it))?|take (that|it) back)(,? bitte|,? please)?[.!]?$/i;
 /** Whether `text` takes back what was last passed on, in words that need no model. */
 export const takesBack = (text: string) => TAKES_BACK.test(text.trim());
 

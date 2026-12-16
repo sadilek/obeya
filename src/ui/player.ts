@@ -1,0 +1,123 @@
+// What Obeya says in the conversation mode, sentence after sentence: it stops in the middle of a word
+// when the owner speaks, and goes on from there, or drops the rest.
+
+export interface Clip {
+  /** The turn it belongs to; 0 for what stands in none (the greeting, "One moment."). */
+  turn: number;
+  /** The server's count of it; 0 for what the page plays by itself. */
+  clip: number;
+  text: string;
+  /** None where the voice failed on it: the sentence only stands there. */
+  buffer: AudioBuffer | null;
+}
+
+/** Why it is silent though there is something to say: the owner speaks, or is busy otherwise. */
+type Hush = 'speech' | 'held';
+
+/** After its last word it still comes back out of the room for so long. */
+const TAIL_MS = 800;
+
+export class Player {
+  readonly ctx = new AudioContext();
+  private meter = this.ctx.createAnalyser();
+  private samples = new Float32Array(this.meter.fftSize);
+  private queue: Clip[] = [];
+  private now: { clip: Clip; node: AudioBufferSourceNode } | null = null;
+  private hushed = new Set<Hush>();
+  private begun: string[] = [];
+  private ended = 0;
+  /** The last clip of the server's that is over. */
+  private done = 0;
+
+  constructor(
+    /** `clip` begins, heard at `at` (`performance.now()`). */
+    private onClip: (clip: Clip, at: number) => void,
+    /** Nothing is left to play; `done`: the last clip of the server's. */
+    private onIdle: (done: number) => void,
+  ) {
+    this.meter.connect(this.ctx.destination);
+  }
+
+  decode(b64: string): Promise<AudioBuffer> {
+    return this.ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+  }
+
+  get busy() {
+    return !!this.now || this.queue.length > 0;
+  }
+
+  /** How loud what plays is right now (its root mean square). */
+  level(): number {
+    if (!this.now || this.ctx.state !== 'running') return 0;
+    this.meter.getFloatTimeDomainData(this.samples);
+    return Math.sqrt(this.samples.reduce((s, x) => s + x * x, 0) / this.samples.length);
+  }
+
+  /** What was begun of what Obeya says, while it speaks or has just spoken. */
+  saying(): string {
+    return this.busy || performance.now() - this.ended < TAIL_MS ? this.begun.join(' ') : '';
+  }
+
+  add(clip: Clip) {
+    if (!this.busy && performance.now() - this.ended >= TAIL_MS) this.begun = [];
+    this.queue.push(clip);
+    this.next();
+  }
+
+  private next(): void {
+    if (this.now) return;
+    const clip = this.queue.shift();
+    if (!clip) {
+      this.ended = performance.now();
+      return this.onIdle(this.done);
+    }
+    if (!clip.buffer) {
+      this.onClip(clip, performance.now());
+      this.done = clip.clip || this.done;
+      return this.next();
+    }
+    const node = this.ctx.createBufferSource();
+    node.buffer = clip.buffer;
+    node.connect(this.meter);
+    node.onended = () => {
+      if (this.now?.node !== node) return;
+      this.now = null;
+      this.done = clip.clip || this.done;
+      this.next();
+    };
+    this.now = { clip, node };
+    this.begun.push(clip.text);
+    node.start();
+    this.onClip(clip, performance.now() + (this.ctx.outputLatency || this.ctx.baseLatency || 0) * 1000);
+  }
+
+  /** Silent at once, in the middle of a word, until `resume` for every reason. */
+  hush(why: Hush) {
+    this.hushed.add(why);
+    void this.ctx.suspend();
+  }
+
+  resume(why: Hush) {
+    this.hushed.delete(why);
+    if (!this.hushed.size) void this.ctx.resume();
+  }
+
+  /** Drops what is left of turns before `turn`. */
+  drop(turn: number) {
+    this.queue = this.queue.filter((c) => c.turn >= turn);
+    if (this.now && this.now.clip.turn < turn) {
+      const { node } = this.now;
+      this.now = null;
+      node.onended = null;
+      node.stop();
+      this.ended = performance.now();
+      if (this.queue.length) this.next();
+    }
+  }
+
+  close() {
+    this.queue = [];
+    this.now = null;
+    void this.ctx.close().catch(() => {});
+  }
+}
