@@ -536,6 +536,11 @@ export class FolderWorkspaces implements CardWorkspaces {
     return null;
   }
 
+  /** The folder is no clone of a pool. */
+  inClone(): boolean {
+    return false;
+  }
+
   async hasWork(cardId: string): Promise<boolean> {
     return this.changed(cardId).length > 0;
   }

@@ -1228,7 +1228,7 @@ export interface UpstreamRef {
   into: string;
 }
 
-/** A repository's pool of clones, by the machine they are on, in the order new cards go there; or its slots for workers in worktrees. */
+/** A repository's pool by machine, in the order new cards go there: its clones, or this machine's slots for workers in worktrees. */
 export interface ClonePool {
   repo: string;
   hosts: PoolHost[];
@@ -1242,6 +1242,8 @@ export interface PoolHost {
   here?: boolean;
   /** Its workers work in worktrees: `total` is its slots, and `cards` those of the workers at work. */
   worktrees?: boolean;
+  /** Worktrees without a cap on how many may be in a turn at once: there is always room; `slots` and `total` are 0. */
+  unlimited?: true;
   /** How many of its workers may be in a turn at once; a new card goes elsewhere or waits once they are. */
   slots: number;
   /** Its clones: how many, and the cards that hold one now. */

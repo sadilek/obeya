@@ -5,11 +5,11 @@ import type { PoolHost } from './types';
 /** How many free clones of a machine no new card gets now. */
 export const blockedOn = (h: PoolHost) => h.blocked?.length ?? 0;
 
-/** How many new cards could start on a machine now: each takes a free clone that is not blocked, and a slot its busy workers leave. */
-export const roomOn = (h: PoolHost) => Math.max(0, Math.min(h.slots - h.busy.length, h.total - h.cards.length - blockedOn(h)));
+/** How many new cards could start on a machine now: each takes a free clone that is not blocked, and a slot its busy workers leave; any number (`Infinity`) in worktrees without a cap. */
+export const roomOn = (h: PoolHost) => h.unlimited ? Infinity : Math.max(0, Math.min(h.slots - h.busy.length, h.total - h.cards.length - blockedOn(h)));
 
 /** Every clone of a machine is taken or blocked. */
-export const takenUp = (h: PoolHost) => h.cards.length + blockedOn(h) >= h.total;
+export const takenUp = (h: PoolHost) => !h.unlimited && h.cards.length + blockedOn(h) >= h.total;
 
 /** A machine whose clones cannot be reached now. */
 export const unreachable = (h: PoolHost) => !!h.blocked?.length && h.blocked.every((b) => b.why === 'unreachable');

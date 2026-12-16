@@ -446,6 +446,10 @@ export class FakeWorkspaces implements CardWorkspaces {
   /** Whether the main branch holds a commit, as a board asks (`testBoard`'s `holds`). */
   readonly holds = (_repo: string, commit: string) => this.landed.some((l) => l.to === commit);
 
+  inClone(): boolean {
+    return this.mode === 'clones';
+  }
+
   private id() {
     return new Bun.CryptoHasher('sha1').update(`${this.dir}\n${++this.ids}`).digest('hex');
   }

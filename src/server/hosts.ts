@@ -211,6 +211,17 @@ export class SshHost {
   }
 
   /**
+   * The address of the repository at `path` there for a git on this machine that fetches from it
+   * (`upload-pack`) or pushes to it (`receive-pack`): git's `ext::` transport, which runs the
+   * command given, here the `ssh` every command there goes through, its options, shared connection
+   * and PATH included. A fetch may name any commit there, not only a branch's.
+   */
+  gitUrl(path: string, service: 'upload-pack' | 'receive-pack'): string {
+    const argv = this.argv(['git', ...(service === 'upload-pack' ? ['-c', 'uploadpack.allowAnySHA1InWant=true'] : []), service, path]);
+    return `ext::${argv.map((a) => a.replace(/%/g, '%%').replace(/ /g, '% ')).join(' ')}`;
+  }
+
+  /**
    * The argv of `ssh` running the shell line `line` there with a terminal (`-t`), for a terminal here
    * in which the owner answers what it asks (a login's code): `ssh` may ask for a password there too.
    */
@@ -281,7 +292,7 @@ export class SshHost {
    * A host that does not answer it is asked again before the next command, the one that finds it
    * back included; what ssh said then stands for the command's own failure.
    */
-  private async pathKnown(): Promise<Output | undefined> {
+  async pathKnown(): Promise<Output | undefined> {
     return this.pathRead ? undefined : this.readPath();
   }
 

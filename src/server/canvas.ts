@@ -192,6 +192,8 @@ interface Repo extends RepoRuntime {
   config: RepoConfig;
   /** Stops its read tree and the retries for clones on other machines. */
   stops: (() => void)[];
+  /** Has the clones on other machines follow the checkout, or the remote, as its work lands there now. */
+  hostsFollow?: () => void;
   /** Stops watching its plan docs. */
   docs?: () => void;
   /** Its plan docs as last read from its read tree: what the canvas shows while git moves the read tree. */
@@ -834,6 +836,8 @@ export class CanvasRuntime {
       remote: !folder && !!info.remote,
       onChange: async () => {
         board.readTreeMoved(repo.ref.id, await read.head());
+        // the clones on other machines that follow the checkout hear of its main branch
+        if (workspaces instanceof Workspaces) void workspaces.syncMirrors();
         if ((await this.moved(repo)) === 'follow') this.follow();
       },
     });
@@ -845,9 +849,9 @@ export class CanvasRuntime {
       this.watch(repo);
       board.docsChanged();
     });
-    const remoteHosts = !folder && info.remote && adapter.workspaces === 'clones' && adapter.land !== 'main' ? (rc.hosts ?? []) : [];
-    // the machines its cards work on, for the owner to choose one for a card
-    const worksHere = !!rc.clones || listedClones(rc, info, { land: adapter.land }).length > 0;
+    const remoteHosts = folder ? [] : (rc.hosts ?? []);
+    // the machines its cards work on, for the owner to choose one for a card; in worktrees there is always room for one more here, unless the owner gave it no slot
+    const worksHere = adapter.workspaces === 'worktrees' ? rc.slots !== 0 : !!rc.clones || listedClones(rc, info, { land: adapter.land }).length > 0;
     if (remoteHosts.length) ref.machines = [...(worksHere ? [{ name: HERE, host: null }] : []), ...remoteHosts.map((h) => ({ name: h.name, host: h.name }))];
     // the GitHub account set for the repository on this machine: Obeya's gh calls on it, its agents' gh, and its clones on hosts work as that account
     const onGithub = !folder && rc.githubAccount && info.remote ? githubRepo(info.remote) : undefined;
@@ -893,7 +897,7 @@ export class CanvasRuntime {
           );
         }
       }
-      // the pool is what the configuration names now (in worktrees, no clone): clones here it no longer names leave it,
+      // the pool is what the configuration names now (in worktrees, no clone here): clones here it no longer names leave it,
       // and those on hosts no longer in use (on a host still in use, once its clones are in place); worktrees are the cards' own
       // a folder moved or deleted by hand leaves at once, and its card takes another at its next start
       for (const { card, path } of git.keepOnly(null, named)) board.workspaceGone(card, path);
@@ -907,7 +911,11 @@ export class CanvasRuntime {
     if (!folder) stops.push(useGitLogin(loginRoots, onGithub?.host ?? '', githubLogin));
     // clones on other machines, made in the background: a host that is off now gets them once it answers
     if (remoteHosts.length) {
-      const token = githubLogin ?? githubToken(info.path, info.remote!);
+      const token = githubLogin ?? githubToken(info.path, info.remote ?? undefined);
+      // where work lands on the local main, or nowhere else, the clones there follow the checkout rather than the remote
+      const source = () => (adapter.land === 'main' || !info.remote ? null : info.remote);
+      const follows: (() => void)[] = [];
+      repo.hostsFollow = () => follows.forEach((f) => f());
       let stopped = false;
       stops.push(() => (stopped = true));
       for (const h of remoteHosts) {
@@ -916,18 +924,28 @@ export class CanvasRuntime {
         stops.push(host.onBack(() => board.changed()));
         // the log tells what goes wrong once, not at every try while the host stays off
         let told: string | null = null;
+        let from: string | null;
+        let running = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        stops.push(() => clearTimeout(retry));
         const ensure = async () => {
-          const wrong = await (workspaces as Workspaces).ensureHostClones(host, h.root, info.remote!, h.clones, token);
+          clearTimeout(retry);
+          running = true;
+          from = source();
+          const wrong = await (workspaces as Workspaces).ensureHostClones(host, h.root, from, h.clones, token, info.remote ?? undefined);
+          running = false;
           if (stopped) return;
+          // work lands elsewhere since: the clones follow
+          if (source() !== from) return ensure();
           if (!wrong) {
             if (told) console.log(`clones on ${h.name}: in place`);
             return board.changed();
           }
           if (wrong !== told) console.error(`clones on ${h.name}: ${wrong}; trying again every ${HOST_RETRY_MS / 60_000} minutes`);
           told = wrong;
-          const retry = setTimeout(ensure, HOST_RETRY_MS);
-          stops.push(() => clearTimeout(retry));
+          retry = setTimeout(ensure, HOST_RETRY_MS);
         };
+        follows.push(() => void (!running && source() !== from && ensure()));
         void ensure();
       }
     }
@@ -1562,6 +1580,7 @@ export class CanvasRuntime {
       // where work lands on the local main, the checkout is the read tree; otherwise a worktree on the default branch
       r.read.retarget(r.info.folder || r.adapter.land === 'main' ? null : join(this.deps.home, 'read', this.id, r.ref.id));
       this.watch(r);
+      r.hostsFollow?.();
       r.workers.settingsChanged();
     }
     this.board.docsChanged();

@@ -615,7 +615,7 @@ export class Workers {
     let worktree = false;
     try {
       // the owner's question does not wait for a slot
-      lease = this.o.workspaces.lease(card.id, row.branch!, { overSlots: true });
+      lease = this.leaseNearSession(row, row.branch!);
     } catch (e) {
       if (!(e instanceof WorkspaceError)) throw e;
       if (!shortageOf(e.code)) throw new BadRequest(e.code, e.message);
@@ -635,8 +635,9 @@ export class Workers {
       ready,
       () => {
         // a card that never reported a session: a new one needs the card first
-        if (row.session_id) this.launch(card.id, text, row.session_id, images);
-        else this.launch(card.id, `You worked on the card “${card.title}”:\n\n${card.body}\n\n${text}`, undefined, [...this.brief.taskImages(card), ...images]);
+        if (row.session_id && !this.sessionElsewhere(card.id)) return this.launch(card.id, text, row.session_id, images);
+        const said = row.session_id ? this.conversationText(card.id) : '';
+        this.launch(card.id, [`You worked on the card “${card.title}”:`, card.body, said && `Your session of then is on another machine. The card's conversation, oldest first:\n\n${said}`, text].filter(Boolean).join('\n\n'), undefined, [...this.brief.taskImages(card), ...images]);
       },
       // the question stands in the conversation, without a workspace to answer it in
       () => {
@@ -645,6 +646,26 @@ export class Workers {
         failed?.();
       },
     );
+  }
+
+  /**
+   * A workspace for a finished card's follow-up, whatever the slots: on the machine its session ran
+   * on, where it can be resumed, while that one has a workspace for it; else on any.
+   */
+  private leaseNearSession(row: CardRow, branch: string): Lease {
+    if (row.session_id && row.session_host !== null)
+      try {
+        return this.o.workspaces.lease(row.id, branch, { overSlots: true, on: row.session_host || null });
+      } catch (e) {
+        if (!(e instanceof WorkspaceError && shortageOf(e.code))) throw e;
+      }
+    return this.o.workspaces.lease(row.id, branch, { overSlots: true });
+  }
+
+  /** Whether the card's session ran on another machine than its workspace is on now: it cannot be resumed there. */
+  private sessionElsewhere(cardId: string): boolean {
+    const row = this.o.board.row(cardId);
+    return !!row.session_id && row.session_host !== null && !!row.workspace && row.session_host !== (hostName(row.workspace) ?? '');
   }
 
   /** Whether the card's follow-up waits for a full clone, its worker without a workspace. */
@@ -678,7 +699,7 @@ export class Workers {
     const row = this.o.board.row(cardId);
     let lease: Lease;
     try {
-      lease = this.o.workspaces.lease(cardId, row.branch!, { overSlots: true });
+      lease = this.leaseNearSession(row, row.branch!);
     } catch (e) {
       if (!(e instanceof WorkspaceError && shortageOf(e.code))) console.error(`a clone for the follow-up on ${cardId}:`, e);
       return false;
@@ -2101,7 +2122,7 @@ export class Workers {
    * landed, nor a prototype's.
    */
   evictable(cardId: string): boolean {
-    if (this.o.workspaces.mode !== 'clones' || this.evicting.has(cardId)) return false;
+    if (this.evicting.has(cardId)) return false;
     // from the row: the pools the board's snapshot shows ask for each card
     let row: CardRow;
     try {
@@ -2110,7 +2131,7 @@ export class Workers {
       return false;
     }
     const state = row.state ?? 'planned';
-    return !!row.workspace && !row.landed && !row.prototype_of && (state === 'working' || state === 'waiting' || state === 'planned');
+    return !!row.workspace && this.o.workspaces.inClone(row.workspace) && !row.landed && !row.prototype_of && (state === 'working' || state === 'waiting' || state === 'planned');
   }
 
   /**
@@ -2526,7 +2547,7 @@ export class Workers {
     const still = () => this.o.board.leaseEnded(cardId, path) === 'archived';
     this.evicting.add(cardId);
     try {
-      if (this.o.workspaces.mode === 'clones') {
+      if (this.o.workspaces.inClone(path)) {
         const kept = await this.o.workspaces.evict(cardId);
         if (!kept) return;
         // brought back and deleted meanwhile, the card keeps where its branch is, for its restore
@@ -2592,7 +2613,7 @@ export class Workers {
     if (!retaken) {
       // another card works in that clone now: the card's branch stays there, for its next start to take from it,
       // or for the fresh workspace its session goes on in once something comes for it (`regain`), not in that clone
-      const taken = this.o.workspaces.mode === 'clones' && this.o.workspaces.list().some((w) => w.path === path && w.card_id);
+      const taken = this.o.workspaces.inClone(path) && this.o.workspaces.list().some((w) => w.path === path && w.card_id);
       if (this.live.has(cardId)) {
         this.end(cardId);
         this.bump(cardId);
@@ -3003,8 +3024,8 @@ export class Workers {
       return;
     }
     const row = this.o.board.row(cardId);
-    if (row.session_id) return this.launch(cardId, text, row.session_id, images);
-    // no session to resume (it never reported one): a new one needs the card first
+    if (row.session_id && !this.sessionElsewhere(cardId)) return this.launch(cardId, text, row.session_id, images);
+    // no session to resume (it never reported one, or it is on another machine): a new one needs the card first
     const card = this.card(cardId);
     this.launch(cardId, `${this.brief.briefing(card, row.branch ?? '', true)}\n\n${text}`, undefined, [...this.brief.taskImages(card), ...images]);
   }
@@ -3065,8 +3086,6 @@ export class Workers {
     this.bump(cardId);
     this.o.board.work(cardId, { workspace: lease.path, awaits_clone: null, status_line: null, app: null, parked: null });
     this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.workspaceRegained(lease.path));
-    // its session lies on the machine it ran on: the clone that keeps its branch, else this one (a folder gone is one here)
-    const sessionHost = hostName(row.kept_in ?? '');
     void this.whenReady(
       cardId,
       lease.ready,
@@ -3074,7 +3093,7 @@ export class Workers {
         if (row.kept_in) this.o.board.work(cardId, { kept_in: null });
         const now = this.o.board.row(cardId);
         const text = regainedNote(now.workspace!, row.branch!);
-        if (now.session_id && hostName(now.workspace!) === sessionHost) return this.launch(cardId, text, now.session_id);
+        if (now.session_id && !this.sessionElsewhere(cardId)) return this.launch(cardId, text, now.session_id);
         // a card that never reported a session, or whose session is on another machine: a new one needs the card first
         const card = this.card(cardId);
         this.launch(cardId, `${this.brief.briefing(card, row.branch!, true)}\n\n${text}`, undefined, this.brief.taskImages(card));
@@ -3321,7 +3340,7 @@ export class Workers {
         // a session that replaces another (none resumed, say) keeps the one before for the work retrospective
         const before = this.o.board.row(cardId).session_id;
         if (before && before !== e.id) this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.newSession(this.o.board.t.worker.earlierRun(before)));
-        this.o.board.work(cardId, { session_id: e.id, model: e.model ?? null, effort: e.effort ?? null });
+        this.o.board.work(cardId, { session_id: e.id, session_host: live.host ?? '', model: e.model ?? null, effort: e.effort ?? null });
         break;
       }
       case 'text':

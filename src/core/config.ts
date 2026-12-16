@@ -20,8 +20,7 @@ export interface RepoConfig {
   slots?: number;
   /**
    * Other machines its workers run on, reached over SSH (design: Hosts), in the order a new card
-   * looks for a free slot after this one. Only for a repository whose workers use clones and whose work goes out through its
-   * remote.
+   * looks for a free slot after this one. There they work in clones, also where they have worktrees here.
    */
   hosts?: HostConfig[];
   /**
@@ -457,8 +456,6 @@ export type ConfigProblemCode =
   | 'githubAccount'
   /** The demo site the repository's settings name cannot be used: a field is missing, or its deploy command names a program that is not there. */
   | 'demoSite'
-  /** A host that cannot work for the repository: its workers use worktrees, or its work does not go out through a remote. */
-  | 'hostRepo'
   /** Two hosts of one name that connect to different machines. */
   | 'hostName'
   /** A main branch set for this machine that the repository does not have. */

@@ -172,6 +172,8 @@ export interface CardRow {
    * once the card works in a clone again, which takes the branch from there.
    */
   kept_in: string | null;
+  /** The machine the card's agent session (`session_id`) ran on, where its transcript lies: a host's name, '' for the one Obeya runs on, null where it is not known. */
+  session_host: string | null;
   /**
    * 1 while the card, waiting for the owner or in its pull request, has no workspace any more (its
    * folder gone, or a restored card's clone taken by another card) and no clone is free for its
@@ -711,6 +713,9 @@ export const MIGRATIONS = [
    );`,
   // what other cards' agents reported of a card's matter, in place of cards of their own (`CardRow.addenda`)
   'ALTER TABLE cards ADD COLUMN addenda TEXT;',
+  // the machine a card's agent session ran on (`CardRow.session_host`): known for those at work now, by their workspace
+  `ALTER TABLE cards ADD COLUMN session_host TEXT;
+   UPDATE cards SET session_host = CASE WHEN COALESCE(workspace, kept_in) LIKE 'ssh://%' THEN substr(COALESCE(workspace, kept_in), 7, instr(substr(COALESCE(workspace, kept_in), 7), '/') - 1) ELSE '' END WHERE session_id IS NOT NULL AND COALESCE(workspace, kept_in) IS NOT NULL;`,
 ];
 
 /** An issue or pull request of a repository's forge that Obeya proposes by itself, as it stood at the last look. */

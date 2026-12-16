@@ -199,20 +199,23 @@ describe("Obeya's configuration", () => {
     expect((await config('file', []).check([{ repos: [{ path: web, share: 'share.ts' }] }])).problems.map((p) => p.code)).toEqual(['invalid']);
   });
 
-  test('hosts: tidied, only for a repository with clones whose work goes out through its remote, one machine per name', async () => {
+  test('hosts: tidied, each with a directory of its own, one machine per name', async () => {
     const api = repo('api');
     const c = config('file', []);
     Bun.spawnSync(['git', '-C', web, 'remote', 'add', 'origin', 'https://github.com/acme/web.git']);
     const host = { name: 'Box', ssh: 'me@box.local', root: '~/obeya/web', clones: 2 };
     const check = (repos: object[]) => c.check([{ repos }]);
     expect(await check([{ path: web, hosts: [host, { name: ' ', ssh: '', root: '', clones: 1 }] }])).toMatchObject({ problems: [], canvases: [{ repos: [{ path: web, hosts: [host] }] }] });
-    expect((await check([{ path: web, hosts: [{ ...host, root: ' ' }] }])).canvases[0]!.repos[0]!.hosts).toEqual([{ ...host, root: '~/obeya' }]);
+    expect((await check([{ path: web, hosts: [{ ...host, root: ' ' }] }])).canvases[0]!.repos[0]!.hosts).toEqual([{ ...host, root: '~/obeya/web' }]);
     // slots here and there, 0 included (no new cards there); left out, as many as there are clones
     expect((await check([{ path: web, slots: 0, hosts: [{ ...host, slots: 1 }] }])).canvases[0]!.repos[0]).toMatchObject({ slots: 0, hosts: [{ ...host, slots: 1 }] });
     expect((await check([{ path: web, hosts: [host] }])).canvases[0]!.repos[0]).not.toHaveProperty('slots');
-    // landing on the main of this checkout, or no remote: the host could not clone it
-    expect((await check([{ path: web, settings: { land: 'main' }, hosts: [host] }])).problems.map((p) => p.code)).toEqual(['hostRepo']);
-    expect((await check([{ path: api, hosts: [host] }])).problems.map((p) => p.code)).toEqual(['hostRepo']);
+    // landing on the main of this checkout, or no remote: the clones there follow the checkout; it stays in worktrees here
+    for (const r of [{ path: web, settings: { land: 'main' }, hosts: [host] }, { path: api, hosts: [host] }]) {
+      const checked = await check([r]);
+      expect(checked.problems).toEqual([]);
+      expect(checked.resolved[0]!.repos[0]!.workspaces).toBe('worktrees');
+    }
     Bun.spawnSync(['git', '-C', api, 'remote', 'add', 'origin', 'https://github.com/acme/api.git']);
     expect((await check([{ path: web, hosts: [host] }, { path: api, hosts: [{ ...host, ssh: 'other@box.local' }] }])).problems).toEqual([{ code: 'hostName', canvas: 0, repo: 1, detail: expect.stringContaining('me@box.local') }]);
     expect((await check([{ path: web, hosts: [{ ...host, name: 'a/b' }] }])).problems.map((p) => p.code)).toEqual(['invalid']);

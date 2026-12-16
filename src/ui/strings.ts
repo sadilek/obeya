@@ -338,6 +338,8 @@ const de = {
     room: (n: number) => `${n} frei`,
     noSlot: 'kein Slot frei',
     noWorkspace: 'kein Workspace frei',
+    /** Worktrees without a number of slots: there is always room. */
+    noLimit: 'ohne Limit',
     unreachable: 'nicht erreichbar',
     waits: 'Ist auf dem gewählten Rechner kein Platz, wartet die Aufgabe, bis dort einer frei wird.',
     reset: 'Ersten Rechner mit Platz nehmen',
@@ -1731,9 +1733,10 @@ const de = {
     slotsAll: 'alle',
     slotsHint: 'Wie viele Agenten auf dem Rechner zugleich arbeiten dürfen. Eine neue Aufgabe geht auf den ersten Rechner mit freiem Slot; leer: so viele wie Klone.',
     slotsAny: 'beliebig',
-    slotsWorktreesHint: 'Wie viele Agenten des Repositorys zugleich arbeiten dürfen. Sind alle Slots belegt, wartet eine neue Aufgabe, bis ein Agent fertig ist oder auf dich wartet; leer: beliebig viele.',
+    slotsWorktreesHint: 'Wie viele Agenten des Repositorys hier zugleich arbeiten dürfen. Sind alle Slots belegt, geht eine neue Aufgabe auf einen weiteren Rechner mit freiem Slot, sonst wartet sie, bis ein Agent fertig ist oder auf dich wartet; leer: beliebig viele.',
     hosts: 'Weitere Rechner (über SSH), wenn hier alle Slots belegt sind',
-    hostsHint: 'Obeya legt die Klone dort selbst an und startet die Agenten dort über ssh. Die Anmeldung bei Claude (claude-token in Obeyas Verzeichnis) und bei GitHub gehen bei jedem Start mit und bleiben dort nicht liegen.',
+    hostsNoSlots: 'Ohne eine Zahl bei „Slots hier“ startet jede neue Aufgabe auf diesem Rechner. Auf einen weiteren gehen nur die, für die du ihn auf der Karte wählst.',
+    hostsHint: 'Dort arbeiten die Agenten immer in Klonen, auch wenn sie hier Worktrees haben. Obeya legt die Klone selbst an und startet die Agenten über ssh. Die Anmeldung bei Claude (claude-token in Obeyas Verzeichnis) und bei GitHub gehen bei jedem Start mit und bleiben dort nicht liegen.',
     hostName: 'Name',
     proposals: {
       label: 'Neues von außen',
@@ -1935,7 +1938,6 @@ const de = {
       homeMissing: 'Das Repository, mit dem die Leinwand angelegt wurde, fehlt; es muss dabeibleiben.',
       notClone: 'Ein Klon in der Liste ist kein git-Repository.',
       otherClone: 'Ein Klon in der Liste ist ein Klon eines anderen Repositorys (sein origin ist ein anderes).',
-      hostRepo: 'Für dieses Repository können Agenten nicht auf anderen Rechnern arbeiten: Das geht nur mit Klonen und Arbeit, die über das Remote landet.',
       hostName: 'Ein Rechner dieses Namens verbindet sich anderswo mit einem anderen ssh-Ziel.',
       noBranch: 'Diesen Hauptbranch hat das Repository nicht, weder hier noch auf origin.',
       repoSettings: 'Ein Wert in .obeya/settings.json des Repositorys gilt nicht; an seiner Stelle steht, was ohne ihn gilt:',
@@ -2427,6 +2429,8 @@ const de = {
       `${name}: ${busy} von ${slots} ${slots === 1 ? 'Slot' : 'Slots'} in Arbeit, ${taken} von ${total} ${total === 1 ? 'Klon' : 'Klonen'} belegt${total ? ':' : '.'}`,
     /** `listed`: the cards' worktrees follow. */
     worktreeSlots: (name: string, busy: number, slots: number, listed: boolean) => `${name}: ${busy} von ${slots} ${slots === 1 ? 'Slot' : 'Slots'} in Arbeit${listed ? ':' : '.'}`,
+    /** The same without a number of slots. */
+    worktreesAny: (name: string, busy: number, listed: boolean) => `${name}: ${busy === 1 ? '1 Agent' : `${busy} Agenten`} in Arbeit, kein Limit${listed ? ':' : '.'}`,
     offCanvas: 'eine Karte, die nicht auf der Leinwand liegt',
     /** A card holding a workspace that is not on the canvas (in the archive, say). */
     notOnCanvas: (title: string) => `${title} (nicht auf der Leinwand)`,
@@ -2962,6 +2966,7 @@ const en: Strings = {
     room: (n: number) => `${n} free`,
     noSlot: 'no slot free',
     noWorkspace: 'no workspace free',
+    noLimit: 'no limit',
     unreachable: 'not reachable',
     waits: 'If the chosen machine has no room, the task waits until it does.',
     reset: 'Use the first machine with room',
@@ -4226,9 +4231,10 @@ const en: Strings = {
     slotsAll: 'all',
     slotsHint: 'How many agents may work on the machine at once. A new task goes to the first machine with a free slot; empty: as many as there are clones.',
     slotsAny: 'any',
-    slotsWorktreesHint: 'How many of the repository’s agents may work at once. With all slots taken, a new task waits until an agent is done or waits for you; empty: any number.',
+    slotsWorktreesHint: 'How many of the repository’s agents may work here at once. With all slots taken, a new task goes to another machine with a free slot, or else waits until an agent is done or waits for you; empty: any number.',
     hosts: 'Other machines (over SSH), once all slots here are taken',
-    hostsHint: 'Obeya creates the clones there itself and starts the agents there through ssh. The Claude login (claude-token in Obeya’s directory) and the GitHub login go along with each start and are not left there.',
+    hostsNoSlots: 'Without a number in “Slots here”, every new task starts on this machine. Another one gets only those you choose it for on their card.',
+    hostsHint: 'Agents always work in clones there, also when they have worktrees here. Obeya creates the clones itself and starts the agents through ssh. The Claude login (claude-token in Obeya’s directory) and the GitHub login go along with each start and are not left there.',
     hostName: 'Name',
     proposals: {
       label: 'New from outside',
@@ -4430,7 +4436,6 @@ const en: Strings = {
       homeMissing: 'The repository the canvas was created with is missing; it has to stay.',
       notClone: 'A clone in the list is not a git repository.',
       otherClone: 'A clone in the list is a clone of another repository (its origin is another one).',
-      hostRepo: 'Agents cannot work on other machines for this repository: that needs clones and work that lands through the remote.',
       hostName: 'A machine of this name connects to another ssh target elsewhere.',
       noBranch: 'The repository has no such main branch, neither here nor on origin.',
       repoSettings: 'A value in the repository’s .obeya/settings.json does not count; what applies without it stands in its place:',
@@ -4898,6 +4903,7 @@ const en: Strings = {
     host: (name: string, busy: number, slots: number, taken: number, total: number) =>
       `${name}: ${busy} of ${slots} ${slots === 1 ? 'slot' : 'slots'} at work, ${taken} of ${total} ${total === 1 ? 'clone' : 'clones'} taken${total ? ':' : '.'}`,
     worktreeSlots: (name: string, busy: number, slots: number, listed: boolean) => `${name}: ${busy} of ${slots} ${slots === 1 ? 'slot' : 'slots'} at work${listed ? ':' : '.'}`,
+    worktreesAny: (name: string, busy: number, listed: boolean) => `${name}: ${busy === 1 ? '1 agent' : `${busy} agents`} at work, no limit${listed ? ':' : '.'}`,
     offCanvas: 'a card that is not on the canvas',
     notOnCanvas: (title: string) => `${title} (not on the canvas)`,
     onCanvas: (canvas: string) => `on ${canvas}`,

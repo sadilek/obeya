@@ -592,6 +592,180 @@ describe('clones on a host', () => {
   });
 });
 
+describe('clones on a host, beside worktrees here', () => {
+  let repo: string;
+  let store: Store;
+  let board: Board;
+  let spaces: Workspaces;
+  let workers: Workers;
+  let runtime: FakeRuntime;
+  const far = (k: number) => onHost(name, join(dir, 'far', String(k)));
+  const ensure = (source: string | null, n = 1, remote?: string) => spaces.ensureHostClones(host, join(dir, 'far'), source, n, () => undefined, remote);
+  const cards = (...titles: string[]) => titles.map((title) => board.create({ title, x: 0, y: 0 }).id);
+
+  /** The repository without a remote, its work landing on the local main; `slots`: how many of its agents may work here. */
+  function setUp(slots?: number) {
+    repo = join(dir, 'main');
+    gitRepo(repo);
+    store = new Store(':memory:');
+    board = testBoard({ store, path: repo });
+    board.canvas.repos[0]!.machines = [{ name: HERE, host: null }, { name, host: name }];
+    spaces = new Workspaces(store, 'c', {
+      mode: 'worktrees',
+      repoPath: repo,
+      dir: join(dir, 'ws'),
+      machines: [{ host: null, ...(slots === undefined ? {} : { slots }) }, { host: name }],
+      busy: (h) => workers.busyOn(h),
+    });
+    runtime = new FakeRuntime();
+    workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'worktrees', land: 'main' } });
+  }
+  afterEach(async () => {
+    workers?.shutdown();
+    await workers?.freed();
+  });
+
+  overSsh('take a new card once all slots here are taken', async () => {
+    setUp(1);
+    expect(await ensure(null)).toBeNull();
+    const [a, b, c] = cards('A', 'B', 'C') as [string, string, string];
+    await workers.start(a);
+    expect(hostName(board.row(a).workspace!)).toBeNull();
+    expect(spaces.inClone(board.row(a).workspace!)).toBe(false);
+    await workers.start(b);
+    expect(board.row(b).workspace).toBe(far(1));
+    expect(spaces.inClone(far(1))).toBe(true);
+    // both full: a slot here is what it waits for
+    expect(spaces.leasable()).toBe(false);
+    expect(() => workers.start(c)).toThrow(expect.objectContaining({ code: 'noSlot' }));
+    expect(spaces.pool(workers.inTurn())).toEqual([
+      { name: HERE, here: true, worktrees: true, slots: 1, total: 1, cards: [a], busy: [a], workspaces: [{ path: board.row(a).workspace!, card: a }] },
+      { name, slots: 1, total: 1, cards: [b], busy: [b], workspaces: [{ path: join(dir, 'far', '1'), card: b }] },
+    ]);
+    // a clone there can be given to another card, a worktree here cannot
+    expect([workers.evictable(a), workers.evictable(b)]).toEqual([false, true]);
+  });
+
+  overSsh('without a number of slots here, take only the cards sent there', async () => {
+    setUp();
+    expect(await ensure(null)).toBeNull();
+    const [a, b, c] = cards('A', 'B', 'C') as [string, string, string];
+    board.chooseMachine(b, { host: name });
+    board.chooseMachine(c, { host: name });
+    await workers.start(a);
+    await workers.start(b);
+    expect([hostName(board.row(a).workspace!), board.row(b).workspace]).toEqual([null, far(1)]);
+    // the machine chosen has no room: here has, but the card waits for that one
+    expect([spaces.leasable(), spaces.leasable(false, null, name)]).toEqual([true, false]);
+    expect(() => workers.start(c)).toThrow(expect.objectContaining({ code: 'noWorkspace' }));
+    expect(spaces.pool(workers.inTurn())[0]).toMatchObject({ here: true, worktrees: true, unlimited: true, slots: 0, total: 0, cards: [a] });
+  });
+
+  overSsh('land on the local main without a remote, and start from what landed', async () => {
+    setUp();
+    expect(await ensure(null, 2)).toBeNull();
+    const there = join(dir, 'far', '1');
+    expect(git(there, 'remote', 'get-url', 'origin')).toBe(join(dir, 'far', 'origin.git'));
+    const [a, b] = cards('A', 'B') as [string, string];
+    await spaces.lease(a, 'obeya/a', { on: name }).ready;
+    // something lands here meanwhile: the landing goes on top of it
+    writeFileSync(join(repo, 'here.txt'), 'x\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '--quiet', '-m', 'here');
+    identify(there);
+    writeFileSync(join(there, 'far.txt'), 'x\n');
+    git(there, 'add', '.');
+    git(there, 'commit', '--quiet', '-m', 'far work');
+    expect(await spaces.landOnMain(a, 'obeya/a')).toMatchObject({ to: expect.any(String) });
+    expect(git(repo, 'log', '--format=%s', '-2')).toBe('far work\nhere');
+    // the next card there starts from it
+    await spaces.lease(b, 'obeya/b', { on: name }).ready;
+    expect(existsSync(join(dir, 'far', '2', 'far.txt'))).toBe(true);
+    // a conflict: what it conflicts with can be fetched there
+    identify(join(dir, 'far', '2'));
+    writeFileSync(join(dir, 'far', '2', 'here.txt'), 'far\n');
+    git(join(dir, 'far', '2'), 'commit', '--quiet', '-am', 'clash');
+    writeFileSync(join(repo, 'here.txt'), 'y\n');
+    git(repo, 'commit', '--quiet', '-am', 'here again');
+    expect(await spaces.landOnMain(b, 'obeya/b')).toMatchObject({ code: 'landConflict', worker: true });
+    git(join(dir, 'far', '2'), 'fetch', '--quiet', 'origin');
+    expect(git(join(dir, 'far', '2'), 'log', '-1', '--format=%s', 'origin/main')).toBe('here again');
+  }, 60_000);
+
+  overSsh('follow where work lands: the checkout, or the remote', async () => {
+    setUp();
+    const origin = join(dir, 'origin.git');
+    gitClone(repo, origin, { bare: true });
+    git(repo, 'remote', 'add', 'origin', origin);
+    spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws'), machines: [{ host: null }, { host: name }], origins: [origin, repo] });
+    const url = (remote = 'origin') => git(join(dir, 'far', '1'), 'remote', 'get-url', remote);
+    expect(await ensure(origin)).toBeNull();
+    expect(url()).toBe(origin);
+    expect(await ensure(null, 1, origin)).toBeNull();
+    expect([url(), url('remote')]).toEqual([join(dir, 'far', 'origin.git'), origin]);
+    expect(await ensure(origin)).toBeNull();
+    expect(url()).toBe(origin);
+  }, 60_000);
+
+  overSsh('share no directory there with another repository', async () => {
+    setUp();
+    expect(await ensure(null)).toBeNull();
+    const other = join(dir, 'other');
+    gitRepo(other);
+    writeFileSync(join(other, 'other.txt'), 'x\n');
+    git(other, 'add', '.');
+    git(other, 'commit', '--quiet', '--amend', '-m', 'another start');
+    const spaces2 = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: other, dir: join(dir, 'ws2'), repo: 'other' });
+    expect(await spaces2.ensureHostClones(host, join(dir, 'far'), null, 1, () => undefined)).toContain('a directory of its own');
+    expect(git(join(dir, 'far', 'origin.git'), 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'main'));
+  });
+
+  overSsh('a finished card goes on there, where its session is; on another machine it starts anew with the conversation', async () => {
+    setUp();
+    expect(await ensure(null)).toBeNull();
+    const [a, b] = cards('Weekly view', 'B') as [string, string];
+    board.chooseMachine(a, { host: name });
+    await workers.start(a);
+    runtime.last.emit({ type: 'session', id: 's1' });
+    expect(board.row(a).session_host).toBe(name);
+    const there = join(dir, 'far', '1');
+    identify(there);
+    writeFileSync(join(there, 'far.txt'), 'x\n');
+    git(there, 'add', '.');
+    git(there, 'commit', '--quiet', '-m', 'far work');
+    const demo = join(dir, 'far', 'demo');
+    mkdirSync(demo);
+    writeFileSync(join(demo, 'demo.mp4'), 'video');
+    writeFileSync(join(demo, 'captions.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nMonday.\n');
+    expect(await runtime.last.call('ready_for_review', { summary: 'The week is shown.', demo: { dir: demo, chapters: ['The week'] } })).toContain('End your turn');
+    runtime.last.emit({ type: 'idle' });
+    await workers.approve(a);
+    await until(() => !!board.row(a).landed);
+    runtime.last.emit({ type: 'idle' });
+    await until(() => !board.row(a).workspace);
+    await workers.freed();
+    const ask = async (text: string) => {
+      const n = runtime.sessions.length;
+      workers.message(a, text);
+      await until(() => runtime.sessions.length > n);
+    };
+    await ask('Does it start on Monday?');
+    expect(board.row(a).workspace).toBe(far(1));
+    expect(runtime.last.spec.resume).toBe('s1');
+    runtime.last.emit({ type: 'idle' });
+    await until(() => !board.row(a).workspace);
+    await workers.freed();
+    // the clone there is another card's now
+    board.chooseMachine(b, { host: name });
+    await workers.start(b);
+    await ask('And on Sunday?');
+    expect(hostName(board.row(a).workspace!)).toBeNull();
+    expect(runtime.last.spec.resume).toBeUndefined();
+    expect(runtime.last.inbox[0]).toContain('The week is shown.');
+    expect(runtime.last.inbox[0]).toContain('And on Sunday?');
+  }, 60_000);
+});
+
 describe('a Codex session on a host', () => {
   beforeEach(() => {
     // the host's Codex: the stand-in for its app server, where the installers put programs

@@ -538,7 +538,8 @@ billed. The phone view shows a card's figure as the desktop does; its bar has no
 ### Workspaces
 
 A card works in a worktree of its own, unless the repository's settings say clones or its
-configuration names some (`clones`, `workspaces` or `hosts`). Worktrees: any number in parallel
+configuration names some here (`clones`, `workspaces`). On another machine (see Hosts) it works in a
+clone either way. Worktrees: any number in parallel
 unless the repository has `slots`. Clones (for tools that break in a worktree, or an app stack per
 clone): a pool, each clone leased by one card. `clones` is how many Obeya makes in its own directory
 (`workspaces/<canvas>/<repo>/1..n`), on top of the existing ones `workspaces` lists (on the command
@@ -658,7 +659,7 @@ Obeya's is taken apart again, its work uncommitted as before. The worker is a ne
 "Start again", told that the branch holds earlier work, perhaps uncommitted. The undo window is not
 kept across a restart of Obeya: the card then keeps its workspace. Repositories in worktrees have
 no such button: a worktree is the card's own, and a card waiting for a slot gets one when a busy
-worker is paused or stopped.
+worker is paused or stopped; their clones on other machines have it.
 
 Giving a workspace back does not block the server either: in a large repository (a checkout of
 thousands of files) or over SSH, git takes a while to look into a worktree and remove it, to remove
@@ -679,15 +680,18 @@ others; as many as clones when left out). A new card takes a clean free clone on
 (this one, then the hosts in order) with a slot left; with none, it waits ("Waiting for a free slot")
 until a turn ends somewhere. A card holds its clone until its work lands, a slot only while its
 worker is at work. A message to a waiting card is never held back for a slot, so a machine may go
-over its slots for a while. A repository in worktrees can have slots too (in the Configuration
-dialog under its row), which cap its busy workers the same way; left out, there is no cap.
+over its slots for a while. A repository in worktrees can have slots here too (in the Configuration
+dialog under its row), which cap its busy workers the same way: once they are taken, a new card goes
+to the next machine with room, and with none waits for a slot. Left out, there is no cap here, so every new card
+starts here and another machine gets only the cards the owner sends there; the dialog says so beside
+the machines. With 0, none starts here.
 
 #### Choosing the machine
 
 Where a repository's workers run on several machines (see Hosts), the owner may choose one for a
 card: a button with a computer, beside the chip button on every card that has one (see Harnesses,
 models and effort), names on hover where the agent will work. It opens the machines with the room
-each has now ("2 free", "no slot free", "no workspace free", "not reachable"), above them "First
+each has now ("2 free", "no slot free", "no workspace free", "not reachable"; "no limit" for worktrees without slots), above them "First
 machine with room", which applies until the owner chooses. Only a card with a machine of its own
 names it beside the icon, with a × back to the first with room. Obeya sets it by voice or text too
 (see Commands to the Coordinator). On an idea it is the machine its task is built on; the
@@ -699,8 +703,8 @@ says so and has the same button, so another machine (or the first with room) sta
 cards wait for one machine, "⋯" in the pool's list offers that machine's clones to them, though
 others are free elsewhere. The choice can change until a workspace holds work of the card: from
 then on its branch lies in a clone there, which git takes to another clone only on the same
-machine, so the card goes on there and the button goes. A finished card's question takes any
-machine. A machine that leaves the configuration is no choice any more: the card takes the first
+machine, so the card goes on there and the button goes. A finished card's question goes to the
+machine its session lies on while that has a workspace free, else to any. A machine that leaves the configuration is no choice any more: the card takes the first
 with room. A repository with one machine, and a card to be built in a new repository, have no such
 button.
 
@@ -711,6 +715,8 @@ clone if there is one, else a temporary worktree (hooks off) detached at the hea
 branch, from the clone here that holds the branch or else the configured checkout (at `origin`'s
 copy of the branch, else the default branch), under
 `follow-up/<card>` in the repository's workspaces directory, removed when the follow-up ends. Its
+session resumes where the workspace is on the machine it ran on (Obeya remembers which), since its
+transcript lies there; on another, a new one starts with the card's text and conversation. The
 worker is told the app stack may not run there; if it needs it, it calls `need_clone`, tells the
 owner with `reply` and ends its turn, and the card waits for the next clean free clone ("Waiting for a
 workspace"), ahead of queued cards, where its session resumes by itself; what the owner says
@@ -754,8 +760,9 @@ workspace). The card
 is a link: a click closes the list, flies to the card and opens it; for a card on another canvas
 the page switches to that canvas at the card's address (see Addresses in The canvas), which opens
 it once the canvas has loaded. A card not on any canvas (archived, say) shows by its title without a link. A
-repository in worktrees shows a dot per slot, and none without slots (no pill if all are so); its
-list names the cards' worktrees.
+repository in worktrees shows a dot per slot here, and none without slots; its
+list names the cards' worktrees. Its clones on other machines stand beside that, so it has a pill
+wherever it has slots or other machines.
 
 A free clone is blocked when the last look at it (see Workspaces) says no new card gets it: it has
 uncommitted or untracked changes (the list names the first five files), git fails in it, its
@@ -1026,10 +1033,25 @@ message, or every resume would describe the tool anew.
 Other machines a repository's workers run on, over SSH. The configuration lists them per repository
 (`hosts`: name, SSH target, directory for the clones, number of clones and of slots); the
 Configuration dialog edits them as table rows under the clones, as the Coordinator's `configure` does
-by voice. Only a repository in clones that lands through its remote can have them; a name means one
+by voice. Every git repository can have them, whether its cards work in worktrees or clones here and
+wherever its work lands; a name means one
 machine across the configuration. Obeya clones the repository there in the background (retrying an
 unreachable host every two minutes, logging a failure once until it changes) and registers each clone
 as `ssh://<host>/<path>`; a new card goes there when the machines before it have no slot (see Slots).
+A directory left empty is `~/obeya/<the repository's folder name>`.
+
+Where work goes out through pull requests, the clones there have the repository's remote as
+`origin`. Where it lands on the local main (or the repository has no remote), that main holds
+commits no other machine can reach, so Obeya keeps a bare repository beside the clones
+(`origin.git`) that stands for the checkout and is their `origin`: the main branch, the tags and
+`origin`'s main branch as the checkout knows it are pushed there before a card's clone is made ready,
+after each landing, before its worker hears that a landing met a conflict, and as the canvas sees
+the main branch move. The repository's own remote is named `remote` in these clones. Finished work
+is fetched from the clone into the checkout and lands as from a clone here. All of this starts on
+this machine, through git's `ext::` transport over the same `ssh` as every other command there: the host needs no
+way back to this one, and gets no login to it. The bare repository remembers the first commit of the
+repository it is for; another repository given the same directory is refused, its clones not made.
+Where work lands may change while Obeya runs; the clones then follow the other `origin`.
 
 #### Running there
 
@@ -1423,6 +1445,16 @@ server's context), and what the repository's work needs.
   and a card finding none goes to another machine, where it stays until its work lands. Rejected:
   clones as the only cap; stacks running until stopped by hand.
 - **Worktrees by default** (2026-10-14); a canvas whose configuration names clones keeps them.
+- **Other machines for repositories in worktrees and for work that lands on the local main**
+  (owner, 2026-12-16): how cards are kept apart here says nothing about another machine, where Obeya
+  makes the clones itself. Machines alone put a repository in clones no more, so its cards keep
+  starting here in worktrees. Rejected: worktrees on the other machine too (they need a clone there
+  first, and the pool caps the disk space and app stacks of a machine nobody watches); a repository
+  having to land through its remote for it (one whose work lands on the local main, or without a
+  remote, had no other machine at all); the host fetching from this machine (it would need an SSH
+  login here); pushing cards' main to the repository's remote for the host to fetch (publishes what
+  the owner has not pushed); git bundles copied over (a second way of moving commits, whole each
+  time, where `ext::` sends only what is missing).
 - **The checkout where work lands is never a workspace** (2026-10-30, a tester's report): work lands
   there and the read tree is read there, and a card's branch checked out in it stopped every
   landing.

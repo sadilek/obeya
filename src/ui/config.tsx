@@ -1887,8 +1887,8 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
   // where work lands on the repository's main, its own folder listed as a clone is none: work lands there (as the server has it)
   const landsHere = (repo.settings?.land ?? resolved?.values.land.value) === 'main';
   const itself = (w: string) => landsHere && w.trim().replace(/\/+$/, '') === repo.path.trim().replace(/\/+$/, '');
-  // clones the configuration names (to make, existing ones, on hosts) put the repository in clones whatever its settings say
-  const named = !!repo.clones || (repo.workspaces ?? []).some((w) => w.trim() && !itself(w)) || !!repo.hosts?.length;
+  // clones the configuration names here (to make, existing ones) put the repository in clones whatever its settings say
+  const named = !!repo.clones || (repo.workspaces ?? []).some((w) => w.trim() && !itself(w));
   const base = resolved?.values.workspaces;
   // what the repository's settings say without this machine's, where the check could tell it apart from the clones named
   const known = base && base.source !== 'clones' ? base.value : undefined;
@@ -1898,8 +1898,8 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
   const existing = useRef<HTMLTextAreaElement>(null);
   const existingText = (repo.workspaces ?? []).join('\n');
   useFitHeight(existing, existingText, clones);
-  // the clones named, put aside while the owner switches to worktrees, back with a switch to clones
-  const parked = useRef<Pick<RepoConfig, 'clones' | 'workspaces' | 'hosts'>>({});
+  // the clones named here, put aside while the owner switches to worktrees, back with a switch to clones
+  const parked = useRef<Pick<RepoConfig, 'clones' | 'workspaces'>>({});
   const without = <K extends keyof RepoConfig>(k: K, v: RepoConfig[K] | undefined, from: RepoConfig = repo): RepoConfig => {
     const next = { ...from };
     if (v === undefined) delete next[k];
@@ -1913,8 +1913,8 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
     const settings = known === mode ? others : { ...others, workspaces: mode };
     let next = without('settings', Object.keys(settings).length ? settings : undefined);
     if (mode === 'worktrees') {
-      parked.current = { ...(repo.clones !== undefined ? { clones: repo.clones } : {}), ...(repo.workspaces ? { workspaces: repo.workspaces } : {}), ...(repo.hosts ? { hosts: repo.hosts } : {}) };
-      next = without('hosts', undefined, without('workspaces', undefined, without('clones', undefined, next)));
+      parked.current = { ...(repo.clones !== undefined ? { clones: repo.clones } : {}), ...(repo.workspaces ? { workspaces: repo.workspaces } : {}) };
+      next = without('workspaces', undefined, without('clones', undefined, next));
     } else next = { ...next, ...parked.current };
     onChange(next);
   };
@@ -1995,13 +1995,15 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
                 )}
               </Field>
               {slots(t.config.slotsHint, t.config.slotsAll)}
-              <Field className="cfg-wide" label={<>{t.config.hosts} <Info text={t.config.hostsHint} /></>}>
-                <Hosts hosts={repo.hosts ?? []} onChange={(hosts) => onChange(without('hosts', hosts.length ? hosts : undefined))} />
-              </Field>
             </>
           ) : (
             slots(t.config.slotsWorktreesHint, t.config.slotsAny)
           )}
+          <Field className="cfg-wide" label={<>{t.config.hosts} <Info text={t.config.hostsHint} /></>}>
+            <Hosts hosts={repo.hosts ?? []} onChange={(hosts) => onChange(without('hosts', hosts.length ? hosts : undefined))} />
+            {/* worktrees here are never short: nothing goes on to another machine by itself */}
+            {!clones && !!repo.hosts?.length && repo.slots === undefined && <p className="hint">{t.config.hostsNoSlots}</p>}
+          </Field>
         </div>
       )}
       {resolved?.entries && (

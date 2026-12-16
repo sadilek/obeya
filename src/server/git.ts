@@ -107,6 +107,27 @@ export interface GitResult {
   stderr: string;
 }
 
+/**
+ * A git call in the repository `repo` on this machine that takes commits from or brings them into the
+ * workspace (or bare repository) `at`, which may be on another machine: there git here talks to
+ * git there over the host's `ssh` (`SshHost.gitUrl`). `args`: the call with the address to use. Its
+ * submodules are left alone: their addresses come from a commit, and `ext::` would run them.
+ */
+async function across(repo: string, at: string, service: 'upload-pack' | 'receive-pack', args: (address: string) => string[]): Promise<void> {
+  const there = remoteWorkspace(at);
+  const lost = await there?.host.pathKnown();
+  const address = there ? there.host.gitUrl(there.path, service) : at;
+  const r = lost ?? (await gitRun(repo, [...(there ? ['-c', 'protocol.ext.allow=always'] : []), ...args(address)]));
+  if (r.code !== 0) throw failed(repo, args(at), { ...r, stdout: r.stdout.replaceAll(address, at), stderr: r.stderr.replaceAll(address, at) });
+}
+
+/** Fetches `refs` (branches, commits) of the workspace `at`, here or on another machine, into the repository `repo` on this one. */
+export const fetchFrom = (repo: string, at: string, refs: string[], flags: string[] = []) =>
+  across(repo, at, 'upload-pack', (address) => ['fetch', '--quiet', '--no-recurse-submodules', ...flags, address, ...refs]);
+
+/** Pushes `refspecs` of the repository `repo` on this machine into the one at `at`, on another. */
+export const pushInto = (repo: string, at: string, refspecs: string[]) => across(repo, at, 'receive-pack', (address) => ['push', '--quiet', '--no-verify', '--recurse-submodules=no', address, ...refspecs]);
+
 /** The error of a git call that failed, naming the call and where it ran. */
 const failed = (cwd: string, args: string[], r: GitResult) => new WorkspaceError(`git ${args.join(' ')} in ${cwd}: ${failureText(r)}`);
 

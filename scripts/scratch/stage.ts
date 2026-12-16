@@ -72,6 +72,7 @@ export interface StageCard {
    * (else of a `scratch.txt`); for one that works in worktrees, a branch is required and the card
    * gets a worktree of its own on it. On a further canvas (`canvas`) a workspace of that canvas's
    * repository, with `repo` one of that repository. In a folder without git, the folder itself.
+   * Always on this machine: a card gets to a host by being started (`--act <port> <key> start`).
    */
   workspace?: boolean;
   /** A prototype of the idea with this key. */
@@ -907,7 +908,7 @@ function holdWorkspace(db: Database, ctx: Context, c: StageCard, i: number, bran
   const elsewhere = on !== ctx.canvas ? repos.further.find((f) => f.name === c.canvas)! : null;
   const other = c.repo && c.repo !== (elsewhere ? basename(elsewhere.repos[0]!.path) : (stage.repoName ?? 'repo')) ? c.repo : null;
   const checkout = other ? join(ctx.dir, other) : elsewhere ? elsewhere.repos[0]!.path : repos.repo;
-  const free = db.query('SELECT path FROM workspaces WHERE card_id IS NULL AND canvas_id = $c AND repo IS $r ORDER BY path').get({ c: on, r: other }) as { path: string } | null;
+  const free = db.query("SELECT path FROM workspaces WHERE card_id IS NULL AND canvas_id = $c AND repo IS $r AND path NOT LIKE 'ssh://%' ORDER BY path").get({ c: on, r: other }) as { path: string } | null;
   // no clones: the repository works in worktrees, one per card under Obeya's home (`clones` are the first canvas's)
   const tree = !free && !!branch && (!stage.clones || !!elsewhere);
   if (!free && !tree) fail(`card ${key}: no free clone for it ("clones" in the stage, settings that say clones), nor a branch for a worktree`);

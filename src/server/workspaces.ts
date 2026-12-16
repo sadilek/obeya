@@ -23,7 +23,7 @@ import { failureText, NOT_STARTED } from './spawn';
 import { demoFile } from './demo-files';
 import { sameRemote } from './repo';
 import { branchSetting, type Branches, CARD_BRANCH, detectBranch, readBranches } from './branches';
-import { AS_OBEYA, GIT, gitAsync, gitNames, gitRun, gitTry, hasCommit, isAncestor, LOOK, NO_PROMPT, pastWorktreeRace, remoteWorkspace, WorkspaceError } from './git';
+import { AS_OBEYA, fetchFrom, GIT, gitAsync, gitNames, gitRun, gitTry, hasCommit, isAncestor, LOOK, NO_PROMPT, pastWorktreeRace, pushInto, remoteWorkspace, WorkspaceError } from './git';
 
 /** A restored card's branch is no longer in the clone it takes back (`retake`). */
 export class BranchGone extends WorkspaceError {}
@@ -185,12 +185,22 @@ export function gitDiff(cwd: string, base: string, to?: string): Promise<string>
 async function mainInClone(repo: string, ws: string, base: string, refs: Branches | null): Promise<string> {
   const commit = await gitTry(repo, 'rev-parse', '--verify', '-q', `refs/heads/${base}^{commit}`);
   if (!commit) {
+    if (hostName(ws) !== null) throw new WorkspaceError(`the checkout ${repo} has no branch ${base}`);
     // the fetch tells what is wrong
     await gitAsync(ws, 'fetch', '--quiet', repo, `refs/heads/${base}`);
     return gitAsync(ws, 'rev-parse', 'FETCH_HEAD');
   }
-  if (!refs || ![...refs.local.values(), ...refs.remote.values()].includes(commit)) await gitAsync(ws, 'fetch', '--quiet', repo, commit);
+  if (!refs || ![...refs.local.values(), ...refs.remote.values()].includes(commit)) await giveCommits(repo, ws, commit);
   return commit;
+}
+
+/** The ref under which a clone on another machine holds the commit the checkout gave it last (`giveCommits`): Obeya's, no work of a card's. */
+const GIVEN = 'refs/obeya/given';
+
+/** Brings commits of the checkout `repo` into the clone `ws`: fetched there from the checkout's path, or pushed to a clone on another machine, which cannot reach it. */
+async function giveCommits(repo: string, ws: string, ...commits: string[]): Promise<void> {
+  if (hostName(ws) === null) return void (await gitAsync(ws, 'fetch', '--quiet', repo, ...commits));
+  for (const c of commits) await pushInto(repo, ws, [`+${c}:${GIVEN}`]);
 }
 
 /** How long a push after a landing may take before it counts as refused: a remote that does not answer holds up the landings behind it. */
@@ -630,6 +640,7 @@ export function addTrailer(message: string, trailer: string): string {
 export const RECHECK_MS = 60_000;
 
 export interface WorkspaceOptions {
+  /** Where cards work on this machine; on another one (`machines`) always in clones. */
   mode: 'clones' | 'worktrees';
   /** The checkout Obeya runs on. */
   repoPath: string;
@@ -638,9 +649,9 @@ export interface WorkspaceOptions {
   /** The repository on the canvas these workspaces belong to; null is its home repository. */
   repo?: string | null;
   /**
-   * The machines its clones are on, in the order a new card looks for room (`host` null: this one),
+   * The machines its cards work on, in the order a new card looks for room (`host` null: this one),
    * each with how many of the repository's workers may be busy there at once (none: as many as
-   * there are clones). Without it, this machine alone.
+   * there are clones, any number in worktrees). Without it, this machine alone.
    */
   machines?: { host: string | null; slots?: number }[];
   /** How many of the repository's workers are in a turn on a machine now (null: this one). */
@@ -670,6 +681,8 @@ const claimed = new Set<string>();
  * waits for it (`through`), also one of a pool made anew meanwhile (the configuration changed).
  */
 const stopping = new Map<string, Promise<void>>();
+/** The push to the repository that stands for a checkout on a host now (`syncMirror`), by host and checkout. */
+const mirroring = new Map<string, Promise<void>>();
 /** What runs on a clone's folder now, by path: `ensureHostClones` making it, `clearAway` removing it; each waits for the other. */
 const busyPaths = new Map<string, Promise<unknown>>();
 
@@ -714,11 +727,13 @@ const SHORT_TEXT = { none: 'no workspace registered or all are leased', dirty: '
 export type BaseOnOrigin = { pushed: string } | { branch: string; problem: string } | null;
 
 export interface CardWorkspaces {
+  /** Where its cards work on this machine; on another one always in clones. */
   readonly mode: 'clones' | 'worktrees' | 'folder';
   readonly dir: string;
   readonly pooled: boolean;
   list(): { path: string; card_id: string | null }[];
   leasedBy(cardId: string): string | null;
+  inClone(path: string): boolean;
   lease(cardId: string, branch: string, o?: LeaseOptions): Lease;
   leasable(overSlots?: boolean, near?: string | null, on?: string | null): boolean;
   pool(busy: string[]): PoolHost[];
@@ -888,6 +903,12 @@ export class Workspaces implements CardWorkspaces {
   private leaving = new Set<string>();
   /** The directory Obeya makes its clones in on each host, once it has made sure they are there (`ensureHostClones`). */
   private hostDirs = new Map<string, string>();
+  /**
+   * On each host whose clones follow the checkout rather than a remote (work lands on the local main,
+   * which that machine cannot reach): the bare repository there that stands for the checkout, the
+   * `origin` of the clones (`mirror`), and what it was last brought up to (`syncMirror`).
+   */
+  private mirrors = new Map<string, { path: string; at?: string }>();
   /** The workspaces git is making ready, by the card they are leased to (`Lease.ready`). */
   private preparing = new Map<string, Promise<string>>();
   /** Restored cards whose clone git is putting back on their branch (`retake`): it holds their work. */
@@ -1036,9 +1057,14 @@ export class Workspaces implements CardWorkspaces {
     return !!dir && dirname(there) === dir && CLONE_NAME.test(basename(there));
   }
 
-  /** Whether a workspace is a clone: this repository's mode, or a clone a card still holds after the repository went over to worktrees. */
+  /** Whether a workspace is a clone: every one on another machine, here by the repository's mode, or one a card still holds after the repository went over to worktrees. */
   private cloned(ws: string): boolean {
-    return this.o.mode === 'clones' || this.leaving.has(ws);
+    return this.o.mode === 'clones' || hostName(ws) !== null || this.leaving.has(ws);
+  }
+
+  /** Whether the workspace at `path` is one of the pool's clones, which go from card to card, rather than a card's own worktree. */
+  inClone(path: string): boolean {
+    return this.cloned(path);
   }
 
   /**
@@ -1065,7 +1091,11 @@ export class Workspaces implements CardWorkspaces {
     // registered again, on any canvas, while it was looked at: it is a workspace again
     const taken = () => claimed.has(path) || this.store.hasWorkspace(path);
     await stopping.get(path);
-    const o = { origins: this.o.origins ?? [], main: branchSetting(this.o.repoPath) || undefined };
+    const host = hostName(path);
+    const mirror = host !== null ? this.mirrors.get(host) : undefined;
+    // what landed since counts as landed
+    if (host !== null) await this.syncMirror(host);
+    const o = { origins: [...(this.o.origins ?? []), ...(mirror ? [mirror.path] : [])], main: branchSetting(this.o.repoPath) || undefined };
     // what stopping the app leaves behind (a snapshot its stop command or the app on ending writes, say)
     // counts too: looked at again after it
     for (const after of [false, true]) {
@@ -1107,24 +1137,100 @@ export class Workspaces implements CardWorkspaces {
   }
 
   /**
+   * The bare repository in `dir` on `host` that stands for the checkout there (`mirrors`), made where
+   * it is missing and brought up to the checkout's main branch. It remembers the first commit of
+   * the repository it is for: another repository given the same directory is refused, rather than
+   * its main branch put over this one's.
+   */
+  private async mirror(host: SshHost, dir: string): Promise<string> {
+    const path = `${dir}/origin.git`;
+    const repo = this.o.repoPath;
+    const base = await this.checkoutBase();
+    const first = (await gitAsync(repo, 'rev-list', '--max-parents=0', `refs/heads/${base}`)).split('\n').at(-1)!;
+    const script = [
+      `[ -d ${shWord(path)} ] || git init --quiet --bare ${shWord(path)} || exit 1`,
+      `cd ${shWord(path)} || exit 1`,
+      'of=$(git config --get obeya.repository)',
+      `[ -z "$of" ] || [ "$of" = ${shWord(first)} ] || exit 3`,
+      `git config obeya.repository ${shWord(first)} && git config uploadpack.allowAnySHA1InWant true && git symbolic-ref HEAD ${shWord(`refs/heads/${base}`)}`,
+    ].join('\n');
+    const r = await host.run(script);
+    if (r.code === 3) throw new HostError(`${dir} on ${host.name} holds the clones of another repository: give this one a directory of its own there`);
+    if (r.code !== 0) throw new HostError(`making ${path} on ${host.name}: ${failureText(r)}`);
+    this.mirrors.set(host.name, { path });
+    await this.syncMirror(host.name);
+    return path;
+  }
+
+  /**
+   * Brings the bare repository that stands for the checkout on `host` up to it, where there is one and
+   * anything moved: the main branch, the tags, and `origin`'s main branch as the checkout knows it
+   * (the commits a stopped pull names). One push after the other; throws where the host does not answer.
+   */
+  private syncMirror(host: string): Promise<void> {
+    if (!this.mirrors.has(host)) return Promise.resolve();
+    return oneAtATime(mirroring, `${host} ${this.o.repoPath}`, async () => {
+      const mirror = this.mirrors.get(host);
+      if (!mirror) return;
+      const repo = this.o.repoPath;
+      const base = await this.checkoutBase();
+      const pushed = `refs/remotes/origin/${base}`;
+      const refs = await gitAsync(repo, 'for-each-ref', '--format=%(refname) %(objectname)', `refs/heads/${base}`, pushed, 'refs/tags/');
+      if (mirror.at === refs) return;
+      const specs = [`+refs/heads/${base}:refs/heads/${base}`, '+refs/tags/*:refs/tags/*', ...(refs.includes(`${pushed} `) ? [`+${pushed}:refs/obeya/origin`] : [])];
+      await pushInto(repo, onHost(host, mirror.path), specs);
+      mirror.at = refs;
+    });
+  }
+
+  /** The checkout's main branch moved: the clones on other machines that follow it can fetch it from now on. A host that does not answer gets it with the next card. */
+  syncMirrors(): Promise<void> {
+    return Promise.all([...this.mirrors.keys()].map((host) => this.syncMirror(host).catch((e: unknown) => console.error(`the main branch on ${host}: ${messageOf(e)}`)))).then(() => {});
+  }
+
+  /**
+   * Points an existing clone on a host to where it fetches from now, where its work landed elsewhere
+   * before: the remote (`source`), or the repository there that stands for the checkout (`mirror`).
+   */
+  private async repoint(host: SshHost, path: string, dir: string, from: string, mirrored: boolean) {
+    const at = onHost(host.name, path);
+    const origin = (await gitTry(at, 'remote', 'get-url', 'origin')) ?? '';
+    if (origin === from) return;
+    const ours = [...(this.o.origins ?? []), `${dir}/origin.git`];
+    if (!ours.some((o) => sameRemote(o, origin))) {
+      if (!mirrored) return;
+      throw new HostError(`${path} on ${host.name} is a clone of ${origin || 'no remote'}, not of this repository: give it a directory of its own there`);
+    }
+    if (!mirrored && origin !== `${dir}/origin.git`) return;
+    await gitAsync(at, 'remote', 'set-url', 'origin', from);
+    await gitAsync(at, 'fetch', '--quiet', '--prune', 'origin');
+  }
+
+  /**
    * Makes sure `n` clones of `source` (the repository's remote) exist under `root` on `host` and
-   * are registered (`ssh://<host>/<root>/<i>`), each with git's login through `GH_TOKEN`. Runs in
+   * are registered (`ssh://<host>/<root>/<i>`), each with git's login through `GH_TOKEN`. Without
+   * `source`, they are clones of the checkout, whose main branch work lands on: of the bare
+   * repository beside them that Obeya keeps up with it (`mirror`), with the checkout's own remote
+   * (`remote`), where it has one, under the name `remote`. Runs in
    * the background, so that an unreachable host does not hold up the start; a clone is leased only
    * once it is registered. `token` is the repository's GitHub login. Settles with what went wrong, if anything.
    */
-  async ensureHostClones(host: SshHost, root: string, source: string, n: number, token: GithubLogin): Promise<string | null> {
+  async ensureHostClones(host: SshHost, root: string, source: string | null, n: number, token: GithubLogin, remote?: string): Promise<string | null> {
     try {
       const dir = await host.resolveDir(root);
       this.hostDirs.set(host.name, dir);
       host.tokenFor(dir, token);
+      if (source !== null) this.mirrors.delete(host.name);
+      const from = source ?? (await this.mirror(host, dir));
       for (let i = 1; i <= n; i++) {
         const path = `${dir}/${i}`;
         // a folder being removed is made afresh once it is gone; one being made is not removed meanwhile
         await oneAtATime(busyPaths, onHost(host.name, path), async () => {
           if ((await host.run(['test', '-d', `${path}/.git`])).code !== 0) {
-            const r = await host.run(['git', ...TOKEN_HELPER_ARGS, 'clone', '--quiet', source, path], { cwd: dir });
-            if (r.code !== 0) throw new HostError(`cloning ${source} on ${host.name}: ${(r.stderr || r.stdout).trim()}`);
-          }
+            const r = await host.run(['git', ...TOKEN_HELPER_ARGS, 'clone', '--quiet', from, path], { cwd: dir });
+            if (r.code !== 0) throw new HostError(`cloning ${from} on ${host.name}: ${(r.stderr || r.stdout).trim()}`);
+          } else await this.repoint(host, path, dir, from, source === null);
+          if (source === null && remote) await host.run(`git remote set-url remote ${shWord(remote)} 2>/dev/null || git remote add remote ${shWord(remote)}`, { cwd: path });
           // the worker's own push and gh go through the same login
           const helper = `git config --unset-all credential.helper; ${TOKEN_HELPER.map((h) => `git config --add credential.helper ${shWord(h)}`).join(' && ')}`;
           const c = await host.run(helper, { cwd: path });
@@ -1175,9 +1281,8 @@ export class Workspaces implements CardWorkspaces {
       this.releasing.delete(cardId);
       return { path: own, ready: this.preparing.get(cardId) ?? null };
     }
-    if (this.o.mode === 'clones') return this.leaseClone(cardId, branch, !!o.overSlots, o);
-    if (!o.overSlots && !this.room(null)) throw new WorkspaceError(SHORT_TEXT.slots, SHORT_CODE.slots);
-    return this.leaseWorktree(cardId, branch, o.start, o.adopt, !!o.keep);
+    if (this.worktreeFor(!!o.overSlots, o.from, o.on)) return this.leaseWorktree(cardId, branch, o.start, o.adopt, !!o.keep);
+    return this.leaseClone(cardId, branch, !!o.overSlots, o);
   }
 
   /**
@@ -1205,21 +1310,31 @@ export class Workspaces implements CardWorkspaces {
     return { path, ready };
   }
 
-  /** Whether its pool is worth showing: clones, or worktrees capped by slots. */
+  /**
+   * Whether a card gets a worktree of its own here: the repository makes them, the card is bound to no
+   * other machine (`near`, `on` as in `place`), and this one has a slot for its worker (`overSlots`:
+   * whatever its slots). Otherwise its workspace is a clone, on this machine or another.
+   */
+  private worktreeFor(overSlots: boolean, near: string | null = null, on?: string | null): boolean {
+    if (this.o.mode !== 'worktrees' || hostName(near) !== null || (near === null && typeof on === 'string')) return false;
+    return overSlots || this.room(null);
+  }
+
+  /** Whether its pool is worth showing: clones, here or on another machine, or worktrees capped by slots. */
   get pooled(): boolean {
-    return this.o.mode === 'clones' || Number.isFinite(this.slots(null));
+    return this.o.mode === 'clones' || Number.isFinite(this.slots(null)) || this.machines().some((m) => m !== null);
   }
 
   /**
-   * Whether `lease` would find a workspace for a new card now. A worktree can always be made, while
-   * there is a slot for its worker; a clone must be free and clean, on a machine with a free slot.
+   * Whether `lease` would find a workspace for a new card now. A worktree can always be made here, while
+   * there is a slot for its worker; a clone (here, or on another machine) must be free and clean, on a machine with a free slot.
    * Cards waiting for one ask on every change of the board: it answers from the last looks at the
    * free clones (`place`), and a look that finds one clean now changes the board.
    * `overSlots`: whether `lease` with it would; `near`: for a card whose branch that clone holds (`lease` with `from`);
    * `on`: for a card the owner chose that machine for.
    */
   leasable(overSlots = false, near: string | null = null, on?: string | null): boolean {
-    if (this.o.mode === 'worktrees') return overSlots || this.room(null);
+    if (this.worktreeFor(overSlots, near, on)) return true;
     return 'path' in this.place(overSlots, near, on);
   }
 
@@ -1257,10 +1372,13 @@ export class Workspaces implements CardWorkspaces {
    */
   private place(overSlots: boolean, near: string | null = null, on?: string | null): { path: string } | { short: WorkspaceShortage } {
     const only = near === null ? on : hostName(near);
+    // in worktrees, a card that could have had one here waits for a slot, which any worker's turn that ends frees
+    const here = this.o.mode === 'worktrees';
+    if (here && only === null) return { short: 'slots' };
     const free = this.list()
-      .filter((w) => !w.card_id && (only === undefined || hostName(w.path) === only))
+      .filter((w) => !w.card_id && (only === undefined || hostName(w.path) === only) && !(here && hostName(w.path) === null))
       .sort((a, b) => Number(b.path === near) - Number(a.path === near));
-    if (!free.length) return { short: 'none' };
+    if (!free.length) return { short: here && only === undefined ? 'slots' : 'none' };
     const machines = only === undefined ? this.machines() : [only];
     const roomy = machines.filter((m) => this.room(m));
     let full = false;
@@ -1269,14 +1387,14 @@ export class Workspaces implements CardWorkspaces {
     let leftovers: string | null = null;
     let found: string | null = null;
     for (const host of overSlots ? [...roomy, ...machines.filter((m) => !roomy.includes(m))] : machines) {
-      const here = free.filter((w) => hostName(w.path) === host);
-      if (!here.length) continue;
+      const there = free.filter((w) => hostName(w.path) === host);
+      if (!there.length) continue;
       if (!overSlots && !roomy.includes(host)) {
         full = true;
         continue;
       }
       let unknown: string | null = null;
-      for (const w of here) {
+      for (const w of there) {
         const look = this.looks.get(w.path);
         if (stale(look)) void this.look(w.path);
         // an unreachable machine's clones count as missing, not as dirty, and so do those git just failed on
@@ -1296,7 +1414,7 @@ export class Workspaces implements CardWorkspaces {
     if (found) return { path: found };
     // a card would take it but for what another left there: kept, the clone is free for it
     if (leftovers) this.tidy(leftovers);
-    return { short: full ? 'slots' : dirty ? 'dirty' : 'none' };
+    return { short: full || (here && only === undefined) ? 'slots' : dirty ? 'dirty' : 'none' };
   }
 
   /**
@@ -1346,7 +1464,8 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * The pool by machine for the Workspaces pill, `busy` the cards whose worker is in a turn. Worktrees
-   * are never short, so their pool is this machine's slots, each taken while a worker is at work.
+   * are never short, so their part is this machine's slots, each taken while a worker is at work
+   * (`unlimited` where it has no such cap); the clones on other machines stand beside them.
    * `kept`: the folders of clones Obeya made that left the pool and stay since something in them would be lost.
    * `blocked`: the free clones no new card gets now, and why. `workspaces`: each clone or worktree
    * by its path there, with the card that holds it.
@@ -1358,13 +1477,14 @@ export class Workspaces implements CardWorkspaces {
       const folders = [...kept].filter(([p]) => hostName(p) === host && this.made(p)).map(([p, lost]) => ({ path: pathThere(p), lost }));
       return folders.length ? { kept: folders } : {};
     };
-    if (this.o.mode === 'worktrees') {
-      const slots = this.slots(null);
-      const cards = all.flatMap((w) => (w.card_id && busy.includes(w.card_id) ? [w.card_id] : []));
-      return [{ name: HERE, here: true, worktrees: true, slots, total: slots, cards, busy: cards, workspaces: held(all), ...keptOn(null) }];
-    }
     return this.machines().map((host) => {
       const ws = all.filter((w) => hostName(w.path) === host);
+      if (host === null && this.o.mode === 'worktrees') {
+        const cap = this.slots(null);
+        const slots = Number.isFinite(cap) ? cap : 0;
+        const cards = ws.flatMap((w) => (w.card_id && busy.includes(w.card_id) ? [w.card_id] : []));
+        return { name: HERE, here: true, worktrees: true, ...(Number.isFinite(cap) ? {} : { unlimited: true as const }), slots, total: slots, cards, busy: cards, workspaces: held(ws), ...keptOn(null) };
+      }
       const cards = ws.flatMap((w) => (w.card_id ? [w.card_id] : []));
       const slots = this.slots(host);
       const blocked = ws.flatMap((w) => (w.card_id ? [] : (this.blocked(w.path) ?? [])));
@@ -1648,7 +1768,7 @@ export class Workspaces implements CardWorkspaces {
   retake(cardId: string, path: string, branch: string): Lease | null {
     const own = this.leasedBy(cardId);
     if (own) return { path: own, ready: this.preparing.get(cardId) ?? null };
-    if (this.o.mode !== 'clones' || !this.list().some((w) => w.path === path && !w.card_id)) return null;
+    if (!this.cloned(path) || !this.list().some((w) => w.path === path && !w.card_id)) return null;
     this.take(path, cardId);
     this.retaking.add(cardId);
     const lease = this.prepare(
@@ -1717,6 +1837,9 @@ export class Workspaces implements CardWorkspaces {
   landOnMain(cardId: string, branch: string, trailer?: string, push = false): Promise<LandProblem | Landed> {
     return oneAtATime(landings, this.o.repoPath, async () => {
       const landed = await this.land(cardId, branch, trailer);
+      // the other machines' clones follow the main branch; a worker there that is told of a conflict rebases onto it at once
+      const followed = this.syncMirrors();
+      if ('code' in landed && hostName(this.leasedBy(cardId) ?? '') !== null) await followed;
       return push && !('code' in landed) ? { ...landed, pushed: await this.pushLanded() } : landed;
     });
   }
@@ -1758,7 +1881,7 @@ export class Workspaces implements CardWorkspaces {
       try {
         let from: string;
         if (this.cloned(ws)) {
-          await gitAsync(repo, 'fetch', '--quiet', ws, branch);
+          await fetchFrom(repo, ws, [branch]);
           [tip = branch, from = ''] = (await gitAsync(repo, 'rev-parse', 'FETCH_HEAD', 'HEAD')).split('\n');
         } else from = await gitAsync(repo, 'rev-parse', 'HEAD');
         await gitAsync(repo, 'merge', '--ff-only', '--quiet', tip);
@@ -1799,7 +1922,11 @@ export class Workspaces implements CardWorkspaces {
       const upstream = await fetchedMain(repo, base);
       if (await diverged(repo, `refs/heads/${base}`, upstream)) {
         const clash = await replayClash(repo, base, upstream, `${upstream}^{tree}`);
-        if (clash) return { stopped: { ...clash, main: from, upstream } };
+        if (clash) {
+          // the worker that resolves it may be on another machine, which fetches both from there
+          await this.syncMirrors();
+          return { stopped: { ...clash, main: from, upstream } };
+        }
       }
       try {
         await gitAsync(repo, '-c', 'core.editor=true', 'pull', '--quiet', '--no-edit', ...(await pullMode(repo, base, upstream)), 'origin', base);
@@ -1865,7 +1992,7 @@ export class Workspaces implements CardWorkspaces {
       const known = async () => (await gitRun(repo, ['cat-file', '-e', `${head}^{commit}`])).code === 0;
       // a clone's commits are not the checkout's: the review card's workspace holds the head it reviewed
       const ws = this.leasedBy(cardId);
-      if (!(await known()) && ws) await gitRun(repo, ['fetch', '--quiet', '--no-write-fetch-head', ws, head]);
+      if (!(await known()) && ws) await fetchFrom(repo, ws, [head], ['--no-write-fetch-head']).catch(() => {});
       if (!(await known())) return null;
       const upstream = await fetchedMain(repo, base);
       const merged = await gitRun(repo, ['merge-tree', '--write-tree', '--no-messages', upstream, head]);
@@ -1898,7 +2025,7 @@ export class Workspaces implements CardWorkspaces {
         if (!(await isAncestor(repo, at.main, now, false))) return { code: 'land', worker: false, detail: `the local ${base} no longer holds ${at.main.slice(0, 7)}, where it stood when the pull stopped: it was changed by hand` };
         const cloned = this.cloned(ws);
         const own = (await gitAsync(ws, 'rev-parse', 'HEAD')) as string;
-        if (cloned) await gitAsync(ws, 'fetch', '--quiet', repo, at.upstream, now);
+        if (cloned) await giveCommits(repo, ws, at.upstream, now);
         if (!(await isAncestor(ws, at.upstream, own, false)))
           return { code: 'landConflict', worker: true, detail: `your HEAD (${own.slice(0, 7)}) does not build on ${at.upstream.slice(0, 7)}, origin's ${base} with the merge: rebase the local ${base}'s commits onto it` };
         if (now !== at.main) {
@@ -1911,7 +2038,7 @@ export class Workspaces implements CardWorkspaces {
           }
         }
         const tip = await gitAsync(ws, 'rev-parse', 'HEAD');
-        if (cloned) await gitAsync(repo, 'fetch', '--quiet', '--no-write-fetch-head', ws, tip);
+        if (cloned) await fetchFrom(repo, ws, [tip], ['--no-write-fetch-head']);
         // a commit made in the checkout by hand meanwhile would be lost with the reset: it goes on top first, at the next handover
         if ((await gitAsync(repo, 'rev-parse', 'HEAD')) !== now || (await gitAsync(repo, 'branch', '--show-current')) !== base)
           return { code: 'landConflict', worker: true, main: now, detail: `the local ${base} moved on once more while Obeya landed your branch, which holds what landed on it up to ${now.slice(0, 7)} now: call ready_for_review again` };
@@ -2383,6 +2510,9 @@ export class Workspaces implements CardWorkspaces {
           // so it is at the next one
           await this.through(path);
         }
+        // a host's stand-in for the checkout has its main branch as it is now
+        const far = hostName(path);
+        if (far !== null) await this.syncMirror(far);
         const refs = await readBranches(path, true);
         const [base, how] = await Promise.all([this.mainAsync(path, refs), originFetch(path)]);
         const fetched = !(await nothingToFetch(refs, how));
@@ -2399,7 +2529,7 @@ export class Workspaces implements CardWorkspaces {
         const exists = kept || (fetched && !how?.plain ? !!(await gitAsync(path, 'branch', '--list', branch)) : !!refs?.local.has(branch));
         // a branch of the owner's, at the commit the checkout or origin has it
         const adopted = adopt ? await this.startIn(path, adopt) : null;
-        // the owner's branch never becomes a branch of the main branch's: a clone that cannot have it (on another machine, a branch only in the checkout) fails
+        // the owner's branch never becomes a branch of the main branch's: a clone that cannot have it fails
         if (adopt && !adopted && !exists) throw new WorkspaceError(`the branch ${branch} is not on origin, and this clone cannot fetch it from the checkout`);
         // a branch that holds the card's work and is not in this clone: `origin`'s copy, else the checkout's
         const held = keep && !exists ? await this.heldCopy(path, branch) : null;
@@ -2576,15 +2706,14 @@ export class Workspaces implements CardWorkspaces {
 
   /**
    * Where a new branch in `ws` starts in place of the main branch (`LeaseOptions.start`), fetched
-   * there from the checkout where a clone lacks it; none where there is none, or a clone on another
-   * machine lacks it.
+   * there from the checkout where a clone lacks it (`giveCommits`); none where there is none.
    */
   private async startIn(ws: string, start?: () => Promise<string | null>): Promise<string | null> {
     const at = await start?.().catch(() => null);
     if (!at) return null;
     if (await hasCommit(ws, at)) return at;
-    if (remote(ws)) return null;
-    await gitRun(ws, ['fetch', '--quiet', '--no-write-fetch-head', this.o.repoPath, at]);
+    if (hostName(ws) !== null) await giveCommits(this.o.repoPath, ws, at).catch(() => {});
+    else await gitRun(ws, ['fetch', '--quiet', '--no-write-fetch-head', this.o.repoPath, at]);
     return (await hasCommit(ws, at)) ? at : null;
   }
 
@@ -2677,10 +2806,13 @@ export class Workspaces implements CardWorkspaces {
       if (await gitAsync(ws, ...LOOK, 'status', '--porcelain')) return { code: 'landDirty', worker: true, detail: 'uncommitted changes in the workspace' };
       const url = await gitAsync(this.o.repoPath, 'remote', 'get-url', 'origin');
       const to = await gitAsync(ws, 'rev-parse', 'HEAD');
-      const before = await gitRun(ws, ['ls-remote', '--heads', url, branch], { env: NO_PROMPT, timeout: PUSH_TIMEOUT_MS });
+      // from a clone on another machine by way of the checkout, whose login to origin that machine may lack
+      const by = hostName(ws) === null ? ws : this.o.repoPath;
+      if (by !== ws && !(await hasCommit(by, to))) await fetchFrom(by, ws, [to], ['--no-write-fetch-head']);
+      const before = await gitRun(by, ['ls-remote', '--heads', url, branch], { env: NO_PROMPT, timeout: PUSH_TIMEOUT_MS });
       const from = before.code === 0 ? (before.stdout.trim().split(/\s+/)[0] ?? '') || null : null;
       if (from === to) return { to, from };
-      const r = await gitRun(ws, ['push', '--quiet', url, `HEAD:refs/heads/${branch}`], { env: NO_PROMPT, timeout: PUSH_TIMEOUT_MS });
+      const r = await gitRun(by, ['push', '--quiet', url, `${to}:refs/heads/${branch}`], { env: NO_PROMPT, timeout: PUSH_TIMEOUT_MS });
       if (r.code !== 0) {
         const refused = pushRefusal(r.stderr || r.stdout);
         return refused.moved
@@ -2706,7 +2838,7 @@ export class Workspaces implements CardWorkspaces {
     const repo = this.o.repoPath;
     try {
       const head = await gitAsync(ws, 'rev-parse', 'HEAD');
-      if (!(await hasCommit(repo, head))) await gitRun(repo, ['fetch', '--quiet', '--no-write-fetch-head', ws, head]);
+      if (!(await hasCommit(repo, head))) await fetchFrom(repo, ws, [head], ['--no-write-fetch-head']).catch(() => {});
       const base = await gitTry(repo, 'merge-base', head, `refs/remotes/${ref}`);
       if (!base) return null;
       return { base, brings: Number(await gitAsync(repo, 'rev-list', '--count', base, '--not', `refs/heads/${await this.checkoutBase()}`)) };
@@ -2731,7 +2863,7 @@ export class Workspaces implements CardWorkspaces {
     const repo = this.o.repoPath;
     try {
       const head = await gitAsync(ws, 'rev-parse', 'HEAD');
-      if (!(await hasCommit(repo, head))) await gitRun(repo, ['fetch', '--quiet', '--no-write-fetch-head', ws, head]);
+      if (!(await hasCommit(repo, head))) await fetchFrom(repo, ws, [head], ['--no-write-fetch-head']).catch(() => {});
       const fork = await gitAsync(repo, 'merge-base', head, `refs/heads/${await this.checkoutBase()}`);
       return await isAncestor(repo, fork, `refs/remotes/${ref}`, false);
     } catch {
@@ -2762,7 +2894,7 @@ export class Workspaces implements CardWorkspaces {
         // the worker's own merge, after a conflict: where it holds the commit
         const resolved = ws && o.resolved ? await gitTry(ws, 'rev-parse', '--verify', '--quiet', `refs/heads/${o.resolved}^{commit}`) : null;
         if (resolved && (await isAncestor(ws!, tip, resolved, false))) tip = resolved;
-        if (!(await hasCommit(repo, tip)) && ws) await gitRun(repo, ['fetch', '--quiet', '--no-write-fetch-head', ws, tip]);
+        if (!(await hasCommit(repo, tip)) && ws) await fetchFrom(repo, ws, [tip], ['--no-write-fetch-head']).catch(() => {});
         if (!(await hasCommit(repo, tip)) && o.fetch) await gitRun(repo, ['fetch', '--quiet', '--no-write-fetch-head', o.fetch.remote, o.fetch.ref], { env: NO_PROMPT, timeout: PUSH_TIMEOUT_MS });
         if (!(await hasCommit(repo, tip))) return { code: 'land', worker: false, detail: `the commit ${tip.slice(0, 7)} is neither in the card's workspace nor${o.fetch ? ` at ${o.fetch.remote}` : ' anywhere to fetch it from'}` };
         const base = await this.checkoutBase();
@@ -2812,8 +2944,8 @@ export class Workspaces implements CardWorkspaces {
 
 /**
  * The clones of a repository's pool (`rows`, as registered) that a configuration no longer names,
- * which leave the pool once it runs (`keepOnly`): with the repository in worktrees all of them;
- * else those here that are neither `listed` (resolved) nor among the first `clones` Obeya makes in
+ * which leave the pool once it runs (`keepOnly`): of those here all with the repository in worktrees,
+ * else the ones that are neither `listed` (resolved) nor among the first `clones` Obeya makes in
  * `dir`, and on a host those beyond its number, or all where it is no longer configured. Each with
  * its number where Obeya made it, and the card that holds it.
  */
@@ -2834,8 +2966,9 @@ export function leavingClones(
       } catch {}
       if (!clone) return [];
     }
-    if (o.mode === 'clones') {
-      if (host === null && (o.listed.includes(w.path) || (made !== undefined && made <= o.clones))) return [];
+    if (host === null) {
+      if (o.mode === 'clones' && (o.listed.includes(w.path) || (made !== undefined && made <= o.clones))) return [];
+    } else {
       const h = o.hosts.find((x) => x.name === host);
       if (h && made !== undefined && made <= h.clones) return [];
     }
@@ -2892,7 +3025,7 @@ export async function unlanded(path: string, o: { origins?: string[]; main?: str
   if ((await run('fetch', '--quiet', '--prune', 'origin')) === null) return null;
   const main = `refs/remotes/origin/${o.main || ((await run('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')) ?? 'origin/main').replace(/^origin\//, '')}`;
   const onMain = (await run('rev-parse', '--verify', '--quiet', main)) !== null;
-  const refs = ((await run('for-each-ref', '--format=%(refname)')) ?? '').split('\n').filter((r) => r && !r.startsWith('refs/remotes/') && r !== 'refs/stash');
+  const refs = ((await run('for-each-ref', '--format=%(refname)')) ?? '').split('\n').filter((r) => r && !r.startsWith('refs/remotes/') && !r.startsWith('refs/obeya/') && r !== 'refs/stash');
   if ((await run('symbolic-ref', '-q', 'HEAD')) === null) refs.push('HEAD');
   // the commits of the tags origin has as well, at the same commit, as `^<commit>` lines for rev-list's
   // stdin (no limit on their number, as a command line has on Windows); asked once a ref holds commits

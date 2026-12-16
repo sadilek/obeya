@@ -28,4 +28,9 @@ describe('the machines a card may choose from', () => {
     expect(poolHost([host({ name: 'desk', here: true }), host({})], null)?.name).toBe('desk');
     expect(takenUp(host({ cards: ['a', 'b'], blocked: [{ path: '/ws/3', why: 'unreachable' }] as PoolHost['blocked'] }))).toBe(true);
   });
+
+  test('always have room in worktrees without a number of slots', () => {
+    const here = host({ here: true, worktrees: true, unlimited: true, slots: 0, total: 0, cards: ['a'], busy: ['a'] });
+    expect([roomOn(here), takenUp(here)]).toEqual([Infinity, false]);
+  });
 });

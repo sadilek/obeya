@@ -307,8 +307,8 @@ export function readTreeOf(home: string, canvas: string, x: Resolved['repos'][nu
 
 /**
  * How a canvas runs a repository: Obeya's defaults with the repository's `shared` settings and this
- * machine's `settings` in front, each read when it is asked for; its workers work in clones where
- * the configuration names some.
+ * machine's `settings` in front, each read when it is asked for; its workers here work in clones
+ * where the configuration names some.
  */
 export function repoAdapter(r: RepoConfig, info: RepoInfo, settings: () => RepoSettings | undefined, shared: () => SharedSettings | undefined): RepoAdapter {
   const layered = () => layerSettings<RepoSettings>(shared(), settings());
@@ -324,8 +324,8 @@ export function listedClones(r: RepoConfig, info: RepoInfo, layered: RepoSetting
   return (r.workspaces ?? []).map((w) => resolve(w)).filter((w) => !landsHere || w !== resolve(info.path));
 }
 
-/** Whether a repository's configuration names clones for its workers (to create, existing ones, on other machines). */
-export const namesClones = (r: RepoConfig, info: RepoInfo, layered: RepoSettings | undefined) => !!r.clones || !!listedClones(r, info, layered).length || !!r.hosts?.length;
+/** Whether a repository's configuration names clones for its workers on this machine (to create, existing ones); on other machines (`hosts`) they work in clones either way. */
+export const namesClones = (r: RepoConfig, info: RepoInfo, layered: RepoSettings | undefined) => !!r.clones || !!listedClones(r, info, layered).length;
 
 /**
  * Repository ids unique on the canvas: each the one it was given on the canvas before (`kept`, by

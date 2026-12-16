@@ -157,6 +157,9 @@ export const changesShape = z.array(
     .strict(),
 );
 
+/** Where a repository's clones go on a host that names no directory: one of its own, after its folder here. */
+const hostRoot = (path: string) => `~/obeya/${path.trim().split(/[\\/]/).filter(Boolean).at(-1) ?? 'repo'}`;
+
 /** The configuration as it is saved: no empty names, clone lists or counts. */
 function tidy(canvases: z.infer<typeof configShape>): CanvasConfig[] {
   return canvases.map((c) => ({
@@ -165,7 +168,7 @@ function tidy(canvases: z.infer<typeof configShape>): CanvasConfig[] {
     repos: c.repos.map((r) => {
       const workspaces = (r.workspaces ?? []).map((w) => w.trim()).filter(Boolean);
       // a host without a name or a machine is a row still being filled in
-      const hosts = (r.hosts ?? []).map((h) => ({ name: h.name.trim(), ssh: h.ssh.trim(), root: h.root.trim() || '~/obeya', clones: h.clones, ...(h.slots !== undefined ? { slots: h.slots } : {}) })).filter((h) => h.name && h.ssh);
+      const hosts = (r.hosts ?? []).map((h) => ({ name: h.name.trim(), ssh: h.ssh.trim(), root: h.root.trim() || hostRoot(r.path), clones: h.clones, ...(h.slots !== undefined ? { slots: h.slots } : {}) })).filter((h) => h.name && h.ssh);
       const settings = tidySettings(r.settings);
       // a folder without git has neither clones nor other machines: its cards all work in it
       if (r.git === false) return { path: r.path.trim(), git: false as const, ...(settings ? { settings } : {}) };
@@ -564,10 +567,6 @@ export class Config {
           const { adapter, read: got } = given[repo]!;
           if (got.adapterModule)
             problems.push({ code: 'adapterGone', canvas, repo, detail: `${REPO_ADAPTER_DIR}/ on the main branch is no longer read; what it says belongs in ${REPO_SETTINGS_FILE}` });
-          if (r.hosts?.length) {
-            const why = adapter.land === 'main' ? 'its work lands on the main of this checkout' : !got.info.remote ? 'it has no remote to clone from' : null;
-            if (why) problems.push({ code: 'hostRepo', canvas, repo, detail: `the repository cannot have workers on other machines: ${why}` });
-          }
           const account = r.githubAccount;
           if (account) {
             const gh = got.info.remote ? githubRepo(got.info.remote) : undefined;

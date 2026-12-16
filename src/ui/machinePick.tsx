@@ -14,6 +14,7 @@ import { t } from './strings';
 function standing(h: PoolHost): string {
   const m = t.machinePick;
   if (unreachable(h)) return m.unreachable;
+  if (h.unlimited) return m.noLimit;
   const room = roomOn(h);
   return room ? m.room(room) : takenUp(h) ? m.noWorkspace : m.noSlot;
 }

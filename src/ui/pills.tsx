@@ -284,12 +284,15 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
       if (i.repo !== p.repo || !((i.queue && 'workspace' in i.queue) || i.waitsForClone)) return false;
       return i.machine && !i.keptIn && !i.finishing ? poolHost(p.hosts, i.machine.host) === h : p.hosts.every(takenUp);
     });
-  const free = (p: ClonePool) => p.hosts.reduce((n, h) => n + roomOn(h), 0);
+  // worktrees without a cap are never short: the counts are of the machines that can be full
+  const free = (p: ClonePool) => p.hosts.reduce((n, h) => n + (h.unlimited ? 0 : roomOn(h)), 0);
   const total = (p: ClonePool) => p.hosts.reduce((n, h) => n + h.total, 0);
   const blockedIn = (p: ClonePool) => p.hosts.reduce((n, h) => n + blockedOn(h), 0);
-  const full = pools.every((p) => free(p) === 0);
+  const full = pools.every((p) => free(p) === 0 && !p.hosts.some((h) => h.unlimited));
   // the machines a pool names: those with clones or a clone's folder kept, and every other machine than this one
   const named = (p: ClonePool) => p.hosts.filter((h) => h.total > 0 || !h.here || h.kept?.length);
+  // in the list also this machine's worktrees without a cap, as long as cards have some
+  const inList = (p: ClonePool) => p.hosts.filter((h) => named(p).includes(h) || (h.unlimited && h.workspaces.length > 0));
   const opened = (go: () => void) => {
     setOpen(false);
     go();
@@ -309,7 +312,7 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
               {several && <span className="hint">{name(p.repo)}</span>}
               {hosts.map((h) => (
                 <span key={h.name} className="host">
-                  {hosts.length > 1 && <span className="hint">{h.name}</span>}
+                  {(hosts.length > 1 || !h.here) && <span className="hint">{h.name}</span>}
                   <span className="slots" aria-hidden>
                     {Array.from({ length: h.total }, (_, i) => (
                       <i key={i} className={i < h.busy.length ? 'on' : i < h.cards.length ? 'held' : i < h.cards.length + blockedOn(h) ? 'blocked' : undefined} />
@@ -331,10 +334,12 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
                 <b>{name(p.repo)}</b>
               </p>
             )}
-            {named(p).map((h) => (
+            {inList(p).map((h) => (
               <div key={h.name}>
                 <p>
-                  {h.worktrees
+                  {h.unlimited
+                    ? t.workspaces.worktreesAny(h.name, h.busy.length, h.workspaces.length > 0)
+                    : h.worktrees
                     ? t.workspaces.worktreeSlots(h.name, h.busy.length, h.slots, h.workspaces.length > 0)
                     : t.workspaces.host(h.name, h.busy.length, h.slots, h.cards.length, h.total)}
                 </p>

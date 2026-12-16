@@ -535,7 +535,7 @@ itself, so other devices keep the text field rather than getting a folder browse
 
 With clones, it shows the existing clones ("Existing clones, one per line"), then the ones Obeya makes on top of them ("Also create
 new clones"), the slots, the sum ("4 clones on this machine in all (2 existing, 2 new)") and the
-other machines; with worktrees, only the slots. With no clone the line warns that no card would start. For
+other machines; with worktrees, only the slots and the other machines. With no clone the line warns that no card would start. For
 a running canvas it says which registered clones saving drops, which only once their card is done,
 and that their folders go where nothing unlanded lies in them (an existing clone's folder stays).
 

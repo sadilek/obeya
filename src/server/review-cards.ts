@@ -1045,12 +1045,14 @@ export class ReviewCards {
     const s = r.stopped;
     const repo = this.o.repoPath ?? 'the Obeya checkout';
     const checks = this.o.adapter.checks ?? [];
+    // on another machine the checkout's path leads nowhere: `origin` of the clone there has both commits
+    const source = hostName(path) === null ? repo : 'origin';
     const commits = s.unpushed === 1 ? 'one commit' : `${s.unpushed} commits`;
     return [
       `Obeya merged pull request #${r.pr} (${r.url}) on the forge, but pulling the merge into the local main of the Obeya checkout (${repo}) stopped on a conflict: the local main has ${commits} nobody pushed yet, and ${own ? 'the commit of your card' : 'its commit'} ${s.commit.slice(0, 7)} (“${s.subject}”) conflicts with the pull request in ${s.files.join(', ')}. Obeya took the pull back: the local main is as it was, at ${s.main.slice(0, 7)}.`,
       `Those commits were never pushed, so you may rebase them: that rewrites no published history. Resolve it in your workspace (${path}):`,
       [
-        `1. Put a branch of your own at the local main as it stood: git checkout -B <branch> ${s.main}. Commit what you still have in the workspace first. Where the workspace lacks those commits, fetch them from the checkout first: git fetch ${repo} ${s.main} ${s.upstream}.`,
+        `1. Put a branch of your own at the local main as it stood: git checkout -B <branch> ${s.main}. Commit what you still have in the workspace first. Where the workspace lacks those commits, fetch them from ${source === repo ? 'the checkout' : 'its origin'} first: git fetch ${source} ${s.main} ${s.upstream}.`,
         `2. Rebase it onto ${s.upstream}, origin's main with the merge: git rebase ${s.upstream}. Resolve each conflict so that both the pull request's change and the local commits keep doing what they did.`,
         `3. Run ${checks.length ? `the checks (${checks.map((x) => `\`${x}\``).join(', ')})` : 'the repository’s checks'}.`,
         '4. Call ready_for_review with a summary of how you resolved it, without a demo. Obeya then puts the local main at your HEAD, with whatever landed on it meanwhile on top. Do not push.',
