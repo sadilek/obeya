@@ -1,7 +1,7 @@
 // HTTP and WebSocket for the UI: one API per canvas under /api/c/<canvas>/. The routes stand below
 // by area, each area a function; the pages' WebSockets are pages.ts's, the owner's words said.ts's.
 
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { ENTRY_KINDS, type CardAction, type CardPatch, type EntryKind, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
 import { HARNESSES } from '../core/agents';
@@ -34,6 +34,7 @@ import { worker } from '../ui/sw';
 import icon180 from '../ui/logo/apple-touch-icon.png' with { type: 'file' };
 import icon512 from '../ui/logo/icon-512.png' with { type: 'file' };
 import { servePdfjs } from './pdfjs';
+import { Conversations, serveVad } from './converse';
 import { Tailscale } from './tailscale';
 import { agentsView, languageView, ownerLanguage, saveAgents, saveLanguage, saveSwitch, saveTheme, saveWithoutSandbox, switchView, themeView } from './settings';
 import { proposeTags, TagProposals } from './tag-proposal';
@@ -981,6 +982,7 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
+  const conversations = new Conversations(transcriber, x.config?.home ?? tmpdir());
   /** The recordings that arrived whole, for a page that lost the answer. */
   const arrived = new Arrived();
   /**
@@ -1052,6 +1054,17 @@ function voiceRoutes(x: Routing) {
         c.commander.warm();
       }),
     },
+    // the conversation mode (converse.ts): what Obeya says, as long as the page holds it open
+    '/api/c/:canvas/converse': { GET: on((c, req) => conversations.open(c, req.signal)) },
+    // an utterance, with the card or project in view; its answer comes over the stream
+    '/api/c/:canvas/converse/say': {
+      POST: on(async (c, req) => {
+        const q = new URL(req.url).searchParams;
+        conversations.of(c)?.hear(Number(q.get('draft')), await req.blob(), focusOf(req, c), { ended: Number(q.get('ended')) || 0, length: Number(q.get('length')) || 0, ...(q.get('cut') ? { cut: q.get('cut')! } : {}) });
+      }),
+    },
+    '/api/c/:canvas/converse/signal': { POST: on(async (c, req) => void conversations.of(c)?.signal((await fields(req)) as never)) },
+    '/api/c/:canvas/converse/log': { GET: on(() => conversations.logs()) },
     '/api/c/:canvas/command': {
       POST: on(async (c, req) => {
         // `field`: typed into that field of the open card rather than into the Coordinator's sheet
@@ -1110,7 +1123,9 @@ export function serve(served: Served | CanvasRuntime[], port: number, deps: Serv
     // a voice command answers once transcribed and read: with Whisper on a CPU that can take longer than Bun's 10 s
     idleTimeout: 120,
     development: development && { hmr: true, console: true },
-    routes: guarded(
+    // what the conversation mode's voice activity detection loads: published packages the browser
+    // fetches by their address alone, nothing of the owner's, so without the session (prototype)
+    routes: { '/vad/*': { GET: (req: Request) => serveVad(req) }, ...guarded(
       {
         ...pageRoutes(),
         ...accessRoutes(x),
@@ -1126,7 +1141,7 @@ export function serve(served: Served | CanvasRuntime[], port: number, deps: Serv
         ...voiceRoutes(x),
       },
       gate,
-    ),
+    ) },
     fetch: (req: Request, srv: Bun.Server<Socket>) => refusal(req, access.hosts()) ?? access.admit(req, srv, '') ?? notFound(),
     websocket: pages.websocket,
   };

@@ -45,6 +45,7 @@ import { PlanDirNote, useHiddenEmptyNotes } from './planDirs';
 import { pastedShots, pastedText } from './pasteHint';
 import { filesTo, imageFiles, textAsFile } from './shots';
 import { cardDraft, drafted, fieldOn, focusedDraft, insertPasted, keepDrafts, fieldOrMic, OBEYA_DRAFT, takesImages, withPasted } from './draft';
+import { Conversation } from './converse';
 import { HoldToTalk, PushToTalk, SPACE_SHOWS_MS, TAP_MS, ToldList, usePushToTalk, useTold } from './voice';
 import { videoOf } from './spot';
 import { CardView, shownState, Edges, Minimap, TalkIcon } from './parts';
@@ -1760,6 +1761,7 @@ function Canvas({
           field={draftFor(where())}
           onDown={() => press(false)}
         />
+        <Conversation where={where} held={ptt.phase === 'listening'} tell={showAck} />
         <Sheet
           project={sheetProject}
           kids={sheetKids}

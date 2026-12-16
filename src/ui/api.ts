@@ -408,6 +408,12 @@ export const api = {
     const res = await raw(whereAt(where, `/voice${query(where)}${q && (where ? '&' : '?')}${q}`), { method: 'POST', body });
     return (await res.json()) as Heard;
   },
+  /** The conversation mode (converse.tsx): what Obeya says, as server-sent events, until `signal`. */
+  converse: (signal: AbortSignal) => raw(at('/converse'), { signal }),
+  /** An utterance of the conversation that may be over, with how long ago it ended, its length, and what was heard of the answer it cut off. */
+  converseSay: (draft: number, audio: Blob, where: Where, o: { ended: number; length: number; cut?: string }) =>
+    raw(at(`/converse/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}${o.cut ? `&cut=${encodeURIComponent(o.cut)}` : ''}`), { method: 'POST', body: audio }),
+  converseSignal: (signal: Record<string, unknown>) => ownFetch(at('/converse/signal'), { method: 'POST', body: JSON.stringify(signal) }).catch(() => {}),
   /** Whether the recording `voice` sent as `sent` arrived whole. */
   voiceArrived: async (sent: string) => (await call<{ arrived: boolean }>('GET', at(`/voice/arrived/${encodeURIComponent(sent)}`))).arrived,
   /** The owner started speaking, or with `ahead` may speak or type a command soon: Obeya gets ready to read it. */

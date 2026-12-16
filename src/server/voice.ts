@@ -133,7 +133,7 @@ export function endGently(proc: Pick<Subprocess<'pipe', 'pipe', 'pipe'>, 'stdin'
 }
 
 /** A helper process that stays up and answers JSON lines by id: `{id, …}` in, `{id, …}` or `{id, error}` out. */
-class Sidecar {
+export class Sidecar {
   private proc: Subprocess<'pipe', 'pipe', 'inherit'> | null = null;
   private pending = new Map<number, { resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void }>();
   private next = 1;

@@ -746,6 +746,28 @@ export class Commander {
     return [...this.waiting.values()].some((w) => w.timer);
   }
 
+  /** Which actions a command that waits for its undo window would take, for the conversation mode to have the owner confirm the grave ones first. */
+  actionsOf(token: string): Command['do'][] {
+    return this.waiting.get(token)?.commands.map((c) => c.do) ?? [];
+  }
+
+  /** The cards as the Coordinator reads them, a line each, with the handover summaries of those that wait: what the conversation mode's answerer knows. */
+  digest(): string[] {
+    const { items, groups: groupList } = this.o.board.snapshot();
+    const numbers = new Map(items.map((i) => [i.id, i.number]));
+    const tag = (id: string) => {
+      const n = numbers.get(id);
+      return n ? cardTag(n) : this.o.board.tagOf(id);
+    };
+    const line: LineContext = { items, groups: new Map(groupList.map((g) => [g.id, g.name])), tag, repos: this.o.board.canvas.repos };
+    return items
+      .filter((i) => i.kind !== 'project' && (!finished(i.state) || i.finishing || i.kind === 'question'))
+      .map((i) => {
+        const summary = i.state === 'waiting' ? this.o.board.summary(i.id)?.trim() : undefined;
+        return `${cardLine(i, line)}${summary ? ` — its handover: ${clip(oneLine(summary), 700)}` : ''}`;
+      });
+  }
+
   /** The commands that still wait for "Undo", for a page that opens (a reload) to offer it again. */
   undoable(): Notice[] {
     const now = Date.now();
