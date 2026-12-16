@@ -4,7 +4,7 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
+import { askFirst, askOwner, backgroundWork, chromeAvailable, claudeExecutable, commandHooks, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, usageLimit } from './claude';
 import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { PATIENCE, until } from './testing';
@@ -40,6 +40,26 @@ test('the refusal lets through the bounded waits it suggests and a loop under ti
   expect(refused(`timeout ${FOREGROUND_SLEEP_LIMIT + 1} bash -c 'until curl -sf localhost:3000; do sleep 2; done'`)).toBe(true);
   const reason = hook('sleep 300').hookSpecificOutput!.permissionDecisionReason;
   for (const command of BOUNDED_WAITS) expect(reason).toContain(command);
+});
+
+test('a watcher (Monitor) may wait in a loop; the same command in the foreground of Bash is refused', async () => {
+  const events: unknown[] = [];
+  const { matcher, hooks } = commandHooks({ onEvent: (e: unknown) => events.push(e), askBefore: () => ['git push'], askOwner: async () => ({ allow: true }) } as unknown as AgentSpec);
+  // as Claude Code calls a hook: for a watcher also one that matches Bash alone, then under that name
+  const call = async (tool: 'Bash' | 'Monitor', input: Record<string, unknown>) => {
+    const matches = (name: string) => new RegExp(`^(${matcher})$`).test(name);
+    const tool_name = matches(tool) ? tool : 'Bash';
+    const outs = await Promise.all(hooks.map((h) => h({ hook_event_name: 'PreToolUse', tool_name, tool_input: input, tool_use_id: 't' } as unknown as HookInput, 't', { signal: new AbortController().signal })));
+    return outs.flatMap((o) => ('hookSpecificOutput' in o && o.hookSpecificOutput?.hookEventName === 'PreToolUse' ? [o.hookSpecificOutput.permissionDecision] : []));
+  };
+  const command = 'until [ -f done.txt ]; do sleep 5; done; echo done';
+  expect(await call('Monitor', { command, description: 'the file' })).toEqual([]);
+  expect(events).toEqual([]);
+  expect(await call('Bash', { command, run_in_background: true })).toEqual([]);
+  expect(await call('Bash', { command })).toEqual(['deny']);
+  expect(events).toEqual([{ type: 'denied', name: 'Bash', input: { command }, by: 'obeya' }]);
+  // and a watcher's command the settings ask before is asked about once
+  expect(await call('Monitor', { command: 'until git push; do sleep 5; done' })).toEqual(['ask']);
 });
 
 test('a turn that failed on the API counts as failed, with its error', () => {

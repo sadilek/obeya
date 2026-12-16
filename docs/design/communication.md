@@ -307,10 +307,13 @@ run) in the background (`run_in_background`, Monitor) and end their turn, which 
 once. Longer waits are a snooze.
 
 A foreground Bash command that sleeps longer than 30 seconds (`sleep N`, an unbounded polling loop,
-judged from the command line) is refused with that reason. `timeout N` (or `gtimeout`) bounds the
-command it starts wherever it stands in the line. Heredoc text counts only when a shell runs it
-(`bash <<EOF`, `ssh host <<EOF`). The refusal names two bounded waits that pass, one without
-`timeout`, which macOS lacks.
+judged from the command line) is refused with that reason; a watcher (Monitor) may loop as long as it
+likes. Claude Code also calls a hook matching only `Bash` for a Monitor call, under the name `Bash`
+and with nothing to tell the two apart; a hook matching `Bash|Monitor` gets it once, as `Monitor`.
+
+`timeout N` (or `gtimeout`) bounds the command it starts wherever it stands in the line. Heredoc
+text counts only when a shell runs it (`bash <<EOF`, `ssh host <<EOF`). The refusal names two
+bounded waits that pass, one without `timeout`, which macOS lacks.
 
 Codex refuses the same commands through its hooks (see Codex in Agents and workspaces). Codex has no
 background task that wakes the session, so its workers are told, and its refusal says, to wait in

@@ -3,6 +3,7 @@
 
 import {
   createSdkMcpServer,
+  type HookCallbackMatcher,
   type HookInput,
   type HookJSONOutput,
   type Options,
@@ -156,19 +157,7 @@ export const sdkRuntime: AgentRuntime = {
           PreToolUse: [
             { matcher: 'mcp__obeya__.*', hooks: [async () => ownToolAllowed] },
             ...(spec.watch ? [{ hooks: [async (input: HookInput) => (await spec.watch!.before(toolCall(input)), {})] }] : []),
-            {
-              matcher: 'Bash',
-              hooks: [
-                async (input) => {
-                  const out = refuseForegroundWait(input);
-                  if (input.hook_event_name === 'PreToolUse' && 'hookSpecificOutput' in out)
-                    spec.onEvent({ type: 'denied', name: input.tool_name, input: (input.tool_input ?? {}) as Record<string, unknown>, by: 'obeya' });
-                  return out;
-                },
-              ],
-            },
-            // a watcher's command (Monitor) runs like any other
-            { matcher: 'Bash|Monitor', hooks: [async (input) => askFirst(spec, toolCall(input))] },
+            commandHooks(spec),
           ],
           // a subagent's step would pass it to the subagent, which the agent may never hear of
           PostToolUse: [
@@ -468,13 +457,36 @@ const WAIT_REFUSED = waitRefusal(
 
 /**
  * Refuses a foreground Bash command that sleeps longer than the limit: a message sent meanwhile
- * reaches the agent only once the command is done.
+ * reaches the agent only once the command is done. A watcher's command (Monitor) waits in the
+ * background and may take as long as it likes.
  */
 export function refuseForegroundWait(input: HookInput): HookJSONOutput {
-  if (input.hook_event_name !== 'PreToolUse') return {};
+  if (input.hook_event_name !== 'PreToolUse' || input.tool_name !== 'Bash') return {};
   const { command, run_in_background } = (input.tool_input ?? {}) as { command?: unknown; run_in_background?: unknown };
   if (run_in_background || typeof command !== 'string') return {};
   return refuseLongWait(command, WAIT_REFUSED) ?? {};
+}
+
+/**
+ * What Obeya checks before a command runs, a watcher's (Monitor) too: whether it waits too long in
+ * the foreground, and whether the settings want the owner asked. The matcher has to name Monitor:
+ * a hook for `Bash` alone gets a watcher's call as well, but under the name `Bash` and with nothing
+ * that tells it from a foreground command (Claude Code 2.1.348); one that names both gets it once,
+ * as `Monitor`.
+ */
+export function commandHooks(spec: AgentSpec): HookCallbackMatcher {
+  return {
+    matcher: 'Bash|Monitor',
+    hooks: [
+      async (input) => {
+        const out = refuseForegroundWait(input);
+        if (input.hook_event_name === 'PreToolUse' && 'hookSpecificOutput' in out)
+          spec.onEvent({ type: 'denied', name: input.tool_name, input: (input.tool_input ?? {}) as Record<string, unknown>, by: 'obeya' });
+        return out;
+      },
+      async (input) => askFirst(spec, toolCall(input)),
+    ],
+  };
 }
 
 /** A tool call as the hooks of `AgentSpec.watch` hear of it. */
