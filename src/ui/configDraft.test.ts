@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type CanvasConfig, CLONES, type ResolvedCanvas } from '../core/config';
-import { type FilledClones, keepConfigDraft, keptConfigDraft, leave, reconciled, withClones, withoutDeleted } from './configDraft';
+import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, reconciled, withClones, withoutDeleted } from './configDraft';
 import { memoryStorage } from './testing';
 
 
@@ -117,4 +117,14 @@ describe('closing Configuration with changes not saved', () => {
   test('Save stays open where saving showed problems', async () => {
     expect(await run('save', false)).toEqual({ closed: false, did: ['save'] });
   });
+});
+
+test('the draft takes over what saving filled in, but keeps a machine still being entered', () => {
+  const host = { name: 'attic', ssh: 'me@attic', root: '', clones: 2 };
+  const sent: CanvasConfig = { repos: [{ path: '/r/shop ', hosts: [host] }] };
+  const saved: CanvasConfig = { repos: [{ path: '/r/shop', hosts: [{ ...host, root: '~/obeya/shop' }] }] };
+  expect(afterSave(sent, saved)).toEqual(saved);
+  const entering: CanvasConfig = { repos: [{ path: '/r/shop', hosts: [host, { name: '', ssh: 'me@', root: '', clones: 2 }] }] };
+  expect(afterSave(entering, saved)).toBe(entering);
+  expect(afterSave(sent, undefined)).toBe(sent);
 });

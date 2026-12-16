@@ -73,6 +73,16 @@ export function withClones(draft: CanvasConfig[], saved: CanvasConfig[], resolve
   return changed ? next : null;
 }
 
+/**
+ * A canvas of the draft (`sent`) once it was saved, as saving left it (`saved`): spaces trimmed, a
+ * machine's directory filled in, so that it does not go on showing as not saved. A machine's row
+ * still being filled in is not saved: the draft keeps it, and stays as it was.
+ */
+export function afterSave(sent: CanvasConfig, saved: CanvasConfig | undefined): CanvasConfig {
+  const whole = saved && sent.repos.length === saved.repos.length && sent.repos.every((r, i) => (r.hosts?.length ?? 0) === (saved.repos[i]!.hosts?.length ?? 0));
+  return whole ? saved : sent;
+}
+
 /** A canvas of the dialog's draft as far as deleting one goes: the id it had when loaded, if it was saved. */
 interface Pinned {
   origin: string | null;

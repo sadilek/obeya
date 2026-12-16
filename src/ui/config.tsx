@@ -15,7 +15,7 @@ import { AccessSection } from './access';
 import { HarnessUpdate, ModelMenu, ModelPicker, onModelLabel } from './agentPick';
 import { api, ApiError, reload, type SiteHow, failText } from './api';
 import { useAct, useLoaded, usePoll } from './act';
-import { type FilledClones, keepConfigDraft, keptConfigDraft, leave, type LeaveChoice, reconciled, restartsAgents, withClones, withoutDeleted } from './configDraft';
+import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, type LeaveChoice, reconciled, restartsAgents, withClones, withoutDeleted } from './configDraft';
 import { keep } from './keep';
 import { plain } from './markdown';
 import { FolderPick } from './folderPick';
@@ -387,17 +387,20 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
       const after = await api.configCheck().catch(() => null);
       savedSeq.current++;
       setSaved(checked);
-      // a canvas new in the draft takes the id it was saved under, by its place in the list: never by its
+      // the draft is what was saved, as saving tidied it; a canvas new in it takes the id it was saved under, by its place in the list: never by its
       // text, which saving may have tidied (a path's spaces trimmed, say), so it never shows twice
       const pins = after;
       if (pins && pins.resolved.length === keys.length)
         setRows((rows) =>
           rows.map((r) => {
             const i = keys.indexOf(r.key);
-            return r.origin || i < 0 ? r : { ...r, origin: pins.resolved[i]?.id ?? null };
+            if (i < 0) return r;
+            // what was edited while it saved stays as it is
+            const canvas = r.canvas === draft[i] ? afterSave(r.canvas, pins.canvases[i]) : r.canvas;
+            return { ...r, canvas, origin: r.origin ?? pins.resolved[i]?.id ?? null };
           }),
         );
-      setView({ ...(fresh ?? view!), canvases: draft, restarting });
+      setView({ ...(fresh ?? view!), canvases: pins?.canvases ?? draft, restarting });
       checkSaved();
       setStatus(restarting ? c.saved : applied ? (restartsAgents(view!.canvases, draft) ? c.savedRestarts : c.savedApplied) : c.savedOnly);
       applies = !restarting;
