@@ -22,7 +22,7 @@ export class Player {
   private meter = this.ctx.createAnalyser();
   private samples = new Float32Array(this.meter.fftSize);
   private queue: Clip[] = [];
-  private now: { clip: Clip; node: AudioBufferSourceNode } | null = null;
+  private now: { clip: Clip; node: AudioBufferSourceNode; began: number } | null = null;
   private hushed = new Set<Hush>();
   private begun: string[] = [];
   private ended = 0;
@@ -51,6 +51,12 @@ export class Player {
     if (!this.now || this.ctx.state !== 'running') return 0;
     this.meter.getFloatTimeDomainData(this.samples);
     return Math.sqrt(this.samples.reduce((s, x) => s + x * x, 0) / this.samples.length);
+  }
+
+  /** How long it would still play (ms): what the owner has not heard yet. */
+  left(): number {
+    const now = this.now ? this.now.clip.buffer!.duration - (this.ctx.currentTime - this.now.began) : 0;
+    return (Math.max(0, now) + this.queue.reduce((s, c) => s + (c.buffer?.duration ?? 0), 0)) * 1000;
   }
 
   /** What was begun of what Obeya says, while it speaks or has just spoken. */
@@ -85,7 +91,7 @@ export class Player {
       this.done = clip.clip || this.done;
       this.next();
     };
-    this.now = { clip, node };
+    this.now = { clip, node, began: this.ctx.currentTime };
     this.begun.push(clip.text);
     node.start();
     this.onClip(clip, performance.now() + (this.ctx.outputLatency || this.ctx.baseLatency || 0) * 1000);

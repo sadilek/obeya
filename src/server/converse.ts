@@ -6,9 +6,10 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { type ConverseEvent, type ConverseSignal, LINES, type Lines, ownVoice, type Route, routeOf, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type ConverseEvent, type ConverseSignal, ownVoice, type Route, routeOf, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import type { Language } from '../core/locale';
+import { MESSAGES } from '../core/messages';
 import { clip, messageOf, oneLine } from '../core/text';
 import type { Item } from '../core/types';
 import type { Answerer, Unanswered } from './answerer';
@@ -27,6 +28,12 @@ const CONFIRM_GRACE_MS = 15_000;
 const SAME_THOUGHT_MS = 2500;
 /** How long "Undo" stays after the sentence that says what happens was heard, for the owner to say it. */
 const UNDO_MS = 8000;
+/** Longer than the longest utterance (ear.ts): so long a command waits for the owner to finish. */
+const SPEAKING_MS = 4 * 60_000;
+/** So much of the question may be missing when the owner begins to answer it: people come in on its last word. */
+const UNHEARD_MS = 1000;
+/** A page that told nothing for so long while the owner seems to speak holds up no restart. */
+const SILENT_MS = 5 * 60_000;
 /** The answerer starts anew once it has read this many characters: what it read before makes it slower and forgetful. */
 const RENEW_AT = 120_000;
 /** What a new answerer is told of what was said last. */
@@ -63,6 +70,8 @@ interface Turn {
   /** When the owner stopped speaking (or Obeya began by itself), and when they began. */
   ended: number;
   began: number;
+  /** How much of what Obeya was saying was not heard yet when they began (ms). */
+  unheard: number;
   focus: Focus;
   /** The owner was done, so it counts; nothing is spoken or passed on before. */
   gate: Promise<boolean>;
@@ -103,17 +112,20 @@ const spoken = new WeakMap<Speaker, Map<string, Promise<string>>>();
 /** One owner's conversation on one canvas, as long as the page holds its stream open. */
 export class Conversation implements Listener {
   private readonly language: Language;
-  private readonly lines: Lines;
+  private readonly lines: (typeof MESSAGES)['en']['converse'];
   private answerer: Answerer;
   /** The one that takes its place, once it knows the cards. */
   private fresh?: Answerer;
-  private renewing = false;
+  /** The one that is just getting to know them. */
+  private warming?: Answerer;
   private controller?: ReadableStreamDefaultController<Uint8Array>;
   private beat?: ReturnType<typeof setInterval>;
   private turns = 0;
   private current: Turn | null = null;
   /** The newest utterance, begun on before it was sure to be over. */
-  private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; stale: boolean } | null = null;
+  private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; stale: boolean; /** The owner was done: it is no longer dropped, only still being written down. */ done?: true } | null = null;
+  /** Settles once the utterances the owner was done with are taken in, in their order. */
+  private taking: Promise<unknown> = Promise.resolve();
   private ready = false;
   private closed = false;
   private ownerSpeaks = false;
@@ -122,15 +134,19 @@ export class Conversation implements Listener {
   private played = 0;
   private speaking: Promise<unknown> = Promise.resolve();
   /** The question that waits for a yes; `at`: when it was read out. */
-  private confirm: { at: number; yes: () => Promise<string> | string; no?: () => void; timer?: ReturnType<typeof setTimeout> } | null = null;
-  /** Takes back what went out last; false when that is no longer possible. `token`: the command that waits. */
-  private last: { undo: () => boolean; token?: string } | undefined;
+  private confirm: { at: number; due: number; yes: () => Promise<string> | string; no?: () => void; stopping: boolean; timer?: ReturnType<typeof setTimeout> } | null = null;
+  /** Takes back what went out last; false when that is no longer possible. `token`: the command that waits, `until` at least then. */
+  private last: { undo: () => boolean; token?: string; until?: number } | undefined;
   /** What the answerer hears with the next message. */
   private note = '';
   /** The cards as it last heard of them. */
   private cards = '';
   /** What was said last, for a new answerer. */
   private recent: string[] = [];
+  /** The words the Coordinator is reading. */
+  private reading = 0;
+  /** When the page last told something. */
+  private told = Date.now();
   private replies: Waiting[] = [];
   private news: Waiting[] = [];
   /** What of each card was worth telling when last looked at. */
@@ -147,7 +163,7 @@ export class Conversation implements Listener {
     readonly id: string,
   ) {
     this.language = c.board.conversation();
-    this.lines = LINES[this.language];
+    this.lines = MESSAGES[this.language].converse;
     this.answerer = c.answerer(prompt(this.language));
     for (const i of c.board.snapshot().items) this.known.set(i.id, this.newsOf(i).key);
     this.ends.push(
@@ -161,7 +177,10 @@ export class Conversation implements Listener {
     const body = new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.controller = controller;
-        this.beat = setInterval(() => this.send({ type: 'beat' }), 20_000);
+        this.beat = setInterval(() => {
+          this.send({ type: 'beat' });
+          this.hold();
+        }, 20_000);
         signal.addEventListener('abort', () => this.close());
         void this.start();
       },
@@ -188,7 +207,9 @@ export class Conversation implements Listener {
     if (this.current) this.cancel(this.current);
     this.answerer.close();
     this.fresh?.close();
+    this.warming?.close();
     this.lapse();
+    this.undoWindow(UNDO_MS);
     // what was not told yet takes the way it takes without a conversation
     for (const w of this.replies.splice(0)) w.drop?.();
     this.news = [];
@@ -206,7 +227,8 @@ export class Conversation implements Listener {
     try {
       const voice = this.o.speaker
         .ready(this.language, (mb) => this.send({ type: 'installing', mb }))
-        .then(() => Promise.all([this.lines.greeting, this.lines.bridge, this.lines.toAgent, this.lines.toObeya].map((text) => this.clip(text))));
+        // nobody waits for the voice any more where the mode was turned off while it was fetched
+        .then(() => (this.closed ? [] : Promise.all([this.lines.greeting, this.lines.bridge, this.lines.toAgent, this.lines.toObeya].map((text) => this.clip(text)))));
       const [failed, [greeting, bridge]] = await Promise.all([this.warm(this.answerer), voice, this.o.transcriber.prepare?.()]);
       if (this.closed) return;
       if (failed && 'limit' in failed) return this.limited();
@@ -231,17 +253,24 @@ export class Conversation implements Listener {
   // ------------------------------------------------------------ what the page says
 
   signal(s: ConverseSignal): void | Promise<void> {
+    this.told = Date.now();
     if (s.type === 'speaking') {
       this.ownerSpeaks = true;
       // perhaps to take it back
-      if (this.last?.token) this.c.commander.postpone(this.last.token, UNDO_MS);
+      this.undoWindow(SPEAKING_MS);
     } else if (s.type === 'done') return this.done(s.draft);
     else if (s.type === 'quiet') {
       this.ownerSpeaks = false;
       this.dropDraft();
+      this.undoWindow(UNDO_MS);
     } else if (s.type === 'idle') this.played = Math.max(this.played, Math.min(Number(s.clip) || 0, this.clips));
     else if (s.type === 'sounded') console.log(`conversation on ${this.c.id}: turn ${s.turn} answered after ${(s.ms / 1000).toFixed(1)} s`);
     this.pump();
+  }
+
+  /** What went out last can be taken back for `ms` more. */
+  private undoWindow(ms: number) {
+    if (this.last?.token) this.c.commander.postpone(this.last.token, Math.max(ms, (this.last.until ?? 0) - Date.now()));
   }
 
   /**
@@ -250,29 +279,35 @@ export class Conversation implements Listener {
    * speak on, the next one takes its place.
    */
   hear(id: number, audio: Blob, focus: Focus, how: Spoken) {
+    this.told = Date.now();
     this.dropDraft();
     this.ownerSpeaks = true;
     const ended = Date.now() - how.ended;
     const draft: NonNullable<Conversation['draft']> = { id, stale: false, turn: Promise.resolve(null) };
     this.draft = draft;
-    draft.turn = this.prepare(draft, audio, focus, ended, ended - how.length, how.over);
+    draft.turn = this.prepare(draft, audio, focus, ended, how);
   }
 
-  private async prepare(draft: NonNullable<Conversation['draft']>, audio: Blob, focus: Focus, ended: number, began: number, over: string | undefined): Promise<Turn | null> {
+  private async prepare(draft: NonNullable<Conversation['draft']>, audio: Blob, focus: Focus, ended: number, how: Spoken): Promise<Turn | null> {
+    const { over } = how;
+    const began = ended - how.length;
+    const { taking } = this;
     const said = await transcribe(this.o.transcriber, this.c, audio);
+    // what they said before comes before
+    await taking;
     // a cough, a door, or Obeya itself out of the loudspeakers
-    if (draft.stale || this.closed || !said || !/\p{L}{2}/u.test(said) || (over && ownVoice(said, over))) return null;
+    if (draft.stale || this.closed || !said || !/\p{L}{2}|\d/u.test(said) || (over && ownVoice(said, over))) return null;
     const before = this.current;
     let text = said;
     let note = over ? `[They cut you off; of your last answer they heard at most: “${over}”]\n` : '';
-    // the owner went on after a pause to think, before anything came of the first half: one thought
-    if (before?.text && !before.out && !before.said.length && began - before.ended < SAME_THOUGHT_MS) {
+    // the owner went on before anything came of what they said first: read as one, so that none of it is lost
+    if (before?.text && !before.out && !before.said.length && (!before.over || began - before.ended < SAME_THOUGHT_MS)) {
       text = `${before.text} ${said}`;
       note = '[They went on speaking before you answered; this replaces what they said last]\n';
       before.written = false;
       this.cancel(before);
     }
-    const t = (draft.made = this.make(text, focus, ended, began));
+    const t = (draft.made = this.make(text, focus, ended, began, how.unheard ?? 0));
     // an answer to a question needs no model
     if (!this.confirm) void this.take(t, note);
     return t;
@@ -280,36 +315,45 @@ export class Conversation implements Listener {
 
   private dropDraft() {
     const d = this.draft;
-    if (!d) return;
+    if (!d || d.done) return;
     this.draft = null;
     d.stale = true;
     if (d.made) this.cancel(d.made);
   }
 
   /** The owner was done: what the draft `id` prepared goes ahead. */
-  private async done(id: number) {
+  private done(id: number): Promise<void> {
+    this.ownerSpeaks = false;
     const draft = this.draft;
-    if (draft?.id !== id) return;
+    if (draft?.id === id) {
+      draft.done = true;
+      this.taking = this.takeIn(draft);
+    } else this.pump();
+    return this.taking as Promise<void>;
+  }
+
+  private async takeIn(draft: NonNullable<Conversation['draft']>) {
     const t = await draft.turn.catch((e: unknown) => {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
       return undefined;
     });
-    // they spoke on meanwhile
-    if (draft.stale || this.closed) return;
-    this.draft = null;
-    this.ownerSpeaks = false;
+    if (this.closed) return;
+    if (this.draft === draft) this.draft = null;
+    if (!this.ownerSpeaks) this.undoWindow(UNDO_MS);
     // what Obeya was saying goes on
     if (!t) this.send({ type: 'nothing' });
     if (t === null) return this.pump();
     if (this.current) this.cancel(this.current);
     this.played = this.clips;
-    if (!t) return this.finish(this.begin(), this.lines.again);
+    // it ends without anybody waiting for it: what the owner says next waits for this
+    if (!t) return void this.finish(this.begin(), this.lines.again);
     this.current = t;
     t.counts = true;
     this.send({ type: 'heard', turn: t.n, text: t.text });
     t.open(true);
     this.settle();
-    if (this.confirm && !t.taken) return this.takeAnswer(t);
+    this.hold();
+    if (this.confirm && !t.taken) return void this.takeAnswer(t);
     // they had begun before the question came
     this.lapse();
     if (!t.taken) void this.take(t, '');
@@ -317,9 +361,9 @@ export class Conversation implements Listener {
 
   // ------------------------------------------------------------ a turn
 
-  private make(text: string, focus: Focus, ended: number, began: number): Turn {
+  private make(text: string, focus: Focus, ended: number, began: number, unheard = 0): Turn {
     const { promise: gate, resolve: open } = Promise.withResolvers<boolean>();
-    return { n: ++this.turns, text, focus, ended, began, gate, open, counts: false, taken: false, out: false, cancelled: false, over: false, said: [], written: true };
+    return { n: ++this.turns, text, focus, ended, began, unheard, gate, open, counts: false, taken: false, out: false, cancelled: false, over: false, said: [], written: true };
   }
 
   /** A turn that begins by itself. */
@@ -383,6 +427,7 @@ export class Conversation implements Listener {
       t.written = false;
       this.send({ type: 'nothing', turn: t.n });
     } else if (r.to === 'undo') {
+      t.out = true;
       const undone = !!this.last?.undo();
       this.last = undefined;
       await this.finish(t, undone ? this.lines.undone : this.lines.nothingToUndo);
@@ -418,9 +463,11 @@ export class Conversation implements Listener {
     // its agent may have read them already when the owner wants them back
     this.last = {
       undo: () => {
-        const mine = this.c.board.events(card.id).findLast((e) => e.id > before && e.author === 'owner' && e.unread);
-        if (mine) this.c.press(card.id, { action: 'unsay', id: mine.id });
-        return !!mine;
+        // the first since: what they typed after it is not meant
+        const mine = this.c.board.events(card.id).find((e) => e.id > before && e.author === 'owner');
+        if (!mine?.unread) return false;
+        this.c.press(card.id, { action: 'unsay', id: mine.id });
+        return true;
       },
     };
     this.send({ type: 'sent', turn: t.n, title: card.title });
@@ -429,11 +476,11 @@ export class Conversation implements Listener {
 
   /** Settles once the owner is not in the middle of something. */
   private ownerQuiet(): Promise<void> {
-    return this.ownerSpeaks && !this.closed ? new Promise((r) => this.waiters.push(r)) : Promise.resolve();
+    return (this.ownerSpeaks || this.draft) && !this.closed ? new Promise((r) => this.waiters.push(r)) : Promise.resolve();
   }
 
   private settle() {
-    if (this.ownerSpeaks && !this.closed) return;
+    if ((this.ownerSpeaks || this.draft) && !this.closed) return;
     for (const go of this.waiters.splice(0)) go();
   }
 
@@ -442,6 +489,7 @@ export class Conversation implements Listener {
     let text = '';
     let rest = '';
     let spoken: Promise<boolean> | undefined;
+    let says = false;
     let first = true;
     const flow = (whole: boolean) => {
       if (t.cancelled) return;
@@ -449,12 +497,15 @@ export class Conversation implements Listener {
         const tag = routeOf(text, whole);
         if (!tag) return;
         rest = tag.rest;
+        says = tag.route.to === 'say';
         spoken = route(tag.route).catch((e: unknown) => {
           console.error(`conversation on ${this.c.id}:`, messageOf(e));
           void this.say(t, this.lines.failed);
           return false;
         });
       }
+      // what it writes after another tag is not spoken, nor waited for by what is
+      if (!says) return;
       const { done, rest: left } = sentences(rest, whole);
       rest = left;
       // a long first sentence starts with its first clause
@@ -540,7 +591,7 @@ export class Conversation implements Listener {
     if (!fits) return this.finish(t, lines.refused[what](card.title));
     // the owner says yes to what they heard of the card, not to what became of it meanwhile
     const { key } = this.newsOf(card);
-    await this.ask(t, lines.ask[what](card.title), async () => {
+    await this.ask(t, lines.ask[what](card.title), what === 'stop', async () => {
       const now = this.c.board.item(card.id);
       if (!now || this.newsOf(now).key !== key) return lines.changed(card.title);
       await this.c.run({ do: what, card: card.id });
@@ -551,27 +602,30 @@ export class Conversation implements Listener {
   }
 
   /** Reads out `question`; `yes` runs once the owner agrees, `no` where they do not, or say nothing in time. */
-  private async ask(t: Turn, question: string, yes: () => Promise<string> | string, no?: () => void) {
+  private async ask(t: Turn, question: string, stopping: boolean, yes: () => Promise<string> | string, no?: () => void) {
     this.lapse();
-    const c: NonNullable<Conversation['confirm']> = { at: Infinity, yes, ...(no ? { no } : {}) };
+    const c: NonNullable<Conversation['confirm']> = { at: Infinity, due: Infinity, stopping, yes, ...(no ? { no } : {}) };
     this.confirm = c;
     const seconds = await this.say(t, question);
     if (this.confirm !== c) return;
-    // they said something else before it was read out
-    if (t.cancelled) return this.lapse();
+    // they said something else before it was read out, or the voice failed on it: nobody says yes to what they did not hear
+    if (t.cancelled || !seconds) {
+      this.lapse();
+      return this.finish(t);
+    }
     c.at = Date.now();
+    c.due = c.at + seconds * 1000 + (this.o.confirmMs ?? CONFIRM_MS);
     this.send({ type: 'confirm', question });
-    const due = c.at + seconds * 1000 + (this.o.confirmMs ?? CONFIRM_MS);
     const look = () => {
       if (this.confirm !== c) return;
       // they are answering right now
-      if ((this.ownerSpeaks || this.draft) && Date.now() < due + CONFIRM_GRACE_MS) c.timer = setTimeout(look, 500);
+      if ((this.ownerSpeaks || this.draft) && Date.now() < c.due + CONFIRM_GRACE_MS) c.timer = setTimeout(look, 500);
       else {
         this.lapse();
         this.pump();
       }
     };
-    c.timer = setTimeout(look, due - Date.now());
+    c.timer = setTimeout(look, c.due - Date.now());
     await this.finish(t);
   }
 
@@ -588,12 +642,13 @@ export class Conversation implements Listener {
   /** The owner's answer to the question that waits for a yes; with other words it lapses. */
   private async takeAnswer(t: Turn) {
     const c = this.confirm!;
-    // a yes said before the question was read out answers something else
-    const answer = t.began >= c.at ? yesOrNo(t.text) : null;
+    // a yes said before the question was heard, or after its time, answers something else
+    const answer = t.began >= c.at && t.began <= c.due && t.unheard <= UNHEARD_MS ? yesOrNo(t.text, c.stopping) : null;
     if (answer !== true) this.lapse();
     if (answer === null) return void this.take(t, '[They did not say yes or no to the question, so nothing was done]\n');
     t.taken = true;
     if (!answer) return this.finish(t, this.lines.left);
+    t.out = true;
     clearTimeout(c.timer);
     this.confirm = null;
     this.send({ type: 'confirm', question: null });
@@ -612,12 +667,15 @@ export class Conversation implements Listener {
   /** The Coordinator reads the owner's words; its reply is told once Obeya is quiet. */
   private async command(t: Turn) {
     const { commander } = this.c;
+    this.reading++;
     try {
       const heard = await commander.hear(t.text, t.focus, [], { aloud: true });
       commander.announce(heard, t.focus.card && this.c.board.item(t.focus.card) ? t.focus.card : undefined, heard.talk, true);
     } catch (e) {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
       this.replies.push({ begin: () => void this.finish(this.begin(), this.lines.failed) });
+    } finally {
+      this.reading--;
       this.pump();
     }
   }
@@ -641,23 +699,46 @@ export class Conversation implements Listener {
     t.out = true;
     const { token } = heard;
     this.note += `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
-    const said = sentences(heard.confirm, true).done.slice(0, SPOKEN_SENTENCES).map((s) => this.say(t, s));
-    if (token && commander.grave(token))
+    const all = sentences(heard.confirm, true).done;
+    const grave = token ? commander.grave(token) : [];
+    if (token && grave.length) {
+      // all of it is read out, and what it would approve, stop or delete by name, whatever the Coordinator wrote
+      for (const text of all) void this.say(t, text);
+      const cards = grave.flatMap((g) => ('card' in g && g.card ? this.c.board.item(g.card) ?? [] : []));
+      const asks = grave.flatMap((g) => {
+        const card = (g.do === 'approve' || g.do === 'stop' || g.do === 'delete') && this.c.board.item(g.card);
+        return card ? [this.lines.ask[g.do as 'approve'](card.title)] : [];
+      });
+      const before = cards.map((i) => this.newsOf(i).key);
       return this.ask(
         t,
-        this.lines.confirm,
+        // one question, so that the answer is to all of it
+        [...asks, ...(asks.length < grave.length ? [this.lines.confirm] : [])].join(' '),
+        grave.every((g) => g.do === 'stop'),
         () => {
+          const changed = cards.find((i, n) => {
+            const now = this.c.board.item(i.id);
+            return !now || this.newsOf(now).key !== before[n];
+          });
+          if (changed) {
+            commander.undo(token);
+            return this.lines.changed(changed.title);
+          }
           commander.arm(token, 0);
           return this.lines.agreed;
         },
         () => void commander.undo(token),
       );
+    }
+    const said = all.slice(0, SPOKEN_SENTENCES).map((s) => this.say(t, s));
     const seconds = (await Promise.all(said)).reduce((a, b) => a + b, 0);
+    const ms = seconds * 1000 + UNDO_MS;
+    if (token) this.last = { token, until: Date.now() + ms, undo: () => commander.undo(token) };
     // also where they spoke into it: the notice shows the rest
-    if (token || heard.wish) commander.show(heard, card, talk, seconds * 1000 + UNDO_MS);
+    if (token || heard.wish) commander.show(heard, card, talk, ms);
+    if (this.ownerSpeaks) this.undoWindow(SPEAKING_MS);
     // they heard it
     if (talk !== undefined && !t.cancelled) board.sheet.read([talk]);
-    if (token) this.last = { token, undo: () => commander.undo(token) };
     await this.finish(t);
   }
 
@@ -698,11 +779,10 @@ export class Conversation implements Listener {
       // the old one may have heard of cards since
       this.cards = '';
     }
-    if (this.renewing || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
-    this.renewing = true;
-    const next = this.c.answerer(prompt(this.language));
+    if (this.warming || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
+    const next = (this.warming = this.c.answerer(prompt(this.language)));
     void this.warm(next).then((failed) => {
-      this.renewing = false;
+      this.warming = undefined;
       if (failed || this.closed) return next.close();
       this.fresh = next;
       this.renew();
@@ -759,13 +839,22 @@ export class Conversation implements Listener {
     this.pump();
   }
 
+  /** The owner speaks or waits for an answer. */
+  private get busy() {
+    return this.ownerSpeaks || !!this.draft || !!this.confirm || (!!this.current && !this.current.over);
+  }
+
+  /** A restart waits for what is being said and done, unless the page has gone quiet in the middle of it. */
+  private hold() {
+    const on = this.busy || this.played < this.clips || this.replies.length > 0 || this.reading > 0;
+    if (!this.closed) this.o.hold?.(on && Date.now() - this.told < SILENT_MS);
+  }
+
   /** Says the next thing it has to say by itself: never while the owner or Obeya speaks, or a yes is awaited. */
   private pump() {
     this.settle();
-    const busy = this.ownerSpeaks || !!this.draft || !!this.confirm || (!!this.current && !this.current.over);
-    if (!this.closed) this.o.hold?.(busy || this.played < this.clips || this.replies.length > 0);
-    if (!this.ready || this.closed || busy || this.played < this.clips) return;
-    (this.replies.shift() ?? this.news.shift())?.begin();
+    if (this.ready && !this.closed && !this.busy && this.played >= this.clips) (this.replies.shift() ?? this.news.shift())?.begin();
+    this.hold();
   }
 }
 

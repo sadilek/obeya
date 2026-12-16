@@ -82,6 +82,8 @@ export class Conversing {
   private view: View = FRESH;
   private gone = false;
   private abort = new AbortController();
+  /** Ends the stream of the conversation that runs: what the page told did not arrive, so that the server no longer knows what goes on. */
+  private broke = () => {};
   private id = '';
   /** What the page tells, one after the other: on a busy machine one request overtakes another. */
   private telling: Promise<unknown> = Promise.resolve();
@@ -168,7 +170,15 @@ export class Conversing {
   private signal(s: ConverseSignal) {
     if (!this.ready) return;
     const { id } = this;
-    this.telling = this.telling.then(() => api.converseSignal(id, s)).catch(() => {});
+    this.tell(id, () => api.converseSignal(id, s));
+  }
+
+  private tell(id: string, request: () => Promise<unknown>) {
+    this.telling = this.telling.then(() => (id === this.id ? request() : undefined)).catch((e: unknown) => {
+      if (this.gone || !this.ready || id !== this.id) return;
+      console.error('conversation mode:', e);
+      this.broke();
+    });
   }
 
   /** What was being said goes on. */
@@ -200,6 +210,7 @@ export class Conversing {
         this.ready = false;
         this.utterances.reset();
         this.player.drop(Infinity);
+        this.player.resume('speech');
         this.endBridge();
         this.set({ ...FRESH, held: this.view.held });
         tries = performance.now() - began > 30_000 ? 1 : tries + 1;
@@ -215,7 +226,9 @@ export class Conversing {
   /** Follows a conversation until its stream ends. */
   private async converse() {
     this.id = crypto.randomUUID();
-    const res = await api.converse(this.id, this.abort.signal);
+    const stream = new AbortController();
+    this.broke = () => stream.abort();
+    const res = await api.converse(this.id, AbortSignal.any([this.abort.signal, stream.signal]));
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
     for (;;) {
@@ -235,8 +248,13 @@ export class Conversing {
   private async take(e: ConverseEvent) {
     if (e.type === 'over') {
       this.ready = false;
-      this.view = { ...this.view, over: { why: e.why, ...(e.detail ? { detail: e.detail } : {}) } };
+      const over = { why: e.why, ...(e.detail ? { detail: e.detail } : {}) };
+      // the microphone closes at once
+      this.deaf();
+      if (e.why === 'elsewhere' || this.held) return this.end(over);
       // what it says last is heard first
+      this.view = { ...this.view, over };
+      this.player.resume('speech');
       return this.leaveWhenQuiet();
     }
     if (e.type === 'ready') {
@@ -309,7 +327,7 @@ export class Conversing {
     for (const cut of this.utterances.push(frame, speech, { wary: this.gate.sounds, owner })) {
       if (cut.type === 'start') {
         // at once, before anybody knows what is being said
-        this.cutInto = this.player.saying();
+        this.cutInto = { over: this.player.saying(), unheard: this.player.left() };
         this.player.hush('speech');
         this.set({ phase: 'hearing' });
         this.signal({ type: 'speaking' });
@@ -323,13 +341,13 @@ export class Conversing {
     }
   }
   /** What Obeya was saying when the owner began to speak. */
-  private cutInto = '';
+  private cutInto = { over: '', unheard: 0 };
 
   /** Sends what was said so far, for Obeya to begin on the answer. */
   private say(frames: Float32Array[], length: number) {
     const ended = performance.now() - DRAFT_MS;
-    const [id, draft, audio, where, over] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
-    this.telling = this.telling.then(() => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, ...(over ? { over } : {}) })).catch((e: unknown) => console.error('conversation mode:', e));
+    const [id, draft, audio, where, { over, unheard }] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
+    this.tell(id, () => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, unheard, ...(over ? { over } : {}) }));
   }
 
   private leaveWhenQuiet() {
@@ -347,7 +365,12 @@ export class Conversing {
     this.abort.abort();
     this.endBridge();
     this.player.close();
+    this.deaf();
+  }
+
+  private deaf() {
     this.ear?.close();
+    this.ear = undefined;
     this.stream?.getTracks().forEach((track) => track.stop());
   }
 }

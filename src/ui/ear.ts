@@ -28,8 +28,10 @@ export type Cut =
   | { type: 'start' }
   /** It was no speech after all. */
   | { type: 'misfire' }
-  /** A silence of `DRAFT_MS` (or `PAUSE_MS`) after speech: what was said so far, which may be all of it. */
-  | { type: 'pause' | 'end'; frames: Float32Array[]; length: number };
+  /** A silence of `DRAFT_MS` after speech: what was said so far, which may be all of it. */
+  | { type: 'pause'; frames: Float32Array[]; length: number }
+  /** It was: the silence went on to `PAUSE_MS`. */
+  | { type: 'end' };
 
 /** Cuts the microphone's frames into utterances, by how likely each holds speech. */
 export class Utterances {
@@ -68,17 +70,17 @@ export class Utterances {
       this.voiced++;
       this.silent = 0;
     } else if (speech < 0.35) this.silent++;
-    const said = (type: 'pause' | 'end'): Cut => ({ type, frames: [...this.kept], length: Math.max(0, this.kept.length - this.silent) * FRAME_MS });
+    const pause = (): Cut => ({ type: 'pause', frames: [...this.kept], length: Math.max(0, this.kept.length - this.silent) * FRAME_MS });
     if (this.silent === frames(DRAFT_MS)) {
       if (this.voiced < frames(SHORTEST_MS)) {
         this.reset();
         return [{ type: 'misfire' }];
       }
-      return speech < 0.35 ? [said('pause')] : [];
+      return speech < 0.35 ? [pause()] : [];
     }
     if (this.silent < frames(PAUSE_MS) && this.kept.length < frames(LONGEST_MS)) return [];
     // one cut for its length was not begun on yet
-    const cuts = this.silent < frames(DRAFT_MS) ? [said('pause'), said('end')] : [said('end')];
+    const cuts: Cut[] = [...(this.silent < frames(DRAFT_MS) ? [pause()] : []), { type: 'end' }];
     this.reset();
     return cuts;
   }
@@ -171,7 +173,13 @@ export async function openEar(stream: MediaStream, onFrame: (frame: Float32Array
   await script('ort.js');
   await script('vad.js');
   const ctx = new AudioContext();
-  const vad = await window.vad!.MicVAD.new({
+  let vad: MicVad | undefined;
+  const close = () => {
+    void Promise.resolve(vad?.destroy())
+      .catch(() => {})
+      .finally(() => void ctx.close().catch(() => {}));
+  };
+  const options = {
     model: 'v6',
     baseAssetPath: VAD_BASE,
     onnxWASMBasePath: VAD_BASE,
@@ -183,15 +191,13 @@ export async function openEar(stream: MediaStream, onFrame: (frame: Float32Array
     resumeStream: async () => stream,
     // its own cutting is not used
     onFrameProcessed: ({ isSpeech }: { isSpeech: number }, frame: Float32Array) => onFrame(frame.slice(), isSpeech),
-  });
-  await vad.start();
-  return {
-    ctx,
-    close: () => {
-      void vad
-        .destroy()
-        .catch(() => {})
-        .finally(() => void ctx.close().catch(() => {}));
-    },
   };
+  try {
+    vad = await window.vad!.MicVAD.new(options);
+    await vad.start();
+  } catch (e) {
+    close();
+    throw e;
+  }
+  return { ctx, close };
 }

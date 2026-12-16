@@ -28,11 +28,14 @@ export class KokoroSpeaker implements Speaker {
   private voices = new Map<Language, Sidecar>();
   private installs = new Map<Language, Promise<void>>();
   private resting?: ReturnType<typeof setTimeout>;
+  /** A conversation wants it, or did a moment ago. */
+  private wanted = false;
 
   constructor(private home: string) {}
 
   async ready(language: Language, installing?: (mb: number) => void) {
     clearTimeout(this.resting);
+    this.wanted = true;
     const missing = converseVoice(language, this.home).filter((c) => !c.installed());
     if (missing.length) {
       if (!which('uv')) throw new NoUv('uv is missing');
@@ -42,7 +45,8 @@ export class KokoroSpeaker implements Speaker {
       this.installs.set(language, running);
       await running.finally(() => this.installs.delete(language));
     }
-    await this.voice(language).ready();
+    // fetching it took longer than anybody waited
+    if (this.wanted) await this.voice(language).ready();
   }
 
   private async install(language: Language, missing: ReturnType<typeof converseVoice>) {
@@ -71,6 +75,7 @@ export class KokoroSpeaker implements Speaker {
 
   stop() {
     clearTimeout(this.resting);
+    this.wanted = false;
     for (const voice of this.voices.values()) voice.stop();
     this.voices.clear();
   }

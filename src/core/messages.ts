@@ -78,6 +78,33 @@ const de = {
   openQuestions: 'Offene Fragen',
   /** Whisper's words to expect, before the titles on the canvas. */
   vocabulary: 'Obeya, Aufgabe, Folgeaufgabe, Karte, Workstream, Idee, Prototyp, parken, Demo, freigeben, Pull Request, Agent.',
+  /** What Obeya says in the conversation mode in words of its own (converse.ts), and the panel shows. */
+  converse: {
+    greeting: 'Ich höre zu.',
+    /** Where an answer is slow in coming. */
+    bridge: 'Moment.',
+    toAgent: 'Ist weitergegeben.',
+    toObeya: 'Moment, ich kümmere mich darum.',
+    which: 'Welche Karte meinst du?',
+    undone: 'Ist zurückgenommen.',
+    nothingToUndo: 'Da gibt es nichts mehr zurückzunehmen.',
+    left: 'Gut, ich lasse es.',
+    /** Said to a yes, as it begins to happen. */
+    agreed: 'Gut, mache ich.',
+    failed: 'Das ging leider nicht.',
+    again: 'Das hat gerade nicht geklappt, sag es bitte noch einmal.',
+    limit: 'Dein Claude-Limit ist erreicht. Ich schalte den Gesprächsmodus aus.',
+    changed: (title: string) => `An „${title}“ hat sich gerade etwas geändert, deshalb habe ich nichts getan.`,
+    confirm: 'Soll ich das wirklich tun?',
+    /** The question before approving, stopping or deleting, what is said once it is done, and why it cannot be. */
+    ask: { approve: (t: string) => `Soll ich „${t}“ wirklich freigeben?`, stop: (t: string) => `Soll ich „${t}“ wirklich stoppen?`, delete: (t: string) => `Soll ich „${t}“ wirklich löschen?` },
+    done: { approve: (t: string) => `„${t}“ ist freigegeben.`, stop: (t: string) => `„${t}“ ist gestoppt.`, delete: (t: string) => `„${t}“ ist gelöscht.` },
+    refused: {
+      approve: (t: string) => `„${t}“ wartet gerade nicht auf deine Freigabe.`,
+      stop: (t: string) => `An „${t}“ arbeitet gerade niemand.`,
+      delete: (t: string) => `„${t}“ kann ich nicht löschen, daran wurde schon gearbeitet.`,
+    },
+  },
   voice: {
     notUnderstood: 'Das habe ich nicht verstanden.',
     nothingHeard: 'Ich habe nichts gehört.',
@@ -776,6 +803,29 @@ const en: Messages = {
   decided: 'Decided',
   openQuestions: 'Open questions',
   vocabulary: 'Obeya, task, follow-up, card, workstream, idea, prototype, park, demo, approve, pull request, agent.',
+  converse: {
+    greeting: 'I’m listening.',
+    bridge: 'One moment.',
+    toAgent: 'Passed on.',
+    toObeya: 'One moment, I’ll see to it.',
+    which: 'Which card do you mean?',
+    undone: 'Taken back.',
+    nothingToUndo: 'There is nothing left to take back.',
+    left: 'All right, I’ll leave it.',
+    agreed: 'All right, doing it.',
+    failed: 'That did not work, sorry.',
+    again: 'That did not work just now, please say it again.',
+    limit: 'Your Claude limit is reached. I’m turning conversation mode off.',
+    changed: (title: string) => `Something just changed on “${title}”, so I did nothing.`,
+    confirm: 'Shall I really do that?',
+    ask: { approve: (t: string) => `Shall I really approve “${t}”?`, stop: (t: string) => `Shall I really stop “${t}”?`, delete: (t: string) => `Shall I really delete “${t}”?` },
+    done: { approve: (t: string) => `“${t}” is approved.`, stop: (t: string) => `“${t}” is stopped.`, delete: (t: string) => `“${t}” is deleted.` },
+    refused: {
+      approve: (t: string) => `“${t}” is not waiting for your approval right now.`,
+      stop: (t: string) => `Nobody is working on “${t}” right now.`,
+      delete: (t: string) => `I can’t delete “${t}”, it has been worked on already.`,
+    },
+  },
   voice: {
     notUnderstood: 'I did not understand that.',
     nothingHeard: 'I heard nothing.',

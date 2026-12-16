@@ -370,36 +370,36 @@ the undo window starts with the confirmation.
 
 ### Conversation mode
 
-The owner talks without a key and Obeya answers by voice, about the whole canvas, while the agents go
-on working. "Conversation mode" beside the microphone turns it on, in that browser tab, until it is
-turned off there; it goes on after a reload and on another canvas. Only the desktop page has it, and
-one page at a time: turned on in a second window, it ends in the first. It runs on this machine's
-speech recognition (Parakeet or Whisper, also where the owner chose a cloud service for dictating),
-a voice on this machine, and a session on the Claude login, so it costs nothing beyond the
-subscription.
+The owner talks without a key and Obeya answers by voice, about the whole canvas, while the agents
+go on working. "Conversation mode" beside the microphone turns it on, in that browser tab, until it
+is turned off there; it goes on after a reload and on another canvas. Only the desktop page has it,
+and one page at a time: turned on in a second window, it ends in the first. It runs on this
+machine's speech recognition (Parakeet or Whisper, also where the owner chose a cloud service for
+dictating), a voice on this machine, and a session on the Claude login, so it costs nothing beyond
+the subscription.
 
 A panel in the corner shows that the microphone is open, with a red dot that moves with the
 loudness, and the last exchange: the owner's words, where they went ("Agent: …", "Obeya"), and
 Obeya's, the sentence being spoken in bold. All of it is kept in writing, in the Coordinator's sheet
-or, where the words went to a card's agent, in that card's conversation. While the owner dictates (by
-key or button), or a demo video or a walkthrough plays, the conversation neither listens nor speaks,
-and says so.
+or, where the words went to a card's agent, in that card's conversation. While the owner dictates
+(by key or button), or a demo video or a walkthrough plays, the conversation neither listens nor
+speaks, and says so.
 
 #### Hearing
 
 The page cuts the open microphone into utterances by Silero's voice activity detection (v6, ONNX
 Runtime Web, served by Obeya itself). A sentence counts as over after 0.7 s of silence, and the
 answer begins to be written after 0.19 s: nothing of it is spoken or passed on before the 0.7 s are
-over, and if the owner goes on, it is dropped. Where they go on after that, but before anything was
-said or passed on (within 2.5 s), both halves are read as one.
+over, and if the owner goes on, it is dropped. Where they go on before anything was said or passed
+on, both halves are read as one, so that nothing is lost while an answer is slow.
 
 The owner can cut in: Obeya falls silent at the first sign of speech, goes on from there after a
 cough or words that were nobody's, and drops the rest after words meant for it. The answerer hears
 what of its last answer was heard.
 
 Over loudspeakers, Obeya's own voice comes back into the microphone, and the browser's echo
-cancellation leaves some of it. So while Obeya speaks, and 0.4 s after, the page compares how loud the
-microphone is with what it plays: an echo keeps about the same proportion to it, which the page
+cancellation leaves some of it. So while Obeya speaks, and 0.4 s after, the page compares how loud
+the microphone is with what it plays: an echo keeps about the same proportion to it, which the page
 learns over the first half second and keeps learning, and only what is 2.5 times louder may be the
 owner. A transcript that says what Obeya was just saying is dropped as well. With loudspeakers so
 loud that the echo drowns the owner, Obeya still does not hear itself, but cannot be cut off by
@@ -407,70 +407,78 @@ voice.
 
 #### Who answers
 
-A session of Claude Haiku answers, held for the whole conversation, with no tools, no settings and no
-thinking. It knows the list of cards as the Coordinator reads it (sent again when it changed), which
-card is open, and what was said. It starts each reply with a tag: its own answer, or where the
-owner's words go. The server acts on the tag, and passes on the words as they were transcribed, never
-a rewording: to the open card's agent where one listens (see Who hears the words), else to the
+A session of Claude Haiku answers, held for the whole conversation, with no tools, no settings and
+no thinking. It knows the list of cards as the Coordinator reads it (sent again when it changed),
+which card is open, and what was said. It starts each reply with a tag: its own answer, or where the
+owner's words go. The server acts on the tag, and passes on the words as they were transcribed,
+never a rewording: to the open card's agent where one listens (see Who hears the words), else to the
 Coordinator. That they were passed on is said by the server, once they were. After 120,000
 characters a fresh session takes over, knowing the cards and the last exchanges.
 
 The Coordinator's reply is spoken (three sentences of it; the sheet has the whole) once nobody else
 speaks. A command it makes of the words shows its notice with "Undo" as ever, for as long as the
-sentence takes plus 8 s, so that there is time to say "undo that"; while the owner speaks, the window
-waits. "Undo" also takes back words to an agent that has not read them yet.
+sentence takes plus 8 s, so that there is time to say "undo that"; while the owner speaks, and until
+their words are written down, the window stays open. "Undo" also takes back words to an agent that
+has not read them yet.
 
-Obeya also tells by itself, in one or two sentences and never while the owner or Obeya speaks or a yes
-is awaited: an agent's question, a handover, a landing, an agent's reply to what the owner told it
-aloud, the answer to a question that was looked up. Several wait in line, the newest of each card.
+Obeya also tells by itself, in one or two sentences and never while the owner or Obeya speaks or a
+yes is awaited: an agent's question, a handover, a landing, an agent's reply to what the owner told
+it aloud, the answer to a question that was looked up. Several wait in line, the newest of each
+card.
 
 When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.".
 
 #### A spoken yes
 
-Words said into the room are misheard more easily than a button is missed, so what is hard to take back needs
-a yes: approving, stopping, deleting, and the Coordinator's other actions of that weight (dismissing a
-proposal, dropping an idea, discarding a prototype, merging tasks, changing the configuration, and a
-step it is to take by itself once a card gets somewhere). The server reads out the question with the
-card's title and itself judges the answer, no model: a plain yes within 45 s of the question's end
-does it, a no, other words or silence lets it lapse. A yes the owner began before the question was
-read out does not count, nor one to a card that changed meanwhile.
+Words said into the room are misheard more easily than a button is missed, so what is hard to take
+back needs a yes: approving, stopping, deleting, and the Coordinator's other actions of that weight
+(dismissing a proposal, dropping an idea, discarding a prototype, merging tasks, changing the
+configuration, and a step it is to take by itself once a card gets somewhere). The server reads out
+the question with the card's title, also for an action of the Coordinator's, whatever the
+Coordinator wrote, and itself judges the answer, no model. Nothing but agreement within 45 s of the
+question's end is a yes: "Yes, but later", a no, other words or silence let it lapse. A yes does not
+count where more than the last second of the question was still unheard when the owner began it, nor
+for a card that changed meanwhile.
 
 This holds whichever way the words take: also where an agent, told something aloud, passes it on to
 Obeya (see Passing a request on to Obeya). Words said aloud are marked as such on the card, over a
-restart too. With the conversation over by then, such an action is not taken and the reply says what
-to click.
+restart too, and what the owner types while the agent is still at work on them does not lift that,
+since the agent may pass on either. With the conversation over by then, such an action is not taken
+and the reply says what to click.
 
 #### Starting and ending
 
 The first start fetches the voice (about 450 MB) and, where dictating never needed it, the speech
-recognition; later starts take about 4 to 9 s, until a greeting. A page opened anew may make no sound before the first
-click in some browsers, and says so. At the usage limit Obeya says so and the mode ends; without uv it offers the
-voice settings. Where the connection breaks (Obeya starts again), the page opens the conversation
-anew for half a minute. A restart waits while something is being said, asked or passed on, and no longer.
+recognition; later starts take about 4 to 9 s, until a greeting. A page opened anew may make no
+sound before the first click in some browsers, and says so. At the usage limit Obeya says so and the
+mode ends; without uv it offers the voice settings. Where the connection breaks (Obeya starts again,
+or something the page told did not arrive), the page opens the conversation anew, trying for half a
+minute; what was being said then is lost, and the greeting tells the owner that Obeya listens again.
+A restart waits while something is being said, asked or passed on, but not for a page that has gone
+quiet for 5 minutes in the middle of it.
 
 ### Voice latency of the conversation mode
 
 From the end of the owner's sentence to the first sound of the answer: 1.4 s in the median of 12
 questions on an M4 Pro with agents at work (1.2 to 1.8 s), about 0.3 s of it the transcript, which
-waits for the first 0.19 s of silence, 0.7 s the model's first words, 0.3 s speaking the first sentence. An answer
-without a model ("Yes" to a question) takes 0.9 to 1 s.
+waits for the first 0.19 s of silence, 0.7 s the model's first words, 0.3 s speaking the first
+sentence. An answer without a model ("Yes" to a question) takes 0.9 to 1 s.
 
 ### Voice out
 
 Obeya speaks in two places: its walkthroughs, the answers it tells with slides and narration, in the
-voice of the demo settings (see Walkthroughs in The Coordinator; with demo settings without a voice, a
-walkthrough is read as captions), and the conversation mode. Elsewhere confirmations and answers in
-text are written, in the card's conversation, the Coordinator's sheet and the line above the mic.
+voice of the demo settings (see Walkthroughs in The Coordinator; with demo settings without a voice,
+a walkthrough is read as captions), and the conversation mode. Elsewhere confirmations and answers
+in text are written, in the card's conversation, the Coordinator's sheet and the line above the mic.
 
 The conversation mode speaks with Kokoro on ONNX Runtime, without PyTorch, whatever the demo
 settings name: that voice may cost money by the sentence, or take seconds for one. English is
 Kokoro's `af_heart`, German a fine-tune of Kokoro with the same interface (`df_kerstin`, pinned to a
-revision of its model). The language is that of the conversations (see Language in Repositories and configuration). The
-process stays loaded for 5 minutes after a conversation.
+revision of its model). The language is that of the conversations (see Language in Repositories and
+configuration). The process stays loaded for 5 minutes after a conversation.
 
-The recognition of voice in on this machine hears each sentence of a walkthrough back, for the
-times of its words, which the caption's pointer follows. Demo narration is separate (see Demos).
+The recognition of voice in on this machine hears each sentence of a walkthrough back, for the times
+of its words, which the caption's pointer follows. Demo narration is separate (see Demos).
 
 ### Decisions
 
@@ -572,20 +580,21 @@ times of its words, which the caption's pointer follows. Demo narration is separ
   more, too long for talk; the fast model has no tools, so that it can do no harm, and passes the
   owner's own words on, since its rewordings would lose or invent something.
 - **The answer is begun after 0.19 s of silence, before the sentence is sure to be over.** Measured
-  against beginning it after a pause of 0.5 s: the answer was heard after 1.40 s instead of 1.68 s, and
-  the pause that ends a sentence could grow to 0.7 s at no cost, which cuts off fewer thoughts. The
-  price is an answer thrown away for each pause within a sentence.
-- **"One moment." only after 2 s** (owner, 2026-12-16). Rejected: at once after each sentence, which delayed the
-  answer by 0.15 s, as it waited for the sound to end; a setting for it.
+  against beginning it after a pause of 0.5 s: the answer was heard after 1.40 s instead of 1.68 s,
+  and the pause that ends a sentence could grow to 0.7 s at no cost, which cuts off fewer thoughts.
+  The price is an answer thrown away for each pause within a sentence.
+- **"One moment." only after 2 s** (owner, 2026-12-16). Rejected: at once after each sentence, which
+  delayed the answer by 0.15 s, as it waited for the sound to end; a setting for it.
 - **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"
   for approving as well (words misheard while the owner looks away would land work).
-- **A proportion learned from the echo tells Obeya's voice from the owner's** (2026-12-16). Simulated
-  with Obeya's voice fed back at half its loudness, Obeya answered its own words without it, and with
-  it was silent within 0.2 s of the owner cutting in. Rejected: only raising the detection's threshold (lets a clear
-  echo through, and misses a quiet owner); not listening while Obeya speaks (no cutting in). Where
-  an owner's loudspeakers still defeat it, headphones do away with the echo.
+- **A proportion learned from the echo tells Obeya's voice from the owner's** (2026-12-16).
+  Simulated with Obeya's voice fed back at half its loudness, Obeya answered its own words without
+  it, and with it was silent within 0.2 s of the owner cutting in. Rejected: only raising the
+  detection's threshold (lets a clear echo through, and misses a quiet owner); not listening while
+  Obeya speaks (no cutting in). Where an owner's loudspeakers still defeat it, headphones do away
+  with the echo.
 - **The German voice is a Kokoro fine-tune published as ONNX** (2026-12-16): one program and one
   Python environment speak both languages, without PyTorch. Rejected: the Thorsten fine-tune of
   Kokoro, published as PyTorch weights (about 1 GB with PyTorch).
-- **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody in the room can
-  speak to Obeya and say yes.
+- **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
+  in the room can speak to Obeya and say yes.

@@ -1821,12 +1821,18 @@ export class CanvasRuntime {
   /** The owner's latest words to a card's agent. */
   private heardOn(cardId: string, said: { text: string; spoken: boolean; aloud?: boolean }) {
     this.said.set(cardId, said);
-    this.markAloud(cardId, !!said.aloud);
+    // an agent still at work on what was said aloud may pass that on after these words
+    const item = this.board.snapshot().items.find((i) => i.id === cardId);
+    if (said.aloud || !(item?.inTurn || item?.idea?.thinking) || this.refused.has(cardId)) this.markAloud(cardId, !!said.aloud);
+    this.refused.delete(cardId);
   }
 
+  /** The cards whose agent passed on what needed a spoken yes when no conversation ran: the owner knows, and what they type next counts. */
+  private readonly refused = new Set<string>();
+
   /**
-   * The cards whose owner's latest words were said in the conversation mode, kept in the database: an
-   * agent may pass on an approval from them only after a restart, and it needs the owner's yes then too.
+   * The cards whose agent may still pass on words said in the conversation mode, kept in the database:
+   * it may do so only after a restart, and what is grave needs the owner's yes then too.
    */
   private saidAloud(): string[] {
     return JSON.parse(this.board.setting(SAID_ALOUD) ?? '[]') as string[];
@@ -1868,12 +1874,16 @@ export class CanvasRuntime {
     // waits to take is Obeya's
     const card = this.board.item(cardId);
     const task = !steps.length && card && card.state !== 'proposal' && taskAuthor(card) !== 'outside' && (card.body.trim() || (!card.contribution && card.title.trim()));
-    const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: this.saidAloud().includes(cardId), aloud: this.saidAloud().includes(cardId) } : task ? { text: task, spoken: false, task: true, aloud: this.saidAloud().includes(cardId) } : undefined);
+    const aloud = this.saidAloud().includes(cardId);
+    const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: aloud } : task ? { text: task, spoken: false, task: true } : undefined);
     const later = steps.length ? ` Obeya itself takes these steps once your card ${steps.map((w) => `${reaches(w.state)}: ${w.then.replace(/[.\s]+$/, '')}`).join('; ')}. If you asked for one of them, it is not missing: leave it to Obeya.` : '';
     if (!said) return `${NOTHING_PASSED} the owner has said nothing on your card. to_obeya passes on the owner's own words.${later}`;
-    const h = await this.commander.forward(cardId, request, said);
-    const went = this.commander.announce(h, cardId, undefined, !!said.aloud);
-    if (h.token && went === 'refused') return `${NOTHING_PASSED} the owner said these words in the conversation mode, where this needs their spoken yes, and the conversation is over. Obeya told them how to confirm it; do not pass it on again.`;
+    const h = await this.commander.forward(cardId, request, { ...said, aloud });
+    const went = this.commander.announce(h, cardId, undefined, aloud);
+    if (h.token && went === 'refused') {
+      this.refused.add(cardId);
+      return `${NOTHING_PASSED} the owner said these words in the conversation mode, where this needs their spoken yes, and the conversation is over. Obeya told them how to confirm it; do not pass it on again.`;
+    }
     if (h.token && went === 'aloud') return `${h.confirm} (Obeya tells the owner by voice and, where it approves, stops or deletes something, first asks them to confirm it: it has not happened yet.)`;
     // the agent learns what the owner finds under the answer
     if (h.wish) return `${h.confirm} (A draft for Obeya's makers opened for the owner to check and send on GitHub.)`;

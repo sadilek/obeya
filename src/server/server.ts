@@ -989,6 +989,12 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
   const conversations = x.converse && new Conversations({ ...x.converse, hold: (busy) => restarter?.hold('conversation', busy ? ['voice'] : []) });
+  /** The one a page speaks in; gone, the page begins a new one. */
+  const conversation = (id: string) => {
+    const running = conversations?.of(id);
+    if (!running) throw new BadRequest('invalid', 'this conversation is over');
+    return running;
+  };
   /** The recordings that arrived whole, for a page that lost the answer. */
   const arrived = new Arrived();
   /**
@@ -1074,10 +1080,15 @@ function voiceRoutes(x: Routing) {
         const q = new URL(req.url).searchParams;
         const audio = await req.blob();
         const over = q.get('over');
-        conversations?.of(req.params.id!)?.hear(Number(q.get('draft')), audio, focusOf(req, c), { ended: Number(q.get('ended')) || 0, length: Number(q.get('length')) || 0, ...(over ? { over } : {}) });
+        conversation(req.params.id!).hear(Number(q.get('draft')), audio, focusOf(req, c), {
+          ended: Number(q.get('ended')) || 0,
+          length: Number(q.get('length')) || 0,
+          unheard: Number(q.get('unheard')) || 0,
+          ...(over ? { over } : {}),
+        });
       }),
     },
-    '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversations?.of(req.params.id!)?.signal((await fields(req)) as unknown as ConverseSignal)) },
+    '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversation(req.params.id!).signal((await fields(req)) as unknown as ConverseSignal)) },
     '/api/c/:canvas/command': {
       POST: on(async (c, req) => {
         // `field`: typed into that field of the open card rather than into the Coordinator's sheet

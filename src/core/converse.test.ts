@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { LINES, ownVoice, routeOf, sentences, takesBack, yesOrNo } from './converse';
+import { ownVoice, routeOf, sentences, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -26,9 +26,16 @@ test('sentences end where one is said to end', () => {
 });
 
 describe('a yes or a no', () => {
-  test.each(['Ja.', 'Ja, bitte', 'Yes!', 'Yeah, bitter', 'Okay, mach das', 'Go ahead', 'Sure'])('%p is a yes', (s) => expect(yesOrNo(s)).toBe(true));
+  test.each(['Ja.', 'Ja, bitte', 'Yes!', 'Yeah, bitter', 'Okay, mach das', 'Go ahead', 'Sure', 'Ja, gib es frei.', 'Yes, please do it', 'Okay then', 'Mach das'])('%p is a yes', (s) => expect(yesOrNo(s)).toBe(true));
   test.each(['Nein.', 'Nee, lieber nicht', 'No', 'Ja nicht!', 'Don’t', 'Stopp', 'Yes, no, wait'])('%p is a no', (s) => expect(yesOrNo(s)).toBe(false));
-  test.each(['', 'Was hat sich geändert?', 'Januar', 'Ja also das mit dem Export ist mir noch unklar', 'Jahrelang schon'])('%p is neither', (s) => expect(yesOrNo(s)).toBeNull());
+  test.each(['', 'Was hat sich geändert?', 'Januar', 'Ja also das mit dem Export ist mir noch unklar', 'Jahrelang schon', 'Ja, aber später', 'Please keep it.', 'Please undo that', 'Okay, what changed?', 'Ja, oder?', 'Yes, approve the other one', 'Bitte', 'Okay, lass mal', 'Ja?'])('%p is neither', (s) => expect(yesOrNo(s)).toBeNull());
+});
+
+test('"stop it" agrees to stopping, and to nothing else', () => {
+  expect(yesOrNo('Yes, stop it.', true)).toBe(true);
+  expect(yesOrNo('Ja, stopp das', true)).toBe(true);
+  expect(yesOrNo('Don’t stop it', true)).toBe(false);
+  expect(yesOrNo('Yes, stop it.')).toBe(false);
 });
 
 test('the plainest words take back what went out last', () => {
@@ -48,9 +55,4 @@ describe("Obeya's own voice out of the loudspeakers", () => {
     expect(ownVoice('', saying)).toBe(false);
     expect(ownVoice('Yes', 'Yes, it runs.')).toBe(false);
   });
-});
-
-test('both languages have the same lines', () => {
-  const shape = (o: object): unknown => Object.entries(o).map(([k, v]) => [k, typeof v === 'object' ? shape(v) : typeof v]);
-  expect(shape(LINES.en)).toEqual(shape(LINES.de));
 });

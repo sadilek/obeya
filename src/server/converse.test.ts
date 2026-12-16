@@ -110,15 +110,20 @@ class Page {
     return this.of('audio').map((e) => e.text);
   }
 
+  /** Until Obeya has said `text`, as the last thing so far. */
+  async says(text: string) {
+    await until(() => this.said().at(-1) === text);
+  }
+
   /** The owner says `text` and stops for long enough. */
-  async say(text: string, focus: Focus = {}, o: { over?: string; length?: number } = {}) {
+  async say(text: string, focus: Focus = {}, o: { over?: string; length?: number; unheard?: number } = {}) {
     this.draft(text, focus, o);
     await this.talk!.signal({ type: 'done', draft: this.drafts });
   }
   /** The owner says `text` and pauses. */
-  draft(text: string, focus: Focus = {}, o: { over?: string; length?: number } = {}) {
+  draft(text: string, focus: Focus = {}, o: { over?: string; length?: number; unheard?: number } = {}) {
     void this.talk!.signal({ type: 'speaking' });
-    this.talk!.hear(++this.drafts, new Blob([text]), focus, { ended: 0, length: o.length ?? 0, ...(o.over ? { over: o.over } : {}) });
+    this.talk!.hear(++this.drafts, new Blob([text]), focus, { ended: 0, length: 0, ...o });
   }
 }
 
@@ -265,7 +270,7 @@ describe('what the owner says', () => {
   test('is asked for again when the recognition failed', async () => {
     const page = await converse();
     await page.say('broken');
-    expect(page.said()).toEqual(['That did not work just now, please say it again.']);
+    await page.says('That did not work just now, please say it again.');
   });
 
   test('goes to the open card’s agent in their own words, and that is said once it is true', async () => {
@@ -299,7 +304,48 @@ describe('what the owner says', () => {
     expect(answerers()[0]!.inbox).toHaveLength(2);
     await page.say('Undo that.');
     await until(() => page.said().length === 3);
-    expect(page.said().at(-1)).toBe('There is nothing left to take back.');
+    await page.says('There is nothing left to take back.');
+  });
+
+  test('taken back leaves alone what was typed after it', async () => {
+    const c = await working();
+    const page = await converse();
+    await page.say('Use semicolons', { card: c.id });
+    await asked(2);
+    write('@agent');
+    await page.says('Passed on.');
+    canvas.tell(c.id, 'And add a header', [], false);
+    await page.say('Undo that.');
+    await page.says('Taken back.');
+    expect(canvas.board.events(c.id).filter((e) => e.author === 'owner' && e.unread).map((e) => e.text)).toEqual(['And add a header']);
+  });
+
+  test('is not lost when they say more before it was written down, or before an answer came', async () => {
+    const slow = Promise.withResolvers<void>();
+    let n = 0;
+    const page = await converse({
+      transcriber: {
+        transcribe: async (path) => {
+          const text = readFileSync(path, 'utf8');
+          if (!n++) await slow.promise;
+          return { text, doubtful: false };
+        },
+      },
+    });
+    void page.say('Make a card for Excel.');
+    void page.say('And one for PDF.', {}, { length: -10_000 });
+    slow.resolve();
+    await until(() => page.of('heard').length === 2);
+    expect(page.of('heard').at(-1)!.text).toBe('Make a card for Excel. And one for PDF.');
+    // the answerer is slow: ten seconds later there is still nothing
+    await page.say('Thanks.', {}, { length: -20_000 });
+    expect(page.of('heard').at(-1)!.text).toBe('Make a card for Excel. And one for PDF. Thanks.');
+  });
+
+  test('may be a number', async () => {
+    const page = await converse();
+    await page.say('2.');
+    expect(await asked(2)).toContain('The owner says: 2.');
   });
 
   test('that is for nobody here leaves no trace', async () => {
@@ -327,7 +373,7 @@ describe('an order to the Coordinator', () => {
     await decides('act', { actions: [card], confirm: 'New task “Excel”.' });
     expect(coordinator().inbox[0]).toContain('in the conversation mode');
     await until(() => notices.length);
-    expect(page.said().at(-1)).toBe('New task “Excel”.');
+    await page.says('New task “Excel”.');
     expect(notices).toEqual([{ text: 'New task “Excel”.', talk: expect.any(Number), token: expect.any(String), undoMs: expect.any(Number) }]);
     expect(notices[0]!.undoMs).toBeGreaterThan(7000);
     await page.say('Undo');
@@ -357,13 +403,32 @@ describe('an order to the Coordinator', () => {
     write('@obeya');
     await decides('act', { actions: [{ do: 'approve', card: `K${c.number}` }], confirm: 'I’ll approve “Export”.' });
     await until(() => page.of('confirm').length);
-    expect(page.said().slice(-2)).toEqual(['I’ll approve “Export”.', 'Shall I really do that?']);
+    expect(page.said().slice(-2)).toEqual(['I’ll approve “Export”.', 'Shall I really approve “Export”?']);
     await Bun.sleep(60);
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
     await page.say('Yes, please.');
     await until(() => canvas.board.item(c.id)!.state !== 'waiting');
     expect(page.of('confirm').at(-1)).toEqual({ type: 'confirm', question: null });
   });
+});
+
+test('an order to the Coordinator that would approve and do more is asked for by name, and not done when the card changed', async () => {
+  const c = await handed();
+  const page = await converse();
+  await page.say('Clean up');
+  await asked(2);
+  write('@obeya');
+  await decides('act', { actions: [{ do: 'approve', card: `K${c.number}` }], confirm: 'One. Two. Three. And I approve.' });
+  await until(() => page.of('confirm').length);
+  // all of it is read out, not the first sentences only
+  expect(page.said().slice(-4)).toEqual(['Two.', 'Three.', 'And I approve.', 'Shall I really approve “Export”?']);
+  await c.worker.call('ready_for_review', { summary: 'It writes XML now.', demo: artifact() });
+  await settle();
+  await page.say('Yes');
+  await page.says('Something just changed on “Export”, so I did nothing.');
+  await settle();
+  expect(canvas.board.item(c.id)).toMatchObject({ state: 'waiting' });
+  expect(canvas.board.item(c.id)!.approvesAfterReply).toBeUndefined();
 });
 
 describe('approving, stopping and deleting', () => {
@@ -384,8 +449,8 @@ describe('approving, stopping and deleting', () => {
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
     await page.say('Yes');
     expect(answerers()[0]!.inbox).toHaveLength(2);
+    await page.says('“Export” is approved.');
     expect(canvas.board.item(c.id)!.state).not.toBe('waiting');
-    expect(page.said().at(-1)).toBe('“Export” is approved.');
     expect(canvas.board.snapshot().talk.map((t) => [t.said, t.reply])).toEqual([
       ['Approve the export', 'Shall I really approve “Export”?'],
       ['Yes', '“Export” is approved.'],
@@ -398,8 +463,8 @@ describe('approving, stopping and deleting', () => {
     const page = await converse();
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('Yes');
+    await page.says('All right, doing it.');
     expect(canvas.board.item(c.id)).toMatchObject({ state: 'waiting', approvesAfterReply: 'approve' });
-    expect(page.said().at(-1)).toBe('All right, doing it.');
   });
 
   test('does not happen after a no, other words, or a yes said before the question', async () => {
@@ -407,7 +472,7 @@ describe('approving, stopping and deleting', () => {
     const page = await converse();
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('No, wait');
-    expect(page.said().at(-1)).toBe('All right, I’ll leave it.');
+    await page.says('All right, I’ll leave it.');
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('What did it change again?');
     expect(await asked(4)).toContain('did not say yes or no');
@@ -416,6 +481,32 @@ describe('approving, stopping and deleting', () => {
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('Yes', {}, { length: 60_000 });
     expect(await asked(6)).toContain('The owner says: Yes');
+    write('@none');
+    await settle();
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
+  test('is asked for whatever the answerer writes after its tag', async () => {
+    const c = await handed();
+    const page = await converse();
+    await asks(page, 'Approve the export', `@approve K${c.number}\nI will approve the export now. It is done.`);
+    expect(page.said()).toEqual(['Shall I really approve “Export”?']);
+    await page.say('Yes');
+    await page.says('“Export” is approved.');
+  });
+
+  test('does not happen when the question was not heard, or the voice failed on it', async () => {
+    const c = await handed();
+    let fails = false;
+    const page = await converse({ speaker: voice({ speak: async (text) => (fails && text.startsWith('Shall') ? Promise.reject(new Error('no voice')) : clip) }) });
+    await asks(page, 'Approve the export', `@approve K${c.number}`);
+    await page.say('Yes', {}, { unheard: 1500 });
+    expect(await asked(3)).toContain('did not say yes or no');
+    write('@none');
+    fails = true;
+    await asks(page, 'Approve the export', `@approve K${c.number}`);
+    await page.say('Yes');
+    expect(await asked(5)).toContain('The owner says: Yes');
     write('@none');
     await settle();
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
@@ -440,7 +531,7 @@ describe('approving, stopping and deleting', () => {
     await c.worker.call('ready_for_review', { summary: 'It writes XML now.', demo: artifact() });
     await settle();
     await page.say('Yes');
-    expect(page.said().at(-1)).toBe('Something just changed on “Export”, so I did nothing.');
+    await page.says('Something just changed on “Export”, so I did nothing.');
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
   });
 
@@ -451,10 +542,10 @@ describe('approving, stopping and deleting', () => {
     expect(page.said()).toEqual(['“Export” is not waiting for your approval right now.']);
     await asks(page, 'Delete the export', `@delete K${c.number}`);
     await until(() => page.said().length === 2);
-    expect(page.said().at(-1)).toBe('I can’t delete “Export”, it has been worked on already.');
+    await page.says('I can’t delete “Export”, it has been worked on already.');
     await asks(page, 'Stop the other one', '@stop K99');
     await until(() => page.said().length === 3);
-    expect(page.said().at(-1)).toBe('Which card do you mean?');
+    await page.says('Which card do you mean?');
     expect(page.of('confirm')).toEqual([]);
   });
 
@@ -483,6 +574,13 @@ describe('approving, stopping and deleting', () => {
       await until(() => page.said().at(-1) === 'All right, doing it.');
       // its agent is still in the turn that passed it on
       await until(() => canvas.board.events(c.id).at(-1)!.text.startsWith('Approve it once the reply is there'));
+    });
+
+    test('waits for a yes also when the owner typed something since, while the agent was at it', async () => {
+      const c = await handed();
+      canvas.tell(c.id, 'Looks good, then off it goes', [], true, undefined, undefined, true);
+      canvas.tell(c.id, 'The header is fine too', [], false);
+      expect(await passedOn(c)).toStartWith('Nothing passed on:');
     });
 
     test('does not happen once the conversation is over, also after a restart', async () => {

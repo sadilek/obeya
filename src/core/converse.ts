@@ -4,7 +4,6 @@
 import { version as vadVersion } from '@ricky0123/vad-web/package.json';
 // by path: the package does not export it
 import { version as ortVersion } from '../../node_modules/onnxruntime-web/package.json';
-import type { Language } from './locale';
 
 /** Where the server serves the voice activity detection and what it loads: under its versions, so that a browser takes no other version's from its cache. */
 export const VAD_BASE = `/vad/${vadVersion}-${ortVersion}/`;
@@ -49,6 +48,8 @@ export type ConverseSignal =
 export interface Spoken {
   ended: number;
   length: number;
+  /** How long what Obeya still had to say then would have taken (ms). */
+  unheard?: number;
   over?: string;
 }
 
@@ -91,13 +92,20 @@ export function sentences(text: string, whole: boolean): { done: string[]; rest:
 }
 
 // the recognition hears a short „Ja, bitte“ as English now and then ("Yeah, bitter")
-const YES = /^(ja|yeah|yep|yes|yup|jo|jawohl|jep|genau|okay|ok|klar|sure|sicher|gerne?|bitte|please|do it|go ahead|mach(e)?( das| es)?|tu( das| es)?)(?!\p{L})/iu;
+const AGREES = "ja|yeah|yep|yes|yup|jo|jawohl|jep|genau|okay|ok|klar|sure|sicher|natürlich|absolut(?:ely)?|definitely|of course|gerne?|(?:please )?(?:do|approve|delete) (?:it|that|so)|go ahead|(?:bitte )?(?:mache?|tu|lösche?) (?:das|es)|gib (?:es |sie |das )?frei";
+const POLITE = 'bitte|bitter|please|doch|das|that|it|gerne?|mal|then|dann';
+/** Nothing but agreement, from its first word to its last. */
+const YES = new RegExp(`^(?:${POLITE} )?(?:${AGREES})(?: (?:${AGREES}|${POLITE}))*$`, 'iu');
 const NO = /(?<!\p{L})(nein|nee|nicht|stopp?|halt|abbrechen|warte|no|nope|don['’]t|not|cancel|wait)(?!\p{L})/iu;
-/** Whether `text` is a clear yes or no to the question just read out; anything longer or unclear is neither. */
-export function yesOrNo(text: string): boolean | null {
-  const s = text.trim();
+/**
+ * Whether `text` is a clear yes or no to the question just read out. A yes with anything else in it is
+ * none („Ja, aber später“, "Please keep it"): it would do what cannot be taken back. `stopping`: the
+ * question was whether to stop something, so that "Yes, stop it" is no no.
+ */
+export function yesOrNo(text: string, stopping = false): boolean | null {
+  const s = stopping ? text.trim().replace(/(?<!\p{L})(?:stop|stoppe?) (?:it|that|es|das|ihn|sie)(?!\p{L})/iu, 'do it') : text.trim();
   if (NO.test(s)) return s.split(/\s+/).length <= 6 ? false : null;
-  return YES.test(s) && s.split(/\s+/).length <= 6 ? true : null;
+  return !s.includes('?') && YES.test(s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()) ? true : null;
 }
 
 const TAKES_BACK = /^(nein,? |no,? )?(bitte |please )?((nimm|mach) (das|es) (bitte )?(wieder )?(zurück|rückgängig)|rückgängig( machen)?|undo( (that|it))?|take (that|it) back)(,? bitte|,? please)?[.!]?$/i;
@@ -123,76 +131,3 @@ export function ownVoice(heard: string, over: string): boolean {
   }
   return row[b.length]! / a.length >= 0.75;
 }
-
-/** What Obeya says in the conversation in words of its own, in the language of its voice. */
-export interface Lines {
-  greeting: string;
-  /** Where an answer is slow in coming. */
-  bridge: string;
-  toAgent: string;
-  toObeya: string;
-  which: string;
-  undone: string;
-  nothingToUndo: string;
-  left: string;
-  /** Said to a yes, as it begins to happen. */
-  agreed: string;
-  failed: string;
-  again: string;
-  limit: string;
-  changed: (title: string) => string;
-  confirm: string;
-  /** The question before approving, stopping or deleting, what is said once it is done, and why it cannot be. */
-  ask: Record<'approve' | 'stop' | 'delete', (title: string) => string>;
-  done: Record<'approve' | 'stop' | 'delete', (title: string) => string>;
-  refused: Record<'approve' | 'stop' | 'delete', (title: string) => string>;
-}
-
-export const LINES: Record<Language, Lines> = {
-  de: {
-    greeting: 'Ich höre zu.',
-    bridge: 'Moment.',
-    toAgent: 'Ist weitergegeben.',
-    toObeya: 'Moment, ich kümmere mich darum.',
-    which: 'Welche Karte meinst du?',
-    undone: 'Ist zurückgenommen.',
-    nothingToUndo: 'Da gibt es nichts mehr zurückzunehmen.',
-    left: 'Gut, ich lasse es.',
-    agreed: 'Gut, mache ich.',
-    failed: 'Das ging leider nicht.',
-    again: 'Das hat gerade nicht geklappt, sag es bitte noch einmal.',
-    limit: 'Dein Claude-Limit ist erreicht. Ich schalte den Gesprächsmodus aus.',
-    changed: (title) => `An „${title}“ hat sich gerade etwas geändert, deshalb habe ich nichts getan.`,
-    confirm: 'Soll ich das wirklich tun?',
-    ask: { approve: (t) => `Soll ich „${t}“ wirklich freigeben?`, stop: (t) => `Soll ich „${t}“ wirklich stoppen?`, delete: (t) => `Soll ich „${t}“ wirklich löschen?` },
-    done: { approve: (t) => `„${t}“ ist freigegeben.`, stop: (t) => `„${t}“ ist gestoppt.`, delete: (t) => `„${t}“ ist gelöscht.` },
-    refused: {
-      approve: (t) => `„${t}“ wartet gerade nicht auf deine Freigabe.`,
-      stop: (t) => `An „${t}“ arbeitet gerade niemand.`,
-      delete: (t) => `„${t}“ kann ich nicht löschen, daran wurde schon gearbeitet.`,
-    },
-  },
-  en: {
-    greeting: 'I’m listening.',
-    bridge: 'One moment.',
-    toAgent: 'Passed on.',
-    toObeya: 'One moment, I’ll see to it.',
-    which: 'Which card do you mean?',
-    undone: 'Taken back.',
-    nothingToUndo: 'There is nothing left to take back.',
-    left: 'All right, I’ll leave it.',
-    agreed: 'All right, doing it.',
-    failed: 'That did not work, sorry.',
-    again: 'That did not work just now, please say it again.',
-    limit: 'Your Claude limit is reached. I’m turning conversation mode off.',
-    changed: (title) => `Something just changed on “${title}”, so I did nothing.`,
-    confirm: 'Shall I really do that?',
-    ask: { approve: (t) => `Shall I really approve “${t}”?`, stop: (t) => `Shall I really stop “${t}”?`, delete: (t) => `Shall I really delete “${t}”?` },
-    done: { approve: (t) => `“${t}” is approved.`, stop: (t) => `“${t}” is stopped.`, delete: (t) => `“${t}” is deleted.` },
-    refused: {
-      approve: (t) => `“${t}” is not waiting for your approval right now.`,
-      stop: (t) => `Nobody is working on “${t}” right now.`,
-      delete: (t) => `I can’t delete “${t}”, it has been worked on already.`,
-    },
-  },
-};

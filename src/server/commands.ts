@@ -503,7 +503,7 @@ export class Commander {
    */
   announce(heard: Heard, card: string | undefined, talk?: number, aloud = talk !== undefined && !!this.o.board.sheet.exchange(talk)?.aloud): 'told' | 'aloud' | 'refused' {
     if (aloud && this.o.aloud?.(heard, card, talk)) return 'aloud';
-    if (aloud && heard.token && this.grave(heard.token)) {
+    if (aloud && heard.token && this.grave(heard.token).length) {
       this.undo(heard.token);
       this.o.board.notify({ text: this.o.board.t.voice.needsYes(heard.confirm), ...(card ? { cardId: card } : { talk }) });
       return 'refused';
@@ -518,9 +518,9 @@ export class Commander {
     this.o.board.notify({ text: heard.confirm, ...(card ? { cardId: card } : { talk }), ...(heard.token ? { token: heard.token, undoMs: ms } : {}), ...(heard.wish ? { wish: heard.wish } : {}) });
   }
 
-  /** Whether the command that waits as `token` has an action that words said aloud need a yes for. */
-  grave(token: string): boolean {
-    return this.waiting.get(token)?.commands.some((c) => GRAVE.includes(c.do)) ?? false;
+  /** The actions of the command that waits as `token` that words said aloud need a yes for. */
+  grave(token: string): Command[] {
+    return this.waiting.get(token)?.commands.filter((c) => GRAVE.includes(c.do)) ?? [];
   }
 
   /** Reads the words of exchange `talk` and acts on them; nothing when the usage limit kept the Coordinator from reading them. */
@@ -703,10 +703,10 @@ export class Commander {
     this.runAt(token, w, Date.now() + ms);
   }
 
-  /** The owner is saying something: the undo window of `token` stays open for at least `ms` more. */
+  /** The undo window of `token`, where it has begun, ends in `ms` from now: the owner is saying something, or is done with it. */
   postpone(token: string, ms: number) {
     const w = this.waiting.get(token);
-    if (!w?.timer || w.running || w.due! >= Date.now() + ms) return;
+    if (!w?.timer || w.running) return;
     clearTimeout(w.timer);
     this.runAt(token, w, Date.now() + ms);
   }

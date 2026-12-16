@@ -413,7 +413,7 @@ export const api = {
   converse: (id: string, signal: AbortSignal) => raw(at(`/converse/${id}`), { signal }),
   /** An utterance in it that may be over. */
   converseSay: (id: string, draft: number, audio: Blob, where: Where, o: Spoken) =>
-    raw(at(`/converse/${id}/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}${o.over ? `&over=${encodeURIComponent(o.over)}` : ''}`), { method: 'POST', body: audio }),
+    raw(at(`/converse/${id}/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}&unheard=${Math.round(o.unheard ?? 0)}${o.over ? `&over=${encodeURIComponent(o.over)}` : ''}`), { method: 'POST', body: audio }),
   converseSignal: (id: string, signal: ConverseSignal) => raw(at(`/converse/${id}/signal`), { method: 'POST', body: JSON.stringify(signal) }),
   /** Whether the recording `voice` sent as `sent` arrived whole. */
   voiceArrived: async (sent: string) => (await call<{ arrived: boolean }>('GET', at(`/voice/arrived/${encodeURIComponent(sent)}`))).arrived,
