@@ -23,7 +23,9 @@ Nothing to install by hand on a machine that has `uv` and `ffmpeg`, and a Claude
 
 ## Try it over loudspeakers
 
-Cutting in over real loudspeakers could not be tested without sound. Headphones off, then:
+Questions, answers and cutting in work in headless Chrome and in headless WebKit, the engine of the
+Mac app, with a microphone fed from recordings. What real loudspeakers do to it could not be tested
+without sound. Headphones off, then:
 
 ```bash
 cd ~/.obeya/workspaces/obeya/604e6c95
@@ -31,7 +33,7 @@ bun scripts/try-conversation.ts chrome   # then: app
 ```
 
 It opens a scratch canvas with real agents; your own Obeya is not touched. `app` builds the Mac
-app's window first, which takes a few minutes once, and macOS asks for the microphone.
+app's window first, which takes a few minutes once; macOS may ask for the microphone in the terminal's name.
 
 1. Turn on "Gesprächsmodus" and wait for "Mikrofon offen".
 2. **Echo:** say „Erzähl mir zu jeder Karte ein bisschen mehr.“ and stay silent. Obeya should speak to
