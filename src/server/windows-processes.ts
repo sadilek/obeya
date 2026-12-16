@@ -82,7 +82,12 @@ export function windowsProcesses(since = 0, until = Infinity): Running[] {
   return all;
 }
 
-/** When the process `pid` started (ms since the epoch); undefined where Windows does not tell. */
+/** When the process `pid` started (ms since the epoch); undefined where Windows does not tell: it is gone, or another user's. */
+export function windowsStarted(pid: number): number | undefined {
+  kernel ??= loadKernel();
+  return startedMs(kernel, pid);
+}
+
 function startedMs(k: Kernel, pid: number): number | undefined {
   const h = k.OpenProcess(QUERY_LIMITED, 0, pid) as bigint;
   if (!h) return undefined;

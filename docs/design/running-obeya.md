@@ -716,6 +716,11 @@ those whose working directory is gone, and those that have run for more than 12 
 each had started (its speech recognition, its agents) and notes each in `obeya-scratch-sweep.log`
 beside the scratch dirs.
 
+Whether a scratch Obeya still runs is told by its process number together with when that process
+started: on a busy Windows the number of a process that ended goes to another program within
+seconds, which a stop must not end and a restart not wait for. A restart starts the new server only
+once the old process is gone, not when its port is free, which is earlier.
+
 ### Decisions
 
 - **Scratch Obeyas end by themselves** (2026-11-09, the owner): on a Mac with 48 GB that had

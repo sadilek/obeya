@@ -10,14 +10,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { alive, gitRepo, leftBehind, PATIENCE, removeDir, until } from '../../src/server/testing';
 import { git, machineScratchBase, ROOT, scratchBase, scratchDir } from '../common';
-import { foreignOwnerMessage, letGo, listRunning, reserve, stagedBefore, stop } from './process';
+import { foreignOwnerMessage, letGo, listRunning, reserve, runs, stagedBefore, stop } from './process';
 import { chooseCode, stagedFrom } from './stage';
 
 const script = join(ROOT, 'scripts/scratch-obeya.ts');
 const me = realpathSync(ROOT);
 const before = { base: process.env.OBEYA_SCRATCH_BASE, grace: process.env.OBEYA_STOP_GRACE_MS };
 let base: string;
-let pids: number[] = [];
+/** The processes a test started, each with a time it ran at. */
+let started: [pid: number, at: number][] = [];
 
 beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), 'obeya-scratches-')));
@@ -25,8 +26,8 @@ beforeEach(() => {
   process.env.OBEYA_STOP_GRACE_MS = '50';
 });
 afterEach(async () => {
-  for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
-  pids = [];
+  for (const [pid, at] of started) if (runs(pid, at)) process.kill(pid, 'SIGKILL');
+  started = [];
   await removeDir(base);
 });
 afterAll(() => {
@@ -36,7 +37,7 @@ afterAll(() => {
 /** A process that runs on as a server does; `code` is what it runs. */
 async function running(code?: string) {
   const pid = await leftBehind(tmpdir(), { code });
-  pids.push(pid);
+  started.push([pid, Date.now()]);
   return pid;
 }
 
@@ -132,15 +133,16 @@ test('a checkout reached by another path is the same one', () => {
 
 test('--stop and --restart leave the scratch Obeya of another checkout alone, unless --force', async () => {
   const pid = await running();
+  const up = Date.now();
   const elsewhere = join(base, 'elsewhere');
   mkdirSync(elsewhere);
   scratch(4481, pid, { checkout: elsewhere });
   for (const [command, action] of [['--stop', 'stopped'], ['--restart', 'restarted']] as const) {
     expect(await run(command, '4481')).toEqual({ exit: 1, out: '', err: `scratch-obeya: port 4481 is the scratch Obeya of ${elsewhere} (stage /stages/shop.json); not ${action} (pass --force to override)` });
-    expect(alive(pid)).toBe(true);
+    expect(runs(pid, up)).toBe(true);
   }
   expect(await run('--stop', '4481', '--force')).toEqual({ exit: 0, out: '', err: '' });
-  expect(alive(pid)).toBe(false);
+  expect(runs(pid, up)).toBe(false);
 }, 10_000 * PATIENCE);
 
 test('--stop leaves another process alone that has the number of the server by now', async () => {
@@ -151,8 +153,39 @@ test('--stop leaves another process alone that has the number of the server by n
   utimesSync(join(dir, 'server.pid'), hourAgo, hourAgo);
   expect(stop(dir)).toBe(true);
   expect(alive(pid)).toBe(true);
+  expect(runs(pid, Date.now())).toBe(true);
+  expect(runs(pid, hourAgo.getTime())).toBe(false);
   expect(listRunning()).toEqual([]);
 });
+
+test('--restart starts the new server only once the old one has ended, not when it lets go of the port', async () => {
+  const placeholder = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
+  const port = placeholder.port!;
+  await placeholder.stop(true);
+  const [up, ended, found] = ['up', 'ended', 'found'].map((n) => join(base, n)) as [string, string, string];
+  // told to stop, it no longer listens, and ends a while later
+  const pid = await running(`
+    const server = Bun.serve({ port: ${port}, hostname: '127.0.0.1', fetch(req) {
+      if (!req.url.endsWith('/api/stop')) return new Response();
+      setTimeout(() => server.stop(true), 50);
+      setTimeout(() => { require('fs').writeFileSync(${JSON.stringify(ended)}, ''); process.exit(0); }, 1500);
+      return new Response();
+    } });
+    require('fs').writeFileSync(${JSON.stringify(up)}, '');
+  `);
+  await until(() => existsSync(up), 10_000 * PATIENCE);
+  const { dir } = scratch(port, pid);
+  mkdirSync(join(dir, 'home'));
+  const next = `
+    require('fs').writeFileSync(${JSON.stringify(found)}, require('fs').existsSync(${JSON.stringify(ended)}) ? 'ended' : 'still running');
+    Bun.serve({ port: ${port}, hostname: '127.0.0.1', fetch: () => new Response() });
+  `;
+  writeFileSync(join(dir, 'launch.json'), JSON.stringify({ command: [process.execPath, '-e', next], cwd: base, canvases: [], args: [], env: {} }));
+  const restarted = await run('--restart', String(port));
+  expect(restarted).toMatchObject({ exit: 0, err: '' });
+  started.push([JSON.parse(restarted.out).pid, Date.now()]);
+  expect(readFileSync(found, 'utf8')).toBe('ended');
+}, 30_000 * PATIENCE);
 
 // Windows ends the process tree at once (taskkill)
 test.skipIf(process.platform === 'win32')('a server that waits for its workers is told twice to stop', async () => {
@@ -208,7 +241,7 @@ test.skipIf(process.platform === 'win32')('--sweep stops a scratch Obeya of olde
     mkdirSync(join(from, 'src/server'), { recursive: true });
     writeFileSync(join(from, 'src/server/main.ts'), 'setInterval(() => {}, 1000); console.log("up");');
     const p = spawn(process.execPath, ['src/server/main.ts', '--config', join(scratchDir(port), 'canvases.json')], { cwd: from, stdio: ['ignore', 'pipe', 'ignore'] });
-    pids.push(p.pid!);
+    started.push([p.pid!, Date.now()]);
     await once(p.stdout!, 'data');
     return { from, p };
   };

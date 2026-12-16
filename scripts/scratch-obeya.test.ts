@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasSnapshot } from '../src/core/types';
 import { ownerHeaders } from '../src/server/owner';
-import { alive, PATIENCE, removeDir, until } from '../src/server/testing';
+import { PATIENCE, removeDir, until } from '../src/server/testing';
 import { worked } from '../src/ui/cardState';
 import { ROOT } from './common';
+import { runs } from './scratch/process';
 
 const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));
@@ -182,6 +183,7 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
   await placeholder.stop(true);
   // the Coordinator on Claude, whose usage limit is reached: nothing of it runs (it estimates a started card's files)
   const own = await staged('act', { port: free, dir, agents: { coordinator: { harness: 'claude' } }, cards: [{ key: 'A', title: 'Export' }] }, { OBEYA_FAKE_LIMIT: 'claude' });
+  const up = Date.now();
   expect(own).toMatchObject({ port: free, dir });
   const port = String(own.port);
   const act = (...a: string[]) => run([...a, '--dir', dir]);
@@ -209,13 +211,13 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
     const elsewhere = join(tmp, 'elsewhere');
     writeFileSync(join(dir, 'staged.json'), JSON.stringify({ ...own, checkout: elsewhere }));
     expect(await act('--restart', port)).toMatchObject({ exit: 1, err: expect.stringContaining(`port ${port} is the scratch Obeya of ${elsewhere}`) });
-    expect(alive(own.pid)).toBe(true);
+    expect(runs(own.pid, up)).toBe(true);
     const restarted = await act('--restart', port, '--force');
     expect(restarted).toMatchObject({ exit: 0, err: '' });
+    const upAgain = Date.now();
     const again = JSON.parse(restarted.out) as Staged;
     expect(again).toMatchObject({ port: own.port, cards: own.cards, checkout: elsewhere });
-    expect(again.pid).not.toBe(own.pid);
-    expect(alive(own.pid)).toBe(false);
+    expect(runs(own.pid, up)).toBe(false);
     expect((await fetch(again.url, { redirect: 'manual' })).status).toBe(200);
     expect(JSON.parse(readFileSync(join(dir, 'staged.json'), 'utf8'))).toEqual(again);
     const page = join(tmp, 'index.html');
@@ -223,7 +225,7 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
     expect(await act('--artifact', port, 'A', page, 'It exports both.')).toMatchObject({ exit: 0, err: '' });
     expect(await handsOver).toEqual({ exit: 0, err: '', out: 'handover: It exports both.' });
     expect(await act('--stop', port, '--force')).toEqual({ exit: 0, err: '', out: '' });
-    expect(alive(again.pid)).toBe(false);
+    expect(runs(again.pid, upAgain)).toBe(false);
   } finally {
     await act('--stop', port, '--force');
   }
@@ -231,11 +233,12 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
 }, 60_000 * PATIENCE);
 
 test('staging afresh from the same file replaces the scratch Obeya and takes its port; one nothing uses ends by itself, and --login says so', async () => {
+  const before = Date.now();
   const again = await staged('idle', other, { OBEYA_SCRATCH_IDLE: '2' });
+  const up = Date.now();
   expect(again.port).toBe(idle.port);
-  expect(again.pid).not.toBe(idle.pid);
-  expect(alive(idle.pid)).toBe(false);
-  await until(() => !alive(again.pid), 15_000 * PATIENCE);
+  expect(runs(idle.pid, before)).toBe(false);
+  await until(() => !runs(again.pid, up), 15_000 * PATIENCE);
   const login = await run(['--login', String(again.port)]);
   expect(login.exit).toBe(1);
   expect(login.err).toMatch(/it ended by itself \(nothing used it for \d+ seconds\); stage it afresh/);
