@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { readShared, readSharedAt, REPO_ADAPTER_DIR, REPO_SETTINGS_FILE, type SharedRead } from '../adapters';
 import { settingsShape, withoutGone as goneSettings } from '../adapters/schema';
 import type { ProposedSetting } from '../core/types';
-import { blocksSaving, type CanvasConfig, type CanvasDeletion, type DemoSite, type ConfigChecked, type ConfigProblem, type ConfigSaved, type ConfigView, type RepoSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, type SettingsShared, type SharedSettings, type ResolvedCanvas, layerSettings, type RepoTrust, type RepoValues, commandLines } from '../core/config';
+import { blocksSaving, type CanvasConfig, type CanvasDeletion, type DemoSite, type ConfigChecked, type ConfigProblem, type ConfigSaved, type ConfigView, type RepoSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, type SettingsShared, type SharedSettings, type ResolvedCanvas, layerSettings, type RepoTrust, type RepoValues } from '../core/config';
 import { expandHome } from '../../plugin/skills/demo/lib/settings.ts';
 import { BadRequest } from './board';
 import { type StartFailure } from './canvas';
@@ -25,7 +25,8 @@ import { leavingClones } from './workspaces';
 import { gitTry } from './git';
 import { VERSION } from './resources';
 import { siteProblem } from './site';
-import { canonical, commandsOf, heldGroups, trustHeld, trustTakenOver } from './trust';
+import { type CanvasChange, changedCanvases } from './config-changes';
+import { canonical, commandsOf, heldGroups, heldText, trustHeld, trustTakenOver } from './trust';
 
 export const CONFIG_FILE = 'canvases.json';
 
@@ -107,43 +108,49 @@ export function settingPatch(field: ProposedSetting, value: string | string[] | 
   return { [field]: value } as RepoSettings;
 }
 
-/** The canvases as the configuration lists them, from the dialog, the file and the Coordinator alike. */
-export const configShape = z.array(
-  z
-    .object({
-      name: z.string().optional(),
-      id: z.string().optional(),
-      repos: z.array(
+/** A repository as the configuration lists it. */
+const repoShape = z
+  .object({
+    path: z.string(),
+    git: z.literal(false).optional(),
+    workspaces: z.array(z.string()).optional(),
+    clones: z.number().int().min(0).max(20).optional(),
+    slots: z.number().int().min(0).max(20).optional(),
+    hosts: z
+      .array(
         z
           .object({
-            path: z.string(),
-            git: z.literal(false).optional(),
-            workspaces: z.array(z.string()).optional(),
-            clones: z.number().int().min(0).max(20).optional(),
+            name: z
+              .string()
+              .regex(/^\s*[\w.-]*\s*$/, 'a host name is letters, digits, dots, dashes and underscores')
+              // a directory of its own under Obeya's home holds the host's copies
+              .refine((n) => !/^\.{1,2}$/.test(n.trim()), 'a host name is more than dots'),
+            // read by ssh as an option when it starts with a dash
+            ssh: z.string().refine((s) => !s.trim().startsWith('-'), 'an ssh target does not start with a dash'),
+            root: z.string(),
+            clones: z.number().int().min(0).max(20),
             slots: z.number().int().min(0).max(20).optional(),
-            hosts: z
-              .array(
-                z
-                  .object({
-                    name: z
-                      .string()
-                      .regex(/^\s*[\w.-]*\s*$/, 'a host name is letters, digits, dots, dashes and underscores')
-                      // a directory of its own under Obeya's home holds the host's copies
-                      .refine((n) => !/^\.{1,2}$/.test(n.trim()), 'a host name is more than dots'),
-                    // read by ssh as an option when it starts with a dash
-                    ssh: z.string().refine((s) => !s.trim().startsWith('-'), 'an ssh target does not start with a dash'),
-                    root: z.string(),
-                    clones: z.number().int().min(0).max(20),
-                    slots: z.number().int().min(0).max(20).optional(),
-                  })
-                  .strict(),
-              )
-              .optional(),
-            githubAccount: z.string().optional(),
-            settings: settingsShape.optional(),
           })
           .strict(),
-      ),
+      )
+      .optional(),
+    githubAccount: z.string().optional(),
+    settings: settingsShape.optional(),
+  })
+  .strict();
+
+/** The canvases as the configuration lists them, from the dialog, the file and the Coordinator alike. */
+export const configShape = z.array(z.object({ name: z.string().optional(), id: z.string().optional(), repos: z.array(repoShape) }).strict());
+
+/** Changes to the saved canvases without the list of all of them (`changedCanvases`). */
+export const changesShape = z.array(
+  z
+    .object({
+      canvas: z.string().optional(),
+      name: z.string().optional(),
+      add: z.array(repoShape).optional(),
+      change: z.array(z.object({ repo: z.string(), set: z.record(z.string(), z.unknown()) }).strict()).optional(),
+      remove: z.array(z.string()).optional(),
     })
     .strict(),
 );
@@ -570,7 +577,7 @@ export class Config {
           for (const detail of got.shared.problems) problems.push({ code: 'repoSettings', canvas, repo, detail });
           const trust = trusts[repo];
           if (trust)
-            problems.push({ code: 'untrusted', canvas, repo, detail: `held until the owner confirms them: ${trust.held.flatMap((g) => commandLines(trust.now, g)).join('; ')}` });
+            problems.push({ code: 'untrusted', canvas, repo, detail: `held until the owner confirms them: ${heldText(trust)}` });
         });
         return {
           id,
@@ -664,6 +671,19 @@ export class Config {
    */
   save(input: unknown, o: { deletes?: string[] } = {}): Promise<ConfigSaved> {
     return this.oneAtATime(() => this.saveNow(input, o));
+  }
+
+  /** The saved canvases with `changes` made to them and without those of `deletes` (`changedCanvases`), not saved. */
+  async changed(changes: CanvasChange[], deletes?: string[]): Promise<CanvasConfig[]> {
+    return changedCanvases(await this.checkSaved(), changes, deletes);
+  }
+
+  /**
+   * `save` with `changes` made to what is saved once it is their turn: what was saved meanwhile (in
+   * the dialog, by a change before this one) stays.
+   */
+  change(changes: CanvasChange[], o: { deletes?: string[] } = {}): Promise<ConfigSaved> {
+    return this.oneAtATime(async () => this.saveNow(await this.changed(changes, o.deletes), o));
   }
 
   /**

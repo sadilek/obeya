@@ -3,6 +3,7 @@ import type { Notice } from '../core/types';
 import { waitingOn } from '../core/card';
 import type { AgentSetting } from '../core/agents';
 import type { CanvasConfig, ConfigProblem, ConfigView } from '../core/config';
+import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
 import { type Command, Commander } from './commands';
 import { Store } from './db';
@@ -1108,6 +1109,7 @@ describe("the Coordinator and Obeya's configuration", () => {
       return { canvases, resolved: [], problems };
     },
     checkSaved: () => config.check(view.canvases),
+    changed: async (changes: CanvasChange[], deletes?: string[]) => changedCanvases({ canvases: view.canvases, resolved: [] }, changes, deletes),
     // a canvas named Obeya missing from the list counts as left out
     leftOut: async () => (left ? [{ id: 'obeya', name: 'Obeya', atWork: [] as string[] }] : []),
   };
@@ -1140,6 +1142,22 @@ describe("the Coordinator and Obeya's configuration", () => {
     expect(executed).toEqual([]);
     await ran(k);
     expect(executed).toEqual([{ do: 'configure', canvases: good }]);
+  });
+
+  test('changes one canvas without the whole list: what is recorded is the change, made to what is saved once it runs', async () => {
+    const k = withConfig();
+    const heard = k.hear('nimm r2 auf die Leinwand Obeya', {});
+    await settle();
+    const s = runtime.last;
+    expect(await s.call('configure', { changes: [{ canvas: 'Shop', add: [{ path: '/r2' }] }], confirm: 'Ok.' })).toContain('Nothing recorded: no canvas Shop (there are: Obeya)');
+    expect(await s.call('configure', { changes: [{ canvas: 'Obeya', add: [{ path: '/nirgends' }] }], confirm: 'Ok.' })).toContain('/nirgends is not a git repository');
+    expect(await s.call('configure', { confirm: 'Ok.' })).toContain('Nothing recorded: give changes');
+    const changes = [{ canvas: 'Obeya', add: [{ path: '/r2' }] }];
+    await s.call('configure', { changes, confirm: 'Das Repository r2 kommt dazu.' });
+    s.emit({ type: 'idle' });
+    k.arm((await heard).token!);
+    await ran(k);
+    expect(executed).toEqual([{ do: 'configure', changes }]);
   });
 
   test('deletes a canvas only where the command names it: one left out otherwise (a rename without its id) records nothing', async () => {

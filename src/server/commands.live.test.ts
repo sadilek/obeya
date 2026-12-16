@@ -13,6 +13,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
 import { type Command, Commander } from './commands';
 import { Config } from './config';
@@ -289,7 +290,7 @@ async function later(text: string) {
     `I can't create a repository myself; Obeya can only put a canvas on one that already exists. Run \`mkdir -p ${place} && cd ${place} && git init -b main && git commit --allow-empty -m "Start"\`. Tell me once it's there, and I'll add the canvas “Recipes”.`,
   );
   const view = { file: '/h/canvases.json', source: 'file', canvases: [{ name: 'Obeya', repos: [{ path: '/r' }] }], running: ['obeya'] } as unknown as ConfigView;
-  const config = { view: () => view, check: async (canvases: unknown) => ({ canvases: canvases as CanvasConfig[], resolved: [], problems: [] }), checkSaved: async () => ({ canvases: view.canvases, resolved: [], problems: [] }), leftOut: async () => [] };
+  const config = { view: () => view, changed: async (changes: CanvasChange[], deletes?: string[]) => changedCanvases({ canvases: view.canvases, resolved: [] }, changes, deletes), check: async (canvases: unknown) => ({ canvases: canvases as CanvasConfig[], resolved: [], problems: [] }), checkSaved: async () => ({ canvases: view.canvases, resolved: [], problems: [] }), leftOut: async () => [] };
   const executed: Command[] = [];
   const runtime = withAgentSetting(sdkRuntime, () => AGENT_DEFAULTS.coordinator);
   const k = new Commander({
@@ -329,7 +330,7 @@ test.skipIf(!process.env.OBEYA_LIVE)(
     const results = await Promise.all(LATER.flatMap((c) => [c, c, c]).map(async ([text, want, on]) => ({ text, want, on, got: await later(text) })));
     const configured = (r: (typeof results)[number]) =>
       r.want.includes('newCard')
-        ? r.got.after?.some((c) => c.do === 'configure' && c.canvases.some((x) => x.repos.some((y) => y.path.includes('recipes'))))
+        ? r.got.after?.some((c) => c.do === 'configure' && JSON.stringify(c).includes('recipes'))
         : r.got.after?.some((c) => c.do === 'start');
     const wrong = results.filter((r) => JSON.stringify(r.got.now) !== JSON.stringify(r.want) || (r.on !== null && r.got.on !== r.on) || !configured(r));
     for (const r of results)

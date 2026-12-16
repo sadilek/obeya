@@ -13,7 +13,8 @@ import { answerTag, fromAnswerTag } from './answers';
 import { cardNumbersIn, cardTag, NUMBERS_SINCE, numberOfTag } from '../core/card-number';
 import { BadRequest, type Board, excerpt, replyNote, TITLE_MAX } from './board';
 import type { Place } from '../core/layout';
-import { type Config, configShape } from './config';
+import { changesShape, type Config, configShape } from './config';
+import { type CanvasChange, configSummary } from './config-changes';
 import { parsePrUrl } from './forge';
 import { folderPath } from './new-repo';
 import type { Mark, Moment } from './history';
@@ -59,7 +60,7 @@ export type Command = (
   /** `revise`: the owner's words on a proposal, which an agent reworks it by. */
   | { do: 'note' | 'answer' | 'feedback' | 'discuss' | 'prototype' | 'revise'; card: string; text: string; spoken?: boolean }
   /** Saves Obeya's configuration, which then starts again with it. */
-  | { do: 'configure'; canvases: CanvasConfig[]; /** The ids of the canvases it deletes, which it leaves out: no other may be missing once it runs. */ deletes?: string[] }
+  | ({ do: 'configure'; /** The ids of the canvases it deletes: no other may be missing once it runs. */ deletes?: string[] } & ({ /** Made to what is saved once it runs. */ changes: CanvasChange[] } | { /** The whole new list. */ canvases: CanvasConfig[] }))
   /**
    * Records a rule every agent follows, active at once, or with `repos` files it for those
    * repositories' CLAUDE.md; `replaces`: the rule (id) it changes, `card`: the card open when the owner said it.
@@ -219,7 +220,7 @@ export interface CommanderOptions {
   /** The files of the owner's screenshots, by id; unknown ones are left out. */
   imageFiles?: (ids?: string[]) => string[];
   /** Obeya's configuration: the Coordinator reads it, and changes it on the owner's word. */
-  config?: Pick<Config, 'view' | 'check' | 'checkSaved' | 'leftOut'>;
+  config?: Pick<Config, 'view' | 'check' | 'checkSaved' | 'changed' | 'leftOut'>;
   /** The other canvases that run now: a new card or idea may go there. */
   canvases?: () => { id: string; name: string }[];
   /** How long after the usage limit lifts the Coordinator reads the words it held, so that clocks a little apart do not matter. */
@@ -1027,28 +1028,50 @@ export class Commander {
               {
                 name: 'config',
                 description: [
-                  "Read Obeya's configuration: the canvases this Obeya serves (canvases), each with its repositories (path; git: false for a folder without git, whose cards work in it directly, with neither clones nor hosts; clones: clones to create, workspaces: existing clones to use, slots: how many of its workers may be busy at once on this machine (as many as there are clones when left out, any number for repositories whose workers use worktrees), hosts: other machines over SSH its workers run on (name, ssh target, root directory there, clones, slots), a new card going to the first machine with a free slot, this one first; all but slots only for repositories whose workers use clones; settings: the values the owner set for this machine in front of the repository's .obeya/settings.json: main branch (branch), how approved work lands (land: main or pr; push: true where each landing on main is pushed to origin; upstream: in a fork, the original's main branch as <remote>/<branch>, which cards may go to as a pull request too; direct; autoMerge: false where the people on the forge merge a ready pull request instead of Obeya), checks, askBefore (the commands the owner is asked about before an agent runs one, each by how it starts: git push also covers git push --force origin main), setup, planDocs, softPaths, workspaces, prNoise, app (run: the recipe for running the app that every worker reads, in prose; stop and keep: the commands Obeya runs to stop a waiting card's app), language (of what lands in the repository: code, docs, commit messages; en or de, English when left out), demo's language, demo's site (title, url, deploy command line with {dir}, env, headers, maxFile, publish: approved where each approved card's latest demo goes on the site by itself; without one, \"Teilen\" exports a demo as a ZIP or one HTML file)), what they amount to (resolved: canvas id, as in /c/<id>, name, repository ids, whether workers use clones or worktrees, adapterGone where the repository still has an adapter module Obeya no longer reads, trust where commands of its settings or its own Claude Code settings are new or changed on its default branch and wait for the owner to trust them in the Konfiguration dialog (held: which groups; now and before: the commands), and values: each setting as it stands without this machine's, with its source), problems, which canvases run now (running), where it is saved (file; source: whether the running canvases come from that file or from the command line), and the server's settings from its command line (port, data directory, the agents' permission mode, whether it restarts by itself).",
+                  "Read Obeya's configuration: the canvases this Obeya serves (canvases), each with its repositories (path; git: false for a folder without git, whose cards work in it directly, with neither clones nor hosts; clones: clones to create, workspaces: existing clones to use, slots: how many of its workers may be busy at once on this machine (as many as there are clones when left out, any number for repositories whose workers use worktrees), hosts: other machines over SSH its workers run on (name, ssh target, root directory there, clones, slots), a new card going to the first machine with a free slot, this one first; all but slots only for repositories whose workers use clones; settings: the values the owner set for this machine in front of the repository's .obeya/settings.json: main branch (branch), how approved work lands (land: main or pr; push: true where each landing on main is pushed to origin; upstream: in a fork, the original's main branch as <remote>/<branch>, which cards may go to as a pull request too; direct; autoMerge: false where the people on the forge merge a ready pull request instead of Obeya), checks, askBefore (the commands the owner is asked about before an agent runs one, each by how it starts: git push also covers git push --force origin main), setup, planDocs, softPaths, workspaces, prNoise, app (run: the recipe for running the app that every worker reads, in prose; stop and keep: the commands Obeya runs to stop a waiting card's app), language (of what lands in the repository: code, docs, commit messages; en or de, English when left out), demo's language, demo's site (title, url, deploy command line with {dir}, env, headers, maxFile, publish: approved where each approved card's latest demo goes on the site by itself; without one, \"Teilen\" exports a demo as a ZIP or one HTML file)), what they amount to (resolved: canvas id, as in /c/<id>, name, repository ids, whether workers use clones or worktrees, adapterGone where the repository still has an adapter module Obeya no longer reads, trust where commands of its settings or its own Claude Code settings are new or changed on its default branch and wait for the owner to trust them in the Konfiguration dialog (by group: the commands, trusted where others were trusted before, and the files they bring that are new, changed or gone, with size and hash; their text is shown in the dialog), and values: each setting as it stands without this machine's, with its source, only with canvas or repo, or where there is one canvas), problems, which canvases run now (running), where it is saved (file; source: whether the running canvases come from that file or from the command line), and the server's settings from its command line (port, data directory, the agents' permission mode, whether it restarts by itself).",
+                  "canvas (an id or name) or repo (a path or id): only that canvas or repository, with its values. Left out: all of them in short.",
                   'Call it for any question about the configuration, and before configure.',
                 ].join('\n'),
-                schema: {},
-                run: async () => JSON.stringify({ ...config.view(), ...(await config.checkSaved()) }, null, 1),
+                schema: { canvas: z.string().optional(), repo: z.string().optional() },
+                run: async ({ canvas, repo }: { canvas?: string; repo?: string }) => {
+                  try {
+                    return JSON.stringify(configSummary(config.view(), await config.checkSaved(), { canvas, repo }), null, 1);
+                  } catch (e) {
+                    if (!(e instanceof BadRequest)) throw e;
+                    return `${messageOf(e)}. Call config again, without canvas and repo for all of them.`;
+                  }
+                },
               },
               {
                 name: 'configure',
                 description: [
-                  "Change Obeya's configuration on the owner's word: canvases is the whole new list as config shows it (keep what the owner did not ask to change). It is saved after the undo window and applies while Obeya runs, without a restart: a new canvas or repository starts at once; a repository whose agents now work elsewhere (clones, workspaces, slots, hosts, workspaces in its settings) or that leaves has its agents restarted or stopped once they paused, the others working on.",
-                  "delete: the ids (from resolved) of the canvases the owner asked to delete or remove; each goes with all its cards, their conversations and workspaces (its repositories or folders stay as they are), refused while an agent works on it, and confirm says so. Those are left out of canvases; every other canvas stays in it.",
-                  "A canvas's id follows its name (without one, the first repository's name), unless id is set: to rename a canvas, set id to its current id (from resolved). The first repository a canvas was served with stays its home and must stay listed. Server settings (port, permission mode) are not part of it; they come from the command line.",
+                  "Change Obeya's configuration on the owner's word: changes names only what changes, everything else stays as it is. It is saved after the undo window and applies while Obeya runs, without a restart: a new canvas or repository starts at once; a repository whose agents now work elsewhere (clones, workspaces, slots, hosts, workspaces in its settings) or that leaves has its agents restarted or stopped once they paused, the others working on.",
+                  "changes: one entry per canvas: canvas (its id from resolved; left out for a new canvas, which takes name and add), name (a new name; the canvas keeps its id and cards), add (repositories to add, each in the shape config shows under canvases, {\"path\": …} at least), change (repo: the path or id of one of its repositories; set: the fields of its entry to set, nested ones merged, null takes one out, a list replaces the whole list: {\"clones\": 3, \"settings\": {\"land\": \"pr\", \"checks\": null}}), remove (the paths or ids of repositories that leave it). Moving a repository: remove on one canvas, add on the other.",
+                  "canvases, in place of changes: the whole new list as config shows it without canvas and repo, only to put the canvases in another order.",
+                  "delete: the ids (from resolved) of the canvases the owner asked to delete or remove; each goes with all its cards, their conversations and workspaces (its repositories or folders stay as they are), refused while an agent works on it, and confirm says so. With canvases, those are left out of it and every other canvas stays in it.",
+                  "A canvas's id follows its name (without one, the first repository's name), unless id is set: to rename a canvas with canvases, set id to its current id (from resolved). The first repository a canvas was served with stays its home and must stay listed. Server settings (port, permission mode) are not part of it; they come from the command line.",
                   `confirm: one short sentence in the owner's language saying what changes and, where a repository's agents restart for it, that they do once they paused, e.g. ${say.configure}`,
                 ].join('\n'),
                 schema: {
-                  canvases: configShape,
+                  changes: changesShape.optional(),
+                  canvases: configShape.optional(),
                   delete: z.array(z.string()).optional(),
                   confirm: z.string(),
                 },
-                run: async ({ canvases, delete: named, confirm }: Record<string, unknown>) => {
-                  const deletes = (named as string[] | undefined) ?? [];
-                  const { problems: all, canvases: checked, resolved } = await config.check(canvases);
+                run: async ({ changes: some, canvases, delete: named, confirm }: { changes?: CanvasChange[]; canvases?: unknown; delete?: string[]; confirm?: unknown }) => {
+                  const deletes = named ?? [];
+                  const changes = some ?? [];
+                  if (canvases ? changes.length : !changes.length && !deletes.length)
+                    return 'Nothing recorded: give changes (or canvases, not both), or delete. Call configure again.';
+                  let next = canvases;
+                  if (!next)
+                    try {
+                      next = await config.changed(changes, deletes);
+                    } catch (e) {
+                      if (!(e instanceof BadRequest)) throw e;
+                      return `Nothing recorded: ${messageOf(e)}. Fix it and call configure again, or reply to the owner.`;
+                    }
+                  const { problems: all, canvases: checked, resolved } = await config.check(next);
                   const problems = all.filter(blocksSaving);
                   if (problems.length)
                     return `Nothing recorded, the configuration does not work: ${problems.map((p) => p.detail).join('; ')}. Fix it and call configure again, or reply to the owner.`;
@@ -1063,7 +1086,7 @@ export class Commander {
                   const busy = left.filter((l) => l.atWork.length);
                   if (busy.length)
                     return `Nothing recorded: a canvas is not deleted while an agent works on it, and agents are at work on ${busy.map((l) => `${l.name} (${l.atWork.map((title) => `“${title}”`).join(', ')})`).join('; ')}. Tell the owner with reply: once those agents are done or stopped (or the canvas's agents paused), it can be deleted.`;
-                  return finish([{ do: 'configure', canvases: checked, ...(deletes.length ? { deletes } : {}) }], String(confirm));
+                  return finish([{ do: 'configure', ...(canvases ? { canvases: checked } : { changes }), ...(deletes.length ? { deletes } : {}) }], String(confirm));
                 },
               },
             ]

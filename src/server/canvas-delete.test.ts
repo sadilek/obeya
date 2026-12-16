@@ -273,11 +273,15 @@ test("cards that moved to another canvas keep their decisions, friction and cost
 test('a delete while another save changed the configuration meanwhile is refused, and nothing of the canvas goes', async () => {
   await open(both());
   await config.checkSaved();
-  const deleting = refusal(() => config.deleteCanvas('shop'));
-  // saved by hand (or another tab) between the dialog's read and the delete, while it checks what is saved
-  await new Promise((r) => setTimeout(r, 0));
-  writeFileSync(file(), `${JSON.stringify([...both(), { name: 'Wiki', repos: [{ path: blog }] }], null, 1)}\n`);
-  expect(await deleting).toBe('config');
+  // saved by hand (or another tab) between the delete's read and its write, as it has checked what is saved
+  const check = config.checkSaved.bind(config);
+  config.checkSaved = async () => {
+    const checked = await check();
+    writeFileSync(file(), `${JSON.stringify([...both(), { name: 'Wiki', repos: [{ path: blog }] }], null, 1)}\n`);
+    return checked;
+  };
+  expect(await refusal(() => config.deleteCanvas('shop'))).toBe('config');
+  expect(saved().map((c) => c.name)).toContain('Wiki');
   expect(set.get('shop')).toBeDefined();
 });
 

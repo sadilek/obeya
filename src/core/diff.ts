@@ -258,3 +258,9 @@ export function foldUnchanged(lines: TextLine[], context = 3): DiffRow[] {
   }
   return out;
 }
+
+/** How long the diff of two texts is for who reads it: the lines it shows with the unchanged stretches folded (`foldUnchanged`), and how many of them are gone or new. */
+export function diffLength(before: string[], after: string[]): { shown: number; changed: number } {
+  const lines = textDiff(before, after);
+  return { shown: foldUnchanged(lines).length, changed: lines.filter((l) => l.kind !== ' ').length };
+}
