@@ -170,6 +170,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
     let speaks = false;
     let silent = 0;
     let draft = 0;
+    let sent: Promise<void> = Promise.resolve();
     let positive = 0.5;
     let confirming = false;
     let bridges: AudioBuffer[] = [];
@@ -282,7 +283,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
         // once per silence
         silent = Math.round(draftMs / FRAME_MS) + 1;
         lastEnd = performance.now() - quiet;
-        void api.converseSay(++draft, wav(frames, 16000), whereRef.current(), { ended: quiet, length: lastEnd - spokeAt, cut: p.busy ? p.begun.join(' ') : undefined }).catch(console.error);
+        sent = api.converseSay(++draft, wav(frames, 16000), whereRef.current(), { ended: quiet, length: lastEnd - spokeAt, cut: p.busy ? p.begun.join(' ') : undefined }).then(() => {}, console.error);
       };
       vad = await window.vad!.MicVAD.new({
         model: 'v6',
@@ -330,7 +331,9 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
           if (ignoring || heldRef.current) return void api.converseSignal({ type: 'quiet' });
           setPhase('thinking');
           if (silent <= Math.round(draftMs / FRAME_MS)) begin(pauseMs);
-          void api.converseSignal({ type: 'done', draft, pause: pauseMs });
+          const signal = { type: 'done', draft, pause: pauseMs };
+          // never before the words it is about
+          void sent.then(() => api.converseSignal(signal));
         },
       });
       if (gone) return void vad.destroy();
