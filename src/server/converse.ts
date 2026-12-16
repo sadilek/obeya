@@ -58,7 +58,7 @@ You are fast, not powerful: you know only the list of cards that comes with the 
 @none — the words were clearly not for you (talk with somebody else in the room, a thinking noise). Nothing else after it.
 
 After the tag, on the same line, comes what is spoken:
-- in ${SPEAKS[language]}, as one says it aloud: one or two short sentences, no lists, no markdown, no card numbers, numbers as words;
+- in ${SPEAKS[language]}, as one says it aloud to the owner ("you", never "the owner"): one or two short sentences, no lists, no markdown, no card numbers, numbers as words;
 - the first sentence carries the answer in at most eight words; details come after it;
 - the cards' texts may be in another language: say what they mean in yours, and keep the cards' titles as they are;
 - only what the list says. How long something will still take you do not know.
@@ -162,8 +162,11 @@ export class Conversation implements Listener {
   private paused: { token: string; left: number } | undefined;
   /** What the answerer hears with the next message. */
   private note = '';
-  /** The orders it heard the Coordinator's reply to: it also hears which of them the owner took back, in words or with a click. */
-  private ordered = new Set<number>();
+  /**
+   * The Coordinator's replies to the owner's orders, by exchange, for the answerer (empty once it
+   * heard them): it also hears which orders the owner took back, in words or with a click.
+   */
+  private ordered = new Map<number, string>();
   /** The cards as it last heard of them. */
   private cards = '';
   /** What was said last, for a new answerer. */
@@ -789,8 +792,9 @@ export class Conversation implements Listener {
     t.written = false;
     t.out = true;
     const { token } = heard;
-    this.note += `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
-    if (talk !== undefined) this.ordered.add(talk);
+    const told = `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
+    if (talk === undefined) this.note += told;
+    else this.ordered.set(talk, told);
     const all = sentences(heard.confirm, true).done;
     const grave = token ? commander.grave(token) : [];
     if (token && grave.length) {
@@ -846,9 +850,17 @@ export class Conversation implements Listener {
   private takeNote(): string {
     let n = this.note;
     this.note = '';
-    for (const x of this.c.board.snapshot().talk) {
-      if (!x.undone || !this.ordered.delete(x.id)) continue;
-      n += `[The owner took back “${clip(oneLine(x.said), 200)}”: nothing of it happened]\n`;
+    const { talk } = this.c.board.snapshot();
+    for (const [id, reply] of this.ordered) {
+      const x = talk.find((y) => y.id === id);
+      // told of what was to happen and that it did not, it tells the owner both
+      if (x?.undone) {
+        n += `[The owner took back “${clip(oneLine(x.said), 200)}”: nothing of it happened, nothing of it exists, and they know]\n`;
+        this.ordered.delete(id);
+      } else {
+        n += reply;
+        this.ordered.set(id, '');
+      }
     }
     return n;
   }
