@@ -2111,7 +2111,7 @@ const de = {
     title: 'Einrichtung',
     close: 'Schließen',
     introFirst:
-      'Obeya prüft, was es auf diesem Rechner braucht. Nötig sind Claude Code, Codex oder Gemini mit deiner Anmeldung, und git; der Rest geht auch später. Was ohne Administratorrechte geht, installiert Obeya mit einem Klick, für den Rest steht der Befehl da. Danach legst du die erste Leinwand an.',
+      'Obeya prüft, was es auf diesem Rechner braucht. Du brauchst git und eins davon: Claude Code, Codex oder Gemini (jeweils mit deiner Anmeldung) oder OpenCode; der Rest geht auch später. Was ohne Administratorrechte geht, installiert Obeya mit einem Klick, für den Rest steht der Befehl da. Danach legst du die erste Leinwand an.',
     intro: 'Was Obeya auf diesem Rechner braucht. Was ohne Administratorrechte geht, installiert Obeya mit einem Klick, für den Rest steht der Befehl da.',
     platform: (platform: string) => `Geprüft auf ${platform}. Die Liste prüft erneut, sobald du aus einem Terminal oder Installer hierher zurückkommst.`,
     needed: 'nötig',
@@ -4562,7 +4562,7 @@ const en: Strings = {
     title: 'Setup',
     close: 'Close',
     introFirst:
-      'Obeya checks what it needs on this machine. Claude Code, Codex or Gemini with your login, and git, are needed; the rest can wait. What installs without admin rights, Obeya installs at a click; for the rest the command is there. Then you create the first canvas.',
+      'Obeya checks what it needs on this machine. You need git and one of these: Claude Code, Codex or Gemini (each with your login), or OpenCode; the rest can wait. What installs without admin rights, Obeya installs at a click; for the rest the command is there. Then you create the first canvas.',
     intro: 'What Obeya needs on this machine. What installs without admin rights, Obeya installs at a click; for the rest the command is there.',
     platform: (platform: string) => `Checked on ${platform}. The list checks again when you come back here from a terminal or an installer.`,
     needed: 'needed',
