@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { BadRequest } from './board';
 import { commit, identify, until } from './testing';
 import { board, eachTest, main, manual, runtime, spaces, state, workers } from './workers-fixture';
-import { git } from './git';
+import { git, gitOrNull } from './git';
 
 eachTest();
 
@@ -65,8 +65,7 @@ describe("taking a card's workspace", () => {
     expect(git(second, 'ls-files', '--others', '--exclude-standard')).toBe('new.ts');
     expect(runtime.last.inbox[0]).toContain('already holds earlier work');
     // the copy in the first clone goes: the card's branch is where it works
-    await freed(() => git(first!, 'branch', '--list', branch!) === '');
-    expect(git(first!, 'branch', '--list', branch!)).toBe('');
+    await freed(() => gitOrNull(first!, 'branch', '--list', branch!) === '');
   });
 
   test("the card's change stays complete in another clone that has its commits on a temporary branch too", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { gitTry, gitUnanswered, isAncestor, pastWorktreeRace } from './git';
+import { type GitResult, gitTry, gitUnanswered, isAncestor, pastConfigRace, pastWorktreeRace } from './git';
 
 describe('pastWorktreeRace', () => {
   const race = 'git worktree add --quiet -b obeya/b /ws/b main in /repo: fatal: failed to read .git/worktrees/a1b2c3d4/commondir: Undefined error: 0';
@@ -34,4 +34,46 @@ test('a question git did not answer counts, whether it lists or says yes or no; 
   expect(gitUnanswered()).toBe(before + 1);
   await expect(isAncestor('ssh://nowhere/repo', 'main', 'origin/main', false)).rejects.toThrow('no host nowhere');
   expect(gitUnanswered()).toBe(before + 2);
+});
+
+describe('pastConfigRace', () => {
+  // as git for Windows 2.56 answered on GitHub's runner while another git deleted a branch
+  const warning = "warning: unable to access '.git/config': Permission denied\n";
+  const fatal = 'fatal: unknown error occurred while reading the configuration files\n';
+  const ok: GitResult = { code: 0, stdout: 'main\n', stderr: '' };
+
+  /** The answer to `args` where git first answers `first`, `times` times, then `ok`, and how often it ran. */
+  async function answer(args: string[], first: GitResult, times = 1) {
+    let runs = 0;
+    const r = await pastConfigRace(args, async () => (++runs <= times ? first : ok));
+    return { r, runs };
+  }
+
+  test('a call that could not read the configuration while git replaced it runs again', async () => {
+    expect(await answer(['branch', '--list', 'x'], { code: 128, stdout: '', stderr: warning + fatal })).toEqual({ r: ok, runs: 2 });
+    expect(await answer(['status'], { code: 128, stdout: '', stderr: warning + warning + fatal }, 3)).toEqual({ r: ok, runs: 4 });
+    const fetched = `warning: unable to access 'config': Permission denied\n${fatal}fatal: expected flush after capabilities\n`;
+    expect(await answer(['fetch', '--quiet', 'C:\\ws\\1'], { code: 128, stdout: '', stderr: fetched })).toEqual({ r: ok, runs: 2 });
+  });
+
+  test('a setting or remote that seemed not to be there for that reason is asked for again', async () => {
+    expect((await answer(['config', '--get', 'remote.origin.url'], { code: 1, stdout: '', stderr: warning })).runs).toBe(2);
+    expect((await answer(['remote', 'get-url', 'origin'], { code: 2, stdout: '', stderr: `${warning}error: No such remote 'origin'\n` })).runs).toBe(2);
+    expect((await answer(['config', '--get', 'pull.rebase'], { code: 1, stdout: '', stderr: '' })).runs).toBe(1);
+  });
+
+  test('a call that got further, or failed otherwise, does not run again', async () => {
+    for (const r of [
+      { code: 0, stdout: '', stderr: warning },
+      { code: 1, stdout: 'CONFLICT (content): Merge conflict in a.ts\n', stderr: warning + fatal },
+      { code: 128, stdout: '', stderr: `${warning}${fatal}error: could not apply 1a2b3c4\n` },
+      { code: 128, stdout: '', stderr: 'fatal: not a git repository\n' },
+    ])
+      expect(await answer(['rebase', 'main'], r)).toEqual({ r, runs: 1 });
+  });
+
+  test('a configuration that stays unreadable fails as git says', async () => {
+    const r = { code: 128, stdout: '', stderr: warning + fatal };
+    expect(await answer(['status'], r, 99)).toEqual({ r, runs: 5 });
+  });
 });

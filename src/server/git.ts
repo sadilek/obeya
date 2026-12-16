@@ -200,11 +200,44 @@ export async function gitRun(cwd: string, args: string[], o: { env?: Record<stri
   const call = gitLogins.length ? commandOf(cwd, args) : undefined;
   const login = call && NETWORK.has(call.command ?? '') ? await loginFor(call.dir) : null;
   const env = login ? { ...o.env, ...login.env } : o.env;
-  return spawnOutput([GIT, ...HERE, '-C', cwd, ...(login?.args ?? []), ...args], {
-    ...(o.stdin !== undefined ? { stdin: new Blob([o.stdin]) } : {}),
-    ...(env ? { env: { ...process.env, ...env } } : {}),
-    ...(o.timeout ? { timeout: o.timeout } : {}),
-  });
+  const run = () =>
+    spawnOutput([GIT, ...HERE, '-C', cwd, ...(login?.args ?? []), ...args], {
+      ...(o.stdin !== undefined ? { stdin: new Blob([o.stdin]) } : {}),
+      ...(env ? { env: { ...process.env, ...env } } : {}),
+      ...(o.timeout ? { timeout: o.timeout } : {}),
+    });
+  return process.platform === 'win32' ? pastConfigRace(args, run) : run();
+}
+
+/**
+ * Whether the git call `args` failed only because another git was replacing the repository's
+ * configuration at that moment, which every deleted branch does, and every one made that tracks
+ * another. On Windows the file cannot be opened for that instant: in a clone where branches came and
+ * went without a pause, up to 0.7 % of the calls failed on GitHub's runner (2026-12-16). git gives up
+ * before it has done anything, so the call can run again; `fetch` from such a repository adds a line
+ * of its own. `config` and `remote` go on without the file and answer that nothing is set there.
+ */
+function configBusy(args: string[], r: GitResult): boolean {
+  if (r.code === 0 || r.stdout) return false;
+  const lines = r.stderr.split(/\r?\n/).filter(Boolean);
+  if (!lines.some((l) => CONFIG_UNREADABLE.test(l))) return false;
+  return ['config', 'remote'].includes(commandOf('.', args).command ?? '') || (lines.includes(CONFIG_FATAL) && lines.every((l) => CONFIG_UNREADABLE.test(l) || l === CONFIG_FATAL || l === FETCH_CUT_OFF));
+}
+const CONFIG_UNREADABLE = /^warning: unable to access '[^']*config(\.worktree)?': Permission denied$/;
+const CONFIG_FATAL = 'fatal: unknown error occurred while reading the configuration files';
+const FETCH_CUT_OFF = 'fatal: expected flush after capabilities';
+
+/** The pauses before a call that met `configBusy` runs again, in ms; a file that stays unreadable fails after the last. */
+const CONFIG_RACE_PAUSES = [10, 25, 50, 100];
+
+/** Runs the git call `args` by `run`, again where it met `configBusy`. */
+export async function pastConfigRace(args: string[], run: () => Promise<GitResult>): Promise<GitResult> {
+  for (const pause of CONFIG_RACE_PAUSES) {
+    const r = await run();
+    if (!configBusy(args, r)) return r;
+    await new Promise((done) => setTimeout(done, pause));
+  }
+  return run();
 }
 
 /**
@@ -300,9 +333,19 @@ export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
  * environment as it is now: on Windows each check reads PATH afresh (path.ts).
  */
 export function git(cwd: string, ...args: string[]): string {
-  const r = Bun.spawnSync([GIT, ...HERE, '-C', cwd, ...args], { env: process.env, stderr: 'pipe' });
-  if (r.exitCode !== 0) throw new WorkspaceError(`git ${args.join(' ')} in ${cwd}: ${r.stderr.toString().trim()}`);
-  return r.stdout.toString().trim();
+  const run = (): GitResult => {
+    const r = Bun.spawnSync([GIT, ...HERE, '-C', cwd, ...args], { env: process.env, stderr: 'pipe' });
+    return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+  };
+  let r = run();
+  if (process.platform === 'win32')
+    for (const pause of CONFIG_RACE_PAUSES) {
+      if (!configBusy(args, r)) break;
+      Bun.sleepSync(pause);
+      r = run();
+    }
+  if (r.code !== 0) throw new WorkspaceError(`git ${args.join(' ')} in ${cwd}: ${r.stderr.trim()}`);
+  return r.stdout.trim();
 }
 
 /** `git` in `cwd`, or null where it fails (no repository there, a ref that does not exist). */

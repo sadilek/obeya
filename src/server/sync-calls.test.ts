@@ -62,8 +62,8 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   },
   'forge.ts': { why: "server path, cheap: a pull request's body in a temporary file for gh", calls: { mkdtempSync: 1, rmSync: 1, writeFileSync: 1 } },
   'git.ts': {
-    why: "the git binary is found once as the module loads; the synchronous git() (spawnSync), on this machine only, serves scripts, tests and startup (self-update's headOf); the server's own git goes through gitRun and the async runners on it",
-    calls: { existsSync: 2, spawnSync: 3 },
+    why: "the git binary is found once as the module loads; the synchronous git() (spawnSync), on this machine only, serves scripts, tests and startup (self-update's headOf); the server's own git goes through gitRun and the async runners on it; git() pauses (sleepSync) up to 0.2 s in all on Windows, where another git was replacing the configuration",
+    calls: { existsSync: 2, sleepSync: 1, spawnSync: 3 },
   },
   'git-setup.ts': {
     why: "server path, rare: setting up git or the first commit in a folder the owner chose (setup, a card's new repository) runs git init, add and commit with the server waiting, what was staged kept to put back; a candidate for spawnOutput",

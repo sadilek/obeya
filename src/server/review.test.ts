@@ -19,7 +19,7 @@ import { PrWatcher } from './pr-watcher';
 import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
-import { git, gitRun, useGitLogin } from './git';
+import { git, gitOrNull, gitRun, useGitLogin } from './git';
 
 const URL_ = 'https://github.com/acme/app/pull/5';
 
@@ -859,7 +859,7 @@ describe('approving a review card where work lands on the local main', () => {
     runtime.last.emit({ type: 'tool', name: 'Read', input: {} });
     runtime.last.call('reply', { text: 'No menu entry.' });
     runtime.last.emit({ type: 'idle' });
-    await until(() => git(origin, 'rev-parse', 'contrib').trim() === head);
+    await until(() => gitOrNull(origin, 'rev-parse', 'contrib') === head);
     expect(fake.said.merges).toEqual([]);
   });
 

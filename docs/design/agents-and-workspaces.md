@@ -954,6 +954,14 @@ too long"). Where git takes a worktree off its list and still fails on its folde
 folder itself; a worktree git still lists after failing (one locked, say), a folder that was none of
 its worktrees, and a folder that does not go are failures (2026-12-07).
 
+On Windows a git call also fails where another git is replacing the repository's configuration at
+that moment ("unable to access '.git/config': Permission denied"), which deleting any branch does;
+reading a setting or a remote then answers that there is none. In a clone where branches came and
+went without a pause that was up to 0.7 % of the calls. Obeya runs such a call again, up to four times
+within 0.2 seconds, and only where git gave up before doing anything (2026-12-16). Rejected: having
+every call wait for the branch deletions Obeya knows of, as the agents and the owner delete branches
+in the same repositories too.
+
 ### Resting agents
 
 Every agent session (a card's worker, an idea's exploration agent, a project's agent, the
