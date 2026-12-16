@@ -102,7 +102,10 @@ function startedMs(k: Kernel, pid: number): number | undefined {
 function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'started'> {
   const none = { exe: '', cmd: '', cwd: '', card: '' };
   const h = k.OpenProcess(QUERY_AND_READ, 0, pid) as bigint;
+  // another user's
   if (!h) return none;
+  // opened, so its environment is there to read, unless it is changing or ending just now
+  const untold = { ...none, card: null };
   try {
     const read = (at: bigint, size: number): Buffer | null => {
       if (!at || size <= 0) return null;
@@ -110,9 +113,12 @@ function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'sta
       return k.ReadProcessMemory(h, at, ptr(b), BigInt(size), null) ? b : null;
     };
     const basic = Buffer.alloc(48);
-    if (k.NtQueryInformationProcess(h, 0, ptr(basic), 48, null) !== 0) return none;
-    const params = read(basic.readBigUInt64LE(8) + BigInt(PEB_PARAMS), 8)?.readBigUInt64LE(0);
-    if (!params) return none;
+    if (k.NtQueryInformationProcess(h, 0, ptr(basic), 48, null) !== 0) return untold;
+    const peb = basic.readBigUInt64LE(8);
+    // one of the kernel's own, which has no environment
+    if (!peb) return none;
+    const params = read(peb + BigInt(PEB_PARAMS), 8)?.readBigUInt64LE(0);
+    if (!params) return untold;
     const text = (off: number) => {
       const u = read(params + BigInt(off), 16);
       if (!u) return '';
@@ -120,12 +126,12 @@ function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'sta
     };
     const number = (off: number) => read(params + BigInt(off), 8)?.readBigUInt64LE(0) ?? 0n;
     const size = number(PARAMS.envSize);
-    const env = size <= MAX_ENV ? (read(number(PARAMS.env), Number(size))?.toString('utf16le') ?? '') : '';
+    const env = size <= MAX_ENV ? read(number(PARAMS.env), Number(size))?.toString('utf16le') : undefined;
     // Windows' variables are the same in any case
-    const card = env.split('\0').find((v) => v.toUpperCase().startsWith(`${CARD_VAR}=`));
-    return { exe: text(PARAMS.exe), cmd: text(PARAMS.cmd), cwd: text(PARAMS.cwd), card: card?.slice(CARD_VAR.length + 1) ?? '' };
+    const card = env?.split('\0').find((v) => v.toUpperCase().startsWith(`${CARD_VAR}=`));
+    return { exe: text(PARAMS.exe), cmd: text(PARAMS.cmd), cwd: text(PARAMS.cwd), card: env === undefined ? null : (card?.slice(CARD_VAR.length + 1) ?? '') };
   } catch {
-    return none;
+    return untold;
   } finally {
     k.CloseHandle(h);
   }

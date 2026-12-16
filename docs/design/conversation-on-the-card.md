@@ -343,7 +343,12 @@ in it) whose port a program of the card's listens on: one its agent or app comma
 the card's mark in its environment), one that runs from the workspace, one such a program started,
 or a container that has the workspace mounted, that Compose or a dev container started from it, or
 that carries the label `obeya.card=<card id>`. Obeya itself never counts, though it may run from a
-workspace. Anything else (another card's app, a database of the owner's, Obeya) is refused when
+workspace, nor does what started it. On Windows only a process no younger than another counts as
+what started it: each keeps the ID of a parent long gone, which Windows gives to another program.
+Every line of processes there ends at such a parent, gone since the machine started, so a card's
+app that got its ID would otherwise count as Obeya (2026-12-16). And where Windows does not let
+Obeya read a program's mark (it is changing just then, say), Obeya looks twice more at most before
+it takes the program for another's. Anything else (another card's app, a database of the owner's, Obeya) is refused when
 the worker names it, which hears whose the listener is; it waits up to 3 s for an app just
 starting. Obeya checks again at each probe and opening, and while the app is open: a proxy
 knows for 5 s where the app is, then asks beside passing a request on, after 30 s before it.

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { CARD_VAR } from './card-mark';
-import type { Running } from './folder-processes';
-import { containerOfCard, listenerOf, notOwn, ofCard, parseListeners, parseNetstat } from './listeners';
+import { type Running, startersOf } from './folder-processes';
+import { containerOfCard, listenerOf, listenerOn, type Machine, notOwn, ofCard, parseListeners, parseNetstat, untold } from './listeners';
 import { fakeProgram, removeDir } from './testing';
 
 const running = (pid: number, ppid: number, p: Partial<Running> = {}): Running => ({ pid, ppid, exe: '/usr/bin/node', cmd: 'node', cwd: '/', card: '', ...p });
@@ -28,6 +28,23 @@ describe('whose a listening process is', () => {
     // Obeya runs from the workspace (a scratch one), and what it started is no card's for that
     expect(own([running(4, 1, { cwd: '/ws/a1' }), running(5, 4)], 4, [4])).toBe(false);
     expect(own([running(4, 1, { cwd: '/ws/a1' }), running(5, 4)], 5, [4])).toBe(false);
+  });
+
+  test('Windows gave it the ID of a process long gone: whose that one was, or what it started, says nothing of it', () => {
+    // what started Obeya (4) has ended, and the card's app got its ID
+    const app = [running(4, 3, { started: 200 }), running(3, 4, { card: 'card', started: 300 })];
+    expect([...startersOf(app, 4)]).toEqual([4]);
+    expect(own(app, 3, [...startersOf(app, 4)])).toBe(true);
+    // what started the owner's program (5) has ended, and one of the card's got its ID
+    expect(own([running(3, 1, { card: 'card', started: 300 }), running(5, 3, { started: 200 })], 5)).toBe(false);
+    expect(own([running(3, 1, { card: 'card', started: 300 }), running(5, 3, { started: 400 })], 5)).toBe(true);
+  });
+
+  test('untold where the listing does not say the card of it or of one that started it, Obeya aside', () => {
+    expect(untold([running(5, 1, { card: null })], 5, new Set())).toBe(true);
+    expect(untold([running(4, 1, { card: null }), running(5, 4)], 5, new Set())).toBe(true);
+    expect(untold([running(4, 1, { card: null }), running(5, 4)], 5, new Set([4]))).toBe(false);
+    expect(untold([running(5, 1), running(6, 5, { card: null })], 5, new Set())).toBe(false);
   });
 
   test('a container: by its label, its mounts, the folder Compose or a dev container started it from', () => {
@@ -61,6 +78,27 @@ describe('what listens on a port', () => {
     const out = ['Aktive Verbindungen', '', '  Proto  Lokale Adresse         Remoteadresse          Status           PID', '  TCP    0.0.0.0:5173           0.0.0.0:0              ABHÖREN         10', '  TCP    [::1]:5173             [::]:0                 ABHÖREN         11', '  TCP    192.168.0.5:5173       0.0.0.0:0              ABHÖREN         12', '  TCP    127.0.0.1:5173         127.0.0.1:60000        HERGESTELLT     13', '  TCP    127.0.0.1:51730        0.0.0.0:0              ABHÖREN         14'].join('\r\n');
     expect(parseNetstat(out, 5173)).toEqual({ pids: [10, 11], unnamed: false });
   });
+});
+
+test('a program whose card Windows does not tell is looked at again before it counts as another’s', async () => {
+  /** A machine whose listings say these cards of the program on the port, one after the other, the last from then on. */
+  const machine = (windows: boolean, ...cards: (string | null)[]) => {
+    const m: Machine & { listings: number } = {
+      listings: 0,
+      windows,
+      listeners: async () => ({ pids: [5], unnamed: false }),
+      processes: async () => ({ all: [running(5, 1, { card: cards[Math.min(m.listings++, cards.length - 1)]! })], dirs: ['/ws/a1'], spared: new Set<number>() }),
+      containers: async () => [],
+    };
+    return m;
+  };
+  const whose = async (m: ReturnType<typeof machine>, port: number) => [(await listenerOn(m, '/ws/a1', 'card', port)).state, m.listings];
+  expect(await whose(machine(true, null, 'card'), 1)).toEqual(['own', 2]);
+  expect(await whose(machine(true, null, 'other'), 2)).toEqual(['other', 2]);
+  expect(await whose(machine(true, null), 3)).toEqual(['other', 3]);
+  expect(await whose(machine(true, ''), 4)).toEqual(['other', 1]);
+  // macOS never tells it of its own programs
+  expect(await whose(machine(false, null), 5)).toEqual(['other', 1]);
 });
 
 describe('on this machine', () => {

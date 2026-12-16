@@ -6,7 +6,7 @@
 
 import { realpathSync } from 'node:fs';
 import { CARD_VAR } from './card-mark';
-import { descendants, localProcesses, parsePosix, POSIX_LIST, programName, type Running, runsFrom } from './folder-processes';
+import { ancestry, descendants, localProcesses, parsePosix, POSIX_LIST, programName, type Running, runsFrom, startersOf } from './folder-processes';
 import { remote, sh } from './hosts';
 import { spawnOutput } from './spawn';
 
@@ -19,6 +19,10 @@ export const CARD_LABEL = 'obeya.card';
 const TIMEOUT_MS = 20_000;
 /** How long a listener found to be a card's counts as it while the same processes listen, without listing them all again. */
 const KNOWN_MS = 60_000;
+
+/** How often the processes are listed at most while the listing does not tell a listener's card, and how long after one another. */
+const LOOKS = 3;
+const LOOK_AGAIN_MS = 250;
 
 /** The loopback addresses and those that stand for every address, as `/proc/net/tcp` writes them: what `localhost` reaches. */
 const LINUX_LOCAL = '(00000000|[0-9A-F]{6}7F|0{32}|0{24}01000000|0{16}FFFF0000(00000000|[0-9A-F]{6}7F))';
@@ -80,12 +84,20 @@ export function parseNetstat(out: string, port: number): Listeners {
 /** Whether the process `pid` is `card`'s: one its agent or app command started, or that runs from the folder at `dirs`, or that such a one started. `spared`: what no card started (Obeya itself). */
 export function ofCard(all: Running[], pid: number, card: string, dirs: string[], windows: boolean, spared: Set<number>): boolean {
   const byId = new Map(all.map((p) => [p.pid, p]));
-  const seen = new Set<number>();
-  for (let p = byId.get(pid); p && !spared.has(p.pid) && !seen.has(p.pid); p = byId.get(p.ppid)) {
-    seen.add(p.pid);
+  for (const p of ancestry(byId, pid)) {
+    if (spared.has(p.pid)) return false;
     if (p.card === card || runsFrom(p, dirs, windows)) return true;
-    // macOS keeps its own programs' environment to itself: one that started something of the card's is the card's
+    // one that does not tell its card (macOS's own programs) but started something of the card's is the card's
     if (p.card === null && [...descendants(all, [p.pid])].some((d) => byId.get(d)?.card === card)) return true;
+  }
+  return false;
+}
+
+/** Whether the process `pid`, or one up its line, is one whose card the listing could not tell: it may yet be the card's. */
+export function untold(all: Running[], pid: number, spared: Set<number>): boolean {
+  for (const p of ancestry(new Map(all.map((q) => [q.pid, q])), pid)) {
+    if (spared.has(p.pid)) return false;
+    if (p.card === null) return true;
   }
   return false;
 }
@@ -122,7 +134,7 @@ function parseContainers(out: string): Container[] {
 }
 
 /** A machine's answers to what tells whose a listener is. */
-interface Machine {
+export interface Machine {
   listeners(): Promise<Listeners>;
   /** Its processes, the folder as its links resolve it, and those no card started. */
   processes(): Promise<{ all: Running[]; dirs: string[]; spared: Set<number> }>;
@@ -139,9 +151,7 @@ const here = (path: string, port: number): Machine => {
     processes: async () => {
       const all = await localProcesses();
       // Obeya itself and what started it: no card's app, though a workspace may be the folder it runs from
-      const parent = new Map(all.map((p) => [p.pid, p.ppid]));
-      const spared = new Set<number>();
-      for (let p: number | undefined = process.pid; p && !spared.has(p); p = parent.get(p)) spared.add(p);
+      const spared = startersOf(all, process.pid);
       let real = path;
       try {
         real = realpathSync.native(path);
@@ -178,7 +188,11 @@ const known = new Map<string, { pids: string; at: number }>();
 /** Whose the listener on `port` is, on the machine of the workspace at `workspace` of `card`. */
 export async function listenerOf(workspace: string, card: string, port: number): Promise<Listener> {
   const far = remote(workspace);
-  const machine = far ? there(far, port) : here(workspace, port);
+  return listenerOn(far ? there(far, port) : here(workspace, port), workspace, card, port);
+}
+
+/** As `listenerOf`, by what `machine` answers. */
+export async function listenerOn(machine: Machine, workspace: string, card: string, port: number): Promise<Listener> {
   const { pids, unnamed } = await machine.listeners();
   const key = `${workspace}\n${card}\n${port}`;
   const was = known.get(key);
@@ -187,8 +201,15 @@ export async function listenerOf(workspace: string, card: string, port: number):
   known.delete(key);
   // nothing of the machine's own listens: at most a container's port, which it may not show
   if (!pids.length && !unnamed && !(await machine.containers()).length) return { state: 'none' };
-  const { all, dirs, spared } = await machine.processes();
-  const others = pids.filter((p) => !ofCard(all, p, card, dirs, machine.windows, spared));
+  let { all, dirs, spared } = await machine.processes();
+  const notTheCards = () => pids.filter((p) => !ofCard(all, p, card, dirs, machine.windows, spared));
+  let others = notTheCards();
+  // Windows did not tell of a process whose it is, which may have been changing just then: no reason yet to take it for another's
+  for (let i = 1; i < LOOKS && machine.windows && others.some((p) => untold(all, p, spared)); i++) {
+    await Bun.sleep(LOOK_AGAIN_MS);
+    ({ all, dirs, spared } = await machine.processes());
+    others = notTheCards();
+  }
   if (pids.length && !unnamed && !others.length) {
     if (known.size > 200) known.clear();
     known.set(key, { pids: pids.join(), at: Date.now() });

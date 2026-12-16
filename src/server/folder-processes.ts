@@ -19,7 +19,8 @@ export interface Running {
   cwd: string;
   /**
    * The card it runs for, as its environment says (`CARD_VAR`): '' for none, or where it is another
-   * user's; null where macOS keeps it to itself, as it does for its own programs (`/bin/sh`).
+   * user's; null where it is not told: macOS keeps it to itself for its own programs (`/bin/sh`),
+   * and on Windows the process may have been changing or ending as it was read.
    */
   card: string | null;
   /** On Windows, when it started (ms since the epoch), where that is told: which of two with the same ID a process is (`startedBy`). */
@@ -137,6 +138,17 @@ export function runsFrom(p: Running, dirs: string[], windows: boolean): boolean 
  */
 const startedBy = (p: Running, parent: Running | undefined) => p.started === undefined || parent?.started === undefined || p.started >= parent.started;
 
+/** The process `pid`, the one that started it, and so on up the line, as far as `byId` has them. */
+export function* ancestry(byId: Map<number, Running>, pid: number): Generator<Running> {
+  const seen = new Set<number>();
+  for (let p = byId.get(pid); p && !seen.has(p.pid); ) {
+    seen.add(p.pid);
+    yield p;
+    const parent = byId.get(p.ppid);
+    p = startedBy(p, parent) ? parent : undefined;
+  }
+}
+
 /** The processes `pids` started, and what those started, down the line (`all` tells who started whom). */
 export function descendants(all: Running[], pids: Iterable<number>): Set<number> {
   const byId = new Map(all.map((p) => [p.pid, p]));
@@ -155,15 +167,17 @@ export function descendants(all: Running[], pids: Iterable<number>): Set<number>
   return found;
 }
 
+/** `self` and the processes that started it. */
+export const startersOf = (all: Running[], self: number): Set<number> => new Set([self, ...ancestry(new Map(all.map((p) => [p.pid, p])), self).map((p) => p.pid)]);
+
 /**
  * `self`, the processes that started it, and those it started itself (git in the folder, say;
  * a worker's agent, whose session has ended by the time a folder goes): never ended here.
  */
 export function ownLine(all: Running[], self: number): Set<number> {
-  const byId = new Map(all.map((p) => [p.pid, p]));
-  const own = new Set<number>([self]);
-  for (let p = byId.get(self); p?.ppid && !own.has(p.ppid) && startedBy(p, byId.get(p.ppid)); p = byId.get(p.ppid)) own.add(p.ppid);
-  for (const p of all) if (p.ppid === self && startedBy(p, byId.get(self))) own.add(p.pid);
+  const me = all.find((p) => p.pid === self);
+  const own = startersOf(all, self);
+  for (const p of all) if (p.ppid === self && startedBy(p, me)) own.add(p.pid);
   return own;
 }
 
@@ -173,10 +187,15 @@ export function ownLine(all: Running[], self: number): Set<number> {
  */
 function startedFor(card: string, all: Running[], here: Running[]): Running[] {
   const mine = new Set(here.filter((p) => p.card === card));
-  const untold = new Map(here.filter((p) => p.card === null).map((p) => [p.pid, p]));
+  const untold = new Set(here.filter((p) => p.card === null).map((p) => p.pid));
+  const byId = new Map(all.map((p) => [p.pid, p]));
   for (const p of all) {
     if (p.card !== card) continue;
-    for (let by = untold.get(p.ppid); by && !mine.has(by); by = untold.get(by.ppid)) mine.add(by);
+    const [, ...line] = ancestry(byId, p.pid);
+    for (const by of line) {
+      if (!untold.has(by.pid) || mine.has(by)) break;
+      mine.add(by);
+    }
   }
   return [...mine];
 }
