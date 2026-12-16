@@ -3,7 +3,7 @@
 // whose code does not end them by itself.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runs, startOf } from '../../src/server/process-start';
 import { findTailscale, type NamedEntry, Tailscale } from '../../src/server/tailscale';
@@ -23,7 +23,7 @@ export async function pickPort(givenDir: string | undefined, from: unknown): Pro
   // before its server lets go of it: another staging looking for a port would take it meanwhile
   const kept = was !== undefined && (await reserve(was));
   if (earlier && !stop(earlier)) console.error(`scratch-obeya: the server of ${earlier} (process ${pidIn(earlier)}) still runs after the stop`);
-  for (const p of [...(was ? [was] : []), ...Array.from({ length: 500 }, (_, i) => 4480 + i)]) {
+  for (const p of new Set([...(was ? [was] : []), ...Array.from({ length: 500 }, (_, i) => 4480 + i)])) {
     if (p === 4417 || serverIn(scratchDir(p)) || !((p === was && kept) || claim(p))) continue;
     if (await (p === was ? freed(p) : free(p))) {
       // one whose port went to another meanwhile leaves no dir behind
@@ -207,6 +207,7 @@ function claimOf(p: number) {
 
 /** Claims port `p` for this staging until it ends, unless another staging that still runs has. */
 function claim(p: number): boolean {
+  mkdirSync(machineScratchBase(), { recursive: true });
   // linked in whole, so that another staging never reads a claim without its pid
   const mine = `${claimOf(p)}.${process.pid}`;
   writeFileSync(mine, String(process.pid));
@@ -242,7 +243,11 @@ function dropLeft(p: number, holder: number) {
 
 /** Gives up this staging's claim of port `p`; one another staging made since stays. */
 export function letGo(p: number) {
-  if (pidOf(claimOf(p)) === process.pid) rmSync(claimOf(p), { force: true });
+  try {
+    if (pidOf(claimOf(p)) === process.pid) rmSync(claimOf(p), { force: true, maxRetries: 5, retryDelay: 20 });
+  } catch {
+    // gone or held briefly on Windows: dropLeft removes it once this process has ended
+  }
 }
 
 /**
@@ -267,7 +272,7 @@ export async function freed(p: number) {
 /** Whether a server could listen on port `p` of the loopback and nothing answers there (one listening on every address, say). */
 async function free(p: number) {
   try {
-    Bun.serve({ port: p, hostname: '127.0.0.1', fetch: () => new Response() }).stop(true);
+    await Bun.serve({ port: p, hostname: '127.0.0.1', fetch: () => new Response() }).stop(true);
   } catch {
     return false;
   }

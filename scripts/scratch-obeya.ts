@@ -27,8 +27,8 @@
 // file with the same --code or --binary (`from`) replaces the scratch Obeya staged from them
 // before and takes its port again while that is free; with another --code, the two run side by
 // side. The dir is --dir, else the stage file's `dir`, else obeya-scratch-<port> in
-// /tmp on macOS and Linux and in the system temp folder (%TEMP%) on Windows; the port claims lie
-// beside it.
+// /tmp on macOS and Linux and in %LOCALAPPDATA%\Temp (falling back to %TEMP%) on Windows; the port
+// claims lie beside it.
 // A scratch Obeya ends by itself (`endsItself`, where its code does; design: Scratch Obeyas) once this
 // checkout is gone or on another branch, or once nothing used it for 30 minutes (OBEYA_SCRATCH_IDLE,
 // in seconds, sets another time): no page open, no request, no agent of its own in a turn. --login

@@ -719,7 +719,11 @@ beside the scratch dirs.
 Whether a scratch Obeya still runs is told by its process number together with when that process
 started: on a busy Windows the number of a process that ended goes to another program within
 seconds, which a stop must not end and a restart not wait for. A restart starts the new server only
-once the old process is gone, not when its port is free, which is earlier.
+once the old process is gone, not when its port is free, which is earlier. Port claims live in one
+folder per machine — `/tmp` on macOS and Linux, `%LOCALAPPDATA%\Temp` on Windows (falling back to
+`%TEMP%`), not `%TEMP%` directly, which test runs, shells and sandboxes override per process and
+would otherwise split claims across folders so concurrent stagings collide on the same port. A
+staging that fails after starting its server stops it before exiting.
 
 ### Decisions
 

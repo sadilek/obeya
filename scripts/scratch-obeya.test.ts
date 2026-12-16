@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasSnapshot } from '../src/core/types';
@@ -12,7 +12,8 @@ import { ownerHeaders } from '../src/server/owner';
 import { runs } from '../src/server/process-start';
 import { PATIENCE, removeDir, until } from '../src/server/testing';
 import { worked } from '../src/ui/cardState';
-import { ROOT } from './common';
+import { ROOT, scratchPortIn } from './common';
+import { serverIn } from './scratch/process';
 
 const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));
@@ -30,12 +31,15 @@ async function run(args: string[], more: Record<string, string> = {}) {
 
 type Staged = { url: string; port: number; dir: string; canvas: string; pid: number; checkout: string; from: { stage: string }; endsItself: boolean; cards: Record<string, string>; canvasOf: Record<string, string> };
 
+/** Empty stderr, or bringUp's notice when a busy machine takes more than 15 s to start the server. */
+const slowNotice = /^(?:|scratch-obeya: the server takes long to start(?: \([^)]+\))?; waiting up to 5 min)$/;
+
 /** Stages `stage`, written to `<name>.json`. */
 async function staged(name: string, stage: object, more?: Record<string, string>): Promise<Staged> {
   const file = join(tmp, `${name}.json`);
   writeFileSync(file, JSON.stringify(stage));
   const r = await run([file], more);
-  expect(r).toMatchObject({ err: '', exit: 0 });
+  expect(r).toMatchObject({ err: expect.stringMatching(slowNotice), exit: 0 });
   return JSON.parse(r.out);
 }
 
@@ -47,7 +51,8 @@ let idle: Staged;
 beforeAll(async () => {
   mkdirSync(artifact);
   writeFileSync(join(artifact, 'index.html'), '<h1>First draft</h1>');
-  [shop, idle] = await Promise.all([
+  // wait for both before throwing so afterAll does not run while the other staging is still starting its server
+  const [shopped, idled] = await Promise.allSettled([
     staged('shop', {
       plans: { 'docs/plan/werkzeug.md': '# Werkzeug\n\nG.\n\n## Workstreams\n\n- [ ] **W1:** Konfiguration.\n' },
       canvases: ['Website'],
@@ -65,9 +70,18 @@ beforeAll(async () => {
     }),
     staged('idle', other),
   ]);
+  if (shopped.status === 'fulfilled') shop = shopped.value;
+  if (idled.status === 'fulfilled') idle = idled.value;
+  if (shopped.status === 'rejected') throw shopped.reason;
+  if (idled.status === 'rejected') throw idled.reason;
 }, 60_000 * PATIENCE);
 afterAll(async () => {
-  await Promise.all([shop, idle].filter(Boolean).map((s) => run(['--stop', String(s.port)])));
+  // stop every scratch dir staged in `base`, also after a failed beforeAll where `shop` or `idle` stayed unset
+  const ports = new Set([
+    ...[shop, idle].filter(Boolean).map((s) => s.port),
+    ...readdirSync(base).map(scratchPortIn).filter((p): p is number => p !== undefined),
+  ]);
+  await Promise.all([...ports].map((p) => run(['--stop', String(p), '--force'])));
   await removeDir(tmp);
 }, 30_000 * PATIENCE);
 
@@ -181,13 +195,13 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
   const placeholder = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
   const free = placeholder.port!;
   await placeholder.stop(true);
-  // the Coordinator on Claude, whose usage limit is reached: nothing of it runs (it estimates a started card's files)
-  const own = await staged('act', { port: free, dir, agents: { coordinator: { harness: 'claude' } }, cards: [{ key: 'A', title: 'Export' }] }, { OBEYA_FAKE_LIMIT: 'claude' });
-  const up = Date.now();
-  expect(own).toMatchObject({ port: free, dir });
-  const port = String(own.port);
+  const port = String(free);
   const act = (...a: string[]) => run([...a, '--dir', dir]);
   try {
+    // the Coordinator on Claude, whose usage limit is reached: nothing of it runs (it estimates a started card's files)
+    const own = await staged('act', { port: free, dir, agents: { coordinator: { harness: 'claude' } }, cards: [{ key: 'A', title: 'Export' }] }, { OBEYA_FAKE_LIMIT: 'claude' });
+    const up = Date.now();
+    expect(own).toMatchObject({ port: free, dir });
     // nobody has started it
     const early = await act('--wait', port, 'A', '--timeout', '0.1');
     expect(early).toMatchObject({ exit: 2, out: expect.stringContaining('timeout: 0.1 s passed, and the card is planned') });
@@ -213,7 +227,7 @@ test('--act presses a card\'s buttons, --wait waits for its agent, --restart bri
     expect(await act('--restart', port)).toMatchObject({ exit: 1, err: expect.stringContaining(`port ${port} is the scratch Obeya of ${elsewhere}`) });
     expect(runs(own.pid, up)).toBe(true);
     const restarted = await act('--restart', port, '--force');
-    expect(restarted).toMatchObject({ exit: 0, err: '' });
+    expect(restarted).toMatchObject({ exit: 0, err: expect.stringMatching(slowNotice) });
     const upAgain = Date.now();
     const again = JSON.parse(restarted.out) as Staged;
     expect(again).toMatchObject({ port: own.port, cards: own.cards, checkout: elsewhere });
@@ -242,4 +256,15 @@ test('staging afresh from the same file replaces the scratch Obeya and takes its
   const login = await run(['--login', String(again.port)]);
   expect(login.exit).toBe(1);
   expect(login.err).toMatch(/it ended by itself \(nothing used it for \d+ seconds\); stage it afresh/);
+}, 30_000 * PATIENCE);
+
+test('a staging that fails after starting the server stops it and leaves its folder free to remove', async () => {
+  const dir = join(tmp, 'broken');
+  const file = join(tmp, 'broken.json');
+  writeFileSync(file, JSON.stringify({ dir, cards: [{ key: 'A', title: 'Broken', from: 'missing' }] }));
+  const r = await run([file]);
+  expect(r.exit).toBe(1);
+  expect(r.err).toContain('"from" names missing');
+  expect(serverIn(dir)).toBeUndefined();
+  await removeDir(dir);
 }, 30_000 * PATIENCE);

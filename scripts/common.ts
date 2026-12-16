@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, win32 } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 
 export { alive } from '../plugin/lib/process.ts';
@@ -122,10 +122,16 @@ export const endingIn = (dir: string, end: string) => {
 
 /**
  * The folder scratch Obeyas keep their dirs and port claims in: /tmp on macOS and Linux, as docs
- * and demos name it; on Windows the system temp folder, since Bun reads /tmp there as \tmp on the
- * current drive, which a fresh machine does not have.
+ * and demos name it; on Windows %LOCALAPPDATA%\Temp (falling back to the system temp folder when
+ * LOCALAPPDATA is unset), since Bun reads /tmp there as \tmp on the current drive, which a fresh
+ * machine does not have, and reading %TEMP% would split port claims whenever a process (a test run,
+ * a shell, a sandbox) overrides TEMP/TMP.
  */
-export const machineScratchBase = (platform: NodeJS.Platform = process.platform, temp = tmpdir()) => (platform === 'win32' ? temp : '/tmp');
+export const machineScratchBase = (
+  platform: NodeJS.Platform = process.platform,
+  temp = tmpdir(),
+  env: Record<string, string | undefined> = process.env,
+) => (platform === 'win32' ? (env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, 'Temp') : temp) : '/tmp');
 
 /**
  * Where the scratch dirs lie: there, or in OBEYA_SCRATCH_BASE, for tests whose scratch Obeyas are to

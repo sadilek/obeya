@@ -58,10 +58,12 @@ async function run(...args: string[]) {
   return { out: out.trim(), err: err.trim(), exit };
 }
 
-test('scratch dirs and port claims go under /tmp on macOS and Linux, under the system temp folder on Windows', () => {
-  expect(machineScratchBase('darwin', '/var/folders/xy/T')).toBe('/tmp');
-  expect(machineScratchBase('linux', '/tmp')).toBe('/tmp');
-  expect(machineScratchBase('win32', 'C:\\Users\\dev\\AppData\\Local\\Temp')).toBe('C:\\Users\\dev\\AppData\\Local\\Temp');
+test('scratch dirs and port claims go under /tmp on macOS and Linux, and under LOCALAPPDATA\\Temp on Windows even when TEMP is overridden', () => {
+  const local = { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' };
+  expect(machineScratchBase('darwin', '/var/folders/xy/T', local)).toBe('/tmp');
+  expect(machineScratchBase('linux', '/tmp/obeya-test-1', local)).toBe('/tmp');
+  expect(machineScratchBase('win32', 'C:\\Users\\dev\\AppData\\Local\\Temp\\obeya-test-1', local)).toBe('C:\\Users\\dev\\AppData\\Local\\Temp');
+  expect(machineScratchBase('win32', 'C:\\Windows\\Temp', {})).toBe('C:\\Windows\\Temp');
   // unless a test gives them a folder of their own
   expect(scratchBase()).toBe(base);
   delete process.env.OBEYA_SCRATCH_BASE;
@@ -123,6 +125,28 @@ test('a staging that let go of a port leaves the claim another made since', asyn
   expect(existsSync(claim)).toBe(false);
 }, 10_000 * PATIENCE);
 
+test('two processes with different TEMP directories share the same port claims', async () => {
+  const port = 1_100_000 + process.pid;
+  const claim = join(machineScratchBase(), `obeya-scratch-${port}.claim`);
+  const otherTemp = join(base, 'other-temp');
+  mkdirSync(otherTemp);
+  const p = Bun.spawn([process.execPath, '-e', `
+    const { reserve } = await import(${JSON.stringify(join(import.meta.dir, 'process.ts'))});
+    console.log(await reserve(${port}) ? 'claimed' : 'busy');
+    for await (const _ of process.stdin);
+  `], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', env: { ...process.env, TEMP: otherTemp, TMP: otherTemp, TMPDIR: otherTemp } });
+  try {
+    const chunk = await p.stdout.getReader().read();
+    expect(new TextDecoder().decode(chunk.value).trim()).toBe('claimed');
+    expect(readFileSync(claim, 'utf8')).toBe(String(p.pid));
+    expect(await reserve(port)).toBe(false);
+  } finally {
+    p.stdin.end();
+    await p.exited;
+  }
+  expect(existsSync(claim)).toBe(false);
+}, 15_000 * PATIENCE);
+
 // a junction, as a worktree may be reached on Windows
 test('a checkout reached by another path is the same one', () => {
   const link = join(base, 'link');
@@ -179,7 +203,7 @@ test('--restart starts the new server only once the old one has ended, not when 
   `;
   writeFileSync(join(dir, 'launch.json'), JSON.stringify({ command: [process.execPath, '-e', next], cwd: base, canvases: [], args: [], env: {} }));
   const restarted = await run('--restart', String(port));
-  expect(restarted).toMatchObject({ exit: 0, err: '' });
+  expect(restarted).toMatchObject({ exit: 0, err: expect.stringMatching(/^(?:|scratch-obeya: the server takes long to start; waiting up to 5 min)$/) });
   started.push(program(JSON.parse(restarted.out).pid));
   expect(readFileSync(found, 'utf8')).toBe('ended');
 }, 30_000 * PATIENCE);

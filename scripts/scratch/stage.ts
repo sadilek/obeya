@@ -6,7 +6,7 @@
 
 import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { demoSettingsHere, obeyaHome } from '../../plugin/skills/demo/lib/settings.ts';
 import { type Language, LANGUAGES } from '../../src/core/locale';
@@ -314,50 +314,59 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   const repos = makeRepositories(stage, dir);
   const code = chooseCode(o, dir);
   const server = await startServer(stage, { dir, home, port, repos, code, supervised: !!o.restarts });
-  const done = ({ url, cards, ...rest }: Pick<Staged, 'url' | 'cards'> & Partial<Staged>): Staged => {
-    const { canvas: on, repo, ...more } = rest;
-    const all = { url, port, dir, ...(on ? { canvas: on } : {}), ...(repo ? { repo } : {}), pid: server.pid, log: server.log, checkout, from, endsItself: server.endsItself, cards, ...more };
-    writeFileSync(join(dir, 'staged.json'), JSON.stringify(all, null, 2));
-    return all;
-  };
-  if (stage.setup) return done({ url: (await loginLink(base, home)) ?? `${base}/`, repo: repos.repo, cards: {} });
+  const abortServer = () => stop(dir);
+  process.on('exit', abortServer);
+  try {
+    const done = ({ url, cards, ...rest }: Pick<Staged, 'url' | 'cards'> & Partial<Staged>): Staged => {
+      const { canvas: on, repo, ...more } = rest;
+      const all = { url, port, dir, ...(on ? { canvas: on } : {}), ...(repo ? { repo } : {}), pid: server.pid, log: server.log, checkout, from, endsItself: server.endsItself, cards, ...more };
+      writeFileSync(join(dir, 'staged.json'), JSON.stringify(all, null, 2));
+      process.off('exit', abortServer);
+      return all;
+    };
+    if (stage.setup) return done({ url: (await loginLink(base, home)) ?? `${base}/`, repo: repos.repo, cards: {} });
 
-  const owner = ownerApi(base, home);
-  const allCanvases = (await (await owner('/api/canvases')).json()) as Canvas[];
-  const canvas = allCanvases[0]!.id;
-  const api = async (method: string, path: string, json?: unknown, on = canvas) => {
-    const text = await owner(`/api/c/${on}${path}`, { method, json }).then(
-      (r) => r.text(),
-      (e: Error) => fail(`${e.message} (${JSON.stringify(json)})`),
-    );
-    return text ? JSON.parse(text) : undefined;
-  };
-  if (!stage.setupProposals) await dismissSetupProposals(api, allCanvases);
-  const cards = await createCards(stage, api, canvas, allCanvases);
+    const owner = ownerApi(base, home);
+    const allCanvases = (await (await owner('/api/canvases')).json()) as Canvas[];
+    const canvas = allCanvases[0]!.id;
+    const api = async (method: string, path: string, json?: unknown, on = canvas) => {
+      const text = await owner(`/api/c/${on}${path}`, { method, json }).then(
+        (r) => r.text(),
+        (e: Error) => fail(`${e.message} (${JSON.stringify(json)})`),
+      );
+      return text ? JSON.parse(text) : undefined;
+    };
+    if (!stage.setupProposals) await dismissSetupProposals(api, allCanvases);
+    const cards = await createCards(stage, api, canvas, allCanvases);
 
-  const db = new Database(join(home, 'obeya.db'), { strict: true });
-  db.run('PRAGMA busy_timeout = 10000');
-  const ctx: Context = { stage, dir, home, mainBranch: stage.mainBranch ?? 'main', repos, canvas, ...cards, columns: new Set((db.query('PRAGMA table_info(cards)').all() as { name: string }[]).map((c) => c.name)) };
-  holdGoneHosts(db, ctx);
-  for (const [i, c] of stage.cards.entries()) await writeCard(db, ctx, c, i);
-  if (stage.spent !== undefined) db.query("INSERT INTO spend (canvas_id, session, usd) VALUES ($c, 'staged', $usd)").run({ c: canvas, usd: stage.spent });
-  writePreferences(db, ctx);
-  writeTalk(db, ctx);
-  writeRetrospective(db, ctx);
-  const moves = refreshes(db, ctx, allCanvases);
-  db.close();
-  for (const [on, id, at] of moves) await api('PATCH', `/cards/${id}`, at, on);
-  for (const [kind, at] of [['issue', stage.proposeIssues], ['pr', stage.proposePrs]] as const) if (typeof at === 'object') await api('PATCH', `/entries/${kind}`, at);
-  for (const g of stage.groups ?? []) await api('POST', '/groups', { name: g.name, cards: g.cards.map((k) => ctx.ids[k] ?? fail(`group ${g.name}: card ${k} does not exist`)) });
+    const db = new Database(join(home, 'obeya.db'), { strict: true });
+    db.run('PRAGMA busy_timeout = 10000');
+    const ctx: Context = { stage, dir, home, mainBranch: stage.mainBranch ?? 'main', repos, canvas, ...cards, columns: new Set((db.query('PRAGMA table_info(cards)').all() as { name: string }[]).map((c) => c.name)) };
+    holdGoneHosts(db, ctx);
+    for (const [i, c] of stage.cards.entries()) await writeCard(db, ctx, c, i);
+    if (stage.spent !== undefined) db.query("INSERT INTO spend (canvas_id, session, usd) VALUES ($c, 'staged', $usd)").run({ c: canvas, usd: stage.spent });
+    writePreferences(db, ctx);
+    writeTalk(db, ctx);
+    writeRetrospective(db, ctx);
+    const moves = refreshes(db, ctx, allCanvases);
+    db.close();
+    for (const [on, id, at] of moves) await api('PATCH', `/cards/${id}`, at, on);
+    for (const [kind, at] of [['issue', stage.proposeIssues], ['pr', stage.proposePrs]] as const) if (typeof at === 'object') await api('PATCH', `/entries/${kind}`, at);
+    for (const g of stage.groups ?? []) await api('POST', '/groups', { name: g.name, cards: g.cards.map((k) => ctx.ids[k] ?? fail(`group ${g.name}: card ${k} does not exist`)) });
 
-  return done({
-    url: (await loginLink(base, home, `/c/${canvas}`)) ?? `${base}/c/${canvas}`,
-    canvas,
-    cards: ctx.ids,
-    canvasOf: ctx.canvasOf,
-    ...(code.record ? { record: code.record } : {}),
-    ...(code.replay ? { replay: code.replay } : {}),
-  });
+    return done({
+      url: (await loginLink(base, home, `/c/${canvas}`)) ?? `${base}/c/${canvas}`,
+      canvas,
+      cards: ctx.ids,
+      canvasOf: ctx.canvasOf,
+      ...(code.record ? { record: code.record } : {}),
+      ...(code.replay ? { replay: code.replay } : {}),
+    });
+  } catch (error) {
+    process.off('exit', abortServer);
+    stop(dir);
+    throw error;
+  }
 }
 
 type Canvas = { id: string; name: string };
@@ -674,7 +683,12 @@ async function bringUp(dir: string, port: number, launch: Launch, whySlow = ''):
   // not supervised: a scratch Obeya restarts itself only when asked to
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'OBEYA_SUPERVISED')), ...launch.env };
   const [command, ...first] = launch.command;
-  const server = spawn(command!, [...first, ...launch.canvases, ...launch.args], { cwd: launch.cwd, env, detached: true, stdio: ['ignore', out, out] });
+  let server: ReturnType<typeof spawn>;
+  try {
+    server = spawn(command!, [...first, ...launch.canvases, ...launch.args], { cwd: launch.cwd, env, detached: true, stdio: ['ignore', out, out] });
+  } finally {
+    closeSync(out);
+  }
   server.unref();
   writeFileSync(join(dir, 'server.pid'), String(server.pid));
   let exited: number | null = null;
