@@ -1011,17 +1011,27 @@ export const bytes = (n: number, seed: number) => Uint8Array.from({ length: n },
 export const tag = (c: { number: number }) => cardTag(c.number);
 
 /**
- * Windows counts a thread's CPU time in ticks of about 15.6 ms, coarser than a read of the cards;
- * the clock's time counted the waits for a core with it, which a busy runner made the larger part
- * of a run's cost or a rebuild's, by turns. The CPU cycles the thread ran are exact there, and
- * only their ratios count.
+ * Windows and Linux count the CPU time `process.threadCpuUsage` reads in ticks, of about 15.6 ms
+ * and of 1 to 4 ms, coarser than a read of the cards; the clock's time counted the waits for a
+ * core with it, which a busy runner made the larger part of a run's cost or a rebuild's, by turns.
+ * Exact are the CPU cycles the thread ran on Windows, of which only the ratios count, and the
+ * thread's own clock on Linux. macOS counts exactly by itself.
  */
-const cycles = (() => {
-  if (process.platform !== 'win32') return null;
-  const { symbols } = dlopen('kernel32.dll', { QueryThreadCycleTime: { args: [FFIType.i64, FFIType.ptr], returns: FFIType.i32 } });
-  const out = new BigUint64Array(1);
-  // GetCurrentThread's handle, which stands for the calling thread
-  return () => (symbols.QueryThreadCycleTime(-2n, ptr(out)), Number(out[0]));
+const exact = (() => {
+  if (process.platform === 'win32') {
+    const { symbols } = dlopen('kernel32.dll', { QueryThreadCycleTime: { args: [FFIType.i64, FFIType.ptr], returns: FFIType.i32 } });
+    const out = new BigUint64Array(1);
+    // GetCurrentThread's handle, which stands for the calling thread
+    return () => (symbols.QueryThreadCycleTime(-2n, ptr(out)), Number(out[0]));
+  }
+  if (process.platform === 'linux') {
+    const { symbols } = dlopen('libc.so.6', { clock_gettime: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
+    // seconds and nanoseconds
+    const out = new BigInt64Array(2);
+    const CLOCK_THREAD_CPUTIME_ID = 3;
+    return () => (symbols.clock_gettime(CLOCK_THREAD_CPUTIME_ID, ptr(out)), Number(out[0]) * 1000 + Number(out[1]) / 1e6);
+  }
+  return null;
 })();
 
 /**
@@ -1030,7 +1040,7 @@ const cycles = (() => {
  * in between. Only ratios of such differences, measured on the same machine, say anything.
  */
 export function cpuNow(): number {
-  if (cycles) return cycles();
+  if (exact) return exact();
   const used = process.threadCpuUsage();
   return (used.user + used.system) / 1000;
 }

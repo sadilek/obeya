@@ -244,9 +244,23 @@ test('the archive opened and scrolled: a page of its cards, at its start and far
 
 test('a search through the archive: the first reads it a slice at a time, the server free in between; the next only searches', async () => {
   const board = long.canvas.board;
+  // The unit here is a rebuild that looks at each of its cards afresh, as a slice does. Both ask
+  // the disk for every demo's video and poster: half of a slice's cost on Windows, and up to three
+  // times as much on one of GitHub's runners as on another. `rebuild` keeps what it knows of the
+  // other cards and asks for next to none, so in its units the same slice cost 1.3 to 4.3.
   const units: number[] = [];
-  for (let k = 0; k < 5; k++) units.push(await cpuTime(rebuild(fresh)));
-  const unit = Math.min(...units);
+  const measureUnits = async () => {
+    for (let k = 0; k < 5; k++) {
+      units.push(await cpuTime(async () => {
+        fresh.canvas.board.changed();
+        await heard();
+      }));
+    }
+  };
+  await measureUnits();
+  // nothing the search reads of the cards is kept from the tests before
+  board.changed();
+  await heard();
   // each slice: a page of the archive's rows, and what the search reads of their cards, in CPU time
   // like the unit (the clock's time counted the waits for a core, which a busy runner made the larger part)
   const slices: number[] = [];
@@ -278,10 +292,14 @@ test('a search through the archive: the first reads it a slice at a time, the se
   expect((await search).items.map((i) => i.title)).toEqual(['Card 1234']);
   expect(slices.length).toBeGreaterThan(10);
   expect(between).toBeGreaterThanOrEqual(slices.length - 1);
-  // a slow moment of the machine makes one slice cost more: the typical one counts
-  const typical = slices.sort((a, b) => a - b)[slices.length >> 1]! / unit;
+  await measureUnits();
+  // a slow moment of the machine makes one slice or one unit cost more: the typical one of each
+  // counts (the fastest unit beside the typical slice made a busy machine's slices look dear)
+  const median = (a: number[]) => a.toSorted((x, y) => x - y)[a.length >> 1]!;
+  const typical = median(slices) / median(units);
   if (process.env.OBEYA_SHOW_UNITS) console.log(`${slices.length} slices, typically ${typical.toFixed(2)} units`);
-  expect(typical).toBeLessThan(3);
+  // 0.35 to 1.1 in 2,700 searches on Linux, Windows and macOS, most of them on busy machines
+  expect(typical).toBeLessThan(1.5);
   const words = ['card 9', 'cards few sentences owner'];
   await readsAtMost(ARCHIVE_PAGE + 5, () => board.archived.search(words[0]!, { count: ARCHIVE_PAGE }), []);
   expect(await inUnits(() => board.archived.search(words[n++ % 2]!, { count: ARCHIVE_PAGE }))).toBeLessThan(5);
