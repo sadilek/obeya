@@ -25,9 +25,9 @@ listed there with the demo its agent recorded.
 
 ## How it works
 
-Each card gets its own agent: Claude Code, Codex, Gemini or OpenCode, which also runs local models. The agent works in its own clone or worktree of
-your repository, on this machine or on another one that Obeya reaches over SSH. When it needs a
-decision, it asks on the card. When it is done, it hands over its work with a demo. Usually that is a
+Each card gets its own agent: Claude Code, Codex, Gemini or OpenCode, which also runs local models.
+The agent works in its own clone or worktree of your repository, on this machine or on another one
+that Obeya reaches over SSH. When it needs a decision, it asks on the card. When it is done, it hands over its work with a demo. Usually that is a
 narrated screen recording of the change, or a silent one with subtitles in as many languages as
 you like. When the result is a layout or several variants side by side, the demo is a page to look
 at instead. A report or another file the agent made for you shows beside its conversation. A
@@ -91,7 +91,7 @@ another harness). The chip button among a card's buttons sets harness and model 
 agents work on several machines, the button beside it sets the machine. Or tell Obeya: "start this on
 the gpu-box with Fable".
 When Claude Code or Codex has an update, Obeya offers it at a click; Gemini (the Antigravity
-CLI) keeps itself up to date.
+CLI) keeps itself up to date, and OpenCode you update yourself.
 
 ![An Obeya canvas: a project with its workstreams, one at work and one in the queue. Beside it are a demo and a question waiting for you, a task at work, an approved and a live one, and an idea](site/img/canvas.png)
 
@@ -128,10 +128,15 @@ commercial software. The interface and the voice input work in English and Germa
 | Linux | AppImage for [x64](https://github.com/sadilek/obeya/releases/latest/download/Obeya-Linux-x86_64.AppImage) · [arm64](https://github.com/sadilek/obeya/releases/latest/download/Obeya-Linux-aarch64.AppImage), .deb for [x64](https://github.com/sadilek/obeya/releases/latest/download/obeya_amd64.deb) · [arm64](https://github.com/sadilek/obeya/releases/latest/download/obeya_arm64.deb) |
 
 The app needs neither Bun nor a checkout. On its first start it checks the machine for what Obeya
-needs: [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex/cli)
-or Gemini (the [Antigravity CLI](https://antigravity.google)) with your login, and git. It also
-checks for what can wait: the [GitHub CLI](https://cli.github.com) for pull requests, voice, demos. It installs what it can without admin rights and shows the command for
-the rest. Then it opens your first canvas on one of your repositories.
+needs: git, and one of [Claude Code](https://claude.com/claude-code),
+[Codex](https://developers.openai.com/codex/cli), Gemini (the
+[Antigravity CLI](https://antigravity.google)) and [OpenCode 2](https://opencode.ai/docs), with your
+login. It also checks for what can wait: the [GitHub CLI](https://cli.github.com) for pull requests,
+voice, demos. It installs what it can without admin rights and shows the command for the rest. Then
+it opens your first canvas on one of your repositories.
+
+From the release after 0.17.0 on, the app runs agents on OpenCode and lets you choose the machine
+for a single card. [From source](#from-source) you have both today.
 
 The Windows installer is not signed yet. An application for signing at the SignPath Foundation is
 pending ([code signing policy](https://obeya.si/code-signing/)). Until then SmartScreen warns about
@@ -175,10 +180,10 @@ checkout moves to new code. When `origin` has new commits, the top bar says so a
 them.
 
 - [Bun](https://bun.sh) 1.3.14 or newer (on Linux, older 1.3 releases can hang the canvas).
-- [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex/cli)
-  or Gemini (the [Antigravity CLI](https://antigravity.google)), installed and logged in. One is
-  enough, and they work side by side. Obeya starts it for every
-  agent, and the agents run on your own login.
+- [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex/cli),
+  Gemini (the [Antigravity CLI](https://antigravity.google)) or
+  [OpenCode 2](https://opencode.ai/docs), installed and logged in. One is enough, and they work side by side. Obeya starts it for every
+  agent, and the agents run on your own login. OpenCode with a local model needs no login.
 - git, and the [GitHub CLI](https://cli.github.com) (`gh`, logged in) for repositories whose work
   lands through pull requests.
 - For demos: Node.js 22.18 or newer, a Chromium browser, ffmpeg and uv. "Configuration" →
@@ -247,11 +252,11 @@ A repository's agents can also run on other machines that Obeya reaches over SSH
 lists these machines per repository, each with its SSH target, the directory for the clones, the
 number of clones and the number of agents at once. Obeya clones the repository there and starts
 new cards there when this machine has no free slot. The other machine needs git, Claude Code,
-Codex or Gemini, and whatever the repository's own work needs. Obeya passes Claude's login to each
-agent it starts there and does not leave it on the other machine. The login comes from `claude
-setup-token`, saved as `claude-token` in Obeya's home. Codex and Gemini run on the other machine's
-own logins; signing in to Gemini there takes a click on "Log in" in "Agents and models",
-which opens a terminal that signs in over SSH. Demos recorded there come back to this machine,
+Codex, Gemini or OpenCode, and whatever the repository's own work needs. Obeya passes Claude's login
+to each agent it starts there and does not leave it on the other machine. The login comes from `claude
+setup-token`, saved as `claude-token` in Obeya's home. Codex, Gemini and OpenCode run on the other
+machine's own logins, OpenCode also on the local models there; signing in to Gemini there takes a
+click on "Log in" in "Agents and models", which opens a terminal that signs in over SSH. Demos recorded there come back to this machine,
 which narrates them with its own voice settings. The details are under
 "Hosts" in [`docs/design/agents-and-workspaces.md`](docs/design/agents-and-workspaces.md).
 
