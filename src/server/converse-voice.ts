@@ -1,0 +1,77 @@
+// The voice of the conversation mode: Kokoro on ONNX Runtime, held loaded while a conversation runs
+// (`kokoro.py --serve`), one process per language. It is not the voice of the demo settings: that may
+// be a cloud service, which costs money, or a model that takes seconds for a sentence.
+
+import { converseServe, converseVoice } from '../../plugin/skills/demo/lib/voices.ts';
+import type { Language } from '../core/locale';
+import { which } from './path';
+import { Sidecar } from './voice';
+
+/** What speaks in a conversation; tests give their own. */
+export interface Speaker {
+  /** Loads the voice, which the first time fetches it: `installing` hears about how many megabytes. */
+  ready(language: Language, installing?: (mb: number) => void): Promise<void>;
+  /** `text` as a WAV (base64). */
+  speak(text: string, language: Language): Promise<string>;
+  /** No conversation runs any more: the voice is let go after a while. */
+  rest(): void;
+  stop(): void;
+}
+
+/** uv, which fetches the voice and its Python, is not on this machine. */
+export class NoUv extends Error {}
+
+/** How long the voice stays loaded after a conversation, in case another follows. */
+const REST_MS = 5 * 60_000;
+
+export class KokoroSpeaker implements Speaker {
+  private voices = new Map<Language, Sidecar>();
+  private installs = new Map<Language, Promise<void>>();
+  private resting?: ReturnType<typeof setTimeout>;
+
+  constructor(private home: string) {}
+
+  async ready(language: Language, installing?: (mb: number) => void) {
+    clearTimeout(this.resting);
+    const missing = converseVoice(language, this.home).filter((c) => !c.installed());
+    if (missing.length) {
+      if (!which('uv')) throw new NoUv('uv is missing');
+      installing?.(missing.reduce((n, c) => n + c.mb, 0));
+      // one at a time, also where the mode is turned off and on again meanwhile
+      const running = this.installs.get(language) ?? this.install(language, missing);
+      this.installs.set(language, running);
+      await running.finally(() => this.installs.delete(language));
+    }
+    await this.voice(language).ready();
+  }
+
+  private async install(language: Language, missing: ReturnType<typeof converseVoice>) {
+    for (const c of missing) {
+      console.log(`conversation: installing ${c.label} for ${language} (about ${c.mb} MB)`);
+      await c.install(() => {});
+    }
+  }
+
+  private voice(language: Language): Sidecar {
+    let voice = this.voices.get(language);
+    if (!voice) this.voices.set(language, (voice = new Sidecar('speech', () => converseServe(language, this.home))));
+    return voice;
+  }
+
+  async speak(text: string, language: Language): Promise<string> {
+    const { wav } = await this.voice(language).request({ text });
+    return String(wav);
+  }
+
+  rest() {
+    clearTimeout(this.resting);
+    this.resting = setTimeout(() => this.stop(), REST_MS);
+    this.resting.unref?.();
+  }
+
+  stop() {
+    clearTimeout(this.resting);
+    for (const voice of this.voices.values()) voice.stop();
+    this.voices.clear();
+  }
+}

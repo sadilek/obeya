@@ -1,7 +1,7 @@
 // HTTP and WebSocket for the UI: one API per canvas under /api/c/<canvas>/. The routes stand below
 // by area, each area a function; the pages' WebSockets are pages.ts's, the owner's words said.ts's.
 
-import { tmpdir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
 import { ENTRY_KINDS, type CardAction, type CardPatch, type EntryKind, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
 import { HARNESSES } from '../core/agents';
@@ -34,7 +34,9 @@ import { worker } from '../ui/sw';
 import icon180 from '../ui/logo/apple-touch-icon.png' with { type: 'file' };
 import icon512 from '../ui/logo/icon-512.png' with { type: 'file' };
 import { servePdfjs } from './pdfjs';
-import { Conversations, serveVad } from './converse';
+import { serveVad } from './vad';
+import { type ConverseDeps, Conversations } from './converse';
+import { type ConverseSignal, VAD_BASE } from '../core/converse';
 import { Tailscale } from './tailscale';
 import { agentsView, languageView, ownerLanguage, saveAgents, saveLanguage, saveSwitch, saveTheme, saveWithoutSandbox, switchView, themeView } from './settings';
 import { proposeTags, TagProposals } from './tag-proposal';
@@ -130,6 +132,8 @@ export function serveNarration(narration: NarrationHost) {
 export interface ServeDeps {
   /** What turns the owner's recordings into words. */
   transcriber: Transcriber;
+  /** What the conversation mode hears and speaks with; without it there is none. */
+  converse?: Pick<ConverseDeps, 'transcriber' | 'speaker'>;
   /** What voice in needs on this machine, for the settings sheet. */
   voiceSetup?: VoiceSetup;
   /** Bun's hot reloading of the page, for `--dev`. */
@@ -242,6 +246,8 @@ function pageRoutes() {
     '/sw.js': { GET: () => new Response(`(${worker.toString()})();\n`, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } }) },
     // pdf.js's worker, fonts and decoders, where the page draws a PDF itself (src/ui/pdf.tsx)
     '/pdfjs/*': { GET: (req) => servePdfjs(req) },
+    // the voice activity detection, which the page loads once the conversation mode is turned on (src/ui/ear.ts)
+    [`${VAD_BASE}*`]: { GET: (req: Request) => serveVad(req) },
     // the frame an idea's mock is written into
     '/api/mock-frame': { GET: () => serveMockFrame() },
   });
@@ -982,7 +988,7 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
-  const conversations = new Conversations(transcriber, x.config?.home ?? tmpdir());
+  const conversations = x.converse && new Conversations({ ...x.converse, hold: (busy) => restarter?.hold('conversation', busy ? ['voice'] : []) });
   /** The recordings that arrived whole, for a page that lost the answer. */
   const arrived = new Arrived();
   /**
@@ -1054,17 +1060,24 @@ function voiceRoutes(x: Routing) {
         c.commander.warm();
       }),
     },
-    // the conversation mode (converse.ts): what Obeya says, as long as the page holds it open
-    '/api/c/:canvas/converse': { GET: on((c, req) => conversations.open(c, req.signal)) },
-    // an utterance, with the card or project in view; its answer comes over the stream
-    '/api/c/:canvas/converse/say': {
-      POST: on(async (c, req) => {
-        const q = new URL(req.url).searchParams;
-        conversations.of(c)?.hear(Number(q.get('draft')), await req.blob(), focusOf(req, c), { ended: Number(q.get('ended')) || 0, length: Number(q.get('length')) || 0, ...(q.get('cut') ? { cut: q.get('cut')! } : {}) });
+    // the conversation mode (converse.ts): what Obeya says and does, as long as the page holds it open
+    // under an id of its own, by which its words come back
+    '/api/c/:canvas/converse/:id': {
+      GET: on((c, req) => {
+        if (!conversations) throw new BadRequest('invalid', 'this Obeya has no conversation mode');
+        return conversations.open(c, req.params.id!, req.signal);
       }),
     },
-    '/api/c/:canvas/converse/signal': { POST: on(async (c, req) => void conversations.of(c)?.signal((await fields(req)) as never)) },
-    '/api/c/:canvas/converse/log': { GET: on(() => conversations.logs()) },
+    // an utterance (audio), with the card or project in view; `over`: what Obeya was saying when they spoke into it
+    '/api/c/:canvas/converse/:id/say': {
+      POST: on(async (c, req) => {
+        const q = new URL(req.url).searchParams;
+        const audio = await req.blob();
+        const over = q.get('over');
+        conversations?.of(req.params.id!)?.hear(Number(q.get('draft')), audio, focusOf(req, c), { ended: Number(q.get('ended')) || 0, length: Number(q.get('length')) || 0, ...(over ? { over } : {}) });
+      }),
+    },
+    '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversations?.of(req.params.id!)?.signal((await fields(req)) as unknown as ConverseSignal)) },
     '/api/c/:canvas/command': {
       POST: on(async (c, req) => {
         // `field`: typed into that field of the open card rather than into the Coordinator's sheet
@@ -1123,9 +1136,7 @@ export function serve(served: Served | CanvasRuntime[], port: number, deps: Serv
     // a voice command answers once transcribed and read: with Whisper on a CPU that can take longer than Bun's 10 s
     idleTimeout: 120,
     development: development && { hmr: true, console: true },
-    // what the conversation mode's voice activity detection loads: published packages the browser
-    // fetches by their address alone, nothing of the owner's, so without the session (prototype)
-    routes: { '/vad/*': { GET: (req: Request) => serveVad(req) }, ...guarded(
+    routes: guarded(
       {
         ...pageRoutes(),
         ...accessRoutes(x),
@@ -1141,7 +1152,7 @@ export function serve(served: Served | CanvasRuntime[], port: number, deps: Serv
         ...voiceRoutes(x),
       },
       gate,
-    ) },
+    ),
     fetch: (req: Request, srv: Bun.Server<Socket>) => refusal(req, access.hosts()) ?? access.admit(req, srv, '') ?? notFound(),
     websocket: pages.websocket,
   };

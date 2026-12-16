@@ -716,6 +716,8 @@ export const MIGRATIONS = [
   // the machine a card's agent session ran on (`CardRow.session_host`): known for those at work now, by their workspace
   `ALTER TABLE cards ADD COLUMN session_host TEXT;
    UPDATE cards SET session_host = CASE WHEN COALESCE(workspace, kept_in) LIKE 'ssh://%' THEN substr(COALESCE(workspace, kept_in), 7, instr(substr(COALESCE(workspace, kept_in), 7), '/') - 1) ELSE '' END WHERE session_id IS NOT NULL AND COALESCE(workspace, kept_in) IS NOT NULL;`,
+  // an exchange of the conversation mode (`Talk.aloud`)
+  'ALTER TABLE talk ADD COLUMN aloud TEXT;',
 ];
 
 /** An issue or pull request of a repository's forge that Obeya proposes by itself, as it stood at the last look. */

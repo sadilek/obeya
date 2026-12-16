@@ -1476,6 +1476,12 @@ export interface Talk {
    * (`question` is the words), so Obeya has no reply of its own to them.
    */
   askedIn?: string;
+  /**
+   * Said in the conversation mode, the owner hearing the reply: `command`, words the Coordinator
+   * reads; `answered`, an exchange without it, of which Obeya told one without words of theirs
+   * (`said` empty) by itself.
+   */
+  aloud?: 'command' | 'answered';
 }
 
 /** A card the Coordinator's command created, for its reply to link to it. */

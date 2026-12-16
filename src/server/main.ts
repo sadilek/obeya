@@ -84,6 +84,7 @@ import { Awake } from './awake';
 import { claudeToken, hostName, hostNamed } from './hosts';
 import { serve, serveNarration } from './server';
 import { LocalTranscriber, VoiceIn } from './voice';
+import { KokoroSpeaker } from './converse-voice';
 import { cloudInUse } from './voice-cloud';
 import { VoiceSetup } from './voice-setup';
 import { useLib } from '../../plugin/skills/demo/lib/here.ts';
@@ -267,6 +268,8 @@ const commitOf = () => {
 };
 const scratchFrom = process.env.OBEYA_SCRATCH ? resolve(process.env.OBEYA_SCRATCH) : undefined;
 const transcriber = new VoiceIn(home, new LocalTranscriber(), { lazy: !!scratchFrom });
+/** What speaks in the conversation mode. */
+const speaker = new KokoroSpeaker(home);
 const voiceSetup = new VoiceSetup({ home, local: transcriber.local });
 const forge = process.env.OBEYA_FORGE_FILE ? fileForge(process.env.OBEYA_FORGE_FILE) : routedForge(ghForge, forgejoForge, originOf, (remote) => onGitHub(remote));
 const narration = new NarrationHost({
@@ -439,6 +442,7 @@ function shutdown(code: number) {
   stalls.stop();
   access.release();
   transcriber.stop();
+  speaker.stop();
   narration.stop();
   // the supervisor stays across a restart, and gives the entry up when it ends
   if (!process.env.OBEYA_SUPERVISED) (code === TAKEOVER ? takenOver : release)(home, process.pid);
@@ -479,6 +483,8 @@ const scratch =
       });
 server = serve(canvases, Number(values.port), {
   transcriber,
+  // on this machine, also where dictating goes through a cloud service: it hears every pause in a sentence anew
+  converse: { transcriber: transcriber.local, speaker },
   voiceSetup,
   development: values.dev,
   config,

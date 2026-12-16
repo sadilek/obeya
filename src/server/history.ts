@@ -95,7 +95,7 @@ export class History {
                WHERE e.author = 'owner' AND e.kind IN ('hint', 'answer', 'talk') AND e.at > $since AND c.canvas_id = $c ORDER BY e.at DESC, e.id DESC LIMIT $limit)
              UNION ALL
              SELECT * FROM (SELECT t.at, t.card_id AS cardId, c.title, 'say' AS kind, t.said AS text, t.id AS seq FROM talk t LEFT JOIN cards c ON c.id = t.card_id
-               WHERE t.canvas_id = $c AND t.undone = 0 AND t.after_wait IS NULL AND t.after_answer IS NULL AND t.moved IS NULL AND t.at > $since ORDER BY t.at DESC, t.id DESC LIMIT $limit)
+               WHERE t.canvas_id = $c AND t.undone = 0 AND t.after_wait IS NULL AND t.after_answer IS NULL AND t.moved IS NULL AND t.said != '' AND t.at > $since ORDER BY t.at DESC, t.id DESC LIMIT $limit)
            ) ORDER BY at DESC, seq DESC LIMIT $limit`,
         )
         .all({ c: this.canvasId, since, limit }) as { at: string; cardId: string | null; title: string | null; kind: Utterance['kind']; text: string }[]

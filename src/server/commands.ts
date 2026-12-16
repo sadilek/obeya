@@ -97,6 +97,8 @@ export type Command = (
    * starts, on a project for each workstream it starts.
    */
   on?: RunsOn;
+  /** From words said in the conversation mode (`Input.aloud`): what an agent passes on from its text needs the owner's yes as they do. */
+  aloud?: true;
 };
 
 /** How long a command waits for the harnesses to list their models, the first time. */
@@ -186,6 +188,11 @@ export interface Input {
   task?: boolean;
   /** The message of the open card's conversation the words reply to, or with no card open the message of the sheet (`TalkRef`). */
   replyTo?: number | TalkRef;
+  /**
+   * Said in the conversation mode, where nobody has read what was recognised: what is grave
+   * (`GRAVE`) waits for a spoken yes (`CommanderOptions.aloud`), and the rest is told by voice.
+   */
+  aloud?: true;
   /** The place in the open card's demo video the words are about; only its agent hears of it. */
   spot?: SpotInput;
   /** When the owner said the words, read only now since the usage limit held them (ISO time). */
@@ -247,6 +254,11 @@ export interface CommanderOptions {
   /** The Coordinator's model and effort; another one chosen since takes a new session. */
   agentSetting?: () => AgentSetting;
   /**
+   * The conversation that runs takes a reply to words said aloud: it tells the owner, has them
+   * confirm what is grave, and arms the rest. False with none running.
+   */
+  aloud?: (heard: Heard, card: string | undefined, talk: number | undefined) => boolean;
+  /**
    * Called with what the owner said, so lasting preferences can be learned: a question or remark
    * the Coordinator replied to (`talk`), or a command once it runs; `card` is the one open.
    */
@@ -267,6 +279,8 @@ export interface Session {
   read: number;
   /** Up to where it knows the canvas's history; none before the first command. */
   since?: Mark;
+  /** The latest exchange with the owner it knows of; none before the first command. */
+  talk?: number;
   /** The rules as numbered in the latest message (their ids), for `remember` to name the one it changes. */
   rules: number[];
   /** The command being read; `from`: the card whose agent passed it on. */
@@ -349,6 +363,13 @@ interface Waiting {
   /** The reply line logged in `card`'s conversation, to attach created cards to once the command runs. */
   event?: number;
 }
+
+/**
+ * What goes from words said aloud only with a yes to the question whether it should: what the undo
+ * window is too short for where nobody has read the words. A wait too, as the step taken after it
+ * may be any of these, long after the conversation.
+ */
+const GRAVE: Command['do'][] = ['approve', 'stop', 'delete', 'dismiss', 'discard', 'drop', 'merge', 'configure', 'waitFor'];
 
 /** A command whose undo window ends sooner than this is not offered for undo again. */
 const UNDO_SHOWN_MS = 1000;
@@ -433,7 +454,7 @@ export class Commander {
     const replyTo = card ? this.o.board.quoted(card, input.replyTo)?.id : undefined;
     const quoted = card ? undefined : this.o.board.sheet.quote(input.replyTo);
     // the owner's words stand in the conversation at once, the Coordinator's reply follows once it has read them
-    const talk = this.o.board.sheet.add(transcript, '', { card, images, replyTo: quoted });
+    const talk = this.o.board.sheet.add(transcript, '', { card, images, replyTo: quoted, aloud: input.aloud });
     if (card && said) this.o.board.log(card, 'say', 'owner', said, { images, replyTo });
     const held: Held = { transcript, images, focus, input, at: new Date().toISOString() };
     // A reply to a model question goes straight to the session that asked, even for
@@ -476,11 +497,30 @@ export class Commander {
   /**
    * A reply the owner did not wait for (their words were held, or it takes up a step with no words of
    * theirs, or an agent passed them on): its undo window starts, and it shows as a notice on `card`,
-   * or without one under exchange `talk`, with "Undo" where it has actions.
+   * or without one under exchange `talk`, with "Undo" where it has actions. One to words said aloud
+   * (`aloud`, or their exchange's) goes to the conversation that runs; with none running, what is
+   * grave does not happen. Says which it was.
    */
-  announce(heard: Heard, card: string | undefined, talk?: number) {
-    if (heard.token) this.arm(heard.token);
-    this.o.board.notify({ text: heard.confirm, ...(card ? { cardId: card } : { talk }), ...(heard.token ? { token: heard.token, undoMs: this.delayMs } : {}), ...(heard.wish ? { wish: heard.wish } : {}) });
+  announce(heard: Heard, card: string | undefined, talk?: number, aloud = talk !== undefined && !!this.o.board.sheet.exchange(talk)?.aloud): 'told' | 'aloud' | 'refused' {
+    if (aloud && this.o.aloud?.(heard, card, talk)) return 'aloud';
+    if (aloud && heard.token && this.grave(heard.token)) {
+      this.undo(heard.token);
+      this.o.board.notify({ text: this.o.board.t.voice.needsYes(heard.confirm), ...(card ? { cardId: card } : { talk }) });
+      return 'refused';
+    }
+    this.show(heard, card, talk);
+    return 'told';
+  }
+
+  /** Shows `heard` as a notice and starts its undo window, `ms` long. */
+  show(heard: Heard, card: string | undefined, talk?: number, ms = this.delayMs) {
+    if (heard.token) this.arm(heard.token, ms);
+    this.o.board.notify({ text: heard.confirm, ...(card ? { cardId: card } : { talk }), ...(heard.token ? { token: heard.token, undoMs: ms } : {}), ...(heard.wish ? { wish: heard.wish } : {}) });
+  }
+
+  /** Whether the command that waits as `token` has an action that words said aloud need a yes for. */
+  grave(token: string): boolean {
+    return this.waiting.get(token)?.commands.some((c) => GRAVE.includes(c.do)) ?? false;
   }
 
   /** Reads the words of exchange `talk` and acts on them; nothing when the usage limit kept the Coordinator from reading them. */
@@ -540,7 +580,8 @@ export class Commander {
     const drafted = { ...(decision.wish ? { wish: wish! } : {}), ...(wish && !decision.wish ? { cannot: true as const } : {}) };
     // a proposal is reworked by what the owner said of it in their own words, however the Coordinator put them
     const verbatim = !input.forwarded && !input.after && !input.answered && decision.commands.length === 1 && decision.commands[0]!.do === 'revise';
-    const commands = decision.commands.map((c): Command => {
+    const commands = decision.commands.map((given): Command => {
+      let c: Command = input.aloud ? { ...given, aloud: true } : given;
       // a rule said with a card open has that card as its occasion
       if (c.do === 'remember') return card ? { ...c, card } : c;
       // a new card lands where the owner was on the canvas; a follow-up goes beside the card it follows
@@ -644,10 +685,10 @@ export class Commander {
    * A request the agent of `card` passes on from the owner's words to it (`to_obeya`): read like a
    * command, with the card in focus and the owner's own words beside the agent's, as they were said or typed.
    */
-  forward(card: string, request: string, said?: { text: string; spoken: boolean; task?: boolean }): Promise<Heard> {
+  forward(card: string, request: string, said?: { text: string; spoken: boolean; task?: boolean; aloud?: boolean }): Promise<Heard> {
     // a project's agent passes on what was written in its sheet: Obeya reads it with the project open
     const focus = this.o.board.item(card)?.kind === 'project' ? { project: card } : { card };
-    return this.hear(said?.text ?? request, focus, [], { typed: !said?.spoken, forwarded: request, ...(said?.task ? { task: true } : {}) });
+    return this.hear(said?.text ?? request, focus, [], { typed: !said?.spoken, forwarded: request, ...(said?.task ? { task: true } : {}), ...(said?.aloud ? { aloud: true } : {}) });
   }
 
   /** How long a command waits for undo once armed. */
@@ -656,10 +697,22 @@ export class Commander {
   }
 
   /** Starts the undo window: the owner has the confirmation now. */
-  arm(token: string) {
+  arm(token: string, ms = this.delayMs) {
     const w = this.waiting.get(token);
     if (!w || w.timer) return;
-    const due = Date.now() + this.delayMs;
+    this.runAt(token, w, Date.now() + ms);
+  }
+
+  /** The owner is saying something: the undo window of `token` stays open for at least `ms` more. */
+  postpone(token: string, ms: number) {
+    const w = this.waiting.get(token);
+    if (!w?.timer || w.running || w.due! >= Date.now() + ms) return;
+    clearTimeout(w.timer);
+    this.runAt(token, w, Date.now() + ms);
+  }
+
+  /** Runs the commands at `due`, also where Obeya restarts before. */
+  private runAt(token: string, w: Waiting, due: number) {
     const { commands, said, talk, confirm, card, event } = w;
     this.o.board.sheet.holdCommand(token, due, { commands, ...(said ? { said } : {}), talk, confirm, ...(card ? { card } : {}), ...(event !== undefined ? { event } : {}) } satisfies Waiting);
     this.schedule(token, w, due);
@@ -744,11 +797,6 @@ export class Commander {
   /** Whether commands the owner has the confirmation of wait for "Undo" or run: a restart waits for them. */
   holding(): boolean {
     return [...this.waiting.values()].some((w) => w.timer);
-  }
-
-  /** Which actions a command that waits for its undo window would take, for the conversation mode to have the owner confirm the grave ones first. */
-  actionsOf(token: string): Command['do'][] {
-    return this.waiting.get(token)?.commands.map((c) => c.do) ?? [];
   }
 
   /** The cards as the Coordinator reads them, a line each, with the handover summaries of those that wait: what the conversation mode's answerer knows. */
@@ -944,7 +992,7 @@ export class Commander {
 
   private async takeUp(x: Talk & { then: string; answer: string; question: string; thenPlace?: Place }) {
     const card = this.openCard(x.cardId);
-    const talk = this.o.board.sheet.add('', '', { card, images: x.images, answered: x.id });
+    const talk = this.o.board.sheet.add('', '', { card, images: x.images, answered: x.id, aloud: !!x.aloud });
     const h: Held = {
       transcript: '',
       // the screenshots of the owner's words go with the cards the step creates
@@ -1735,7 +1783,9 @@ export class Commander {
                   ? `${became(t.after)}, and you took up the step you had waited on it for`
                   : t.answered
                     ? `the answer ${answerTag(t.answered)} came in, and you took up the step you had looked it up for`
-                    : `the owner: "${t.said}"`;
+                    : t.aloud === 'answered' && !t.said
+                      ? 'you told them by yourself, aloud'
+                      : `the owner${t.aloud ? ', aloud' : ''}: "${t.said}"`;
                 return `- ${when(t.at)}${open ? ` (with "${open.title}" open)` : ''} ${words} → you: "${t.reply}"${t.undone ? ' (the owner took it back)' : ''}${t.waits?.length ? ` (you wait on ${t.waits.map((w) => `"${w.title}"`).join(', ')} for it)` : ''}${later}`;
               })
               .join('\n')}`
@@ -1747,6 +1797,9 @@ export class Commander {
       const more = steps.length > NEWS_STEPS ? steps.splice(0, steps.length - NEWS_STEPS).length : 0;
       history = steps.length ? [`What happened on the canvas since the owner's last command:\n${more ? `- (${more} earlier steps left out)\n` : ''}${steps.flatMap(step).join('\n')}`] : [];
     }
+    // what a small model answered in the conversation mode meanwhile: a new session has it in its memory
+    const aloud = first ? [] : this.o.board.sheet.aloudSince(s.talk!, REMEMBERED_EXCHANGES);
+    s.talk = this.o.board.sheet.latest(1)[0]?.id ?? 0;
     s.read++;
     s.since = mark;
     const news = this.news.splice(0);
@@ -1780,6 +1833,7 @@ export class Commander {
     return [
       `Now: ${when(now)}.`,
       ...history,
+      ...(aloud.length ? [`What was said in the conversation mode since, which a small model answered in your place (oldest first):\n${aloud.map((t) => `- ${t.said ? `the owner: "${t.said}" → ` : ''}they heard: "${t.reply}"`).join('\n')}`] : []),
       ...news,
       ...(input.answered
         ? [
@@ -1813,6 +1867,7 @@ export class Commander {
             // in reply to a message of the open card's conversation, or of the sheet
             (focused ? replyNote(this.o.board.quoted(focused.id, input.replyTo), 'coordinator') : focus.card ? '' : talkReplyNote(this.o.board.sheet.quote(input.replyTo))).trim(),
           ].filter(Boolean)),
+      ...(input.aloud ? ['They said it in the conversation mode: your confirm or reply is read out to them, so write it as one says it, in one or two short sentences without markdown or card numbers. Before anything like an approval, a stop or a deletion happens, Obeya itself asks them for a yes after your confirm: word that as what you are about to do, and ask nothing.'] : []),
       ...(input.heldSince
         ? [
             input.heldByOutage

@@ -51,6 +51,12 @@ const KOKORO_PACKAGES = [
   'huggingface_hub',
   'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl',
 ];
+/**
+ * Kokoro in German, for the conversation mode (`converseServe`): a fine-tune with the interface of
+ * `KOKORO_MODEL`, trained on espeak-ng's phonemes of a recorded CC0 voice. Pinned to the revision
+ * it was tried with.
+ */
+const KOKORO_GERMAN = { repo: 'crane-local-ai/Kokoro-82M-v1.0-German-ONNX', revision: 'eeccb15741604cdc894053e1f4c72bb56c1a59be', file: 'onnx/model.onnx', voice: 'df_kerstin' };
 /** Qwen3-TTS: a stock speaker from the CustomVoice model, or a clone of a clip with the Base model. */
 export const QWEN3_SPEAKER = 'ryan';
 /**
@@ -152,19 +158,19 @@ function hfHub() {
   return path.join(process.env.HF_HOME || path.join(os.homedir(), '.cache', 'huggingface'), 'hub');
 }
 
-/** The snapshots of a model in the Hugging Face cache, as directories; none for a model never downloaded. */
-function snapshots(repo: string) {
+/** The snapshots of a model in the Hugging Face cache (or the one of `revision`), as directories; none for a model never downloaded. */
+function snapshots(repo: string, revision?: string) {
   const dir = path.join(hfHub(), `models--${repo.replace('/', '--')}`, 'snapshots');
-  return fs.existsSync(dir) ? fs.readdirSync(dir).map((snap) => path.join(dir, snap)) : [];
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((snap) => !revision || snap === revision).map((snap) => path.join(dir, snap)) : [];
 }
 
 /** Whether these files of a model are in one snapshot in the Hugging Face cache; a `*` in a file's name stands for any text, and at least one file must match it. */
-export function hfFilesPresent(repo: string, files: string[]) {
+export function hfFilesPresent(repo: string, files: string[], revision?: string) {
   const matches = (pattern: string) => (name: string) => {
     const [head = '', ...rest] = pattern.split('*');
     return rest.length ? name.startsWith(head) && name.endsWith(rest.at(-1) ?? '') : name === pattern;
   };
-  return snapshots(repo).some((snap) =>
+  return snapshots(repo, revision).some((snap) =>
     files.every((f) => {
       const dir = path.join(snap, path.dirname(f));
       return fs.existsSync(dir) && fs.readdirSync(dir).some(matches(path.basename(f)));
@@ -221,9 +227,9 @@ function pythonEnv(dir: string, packages: string[], label: string, mb: number): 
 
 /** Downloads a model into the Hugging Face cache with a voice's Python: all of it, or the files matching `files`. */
 const hfDownload =
-  (python: string, repo: string, files?: string[]): Component['install'] =>
+  (python: string, repo: string, files?: string[], revision?: string): Component['install'] =>
   (log) =>
-    exec(python, ['-c', `from huggingface_hub import snapshot_download; snapshot_download(${JSON.stringify(repo)}${files ? `, allow_patterns=${JSON.stringify(files)}` : ''})`], log);
+    exec(python, ['-c', `from huggingface_hub import snapshot_download; snapshot_download(${JSON.stringify(repo)}${files ? `, allow_patterns=${JSON.stringify(files)}` : ''}${revision ? `, revision=${JSON.stringify(revision)}` : ''})`], log);
 
 async function download(url: string, file: string, log: (line: string) => void) {
   log(`downloading ${url}`);
@@ -250,13 +256,37 @@ export function speaking(s: DemoSettings): DemoSettings {
   return { ...rest, voice: 'piper' };
 }
 
+const kokoroEnv = (home: string) => pythonEnv(voiceDir('kokoro', home), KOKORO_PACKAGES, 'Kokoro', 450);
+
+/** What the voice of the conversation mode needs installed for `language`: Kokoro, in either. */
+export function converseVoice(language: NarrationLanguage, home = obeyaHome()): Component[] {
+  if (language === 'en') return components({ language, voice: 'kokoro' }, home);
+  const { repo, revision, file, voice } = KOKORO_GERMAN;
+  const files = ['tokenizer.json', file, `voices/${voice}.bin`];
+  return [
+    kokoroEnv(home),
+    {
+      label: PART_WORDS[language].model(repo),
+      mb: 340,
+      installed: () => hfFilesPresent(repo, files, revision),
+      install: hfDownload(voicePython('kokoro', home), repo, files, revision),
+    },
+  ];
+}
+
+/** The command that keeps the conversation mode's voice loaded and speaks line by line (`kokoro.py --serve`). */
+export function converseServe(language: NarrationLanguage, home = obeyaHome()): string[] {
+  const { repo, file, voice, revision } = language === 'de' ? KOKORO_GERMAN : { ...KOKORO_MODEL, voice: KOKORO_VOICE, revision: undefined };
+  return [voicePython('kokoro', home), '-W', 'ignore', lib('kokoro.py'), '--model', repo, ...(revision ? ['--revision', revision] : []), '--file', file, '--voice', voice, '--language', language, '--serve'];
+}
+
 /** What the voice of these settings needs installed; empty for a voice that needs nothing from Obeya. */
 export function components(given: DemoSettings, home = obeyaHome()): Component[] {
   const s = speaking(given);
   if (s.voice === 'kokoro') {
     const files = ['tokenizer.json', KOKORO_MODEL.file, ...KOKORO_MODEL.voices];
     return [
-      pythonEnv(voiceDir('kokoro', home), KOKORO_PACKAGES, 'Kokoro', 450),
+      kokoroEnv(home),
       {
         label: PART_WORDS[s.language].model(KOKORO_MODEL.repo),
         mb: 340,

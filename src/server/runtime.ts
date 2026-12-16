@@ -32,6 +32,8 @@ export type AgentEvent =
   /** The session's id, once it started or resumed, and the model it runs on as the harness names it, where it says. */
   | { type: 'session'; id: string; model?: string; effort?: AgentEffort }
   | { type: 'text'; text: string }
+  /** The next piece of the text a `talker` is writing. */
+  | { type: 'delta'; text: string }
   | { type: 'tool'; name: string; input: Record<string, unknown> }
   /**
    * A tool call was refused without anyone being asked: by a rule of the settings, auto mode's
@@ -151,6 +153,12 @@ export interface AgentSpec {
    * (`withRepoTrust`): the session reads the user's settings alone, none of the repository's.
    */
   untrusted?: boolean;
+  /**
+   * The conversation mode's answerer (converse.ts), where every tenth of a second counts: `system` is
+   * its whole system prompt, it has no tools and reads no settings, thinks nothing over, says its
+   * text as it writes it (`delta`), and nothing of its session is kept. Claude Code only.
+   */
+  talker?: boolean;
   /** Directories of local Claude Code plugins loaded into the session (skills, mainly). */
   plugins?: string[];
   permissionMode?: PermissionMode;
@@ -243,6 +251,8 @@ export interface AgentSession {
   send(text: string, images?: string[]): void;
   /** Has the session go on with another model (its id) from its next turn, where its harness can (Claude Code). */
   switchModel?(model: string): void;
+  /** Cuts off the turn a `talker` is writing, which then ends (`idle`); the session goes on. */
+  interrupt?(): void;
   /** Ends the session after the current step. */
   close(): void;
   /** Settles when the session has ended. */
@@ -616,7 +626,7 @@ export function withToolNews(runtime: AgentRuntime, heard: ToolsHeard): AgentRun
         firstMessage === undefined ? undefined : withNews(firstMessage),
         images,
       );
-      return { send: (text, more) => session.send(withNews(text), more), switchModel: (model) => session.switchModel?.(model), close: () => session.close(), done: session.done };
+      return { send: (text, more) => session.send(withNews(text), more), switchModel: (model) => session.switchModel?.(model), interrupt: () => session.interrupt?.(), close: () => session.close(), done: session.done };
     },
   };
 }

@@ -26,6 +26,7 @@
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@ricky0123/vad-web": "0.0.31",
     "d3-contour": "^4.0.3",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "^6.5.438",
     "playwright-core": "1.66.0",
     "react": "^19.3.1",

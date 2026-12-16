@@ -13,6 +13,7 @@ import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import { type BrowserSession, LINK_PARAM, SESSION_STORED } from '../core/browser-session.ts';
+import { VAD_BASE } from '../core/converse.ts';
 import { jsonInScript } from '../core/frame.ts';
 import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages.ts';
@@ -185,7 +186,7 @@ function signIn(token: string, next: string, stored: string, param: string) {
 }
 
 /** What anyone on this machine may load: the page without anything of the owner's in it, and what it is made of. */
-const PAGE = new Set(['/', '/c/*', '/pdfjs/*', '/api/mock-frame']);
+const PAGE = new Set(['/', '/c/*', '/pdfjs/*', `${VAD_BASE}*`, '/api/mock-frame']);
 
 export class Owner {
   readonly key: string;

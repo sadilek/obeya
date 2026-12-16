@@ -83,6 +83,8 @@ const de = {
     nothingHeard: 'Ich habe nichts gehört.',
     couldNotRead: (why: string) => `Ich konnte das nicht lesen. ${why}`,
     cloudFailed: (service: string, why: string) => `${service} hat die Aufnahme nicht erkannt (${why}).`,
+    /** An order from words said aloud that needs a spoken yes, with no conversation running to ask for it. */
+    needsYes: (confirm: string) => `Nicht ausgeführt, dafür fehlt dein „Ja“: ${confirm} Sag es im Gesprächsmodus noch einmal oder klick es auf der Karte an.`,
     interrupted: 'Obeya startete neu, bevor ich das gelesen hatte. Bitte noch einmal.',
     /** The usage limit keeps the Coordinator from reading the words: it reads them by itself once it lifts. */
     held: (when: string) => `Das Nutzungslimit ist erreicht. Ich lese das ${when} von selbst.`,
@@ -779,6 +781,7 @@ const en: Messages = {
     nothingHeard: 'I heard nothing.',
     couldNotRead: (why: string) => `I could not read that. ${why}`,
     cloudFailed: (service: string, why: string) => `${service} did not transcribe the recording (${why}).`,
+    needsYes: (confirm: string) => `Not done, it needs your “yes”: ${confirm} Say it again in conversation mode, or click it on the card.`,
     interrupted: 'Obeya restarted before I had read that. Please say it again.',
     held: (when: string) => `The usage limit is reached. I will read this by myself ${when}.`,
     heldOutage: (when: string) => `Claude cannot be reached right now, usually an outage at Anthropic (status.claude.com). I will read this by myself ${when}.`,

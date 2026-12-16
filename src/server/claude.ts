@@ -117,7 +117,12 @@ export const sdkRuntime: AgentRuntime = {
     let stderr = '';
     const q = query({
       prompt: inbox,
-      options: {
+      options: spec.talker ? {
+        ...talkerOptions(spec),
+        abortController: abort,
+        ...(claude ? { pathToClaudeCodeExecutable: claude } : {}),
+        spawnClaudeCodeProcess: spawnHere((text) => (stderr = stderrTail(stderr, text))),
+      } : {
         cwd: there ? there.path : spec.cwd,
         abortController: abort,
         ...(claude ? { pathToClaudeCodeExecutable: claude } : {}),
@@ -192,6 +197,9 @@ export const sdkRuntime: AgentRuntime = {
           else if (m.type === 'system' && m.subtype === 'model_refusal_fallback') {
             if (m.scope !== 'local') spec.onEvent({ type: 'switched', from: m.original_model, to: m.fallback_model });
           }
+          else if (m.type === 'stream_event') {
+            if (m.event.type === 'content_block_delta' && m.event.delta.type === 'text_delta') spec.onEvent({ type: 'delta', text: m.event.delta.text });
+          }
           else if (m.type === 'rate_limit_event') limits = m.rate_limit_info;
           else if (m.type === 'system' && m.subtype === 'permission_denied') {
             if (!m.agent_id) spec.onEvent({ type: 'denied', name: m.tool_name, input: inputs.get(m.tool_use_id) ?? {}, by: deniedBy(m.decision_reason_type), ...(m.decision_reason?.trim() ? { reason: m.decision_reason.trim() } : {}) });
@@ -228,6 +236,7 @@ export const sdkRuntime: AgentRuntime = {
       send: (text, images) => void inbox.push(text, images),
       // a switch that fails (a model the account lacks) leaves the model it has
       switchModel: (model) => inbox.hold(q.setModel(model).catch((e: unknown) => console.error(`switching the session to ${model}:`, messageOf(e)))),
+      ...(spec.talker ? { interrupt: () => void q.interrupt().catch(() => {}) } : {}),
       close: () => {
         inbox.end();
         abort.abort();
@@ -236,6 +245,20 @@ export const sdkRuntime: AgentRuntime = {
     };
   },
 };
+
+/** The session of a talker (`AgentSpec.talker`): its prompt and nothing else, its text in pieces as it is written. */
+const talkerOptions = (spec: AgentSpec): Options => ({
+  cwd: spec.cwd,
+  ...(spec.model ? { model: spec.model } : {}),
+  systemPrompt: spec.system,
+  tools: [],
+  settingSources: [],
+  strictMcpConfig: true,
+  persistSession: false,
+  includePartialMessages: true,
+  thinking: { type: 'disabled' },
+  env: { ...cleanEnv(), ...spec.env },
+});
 
 /** The question Claude Code asks once the safeguards of the session's model flagged the conversation: whether to go on with another. */
 const MODEL_DIALOG = 'refusal_fallback_prompt';

@@ -15,9 +15,9 @@ export type TalkLookUp = { question: string; about: string | null };
  * What an exchange with the Coordinator holds beside its words and reply (`Talk`): the card the
  * words were said on, the question looked up for them, their screenshots, the message they reply
  * to, the wait (`after`) or the answer (`answered`) the Coordinator took them up after, the project
- * sheet they were asked in.
+ * sheet they were asked in, whether they were said in the conversation mode.
  */
-export type NewTalk = { card?: string | null; lookUp?: TalkLookUp; images?: string[]; replyTo?: TalkRef; after?: TalkAfter; askedIn?: string; answered?: number };
+export type NewTalk = { card?: string | null; lookUp?: TalkLookUp; images?: string[]; replyTo?: TalkRef; after?: TalkAfter; askedIn?: string; answered?: number; aloud?: boolean };
 
 /**
  * How the Coordinator replies (`Sheet.reply`): the question it looks up, what a draft for Obeya's
@@ -60,10 +60,10 @@ export class Sheet {
    * Records an exchange with the Coordinator, without its reply (`''`) while it reads the words;
    * returns its id.
    */
-  add(said: string, reply: string, { card = null, lookUp, images = [], replyTo, after, askedIn, answered }: NewTalk = {}): number {
+  add(said: string, reply: string, { card = null, lookUp, images = [], replyTo, after, askedIn, answered, aloud }: NewTalk = {}): number {
     const { id } = this.db
       .query(
-        'INSERT INTO talk (canvas_id, at, said, reply, card_id, question, about, images, reply_to, after_wait, asked_in, after_answer) VALUES ($c, $at, $said, $reply, $cardId, $question, $about, $images, $replyTo, $after, $askedIn, $answered) RETURNING id',
+        'INSERT INTO talk (canvas_id, at, said, reply, card_id, question, about, images, reply_to, after_wait, asked_in, after_answer, aloud) VALUES ($c, $at, $said, $reply, $cardId, $question, $about, $images, $replyTo, $after, $askedIn, $answered, $aloud) RETURNING id',
       )
       .get({
         c: this.canvasId,
@@ -78,9 +78,24 @@ export class Sheet {
         after: after ? JSON.stringify(after) : null,
         askedIn: askedIn ?? null,
         answered: answered ?? null,
+        aloud: aloud ? 'command' : null,
       }) as { id: number };
     this.changed();
     return id;
+  }
+
+  /**
+   * What was said in the conversation mode: the owner's words (none where Obeya told something by
+   * itself) and what they heard, or were cut off in. They heard it, so it does not wait unread.
+   */
+  addAloud(said: string, reply: string) {
+    this.db.query("INSERT INTO talk (canvas_id, at, said, reply, aloud) VALUES ($c, $at, $said, $reply, 'answered')").run({ c: this.canvasId, at: now(), said, reply });
+    this.changed();
+  }
+
+  /** What was said in the conversation mode without the Coordinator after exchange `id`, at most the latest `limit`, oldest first. */
+  aloudSince(id: number, limit: number): Talk[] {
+    return (this.db.query("SELECT * FROM talk WHERE canvas_id = $c AND aloud = 'answered' AND id > $id ORDER BY id DESC LIMIT $limit").all({ c: this.canvasId, id, limit }) as TalkRow[]).reverse().map(toTalk);
   }
 
   /** An exchange of no one's in the sheet, `reply` saying the card moved to another canvas. */
@@ -389,6 +404,7 @@ interface TalkRow {
   after_answer: number | null;
   then_place: string | null;
   reply_only: number | null;
+  aloud: 'command' | 'answered' | null;
 }
 
 const toTalk = (r: TalkRow): Talk => ({
@@ -422,6 +438,7 @@ const toTalk = (r: TalkRow): Talk => ({
   ...(r.then_step ? { then: r.then_step } : {}),
   ...(r.after_answer ? { answered: r.after_answer } : {}),
   ...(r.reply_only ? { replyOnly: true } : {}),
+  ...(r.aloud ? { aloud: r.aloud } : {}),
 });
 
 /**

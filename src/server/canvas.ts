@@ -31,7 +31,7 @@ import { DEMO_LOOK_MS } from './shared-pages';
 import { fromJson, toJson, type StoredContribution } from './row';
 import type { ChangeRoute } from '../core/types';
 import { MAX_MESSAGE_CHARS } from '../core/types';
-import { type Command, Commander, type Executed, reaches } from './commands';
+import { type Command, Commander, type Executed, type Heard, reaches } from './commands';
 import type { Config } from './config';
 import type { Store } from './db';
 import { Entries, type EntryRepo } from './entries';
@@ -73,6 +73,7 @@ import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf, oneLine } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
+import { Answerer } from './answerer';
 
 export type { CanvasConfig, RepoConfig };
 
@@ -233,6 +234,9 @@ const WAKE_EVERY_MS = 15_000;
 /** How many archived cards a proposal for a site's tags reads at a time, until its brief is full. */
 const TAG_ARCHIVE_PAGE = 100;
 
+/** The setting that names the cards `saidAloud` gives. */
+const SAID_ALOUD = 'said_aloud';
+
 /** What waits while a card's new repository is about to be made (`NewRepo.due`): every other way on. */
 const DUE_REFUSES: CardAction['action'][] = ['start', 'force', 'build', 'planDoc', 'splitOff', 'prototype', 'snooze', 'startAt', 'accept'];
 
@@ -244,6 +248,14 @@ const BOARD_ONLY: CardAction['action'][] = ['agent', 'machine', 'name', 'dequeue
 
 /** The card's repository does not run on the canvas: nothing goes to its agents (`Item.repoDown`). */
 const repoDown = (card: Pick<Item, 'repo'>) => new BadRequest('repoDown', `the repository ${card.repo} of the card does not run on this canvas`);
+
+/** The conversation of the conversation mode, as the canvas tells it what came of words said in it. */
+export interface Listener {
+  /** The Coordinator's reply to words said aloud (`CommanderOptions.aloud`). */
+  reply: (heard: Heard, card: string | undefined, talk: number | undefined) => boolean;
+  /** The answer to a question asked aloud was looked up. */
+  answered: (question: string, answer: string) => void;
+}
 
 export class CanvasRuntime {
   readonly board: Board;
@@ -292,7 +304,9 @@ export class CanvasRuntime {
   /** Set while the canvas leaves the configuration: called once its agents paused and it stopped. */
   private retiring: (() => void) | null = null;
   /** What the owner last said or typed to each card's agent, for the Coordinator to read beside a request the agent passes on. */
-  private said = new Map<string, { text: string; spoken: boolean }>();
+  private said = new Map<string, { text: string; spoken: boolean; aloud?: boolean }>();
+  /** The conversation that runs on the canvas, if one does (converse.ts). */
+  private conversation?: Listener;
   /** Cards the owner is writing in, with their text before; a pause in typing hands it to the learner. */
   private writing = new Map<string, { before: string; timer: ReturnType<typeof setTimeout> }>();
   /**
@@ -481,6 +495,7 @@ export class CanvasRuntime {
         clearTimeout(this.writing.get(cardId)?.timer);
         this.writing.delete(cardId);
         this.said.delete(cardId);
+        this.markAloud(cardId, false);
       },
     });
     this.explorers.resumeAll();
@@ -503,6 +518,7 @@ export class CanvasRuntime {
         if (this.commander.answerIn(talk)) return;
         // asked in a project's sheet, the question went to its project agent without Obeya reading it
         const asked = board.sheet.exchange(talk);
+        if (asked?.aloud) this.conversation?.answered(question, answer);
         const sheet = asked?.askedIn;
         const project = sheet ? board.item(sheet)?.title : undefined;
         // which conversation it stands in: a bare „ja“ there answers it, one in another does not
@@ -522,6 +538,7 @@ export class CanvasRuntime {
       execute: (c) => this.run(c),
       imageFiles: this.imageFiles,
       lookUp: (talk) => this.answers.lookUp(talk),
+      aloud: (heard, card, talk) => this.conversation?.reply(heard, card, talk) ?? false,
       onOwnerInput: (card, kind, text, reply) => this.learner.learn((card && board.item(card)) || null, kind, text, { reply }),
       ...(deps.config ? { config: deps.config } : {}),
       canvases: () => (deps.canvases?.() ?? []).filter((c) => c !== this).map((c) => ({ id: c.id, name: c.board.canvas.name, machines: c.board.canvas.repos[0]?.machines })),
@@ -1781,16 +1798,16 @@ export class CanvasRuntime {
    * words on its handover, a question once its work is done, a note held for the agent that takes on
    * a planned card). The agent passes on what asks Obeya for something (`to_obeya`).
    * `replyTo`: the message of the card's conversation the words reply to; `spot`: the place in the
-   * card's demo video they are about.
+   * card's demo video they are about; `aloud`: said in the conversation mode.
    */
-  tell(cardId: string, text: string, images: string[], spoken: boolean, replyTo?: number, spot?: SpotInput) {
+  tell(cardId: string, text: string, images: string[], spoken: boolean, replyTo?: number, spot?: SpotInput, aloud = false) {
     const card = this.board.item(cardId);
     if (!card) throw new BadRequest('unknownCard', 'unknown card');
     // a planned card holds the words for the agent that takes it on
     if (!agentListens(card) && !holdsNotes(card)) throw new BadRequest('noAgent', 'no agent works on this card');
     const said = { text, spoken, ...(images.length ? { images } : {}), ...(replyTo ? { replyTo } : {}) };
     // the agent passes a request on in its words; the Coordinator reads the owner's own beside them
-    this.said.set(cardId, { text, spoken });
+    this.heardOn(cardId, { text, spoken, ...(aloud ? { aloud } : {}) });
     if (card.kind === 'question') return this.act(cardId, { action: 'ask', ...said });
     if (card.state === 'idea') return this.act(cardId, { action: 'discuss', ...said });
     if (card.state === 'proposal') {
@@ -1799,6 +1816,38 @@ export class CanvasRuntime {
     }
     if (card.state === 'waiting' && card.need === 'question') return this.act(cardId, { action: 'answer', ...said, ...(spot ? { spot } : {}) });
     return this.act(cardId, { action: 'message', ...said, ...(spot ? { spot } : {}) });
+  }
+
+  /** The owner's latest words to a card's agent. */
+  private heardOn(cardId: string, said: { text: string; spoken: boolean; aloud?: boolean }) {
+    this.said.set(cardId, said);
+    this.markAloud(cardId, !!said.aloud);
+  }
+
+  /**
+   * The cards whose owner's latest words were said in the conversation mode, kept in the database: an
+   * agent may pass on an approval from them only after a restart, and it needs the owner's yes then too.
+   */
+  private saidAloud(): string[] {
+    return JSON.parse(this.board.setting(SAID_ALOUD) ?? '[]') as string[];
+  }
+
+  private markAloud(cardId: string, aloud: boolean) {
+    const before = this.saidAloud();
+    if (before.includes(cardId) !== aloud) this.board.setSetting(SAID_ALOUD, JSON.stringify(aloud ? [...before, cardId] : before.filter((c) => c !== cardId)));
+  }
+
+  /** A small model on the Claude login that answers in the conversation mode, as `system` tells it. */
+  answerer(system: string): Answerer {
+    return new Answerer(this.deps.runtime, system);
+  }
+
+  /** A conversation begins on the canvas; what it returns ends it. */
+  converse(listener: Listener): () => void {
+    this.conversation = listener;
+    return () => {
+      if (this.conversation === listener) this.conversation = undefined;
+    };
   }
 
   /**
@@ -1819,11 +1868,13 @@ export class CanvasRuntime {
     // waits to take is Obeya's
     const card = this.board.item(cardId);
     const task = !steps.length && card && card.state !== 'proposal' && taskAuthor(card) !== 'outside' && (card.body.trim() || (!card.contribution && card.title.trim()));
-    const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: false } : task ? { text: task, spoken: false, task: true } : undefined);
+    const said = this.said.get(cardId) ?? (before ? { text: before.text, spoken: this.saidAloud().includes(cardId), aloud: this.saidAloud().includes(cardId) } : task ? { text: task, spoken: false, task: true, aloud: this.saidAloud().includes(cardId) } : undefined);
     const later = steps.length ? ` Obeya itself takes these steps once your card ${steps.map((w) => `${reaches(w.state)}: ${w.then.replace(/[.\s]+$/, '')}`).join('; ')}. If you asked for one of them, it is not missing: leave it to Obeya.` : '';
     if (!said) return `${NOTHING_PASSED} the owner has said nothing on your card. to_obeya passes on the owner's own words.${later}`;
     const h = await this.commander.forward(cardId, request, said);
-    this.commander.announce(h, cardId);
+    const went = this.commander.announce(h, cardId, undefined, !!said.aloud);
+    if (h.token && went === 'refused') return `${NOTHING_PASSED} the owner said these words in the conversation mode, where this needs their spoken yes, and the conversation is over. Obeya told them how to confirm it; do not pass it on again.`;
+    if (h.token && went === 'aloud') return `${h.confirm} (Obeya tells the owner by voice and, where it approves, stops or deletes something, first asks them to confirm it: it has not happened yet.)`;
     // the agent learns what the owner finds under the answer
     if (h.wish) return `${h.confirm} (A draft for Obeya's makers opened for the owner to check and send on GitHub.)`;
     if (h.cannot) return `${h.confirm} (Obeya lacks this; under this answer the owner finds a link to send it to Obeya's makers as a wish.)`;
@@ -2023,7 +2074,7 @@ export class CanvasRuntime {
         return this.answers.ask(cardId, text.trim(), { images, spoken: !!a.spoken, replyTo });
       case 'consult': {
         // the agent passes a request on in its words; the Coordinator reads the owner's own beside them
-        this.said.set(cardId, { text: text.trim(), spoken: !!a.spoken });
+        this.heardOn(cardId, { text: text.trim(), spoken: !!a.spoken });
         const ids = Array.isArray(a.images) ? a.images.filter((i): i is string => typeof i === 'string') : [];
         return void this.answers.askProject(cardId, text.trim(), ids, a.replyTo);
       }
@@ -2280,7 +2331,7 @@ export class CanvasRuntime {
    * A card the owner's command made: one for later waits until then, a time that passed in the undo
    * window starting it now; one to start goes to the Coordinator. Its id.
    */
-  private created(cardId: string, c: Pick<Extract<Command, { do: 'newCard' }>, 'until' | 'start' | 'spoken' | 'on'>): string {
+  private created(cardId: string, c: Pick<Extract<Command, { do: 'newCard' }>, 'until' | 'start' | 'spoken' | 'on' | 'aloud'>): string {
     this.madeBy(cardId, c);
     this.chooseNew(cardId, c.on);
     if (c.until && Date.parse(c.until) > Date.now()) this.snooze(cardId, c.until);
@@ -2289,7 +2340,8 @@ export class CanvasRuntime {
   }
 
   /** The first line of a card the owner's command made: whether their words were spoken or typed. */
-  private madeBy(cardId: string, c: { spoken?: boolean }) {
+  private madeBy(cardId: string, c: { spoken?: boolean; aloud?: true }) {
+    if (c.aloud) this.markAloud(cardId, true);
     const { voice } = this.board.t;
     this.board.log(cardId, 'state', 'owner', c.spoken ? voice.createdSpoken : voice.created);
   }
@@ -2350,6 +2402,7 @@ export class CanvasRuntime {
       case 'feedback':
       case 'answer':
       case 'revise':
+        if (c.aloud) this.heardOn(c.card, { text: c.text, spoken: true, aloud: true });
         return done(this.act(c.card, { action: c.do === 'note' || c.do === 'feedback' ? 'message' : c.do, text: c.text, spoken: c.spoken ?? true, ...(c.images ? { images: c.images } : {}) }));
       case 'prototype':
         return this.act(c.card, { action: 'prototype', text: c.text }) as string[] | undefined;
