@@ -3,10 +3,11 @@
 // with them), and the settings saved on their own (models, voice, demos, language). The server's
 // own settings come from its command line and show read-only.
 
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type DemoSettings, type DemoSettingsView, type DemoSpaceView, type DemoVoiceCheck, type Language, type NarrationLanguage, type PageTags, type SetupCheck, type Theme, THEMES, type VoiceKind, type VoiceSetupView } from '../core/types';
 import { AGENT_ROLES, type AgentRole, HARNESSES, unsandboxed } from '../core/agents';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type ConfigChecked, type ConfigProblem, type ConfigView, changedFiles, commandLines, type DemoSite, type PersonalSiteView, type SiteSetupJob, type TagProposalJob, type HostConfig, type RepoConfig, type RepoSettings, type RepoTrust, type RepoValues, type ResolvedCanvas, type SettingsShared, type SettingValue, layerSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, START_FAILED } from '../core/config';
+import { diffLength } from '../core/diff';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { knownLanguage, LANGUAGES } from '../core/locale';
 import { AccessSection } from './access';
@@ -2783,15 +2784,21 @@ function TrustCommands({ path, trust, onDone }: { path: string; trust: RepoTrust
   );
 }
 
-/** A file this long is folded to its name: in full it would push the button and the settings below it out of reach. */
-const LONG_FILE = 40;
+/** A file whose diff shows more lines than this is folded to its name: in full it would push the button and the settings below it out of reach. */
+const LONG_DIFF = 40;
 
-/** A file that waits for trust with the commands it belongs to: its text as last trusted (`was`) against now, a long one behind its name. */
-function TrustFile({ file, was, now }: { file: string; was?: string; now?: string }) {
+/**
+ * A file that waits for trust with the commands it belongs to: its text as last trusted (`was`)
+ * against now, behind its name where that shows many lines. A small change in a long file is not
+ * folded: the owner sees what they trust.
+ */
+export function TrustFile({ file, was, now }: { file: string; was?: string; now?: string }) {
   const [before, after] = [was?.split('\n') ?? [], now?.split('\n') ?? []];
-  const lines = Math.max(before.length, after.length);
-  const long = lines > LONG_FILE;
-  const [open, setOpen] = useState(!long);
+  const { shown, changed } = useMemo(() => diffLength(before, after), [was, now]);
+  const long = shown > LONG_DIFF;
+  const [unfolded, setUnfolded] = useState(false);
+  // only a file with a row to unfold it is ever folded, also once its text changed while the dialog is open
+  const open = !long || unfolded;
   const name = (
     <>
       <span className="d-name">{file}</span>
@@ -2801,10 +2808,10 @@ function TrustFile({ file, was, now }: { file: string; was?: string; now?: strin
   return (
     <div className="c-trust-file">
       {long ? (
-        <button className="c-trust-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button className="c-trust-fold" aria-expanded={open} onClick={() => setUnfolded(!open)}>
           <span className="arrow" aria-hidden="true" />
           {name}
-          <span className="hint">{t.config.trust.lines(lines)}</span>
+          <span className="hint">{was === undefined || now === undefined ? t.config.trust.lines(changed) : t.config.trust.changed(changed)}</span>
           <span className="c-trust-show">{open ? t.config.trust.hide : t.config.trust.show}</span>
         </button>
       ) : (

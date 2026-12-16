@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cardDiff, diffFiles, diffSize, foldUnchanged, lineDiff, PATCH_LIMIT, splitDiff, textDiff, wordDiff } from './diff';
+import { cardDiff, diffFiles, diffLength, diffSize, foldUnchanged, lineDiff, PATCH_LIMIT, splitDiff, textDiff, wordDiff } from './diff';
 
 const patch = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -120,4 +120,11 @@ test('unchanged lines far from a change fold, those near it stay', () => {
   // folding a single line would hide nothing worth it
   expect(foldUnchanged(textDiff(['a', 'b', 'c', 'x', 'd', 'e', 'f'], ['a', 'b', 'c', 'y', 'd', 'e', 'f']), 2).every((r) => 'line' in r)).toBe(true);
   expect(foldUnchanged(textDiff(['a', 'b', 'x', 'c', 'd'], ['a', 'b', 'y', 'c', 'd']), 2).every((r) => 'line' in r)).toBe(true);
+});
+
+test('how long a diff is goes by what it shows, not by how long the texts are', () => {
+  const long = Array.from({ length: 900 }, (_, i) => `line ${i}`);
+  expect(diffLength([], long)).toEqual({ shown: 900, changed: 900 });
+  // the changed line twice, three lines around it on each side, two folded stretches
+  expect(diffLength(long, long.with(400, 'other'))).toEqual({ shown: 10, changed: 2 });
 });

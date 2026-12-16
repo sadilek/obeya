@@ -5,7 +5,7 @@
 import { statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { defaultsFor, hasAdapterModule, readSharedAt, readSharedFiles, repoValues, type SharedRead, withSettings } from '../adapters';
 import { repoName } from '../adapters/generic';
 import type { RepoAdapter, RepoInfo } from '../adapters/types';
@@ -67,11 +67,29 @@ async function readRepo(path: string, folder: boolean, branch: string | undefine
   return { info: { path, remote: remote ?? null, branch: main, ...(remote && origin ? { origin } : {}), ...(upstream ? { upstream } : {}), ...(Object.keys(remotes).length ? { remotes } : {}) }, detected, adapterModule, shared, empty, ...(unborn ? { unborn } : {}) };
 }
 
+/** The files a git configuration file includes, under any condition, as paths; null where one cannot be told (a path git alone resolves). */
+function includedBy(file: string, text: string): string[] | null {
+  const files: string[] = [];
+  let including = false;
+  for (const line of text.split('\n')) {
+    const header = line.match(/^\s*\[([^\]"]*)("(?:[^"\\]|\\.)*")?\s*\]/);
+    if (header) including = /^\s*include(if)?\s*$/i.test(header[1]!);
+    const value = including && (header ? line.slice(header[0].length) : line).match(/^\s*path\s*=\s*(.*)$/i)?.[1]?.trim();
+    if (!value) continue;
+    // in quotes or bare, up to a comment; a backslash escapes the next character
+    const m = value.match(/^(?:"((?:[^"\\]|\\["\\])*)"|((?:[^"\\#;]|\\["\\])*))\s*(?:[#;].*)?$/);
+    const path = (m?.[1] ?? m?.[2])?.trim().replace(/\\(.)/g, '$1');
+    if (!path || /^(~[^/\\]|%\()/.test(path)) return null;
+    files.push(path.startsWith('~') ? join(homedir(), path.slice(1)) : resolve(dirname(file), path));
+  }
+  return files;
+}
+
 /**
  * What `readRepo` reads beside the branches (`refsSeal`), told without git: the commit the checkout
  * is on, the repository's git configuration and the owner's (remotes, `insteadOf`,
- * `init.defaultBranch`), and the branches of a remote `upstream`. Null where it cannot be told (a
- * configuration that includes other files): git reads it then.
+ * `init.defaultBranch`), each with the files it includes, and the branches of a remote `upstream`.
+ * Null where it cannot be told: git reads it then.
  */
 async function restSeal(path: string): Promise<string | null> {
   const dirs = gitDirs(path);
@@ -83,13 +101,21 @@ async function restSeal(path: string): Promise<string | null> {
       throw e;
     });
   const text = (file: string) => orGone(readFile(file, 'utf8'), '');
+  /** The configuration `file` and all it includes, each by its path. */
+  const config = async (file: string, seen = new Set<string>()): Promise<string[]> => {
+    if (seen.has(file)) return [];
+    seen.add(file);
+    const own = await text(file);
+    const included = includedBy(file, own);
+    if (!included) throw new Error(`${file} includes a file only git finds`);
+    return [file, own, ...(await Promise.all(included.map((f) => config(f, seen)))).flat()];
+  };
   try {
-    const own = (await Promise.all([join(dirs.common, 'config'), join(dirs.own, 'config.worktree')].map(text))).join('\n');
-    if (/^\s*\[include/im.test(own)) return null;
     const global = process.env.GIT_CONFIG_GLOBAL ?? [join(homedir(), '.gitconfig'), join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config')];
     const upstream = join(dirs.common, 'refs', 'remotes', UPSTREAM_REMOTE);
-    const [names, ...texts] = await Promise.all([orGone(readdir(upstream, { recursive: true }), []), ...[global].flat().map(text), text(join(upstream, 'HEAD'))]);
-    return JSON.stringify([head, own, names.sort(), texts]);
+    const configs = [join(dirs.common, 'config'), join(dirs.own, 'config.worktree'), ...[global].flat()];
+    const [names, upstreamHead, ...texts] = await Promise.all([orGone(readdir(upstream, { recursive: true }), []), text(join(upstream, 'HEAD')), ...configs.map((f) => config(f))]);
+    return JSON.stringify([head, names.sort(), upstreamHead, texts]);
   } catch {
     return null;
   }

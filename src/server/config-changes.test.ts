@@ -126,4 +126,32 @@ describe('what git read of a repository stands until it changes', () => {
     git(web, 'branch', '-m', 'main', 'trunk');
     expect((await read()).info.branch).toBe('trunk');
   });
+
+  test("a change in a file that the owner's or the repository's git configuration includes is seen", async () => {
+    const [global, included, nested] = [join(dir, 'gitconfig'), join(dir, 'work.inc'), join(dir, 'nested.inc')];
+    const at = (host: string) => `[url "https://${host}/"]\n\tinsteadOf = forge:\n`;
+    writeFileSync(global, `[user]\n\tname = path\n[includeIf "gitdir:${dir.replaceAll('\\', '/')}/"] ; the work repositories\n\tpath = "work.inc" # beside this file\n`);
+    writeFileSync(included, '[include]\n\tpath = nested.inc\n');
+    writeFileSync(nested, at('one.example.com'));
+    const before = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = global;
+    try {
+      git(web, 'remote', 'add', 'origin', 'forge:acme/web.git');
+      const remote = async () => (await read()).info.remote;
+      expect(await remote()).toBe(git(web, 'remote', 'get-url', 'origin').trim());
+      writeFileSync(nested, at('two.example.com'));
+      expect(await remote()).toBe(git(web, 'remote', 'get-url', 'origin').trim());
+      writeFileSync(included, '');
+      expect(await remote()).toBe('forge:acme/web.git');
+      // relative to the repository's own configuration, in .git
+      git(web, 'config', 'include.path', '../own.inc');
+      writeFileSync(join(web, 'own.inc'), at('three.example.com'));
+      expect(await remote()).toBe('https://three.example.com/acme/web.git');
+      writeFileSync(join(web, 'own.inc'), at('four.example.com'));
+      expect(await remote()).toBe('https://four.example.com/acme/web.git');
+    } finally {
+      if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = before;
+    }
+  });
 });

@@ -223,15 +223,26 @@ export async function gitAsync(cwd: string, ...args: string[]): Promise<string> 
  * ref that does not exist) or cannot be run there.
  */
 export async function gitTry(cwd: string, ...args: string[]): Promise<string | null> {
-  const r = await gitRun(cwd, args).catch(() => null);
-  // git's own exit codes end at 129: beyond them it did not start, crashed or was ended
-  if (!r || r.code < 0 || r.code > 129) unanswered++;
+  const r = await gitAsked(cwd, args).catch(() => null);
   return r?.code === 0 ? r.stdout.trim() : null;
+}
+
+/** `gitRun` for a call whose failure the caller may take for an answer: one git did not answer counts (`gitUnanswered`). */
+async function gitAsked(cwd: string, args: string[]): Promise<GitResult> {
+  try {
+    const r = await gitRun(cwd, args);
+    // git's own exit codes end at 129: beyond them it did not start, crashed or was ended
+    if (r.code < 0 || r.code > 129) unanswered++;
+    return r;
+  } catch (e) {
+    unanswered++;
+    throw e;
+  }
 }
 
 let unanswered = 0;
 
-/** How many of `gitTry`'s calls came back null without an answer of git's (a process the system did not start, say): a null read meanwhile may not hold. */
+/** How many calls of `gitTry` and the yes-or-no questions (`isAncestor`) came back without an answer of git's (a process the system did not start, say): what was read meanwhile may not hold. */
 export const gitUnanswered = () => unanswered;
 
 /**
@@ -239,7 +250,7 @@ export const gitUnanswered = () => unanswered;
  * otherwise, `unsure` where given, else it throws.
  */
 async function yesOrNo(cwd: string, args: string[], unsure?: boolean): Promise<boolean> {
-  const r = await gitRun(cwd, args);
+  const r = await gitAsked(cwd, args);
   if (r.code === 0 || r.code === 1) return r.code === 0;
   if (unsure !== undefined) return unsure;
   throw failed(cwd, args, r);
