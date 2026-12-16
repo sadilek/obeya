@@ -603,6 +603,13 @@ describe('clones on a host, beside worktrees here', () => {
   const ensure = (source: string | null, n = 1, remote?: string) => spaces.ensureHostClones(host, join(dir, 'far'), source, n, () => undefined, remote);
   const cards = (...titles: string[]) => titles.map((title) => board.create({ title, x: 0, y: 0 }).id);
 
+  /** A workspace there for a card, which names it, as one at work does. */
+  async function leased(id: string, branch: string) {
+    const { path, ready } = spaces.lease(id, branch, { on: name });
+    board.work(id, { state: 'working', workspace: path, branch });
+    await ready;
+  }
+
   /** The repository without a remote, its work landing on the local main; `slots`: how many of its agents may work here. */
   function setUp(slots?: number) {
     repo = join(dir, 'main');
@@ -669,7 +676,7 @@ describe('clones on a host, beside worktrees here', () => {
     // commits there go by the checkout's name, as the machine has none of its own
     expect(git(there, 'config', '--local', 'user.email')).toBe(git(repo, 'config', 'user.email'));
     const [a, b] = cards('A', 'B') as [string, string];
-    await spaces.lease(a, 'obeya/a', { on: name }).ready;
+    await leased(a, 'obeya/a');
     // something lands here meanwhile: the landing goes on top of it
     writeFileSync(join(repo, 'here.txt'), 'x\n');
     git(repo, 'add', '.');
@@ -681,7 +688,7 @@ describe('clones on a host, beside worktrees here', () => {
     expect(await spaces.landOnMain(a, 'obeya/a')).toMatchObject({ to: expect.any(String) });
     expect(git(repo, 'log', '--format=%s', '-2')).toBe('far work\nhere');
     // the next card there starts from it
-    await spaces.lease(b, 'obeya/b', { on: name }).ready;
+    await leased(b, 'obeya/b');
     expect(existsSync(join(dir, 'far', '2', 'far.txt'))).toBe(true);
     // a conflict: what it conflicts with can be fetched there
     identify(join(dir, 'far', '2'));
@@ -720,7 +727,36 @@ describe('clones on a host, beside worktrees here', () => {
     const spaces2 = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: other, dir: join(dir, 'ws2'), repo: 'other' });
     expect(await spaces2.ensureHostClones(host, join(dir, 'far'), null, 1, () => undefined)).toContain('a directory of its own');
     expect(git(join(dir, 'far', 'origin.git'), 'rev-parse', 'main')).toBe(git(repo, 'rev-parse', 'main'));
+    // nor with one whose work goes out through its remote, whose cards would work in the first one's clones
+    const theirs = join(dir, 'theirs.git');
+    gitClone(other, theirs, { bare: true });
+    expect(await spaces2.ensureHostClones(host, join(dir, 'far'), theirs, 1, () => undefined)).toContain('a directory of its own');
+    // a repository of that name somebody made there stays as it is
+    const mine = join(dir, 'mine');
+    mkdirSync(mine);
+    gitClone(other, join(mine, 'origin.git'), { bare: true });
+    expect(await spaces.ensureHostClones(host, mine, null, 1, () => undefined)).toContain('a directory of its own');
+    expect(git(join(mine, 'origin.git'), 'rev-parse', 'main')).toBe(git(other, 'rev-parse', 'main'));
   });
+
+  overSsh('start from the local main as it is now, also before a start of Obeya has looked at them; nothing is pushed to the stand-in for it', async () => {
+    setUp();
+    expect(await ensure(null)).toBeNull();
+    writeFileSync(join(repo, 'offline.txt'), 'x\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '--quiet', '-m', 'while Obeya was off');
+    spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws'), machines: [{ host: null }, { host: name }] });
+    const [a] = cards('A') as [string];
+    await leased(a, 'obeya/a');
+    expect(existsSync(join(dir, 'far', '1', 'offline.txt'))).toBe(true);
+    // its work is to go to the remote since a moment ago
+    identify(join(dir, 'far', '1'));
+    writeFileSync(join(dir, 'far', '1', 'far.txt'), 'x\n');
+    git(join(dir, 'far', '1'), 'add', '.');
+    git(join(dir, 'far', '1'), 'commit', '--quiet', '-m', 'far work');
+    expect(await spaces.pushToMain(a)).toMatchObject({ code: 'landPush', worker: false });
+    expect(git(join(dir, 'far', 'origin.git'), 'log', '-1', '--format=%s', 'main')).toBe('while Obeya was off');
+  }, 60_000);
 
   overSsh('a finished card goes on there, where its session is; on another machine it starts anew with the conversation', async () => {
     setUp();
@@ -765,6 +801,14 @@ describe('clones on a host, beside worktrees here', () => {
     expect(runtime.last.spec.resume).toBeUndefined();
     expect(runtime.last.inbox[0]).toContain('The week is shown.');
     expect(runtime.last.inbox[0]).toContain('And on Sunday?');
+    // a session from before Obeya kept the machine, with no transcript here: not resumed here either
+    runtime.last.emit({ type: 'idle' });
+    await until(() => !board.row(a).workspace);
+    await workers.freed();
+    board.work(a, { session_id: 'b1b2', session_host: null });
+    await ask('And in spring?');
+    expect(hostName(board.row(a).workspace!)).toBeNull();
+    expect(runtime.last.spec.resume).toBeUndefined();
   }, 60_000);
 });
 

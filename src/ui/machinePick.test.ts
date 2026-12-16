@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { poolHost, roomOn, takenUp } from '../core/pool';
+import { keptOn, poolHost, roomOn, takenUp } from '../core/pool';
 import type { Item, PoolHost, RepoRef } from '../core/types';
 import { machinesFor } from './machinePick';
 
@@ -27,6 +27,11 @@ describe('the machines a card may choose from', () => {
     expect(poolHost([host({ name: 'desk', here: true }), host({})], 'gpu-box')?.name).toBe('gpu-box');
     expect(poolHost([host({ name: 'desk', here: true }), host({})], null)?.name).toBe('desk');
     expect(takenUp(host({ cards: ['a', 'b'], blocked: [{ path: '/ws/3', why: 'unreachable' }] as PoolHost['blocked'] }))).toBe(true);
+  });
+
+  test("hold a card's work by where its branch is kept", () => {
+    const hosts = [host({ name: 'desk', here: true }), host({})];
+    expect(['gpu-box:/ws/1', '/ws/1', 'C:\\ws\\1'].map((at) => keptOn(hosts, at)?.name)).toEqual(['gpu-box', 'desk', 'desk']);
   });
 
   test('always have room in worktrees without a number of slots', () => {

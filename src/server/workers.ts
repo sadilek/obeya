@@ -635,9 +635,8 @@ export class Workers {
       ready,
       () => {
         // a card that never reported a session: a new one needs the card first
-        if (row.session_id && !this.sessionElsewhere(card.id)) return this.launch(card.id, text, row.session_id, images);
-        const said = row.session_id ? this.conversationText(card.id) : '';
-        this.launch(card.id, [`You worked on the card “${card.title}”:`, card.body, said && `Your session of then is on another machine. The card's conversation, oldest first:\n\n${said}`, text].filter(Boolean).join('\n\n'), undefined, [...this.brief.taskImages(card), ...images]);
+        if (row.session_id) this.launch(card.id, text, row.session_id, images);
+        else this.launch(card.id, `You worked on the card “${card.title}”:\n\n${card.body}\n\n${text}`, undefined, [...this.brief.taskImages(card), ...images]);
       },
       // the question stands in the conversation, without a workspace to answer it in
       () => {
@@ -662,10 +661,18 @@ export class Workers {
     return this.o.workspaces.lease(row.id, branch, { overSlots: true });
   }
 
-  /** Whether the card's session ran on another machine than its workspace is on now: it cannot be resumed there. */
+  /**
+   * Whether the card's session ran on another machine than its workspace is on now: it cannot be
+   * resumed there. Of one from before Obeya kept the machine, its transcript tells, where the
+   * repository's cards work on several.
+   */
   private sessionElsewhere(cardId: string): boolean {
     const row = this.o.board.row(cardId);
-    return !!row.session_id && row.session_host !== null && !!row.workspace && row.session_host !== (hostName(row.workspace) ?? '');
+    if (!row.session_id || !row.workspace) return false;
+    const on = hostName(row.workspace) ?? '';
+    if (row.session_host !== null) return row.session_host !== on;
+    if (!this.o.workspaces.list().some((w) => hostName(w.path) !== null)) return false;
+    return !findTranscript(row.session_id, row.workspace) === (on === '');
   }
 
   /** Whether the card's follow-up waits for a full clone, its worker without a workspace. */
@@ -2849,6 +2856,14 @@ export class Workers {
   private launch(cardId: string, message: string, resume?: string, images: string[] = []) {
     const row = this.o.board.row(cardId);
     if (!row.workspace) throw new Error(`card ${cardId} has no workspace to work in`);
+    const card = resume && resume === row.session_id && this.sessionElsewhere(cardId) ? this.o.board.item(cardId) : undefined;
+    if (card) {
+      // a session of its own here, which knows of the one before by the card's conversation
+      const said = this.conversationText(cardId);
+      message = [`You worked on the card “${card.title}”:`, card.body, said && `Your session of then is on another machine. The card's conversation, oldest first:\n\n${said}`, message].filter(Boolean).join('\n\n');
+      images = [...this.brief.taskImages(card), ...images];
+      resume = undefined;
+    }
     const preferences = this.o.preferences?.() ?? '';
     const live: Live = newLive({
       host: hostName(row.workspace),

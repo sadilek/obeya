@@ -1,7 +1,7 @@
 // The top bar's pills: a pending restart, an update of Obeya, of its source or of Bun, and the workspaces.
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { blockedOn, poolHost, roomOn, takenUp } from '../core/pool';
+import { blockedOn, keptOn, poolHost, roomOn, takenUp } from '../core/pool';
 import type { AppUpdate, CanvasInfo, BlockedClone, ClonePool, Item, PendingRestart, PoolHost, SourceUpdate } from '../core/types';
 import { api } from './api';
 import { Doc, Inline, plain } from './markdown';
@@ -277,12 +277,13 @@ export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsew
   const name = (repo: string) => canvas.repos.find((r) => r.id === repo)?.name ?? repo;
   const forWorkspace = items.filter((i) => (i.queue && 'workspace' in i.queue && i.queue.workspace !== 'slots') || i.waitsForClone).length;
   const forSlot = items.filter((i) => i.queue && 'workspace' in i.queue && i.queue.workspace === 'slots').length;
-  // a clone is taken from its card only while a card of its repository waits for one it could have: none is free on any machine, or on the one the owner chose for it
+  // a clone is taken from its card only while a card of its repository waits for one it could have: none is free on any machine, or on the one its work lies on, or the owner chose for it
   const wanted = (p: ClonePool, h: PoolHost) =>
     takenUp(h) &&
     items.some((i) => {
       if (i.repo !== p.repo || !((i.queue && 'workspace' in i.queue) || i.waitsForClone)) return false;
-      return i.machine && !i.keptIn && !i.finishing ? poolHost(p.hosts, i.machine.host) === h : p.hosts.every(takenUp);
+      if (i.keptIn) return keptOn(p.hosts, i.keptIn) === h;
+      return i.machine && !i.finishing ? poolHost(p.hosts, i.machine.host) === h : p.hosts.every(takenUp);
     });
   // worktrees without a cap are never short: the counts are of the machines that can be full
   const free = (p: ClonePool) => p.hosts.reduce((n, h) => n + (h.unlimited ? 0 : roomOn(h)), 0);

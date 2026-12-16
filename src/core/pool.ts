@@ -14,5 +14,8 @@ export const takenUp = (h: PoolHost) => !h.unlimited && h.cards.length + blocked
 /** A machine whose clones cannot be reached now. */
 export const unreachable = (h: PoolHost) => !!h.blocked?.length && h.blocked.every((b) => b.why === 'unreachable');
 
+/** The machine a card's work lies on, by where its branch is kept (`Item.keptIn`: `host:/path`, or a path here); null: the one Obeya runs on. */
+export const keptOn = (hosts: PoolHost[], keptIn: string) => hosts.find((h) => !h.here && keptIn.startsWith(`${h.name}:`)) ?? poolHost(hosts, null);
+
 /** The part of the pool on a repository's machine (`RepoMachine.host`; null: the one Obeya runs on). */
 export const poolHost = (hosts: PoolHost[] | undefined, host: string | null) => hosts?.find((h) => (host === null ? h.here : !h.here && h.name === host));

@@ -1144,22 +1144,28 @@ export class Workspaces implements CardWorkspaces {
    */
   private async mirror(host: SshHost, dir: string): Promise<string> {
     const path = `${dir}/origin.git`;
-    const repo = this.o.repoPath;
     const base = await this.checkoutBase();
-    const first = (await gitAsync(repo, 'rev-list', '--max-parents=0', `refs/heads/${base}`)).split('\n').at(-1)!;
+    const first = await this.firstCommit();
     const script = [
       `[ -d ${shWord(path)} ] || git init --quiet --bare ${shWord(path)} || exit 1`,
       `cd ${shWord(path)} || exit 1`,
       'of=$(git config --get obeya.repository)',
+      // a repository with commits that Obeya did not make is somebody's
+      '[ -n "$of" ] || [ -z "$(git for-each-ref --count=1)" ] || exit 3',
       `[ -z "$of" ] || [ "$of" = ${shWord(first)} ] || exit 3`,
       `git config obeya.repository ${shWord(first)} && git config uploadpack.allowAnySHA1InWant true && git symbolic-ref HEAD ${shWord(`refs/heads/${base}`)}`,
     ].join('\n');
     const r = await host.run(script);
-    if (r.code === 3) throw new HostError(`${dir} on ${host.name} holds the clones of another repository: give this one a directory of its own there`);
+    if (r.code === 3) throw new HostError(`${dir} on ${host.name} holds another repository's origin.git: give this one a directory of its own there`);
     if (r.code !== 0) throw new HostError(`making ${path} on ${host.name}: ${failureText(r)}`);
     this.mirrors.set(host.name, { path });
     await this.syncMirror(host.name);
     return path;
+  }
+
+  /** The first commit of the checkout's main branch, which tells its repository from another whatever its remotes are. */
+  private async firstCommit(): Promise<string> {
+    return (await gitAsync(this.o.repoPath, 'rev-list', '--max-parents=0', `refs/heads/${await this.checkoutBase()}`)).split('\n').at(-1)!;
   }
 
   /**
@@ -1183,6 +1189,27 @@ export class Workspaces implements CardWorkspaces {
     });
   }
 
+  /**
+   * Before a card works in the clone `ws` on a host: the repository there it follows, where it follows
+   * the checkout, is up to it. After a start of Obeya the clones are there before `ensureHostClones`
+   * says which they are, so the clone itself is asked.
+   */
+  private async syncFor(ws: string): Promise<void> {
+    const host = hostName(ws);
+    if (host === null) return;
+    if (!this.mirrors.has(host)) {
+      const path = await this.mirrorOf(ws);
+      if (path && !this.mirrors.has(host)) this.mirrors.set(host, { path });
+    }
+    await this.syncMirror(host);
+  }
+
+  /** The repository beside the clone `ws` on a host that stands for the checkout there, where the clone has it as `origin`. */
+  private async mirrorOf(ws: string): Promise<string | null> {
+    const path = `${dirname(pathThere(ws))}/origin.git`;
+    return (await gitTry(ws, 'remote', 'get-url', 'origin')) === path ? path : null;
+  }
+
   /** The checkout's main branch moved: the clones on other machines that follow it can fetch it from now on. A host that does not answer gets it with the next card. */
   syncMirrors(): Promise<void> {
     return Promise.all([...this.mirrors.keys()].map((host) => this.syncMirror(host).catch((e: unknown) => console.error(`the main branch on ${host}: ${messageOf(e)}`)))).then(() => {});
@@ -1191,17 +1218,19 @@ export class Workspaces implements CardWorkspaces {
   /**
    * Points an existing clone on a host to where it fetches from now, where its work landed elsewhere
    * before: the remote (`source`), or the repository there that stands for the checkout (`mirror`).
+   * Throws for another repository's clone, which the directory is shared with: cards would work in it.
    */
   private async repoint(host: SshHost, path: string, dir: string, from: string, mirrored: boolean) {
     const at = onHost(host.name, path);
     const origin = (await gitTry(at, 'remote', 'get-url', 'origin')) ?? '';
     if (origin === from) return;
-    const ours = [...(this.o.origins ?? []), `${dir}/origin.git`];
-    if (!ours.some((o) => sameRemote(o, origin))) {
-      if (!mirrored) return;
+    // the repository beside it stands for this checkout, or for another repository's
+    const beside = origin === `${dir}/origin.git`;
+    const ours = beside ? mirrored || (await gitTry(onHost(host.name, origin), 'config', '--get', 'obeya.repository')) === (await this.firstCommit()) : [...(this.o.origins ?? []), from].some((o) => sameRemote(o, origin));
+    if (!ours) {
       throw new HostError(`${path} on ${host.name} is a clone of ${origin || 'no remote'}, not of this repository: give it a directory of its own there`);
     }
-    if (!mirrored && origin !== `${dir}/origin.git`) return;
+    if (!mirrored && !beside) return;
     await gitAsync(at, 'remote', 'set-url', 'origin', from);
     await gitAsync(at, 'fetch', '--quiet', '--prune', 'origin');
   }
@@ -1884,8 +1913,10 @@ export class Workspaces implements CardWorkspaces {
       try {
         let from: string;
         if (this.cloned(ws)) {
-          await fetchFrom(repo, ws, [branch]);
-          [tip = branch, from = ''] = (await gitAsync(repo, 'rev-parse', 'FETCH_HEAD', 'HEAD')).split('\n');
+          // by its commit, not FETCH_HEAD, which another fetch in the checkout may write meanwhile
+          tip = await gitAsync(ws, 'rev-parse', `refs/heads/${branch}^{commit}`);
+          await fetchFrom(repo, ws, [branch], ['--no-write-fetch-head']);
+          from = await gitAsync(repo, 'rev-parse', 'HEAD');
         } else from = await gitAsync(repo, 'rev-parse', 'HEAD');
         await gitAsync(repo, 'merge', '--ff-only', '--quiet', tip);
         const to = await gitAsync(repo, 'rev-parse', 'HEAD');
@@ -2112,6 +2143,8 @@ export class Workspaces implements CardWorkspaces {
       let base: string;
       let from: string;
       try {
+        // work landed on the local main until just now: the clone's origin is still the one that stands for the checkout, and the push would end there
+        if (hostName(ws) !== null && (await this.mirrorOf(ws))) return { code: 'landPush', worker: false, detail: `the clones on ${hostName(ws)} are still being set to the repository's remote: approve again in a minute` };
         base = await this.mainAsync(ws);
         const upstream = `origin/${base}`;
         const problem = await rebased(ws, base, () => gitAsync(ws, 'fetch', '--quiet', 'origin').then(() => upstream));
@@ -2514,8 +2547,7 @@ export class Workspaces implements CardWorkspaces {
           await this.through(path);
         }
         // a host's stand-in for the checkout has its main branch as it is now
-        const far = hostName(path);
-        if (far !== null) await this.syncMirror(far);
+        await this.syncFor(path);
         const refs = await readBranches(path, true);
         const [base, how] = await Promise.all([this.mainAsync(path, refs), originFetch(path)]);
         const fetched = !(await nothingToFetch(refs, how));
