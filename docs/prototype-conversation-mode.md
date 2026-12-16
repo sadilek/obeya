@@ -44,7 +44,8 @@ app's window first, which takes a few minutes once; macOS may ask for the microp
 5. **Volume:** repeat 2 and 3 at the volume you normally use and at full volume.
 6. **Dropouts** (the app above all): does its voice stutter when the mode starts, or a demo video
    playing beside it?
-7. **An agent:** start "Rückgabe", open it, say „Die Frist soll dreißig Tage sein.“, and wait until
+7. **An agent:** start "Rückgabe", open it, say „Schreib dazu, dass auch reduzierte Ware
+   zurückgegeben werden kann.“, and wait until
    Obeya says it is done. Then „Gib die Karte bitte frei.“ and „Ja.“
 
 `bun scripts/try-conversation.ts log` lists the turns with their times; what Obeya heard of itself
@@ -100,6 +101,10 @@ agents at work (load 7 to 45), the server at the low priority agents run at. Med
   get no answer, but that is Haiku's judgement.
 - **An approval spoken to the open card's agent** by way of a longer sentence may reach the agent,
   which passes it on to Obeya without the spoken yes.
+- **Words that contradict an agent's task** can be refused by Claude Code's auto mode: in 2 of 3 runs
+  "30 days, not 14", said to an agent at work on a page with 14 days, was blocked as an unwanted
+  action, and the agent asked again. Not the conversation's doing: a note reaches a working agent as
+  an addition to a tool result, typed ones too, and auto mode seems not to take that for your word.
 - **The usage limit** ends the mode with a spoken sentence; written, but not tried at a real limit.
 - **Haiku's facts** are only the list of cards. It sometimes adds details nobody asked for.
 - **For the real feature:** the voice as ONNX without PyTorch, an English voice, the phone, tests,
