@@ -1222,6 +1222,7 @@ export class Workspaces implements CardWorkspaces {
       host.tokenFor(dir, token);
       if (source !== null) this.mirrors.delete(host.name);
       const from = source ?? (await this.mirror(host, dir));
+      const who = (await Promise.all(['user.name', 'user.email'].map(async (key) => [key, await gitTry(this.o.repoPath, 'config', '--get', key)] as const))).filter((x): x is readonly [string, string] => !!x[1]);
       for (let i = 1; i <= n; i++) {
         const path = `${dir}/${i}`;
         // a folder being removed is made afresh once it is gone; one being made is not removed meanwhile
@@ -1231,6 +1232,8 @@ export class Workspaces implements CardWorkspaces {
             if (r.code !== 0) throw new HostError(`cloning ${from} on ${host.name}: ${(r.stderr || r.stdout).trim()}`);
           } else await this.repoint(host, path, dir, from, source === null);
           if (source === null && remote) await host.run(`git remote set-url remote ${shWord(remote)} 2>/dev/null || git remote add remote ${shWord(remote)}`, { cwd: path });
+          // a machine set up for nothing but this has no name for commits (the worker's, a landing's rebase): the checkout's, then
+          for (const [key, value] of who) await host.run(`git config ${key} >/dev/null || git config ${key} ${shWord(value)}`, { cwd: path });
           // the worker's own push and gh go through the same login
           const helper = `git config --unset-all credential.helper; ${TOKEN_HELPER.map((h) => `git config --add credential.helper ${shWord(h)}`).join(' && ')}`;
           const c = await host.run(helper, { cwd: path });

@@ -666,6 +666,8 @@ describe('clones on a host, beside worktrees here', () => {
     expect(await ensure(null, 2)).toBeNull();
     const there = join(dir, 'far', '1');
     expect(git(there, 'remote', 'get-url', 'origin')).toBe(join(dir, 'far', 'origin.git'));
+    // commits there go by the checkout's name, as the machine has none of its own
+    expect(git(there, 'config', '--local', 'user.email')).toBe(git(repo, 'config', 'user.email'));
     const [a, b] = cards('A', 'B') as [string, string];
     await spaces.lease(a, 'obeya/a', { on: name }).ready;
     // something lands here meanwhile: the landing goes on top of it

@@ -1039,6 +1039,8 @@ machine across the configuration. Obeya clones the repository there in the backg
 unreachable host every two minutes, logging a failure once until it changes) and registers each clone
 as `ssh://<host>/<path>`; a new card goes there when the machines before it have no slot (see Slots).
 A directory left empty is `~/obeya/<the repository's folder name>`.
+Where git there has no name and email for commits, the clones get the checkout's: without them neither
+an agent's commit nor a landing's rebase goes through.
 
 Where work goes out through pull requests, the clones there have the repository's remote as
 `origin`. Where it lands on the local main (or the repository has no remote), that main holds
