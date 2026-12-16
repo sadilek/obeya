@@ -873,6 +873,7 @@ function Canvas({
       ((kOnRef.current && snapshotRef.current.talk.some((x) => x.id === h.talk)) ||
         (!!h.inCard && focusRef.current?.type === 'card' && focusRef.current.id === h.inCard) ||
         (!!h.project && sheetOnRef.current && !readingRef.current && focusRef.current?.type === 'project' && focusRef.current.id === h.project)),
+    (talk) => snapshotRef.current.talk.some((x) => x.id === talk && x.undone),
   );
   const { tellAbout, tellTyped } = tellers(byId, told, fail, placeNow);
   // a card Obeya asked to open before it was on the canvas

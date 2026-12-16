@@ -276,7 +276,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
   // ---------------------------------------------------------------- voice and confirmations
   const { showAck, showWait, fail, line: ackLine } = useAck(true);
   // the reply stands in Obeya's conversation, open in front of the owner: no line above the microphone
-  const told = useTold(() => {}, (h) => talkRef.current && (h.inCard ? openRef.current === h.inCard : !!snapsRef.current[obeyaRef.current]?.talk.some((x) => x.id === h.talk)));
+  const told = useTold(() => {}, (h) => talkRef.current && (h.inCard ? openRef.current === h.inCard : !!snapsRef.current[obeyaRef.current]?.talk.some((x) => x.id === h.talk)), (talk) => Object.values(snapsRef.current).some((s) => s.talk.some((x) => x.id === talk && x.undone)));
   const { tellAbout, tellTyped } = tellers(byId, told, fail, () => undefined);
   const where = (): Where => (openRef.current ? { card: openRef.current } : null);
   /** The draft of the field that speaks to `target`: the open card's, or the one under Obeya's conversation. */

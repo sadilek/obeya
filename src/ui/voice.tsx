@@ -342,9 +342,10 @@ export interface Told {
  * out quietly (to the open card's agent) leaves no line. The server reads them one after the other.
  * `show` adds a confirmation that comes without a request: a request a card's agent passed on.
  * `inView` says whether the conversation the owner looks at shows the reply already: then it gets
- * no line, unless it has "Undo", which only the line offers.
+ * no line, unless it has "Undo", which only the line offers. `takenBack` says whether the exchange
+ * was undone, also elsewhere (by voice, in another window): its line goes.
  */
-export function useTold(onHeard: (h: Heard) => void, inView: (h: Heard) => boolean = () => false) {
+export function useTold(onHeard: (h: Heard) => void, inView: (h: Heard) => boolean, takenBack: (talk: number) => boolean) {
   const [told, setTold] = useState<Told[]>([]);
   const toldRef = useLatest(told);
   const next = useRef(0);
@@ -398,7 +399,7 @@ export function useTold(onHeard: (h: Heard) => void, inView: (h: Heard) => boole
   }, [reading]);
   /** A line the owner swiped aside: gone, and the confirmation of a command still read does not follow. */
   const drop = (x: Told) => update(x.id, () => null);
-  return { told, tell, show, undo, drop };
+  return { told: told.filter((x) => !(x.heard?.token && x.heard.talk !== undefined && takenBack(x.heard.talk))), tell, show, undo, drop };
 }
 
 /**

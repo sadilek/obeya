@@ -289,7 +289,7 @@ describe('what the owner says', () => {
     expect(canvas.board.snapshot().talk).toEqual([]);
     // what the agent answers is told
     await c.worker.call('reply', { text: 'It writes semicolons now.' });
-    expect(await asked(3)).toContain('[event] The agent of “Export” replied to what the owner told it: It writes semicolons now.');
+    expect(await asked(3)).toContain('[event] The agent of “Export” replied to what the owner told it (“you” in it is the owner, not the product\'s users): It writes semicolons now.');
   });
 
   test('can be taken back from an agent that has not read it, without a model', async () => {

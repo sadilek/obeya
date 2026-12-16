@@ -893,7 +893,7 @@ export class Conversation implements Listener {
     const summary = i.state === 'waiting' ? this.c.board.summary(i.id)?.trim() : undefined;
     const key = JSON.stringify([i.state, i.need ?? '', i.question?.text ?? '', summary ?? '', !!i.answering]);
     if (i.state === 'waiting' && i.need === 'question') return { key, text: `The agent of “${i.title}” asks the owner: ${i.question?.text ?? ''}${i.question?.options?.length ? ` (options: ${i.question.options.join(', ')})` : ''}` };
-    if (handedOver(i) && !i.answering) return { key, text: `The agent of “${i.title}” finished and waits for the owner's approval. Its report: ${clip(summary ?? '', 2000)}` };
+    if (handedOver(i) && !i.answering) return { key, text: `The agent of “${i.title}” finished and waits for the owner's approval. Its report (“you” in it is the owner, not the product's users): ${clip(summary ?? '', 2000)}` };
     if (i.state === 'live') return { key, text: `The work of “${i.title}” is on the main branch now.` };
     return { key };
   }
@@ -908,7 +908,7 @@ export class Conversation implements Listener {
       const changed = before !== undefined && before !== key;
       if (changed) this.news = this.news.filter((e) => e.card !== i.id);
       if (changed && text) this.tell(text, i.id);
-      else if (reply) this.tell(`The agent of “${i.title}” replied to what the owner told it: ${clip(reply, 2000)}`, i.id);
+      else if (reply) this.tell(`The agent of “${i.title}” replied to what the owner told it (“you” in it is the owner, not the product's users): ${clip(reply, 2000)}`, i.id);
     }
   }
 
