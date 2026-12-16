@@ -74,7 +74,8 @@ const others = [1, 2].map((databaseId) => ({ databaseId, headBranch: `${PREFIX}o
 const write = (name: string, what: unknown) => writeFileSync(join(dir, name), JSON.stringify(what));
 const plan = (states: unknown[], logs: Record<number, string> = {}, more = {}) =>
   write('plan', { states, logs: { 70: logOf(SYSTEMS[0]!, PASSED), 71: logOf(SYSTEMS[1]!, PASSED), 72: logOf(SYSTEMS[2]!, PASSED), ...logs }, ...more });
-const calls = () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; token: string }) : []);
+/** The calls of gh so far. One still being written, whose line has no end yet, counts only once it is complete. */
+const calls = () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as { args: string[]; token: string }) : []);
 const called = (...start: string[]) => calls().filter(({ args }) => start.every((a, i) => args[i] === a)).map(({ args }) => args);
 const branches = () => git(join(dir, 'github.git'), 'for-each-ref', '--format=%(refname:short)')!.split('\n');
 const commit = (files: Record<string, string>) => {
