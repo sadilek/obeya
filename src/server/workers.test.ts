@@ -459,7 +459,30 @@ describe('workers', () => {
     expect(s.toolStep()).toBeUndefined();
   });
 
-  test('a note that waited for a step that asks comes with its result, which leaves the worker to answer it or ask anew', async () => {
+  test("the owner's words that waited for a step come apart from Obeya's own news, with their screenshots", async () => {
+    rebuild({ preferences: () => board.preferencesText() });
+    const c = manual();
+    await workers.start(c.id);
+    const s = runtime.last;
+    workers.message(c.id, '30 Tage, nicht 14.', ['/tmp/shot.png']);
+    const note = board.events(c.id).at(-1)!.id;
+    board.addPreference('Keine Commits ohne Tests.');
+    // what a harness counts as the owner's own message holds nothing else
+    const news = s.spec.contextUpdate!();
+    expect(news).toContain('Keine Commits ohne Tests.');
+    expect(news).not.toContain('30 Tage');
+    const read = () => board.events(c.id).find((e) => e.id === note)!;
+    expect(read()).toMatchObject({ text: '30 Tage, nicht 14.', unread: true });
+    const words = s.spec.ownersWords!()!;
+    expect(words.text).toStartWith('A note from the owner');
+    expect(words.text).toContain('30 Tage, nicht 14.');
+    expect(words.text).not.toContain('Keine Commits');
+    expect(words.images).toEqual(['/tmp/shot.png']);
+    expect(read().unread).toBeUndefined();
+    expect(s.spec.ownersWords!()).toBeUndefined();
+  });
+
+  test('a note that waited for a step that asks comes right after its result, which leaves the worker to answer it or ask anew', async () => {
     const c = manual();
     await workers.start(c.id);
     const s = runtime.last;
@@ -470,8 +493,8 @@ describe('workers', () => {
     expect(result).toContain('your question waits for the owner on the card');
     expect(result).toContain("Answer the owner's words with reply where they call for an answer");
     expect(result).toContain('ask it anew');
-    expect(result).toContain('Bitte vorher auf main rebasen.');
-    // the note stands below the question, where the worker read it, and the step's context carries it no more
+    expect(s.toolStep()).toContain('Bitte vorher auf main rebasen.');
+    // the note stands below the question, where the worker read it
     const question = board.events(c.id).findLast((e) => e.kind === 'question')!;
     expect(board.events(c.id).find((e) => e.text === 'Bitte vorher auf main rebasen.')).toMatchObject({ readAfter: question.id });
     expect(s.toolStep()).toBeUndefined();
@@ -486,7 +509,7 @@ describe('workers', () => {
     expect(s.call('ask', { question: 'Mit Untertiteln?' })).toContain('End your turn now without further work');
   });
 
-  test('a note that waited for a handover comes with its result', async () => {
+  test('a note that waited for a handover comes right after its result', async () => {
     const c = manual();
     await workers.start(c.id);
     const s = runtime.last;
@@ -494,7 +517,7 @@ describe('workers', () => {
     const result = (await s.call('ready_for_review', { summary: 'Export als CSV.', demo: artifact() })) as string;
     expect(result).toContain("your handover waits for the owner's approval");
     expect(result).toContain('hand it over again');
-    expect(result).toContain('Und die Spaltennamen auf Deutsch.');
+    expect(s.toolStep()).toContain('Und die Spaltennamen auf Deutsch.');
     expect(s.toolStep()).toBeUndefined();
     // the handover's start is the card's status line, for its face; a reply in the same turn takes its place
     expect(board.item(c.id)!.statusLine).toBe('Export als CSV.');
@@ -1677,13 +1700,51 @@ describe('tool calls the settings refuse or want confirmed', () => {
     const first = runtime.last.permission('Bash', { command: 'git push --force' });
     await heard();
     workers.answer(c.id, 'Ablehnen\n\nKein Force-Push, mach einen neuen Commit.');
-    expect(await first).toEqual({ allow: false, message: 'Not run: the owner did not allow it:\n\nKein Force-Push, mach einen neuen Commit.' });
+    expect(await first).toEqual({ allow: false, message: 'Not run: the owner did not allow it.', words: 'The owner did not allow the call:\n\nKein Force-Push, mach einen neuen Commit.' });
     const second = runtime.last.permission('Bash', { command: 'git push' });
     await heard();
     const before = runtime.last.inbox.length;
     workers.answer(c.id, 'Allow\n\nAber nur diesmal.');
     expect(await second).toEqual({ allow: true });
     expect(runtime.last.inbox.slice(before)).toEqual(['The owner allowed it:\n\nAber nur diesmal.']);
+  });
+
+  test('a note the worker had not read yet as it asked goes before the words of the answer, refused or allowed', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    const s = runtime.last;
+    workers.message(c.id, 'Erst A.', ['/tmp/a.png']);
+    const first = s.permission('Bash', { command: 'git push' });
+    await heard();
+    workers.answer(c.id, 'Ablehnen\n\nDann B.');
+    const got = await first;
+    expect(!got.allow && got.words).toMatch(/Erst A\.[^]*Dann B\./);
+    expect(s.images.at(-1)).toEqual(['/tmp/a.png']);
+    expect(s.toolStep()).toBeUndefined();
+    workers.message(c.id, 'Erst C.');
+    const second = s.permission('Bash', { command: 'git push' });
+    await heard();
+    workers.answer(c.id, 'Erlauben\n\nDann D.');
+    expect(await second).toEqual({ allow: true });
+    expect(s.inbox.at(-1)).toMatch(/Erst C\.[^]*Dann D\./);
+    expect(s.toolStep()).toBeUndefined();
+  });
+
+  test('words a step brought go to the worker again when it is paused before it took them', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    runtime.last.emit({ type: 'session', id: 'sess-1' });
+    runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'ls' } });
+    workers.message(c.id, '30 Tage, nicht 14.');
+    expect(runtime.last.spec.ownersWords!()!.text).toContain('30 Tage');
+    workers.pause(c.id);
+    workers.resume(c.id);
+    expect(runtime.last.inbox[0]).toContain('30 Tage, nicht 14.');
+    // taken once it went on
+    runtime.last.emit({ type: 'text', text: 'Ich ändere die Frist.' });
+    workers.pause(c.id);
+    workers.resume(c.id);
+    expect(runtime.last.inbox[0]).not.toContain('30 Tage');
   });
 
   test('words without a pick refuse the call, with the words', async () => {
@@ -1693,7 +1754,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
     await heard();
     expect(board.item(c.id)!.question!.text).toContain('Schreibt repo/.env');
     workers.answer(c.id, 'Schreib das lieber in .env.example');
-    expect(await answer).toEqual({ allow: false, message: 'Not run: the owner did not allow it:\n\nSchreib das lieber in .env.example' });
+    expect(await answer).toEqual({ allow: false, message: 'Not run: the owner did not allow it.', words: 'The owner did not allow the call:\n\nSchreib das lieber in .env.example' });
   });
 
   test('a note instead of an answer refuses the call, and the worker reads the note with it', async () => {
@@ -1704,7 +1765,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
     workers.message(c.id, 'Erst nach dem Backup.');
     const got = await answer;
     expect(got.allow).toBe(false);
-    expect(!got.allow && got.message).toContain('Erst nach dem Backup.');
+    expect(!got.allow && got.words).toContain('Erst nach dem Backup.');
     expect(state(c.id)).toBe('working');
   });
 

@@ -44,8 +44,9 @@ the agent goes on without them.
 Every session refuses long foreground sleeps in Bash (see Waiting without blocking). What changed
 since a session's instructions were built reaches the agent once, with its next tool call's result
 (not a subagent's), without a message or turn: a preference of the owner learned meanwhile; for a
-workstream's worker also its project's new decisions and the owner's notes that came during its turn
-(see Reading order). A call the settings want confirmed becomes the question the card waits on (see
+workstream's worker also its project's new decisions. The owner's notes that came during its turn
+reach it at the same moment, as a message of theirs (see How the owner's words reach an agent at work
+in Communication). A call the settings want confirmed becomes the question the card waits on (see
 Refused and confirmed tool calls); Obeya's own tools are allowed by a `PreToolUse` hook.
 
 Every harness process Obeya starts on this machine (each worker's, the Coordinator's, every other

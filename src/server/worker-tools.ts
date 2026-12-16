@@ -153,7 +153,8 @@ const END_TURN = 'Recorded. End your turn now without further work; the reply ar
 export interface ToolsHost {
   /** The card's session as the workers follow it now: a tool of a session since ended or replaced changes nothing. */
   liveOf(cardId: string): Live | undefined;
-  unheardNow(cardId: string, live: Live): string | undefined;
+  /** Whether the owner's words or news from Obeya wait for the worker's next step (`AgentSpec.ownersWords`, `AgentSpec.contextUpdate`). */
+  somethingWaits(cardId: string): boolean;
   toOwner(cardId: string, q: Question): void;
   diff(cardId: string, full: boolean): Promise<CardDiff | null>;
   changedFiles(cardId: string): Promise<string[]>;
@@ -238,15 +239,15 @@ export class WorkerTools {
       }
     };
     /**
-     * The result of a call that ends the worker's turn (`plain`). What waited for this step, the
-     * owner's words or news from Obeya, comes with the result itself, with what to do about it, so
-     * that the worker takes it in before its turn ends rather than ending it in silence: `stands` is what holds of the
-     * call meanwhile, `change` what follows if their words change it.
+     * The result of a call that ends the worker's turn (`plain`). Where something waited for this
+     * step (news from Obeya, which comes with the result, or the owner's words, which come right
+     * after it), it says what to do about it, so that the worker takes it in before its turn ends
+     * rather than ending it in silence: `stands` is what holds of the call meanwhile, `change` what
+     * follows if their words change it.
      */
     const ending = (plain: string, stands: string, change?: string): string => {
-      const words = this.w.unheardNow(cardId, live);
-      if (!words) return plain;
-      return `${stands} Something came for you while you worked and reaches you only now, with this result: take it in as at any other step. Answer the owner's words with reply where they call for an answer, and do what they ask${change ? `; ${change}` : ''}. Then end your turn.\n\n${words}`;
+      if (!this.w.somethingWaits(cardId)) return plain;
+      return `${stands} Something came for you while you worked and reaches you only now, with this result or right after it: take it in as at any other step. Answer the owner's words with reply where they call for an answer, and do what they ask${change ? `; ${change}` : ''}. Then end your turn.`;
     };
     // a session the owner stopped or replaced may still call its tools: those calls change nothing
     const ended = () => this.w.liveOf(cardId) !== live && !live.standIn;

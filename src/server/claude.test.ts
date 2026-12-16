@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { HookInput, SDKMessage, SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { HookInput, SDKMessage, SDKResultMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { getPriority, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { askFirst, askOwner, BackgroundAgents, backgroundWork, chromeAvailable, claudeExecutable, commandHooks, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, SUBAGENT_WAIT_REFUSED, usageLimit, WAIT_REFUSED } from './claude';
-import { type AgentSpec, endAgentsHere, failureReason, withStderr } from './runtime';
+import { afterStep, askFirst, askOwner, BackgroundAgents, backgroundWork, chromeAvailable, claudeExecutable, commandHooks, deniedBy, Inbox, mcpSettled, modelDialog, outage, refuseForegroundWait, resetIn, resultFailure, spawnHere, SUBAGENT_WAIT_REFUSED, usageLimit, WAIT_REFUSED } from './claude';
+import { type AgentSpec, endAgentsHere, failureReason, type OwnersWords, withStderr } from './runtime';
 import { MESSAGES } from '../core/messages';
 import { PATIENCE, until } from './testing';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT } from './shell';
@@ -234,14 +234,20 @@ test("a call that needs permission goes to the owner with Claude Code's reason; 
   const signal = new AbortController().signal;
   const asked: unknown[] = [];
   const ask = async (r: unknown) => (asked.push(r), { allow: true as const });
-  expect(await askOwner(ask, 'Bash', { command: 'ls' }, { signal, decisionReason: ' write access ' })).toEqual({ behavior: 'allow', updatedInput: { command: 'ls' } });
+  const said: string[] = [];
+  const say = async (words: string) => void said.push(words);
+  expect(await askOwner(ask, 'Bash', { command: 'ls' }, { signal, say, decisionReason: ' write access ' })).toEqual({ behavior: 'allow', updatedInput: { command: 'ls' } });
   expect(asked).toEqual([{ name: 'Bash', input: { command: 'ls' }, reason: 'write access' }]);
-  expect(await askOwner(async () => ({ allow: false, message: 'no' }), 'Bash', { command: 'ls' }, { signal })).toEqual({ behavior: 'deny', message: 'no' });
-  const q = await askOwner(ask, 'AskUserQuestion', {}, { signal });
+  expect(await askOwner(async () => ({ allow: false, message: 'no' }), 'Bash', { command: 'ls' }, { signal, say })).toEqual({ behavior: 'deny', message: 'no' });
+  // what the owner wrote with it goes in as their message, not with the refusal
+  expect(said).toEqual([]);
+  expect(await askOwner(async () => ({ allow: false, message: 'no', words: 'Use a new commit.' }), 'Bash', { command: 'ls' }, { signal, say })).toEqual({ behavior: 'deny', message: 'no' });
+  expect(said).toEqual(['Use a new commit.']);
+  const q = await askOwner(ask, 'AskUserQuestion', {}, { signal, say });
   expect(q.behavior === 'deny' && q.message).toContain('mcp__obeya__ask');
   expect(asked).toHaveLength(1);
   // the settings' own question says what they ask before, instead of Claude Code's words for it
-  await askOwner(ask, 'Bash', { command: 'git push' }, { signal, decisionReason: 'a hook asked', before: 'git push' });
+  await askOwner(ask, 'Bash', { command: 'git push' }, { signal, say, decisionReason: 'a hook asked', before: 'git push' });
   expect(asked.at(-1)).toEqual({ name: 'Bash', input: { command: 'git push' }, before: 'git push' });
 });
 
@@ -319,6 +325,36 @@ test('a message sent while a turn ends is still to come; one the turn took mid-w
   // a CLI that lists nothing is taken at its word
   inbox.push('More.');
   expect(inbox.taken({})).toBe(true);
+});
+
+test("the owner's words reach Claude Code as a user message, before the step they waited for goes on; Obeya's news stays the hook's context", async () => {
+  const inbox = new Inbox();
+  const sent = inbox[Symbol.asyncIterator]();
+  const dir = mkdtempSync(join(tmpdir(), 'words-'));
+  const shot = join(dir, 'shot.png');
+  writeFileSync(shot, 'PNG');
+  let words: OwnersWords | undefined = { text: 'A note from the owner:\n\n30 days, not 14.', images: [shot, join(dir, 'gone.png')] };
+  let news: string | undefined = 'The owner’s standing preferences changed.';
+  const spec = { contextUpdate: () => [news, (news = undefined)][0], ownersWords: () => [words, (words = undefined)][0] };
+  const step = (more: object = {}) => ({ hook_event_name: 'PostToolUse', tool_name: 'Edit', ...more }) as unknown as HookInput;
+  // a subagent's step takes nothing
+  expect(await afterStep(spec, inbox, step({ agent_id: 'a1' }))).toEqual({});
+  let over = false;
+  const result = afterStep(spec, inbox, step()).finally(() => (over = true));
+  const m = (await sent.next()).value as SDKUserMessage;
+  // a screenshot that is gone does not keep the words back
+  expect(m.message.content).toMatchObject([{ type: 'text', text: 'A note from the owner:\n\n30 days, not 14.' }, { type: 'image' }]);
+  expect(m.message.content).toHaveLength(2);
+  // the text is Obeya's around the owner's words: it does not pass for typed by a person
+  expect(m).toMatchObject({ type: 'user' });
+  expect(m).not.toHaveProperty('origin');
+  // Claude Code has it only once the SDK asks for the next message: until then the step waits
+  await Bun.sleep(10);
+  expect(over).toBe(false);
+  void sent.next();
+  expect(await result).toEqual({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'The owner’s standing preferences changed.' } });
+  expect(await afterStep(spec, inbox, step({ hook_event_name: 'PostToolUseFailure' }))).toEqual({});
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test.skipIf(process.platform === 'win32')("Claude Code here runs out of the terminal's process group: Ctrl-C reaches Obeya alone, which ends it and what it runs as it stops", async () => {

@@ -162,10 +162,10 @@ removes it, no agent hears it, and its text and screenshots return to the field 
 undo. A page that lost its connection reloads each open card's log on reconnect, else words would
 stay "Not read yet".
 
-A worker reads them with the result of its next tool step, through the hook that also passes it
-preferences and decisions, screenshots as file paths (a tool result carries no images); a turn that
-ends before another step starts the next with them; a step that ends the turn (`ask`, say) carries
-them in its result, which leaves the turn to the worker (see A worker's tools); a session
+A worker reads them right after its next tool step, in the same turn, as a message of the owner's
+(see How the owner's words reach an agent at work in Communication); a turn that
+ends before another step starts the next with them; a step that ends the turn (`ask`, say) says
+in its result that they follow, which leaves the turn to the worker (see A worker's tools); a session
 that ends first gets them with the message it resumes with, after a stop at the next start. A
 Question card's agent reads them with its next step too, and answers them in the answer it reads for
 (see Question cards in The Coordinator). An idea's agent and a proposal's reviser read them when
@@ -618,7 +618,7 @@ image.
 - **One rule for ended and for open questions on every card kind** (2026-10-21). Rejected: per-kind
   logic, which disagreed between field, phone, canvas and Coordinator.
 - **Screenshots as images in the message**, so the agent sees them without a step. Rejected: files
-  to read (only where tool results carry no images).
+  to read (only on a harness that hands words over with a tool result, which carries no images).
 - **Other files go in by their own path** (owner, 2026-10-26), so the agent can also move or change
   them; a PDF dropped on the microphone opened in a new tab instead. A browser never tells a page a
   dropped file's path, so for a browser Obeya looks for the file by name, size and time, and the app
@@ -700,5 +700,4 @@ image.
   the account's and Claude Code's own skills: Claude Code's discovery to rebuild and keep up with);
   the list of a running session alone (none for a card waiting to start or done); passing a message
   that starts with `/name` to Claude Code as a slash command (Obeya says what the owner's words are,
-  a note on a handover, say, so they never start the message, and words that reach the agent during
-  a turn come with a tool result, where nothing is expanded).
+  a note on a handover, say, so they never start the message).

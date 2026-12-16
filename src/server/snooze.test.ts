@@ -121,6 +121,7 @@ describe('the agent snoozes itself', () => {
     workers().message(id, 'Prüfe in drei Tagen nochmal.');
     const until = later(72 * HOUR);
     expect(s.call('snooze', { until, why: 'Log erneut prüfen' })).toContain('Snoozed until');
+    expect(s.toolStep()).toContain('Prüfe in drei Tagen nochmal.');
     s.emit({ type: 'idle' });
     expect(s.closed).toBe(true);
     expect(item(id)).toMatchObject({ state: 'waiting', need: 'review', snoozed: { by: 'agent' } });
@@ -143,6 +144,7 @@ describe('the agent snoozes itself', () => {
     board().work(id, { state: 'waiting', need: 'review' });
     workers().message(id, 'Prüfe in drei Tagen nochmal.');
     s.call('snooze', { until: later(72 * HOUR), why: 'x' });
+    s.toolStep();
     s.emit({ type: 'idle' });
     await workers().approve(id);
     expect(item(id).snoozed).toBeUndefined();

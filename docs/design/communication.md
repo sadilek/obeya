@@ -44,7 +44,7 @@ visible on a card.
 
 A call that ends the turn (`ask`, `ready_for_review`, `pr_opened`, `snooze`, `after_restart`)
 returns "end your turn now". When the owner's words waited for that very step (see Reading order in
-Conversation on the card), its result carries them instead, says what stands meanwhile (the question
+Conversation on the card), they follow its result, which says so, says what stands meanwhile (the question
 waits for the owner, the handover for approval) and leaves the turn to the worker: it answers them
 with `reply`, does what they ask, asks anew if they change its question, then ends the turn.
 
@@ -333,6 +333,35 @@ background task that wakes the session, so its workers are told, and its refusal
 commands of 30 seconds at most, run again until what they wait for is there (a note reaches them
 between two), and to snooze for anything longer.
 
+### How the owner's words reach an agent at work
+
+What an agent at work is to know before its turn ends reaches it with its next tool step, on one of
+two ways kept strictly apart:
+
+- **The owner's words** (a note, an answer's words with a refused call, what they add to a running
+  look-up) go in as a user message, their screenshots as images in it. Obeya queues the message
+  from the hook that runs after the step and lets the step end only once Claude Code has it: Claude
+  Code then hands it to the model together with the step's result, so the turn runs on and nothing
+  is cut off. A session cut off before it took them gets them again when it goes on. The message
+  does not claim to be typed by a person (the SDK's `origin: { kind: 'human' }`): around the owner's
+  words it holds Obeya's, and what they reply to may be an agent's.
+- **Everything else** (preferences and decisions changed meanwhile, a restart due, what became of
+  the demo's page, an approval) is added to the step's result as the hook's context.
+
+The way matters because Claude Code's auto mode judges each action by what the user asked for, and a
+hook's context does not count as that. A note that contradicts the task ("30 days, not 14") read as
+context had the agent's change refused as "Destructive or Unwanted Actions", and the agent asked the
+owner for what they had just said.
+
+Auto mode's protection stays as it is: only words the log holds as the owner's take the first way,
+under a line of Obeya's that says what they are. What the agent reads in files, issues and command
+output stays a tool's result, Obeya's news stays context, and reviewers' comments on a pull request
+come as a message of Obeya's that names their authors.
+
+Codex and OpenCode take both as a message that steers the running turn after a command, and with
+the result of Obeya's own tools; Gemini takes both with the result of Obeya's own tools. Their
+results carry no images, so screenshots come as file paths there.
+
 ### Refused and confirmed tool calls
 
 A tool call refused without asking anyone (a deny rule, auto mode's classifier, the permission mode,
@@ -343,7 +372,7 @@ A tool call the settings want confirmed (an `ask` rule, say for database writes)
 SDK's `canUseTool`, the question the card waits on: the whole command, Claude Code's reason, options
 "Allow" and "Deny". The call waits within the worker's turn; meanwhile the worker counts as
 waiting for the owner, so a restart need not wait for it. "Allow" runs it (words with it reach the
-worker next); "Deny", words alone or a note refuse it with the owner's words in the result.
+worker next); "Deny", words alone or a note refuse it, the owner's words following as their message.
 Concurrent calls are asked one after another. A card that moves on without the answer (its PR merged,
 a review card's PR closed) refuses the call with what happened, so the worker goes on instead of
 waiting for a question no longer on the card. After a restart the question stays; answered then, an
@@ -409,6 +438,15 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   suggests; the worker's pick gives the owner what a suggestion would.
 - **Workers are told what happened, not what to do next**: they are full agents. Protocol stays where
   Obeya depends on it: `ready_for_review`, `ask`, `pr_opened`.
+- **The owner's words go to an agent at work as a user message, never as context of a hook**
+  (2026-12-16, Claude Code 2.1.348): with the same task and note ("30 days, not 14"), auto mode
+  refused the change in 4 of 6 runs as context, though the context said it was a note from the owner,
+  and in none of 30 as a message. A tool's output that claimed to be the owner's note was followed
+  in none of 3. Rejected: a rule in auto mode's settings that allows what a note says (it would hold
+  for any text that claims to be one); interrupting the turn and starting one with the words (the
+  running command is lost); passing Obeya's news the same way (it would count as the owner's word);
+  marking the message as typed by a person (auto mode let the change through without it as well, and
+  Obeya's and agents' words in it would pass for the owner's).
 - **Words that reach a worker with the result of its turn-ending call leave it the turn**
   (2026-10-22). "End your turn now without further work" beside the owner's note had the worker end
   it in silence; the note looked unheard until the answer to its question came. Rejected: holding

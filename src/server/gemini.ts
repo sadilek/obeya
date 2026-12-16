@@ -41,7 +41,7 @@ import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { geminiCost, type GeminiTokens } from './prices';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, lostEvent, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalText, stepNews, lostEvent, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, spawnOutput } from './spawn';
 import type { PlanLimits, UsageSource } from './usage';
@@ -949,7 +949,7 @@ class GeminiSession implements AgentSession {
     const session = await this.dir.prepare(this, grants, spec.plugins ?? []);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
     const acp = new AcpConnection({ bin, args: acpArgs(session, sep), cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env, OBEYA_GEMINI_HOOK: hooks.url() } });
     const notes = spec.untrusted ? undefined : await claudeNotes(spec.cwd);
     return { acp, cwd: spec.cwd, ...(notes ? { notes } : {}), ...(this.tools ? { tools: this.tools.url } : {}) };
@@ -982,7 +982,7 @@ class GeminiSession implements AgentSession {
     const session = await gemini.prepare(this, grants, found.skills);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
     const hookPort = portThere();
     // two forwards of one session on one port would end it as a lost connection
     const toolPort = portThere([`127.0.0.1:${hookPort}`]);
@@ -1185,7 +1185,7 @@ class GeminiSession implements AgentSession {
       return { decision: 'deny', reason: WAIT_REFUSED };
     }
     const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
-    if (word && !word.allow) return { decision: 'deny', reason: word.message };
+    if (word && !word.allow) return { decision: 'deny', reason: refusalText(word) };
     if (word) this.allowed.add(command);
     if (this.spec.watch) await this.watch((w) => w.before(call));
     return undefined;
@@ -1210,7 +1210,7 @@ class GeminiSession implements AgentSession {
     const input = call.name === 'Bash' ? { command: call.input.command } : call.input;
     // the owner allowed it just before it ran
     if (call.name === 'Bash' && this.allowed.delete(String(input.command))) return pickPermission(options, 'allow_once');
-    let answer: { allow: boolean; message?: string };
+    let answer: PermissionAnswer | { allow: false; message?: undefined };
     if (this.spec.askOwner && !this.closed) {
       answer = await this.spec.askOwner({ name: call.name, input }, endSignal(this.done));
     } else {
@@ -1220,7 +1220,7 @@ class GeminiSession implements AgentSession {
     if (answer.allow) return pickPermission(options, 'allow_once');
     // agy ends the turn on a refusal without telling the agent: the next turn does
     const what = call.name === 'Bash' ? `\`${String(input.command ?? '')}\`` : `${tool.title ?? call.name}`;
-    const why = answer.message?.trim();
+    const why = answer.message === undefined ? undefined : refusalText(answer).trim();
     this.refusals.push(`${this.spec.askOwner ? 'The owner refused' : 'Nobody could allow'} ${what}${why ? `: ${why}${/[.!?]$/.test(why) ? '' : '.'}` : '.'} Go on without it.`);
     return pickPermission(options, 'reject_once');
   }

@@ -18,7 +18,7 @@ import { decisionLog } from './advisor';
 import { OBEYA_PLUGIN, placeIn } from './demo';
 import { imageNote } from './images';
 import { isPlanDoc, outsidePlanDir } from './repo';
-import { type AgentEvent, type AgentSpec, appendSystem, BackgroundWait, atTime, LIMIT_LIFTED, LIMIT_MARGIN, limitLifts, OUTAGE_OVER, type PermissionAnswer, type PermissionRequest, sessionHarness, startingLater } from './runtime';
+import { type AgentEvent, type AgentSpec, appendSystem, BackgroundWait, atTime, LIMIT_LIFTED, LIMIT_MARGIN, limitLifts, OUTAGE_OVER, type OwnersWords, type PermissionAnswer, type PermissionRequest, sessionHarness, startingLater } from './runtime';
 import { hostName, remote } from './hosts';
 import { runAppCommand } from './app-command';
 import { readSettingsAt, REPO_SETTINGS_FILE } from '../adapters';
@@ -146,6 +146,15 @@ export type Delivery = { owner?: boolean; said?: number[]; woke?: Woken };
 
 /** What holds of the owner's words on a handover. */
 const STILL_AWAITS_APPROVAL = 'The card still waits for their approval of what you handed over; a change their words call for goes into a new handover';
+
+/** The owner's words that go with a refused call (`PermissionAnswer`), in the order they wrote them. */
+const withWords = (...said: (string | undefined)[]): { words?: string } => {
+  const words = said.filter(Boolean).join('\n\n---\n\n');
+  return words ? { words } : {};
+};
+
+/** Whether what waits for the worker is the owner's words, rather than news of Obeya's. */
+const isOwners = (u: Unheard) => u.said.length > 0;
 
 /** The same, where the owner approved with the answer (`answerFirst`); `approvalNote` tells a worker already at work on their words. */
 const approvedWithAnswer = (how: 'approve' | 'direct' | 'push') =>
@@ -313,7 +322,7 @@ export class Workers {
     this.brief = new WorkerBriefing(o, { prSource: (c) => this.reviews.prSource(c), proposalBoards: () => this.tools.proposalBoards() });
     this.tools = new WorkerTools(o, {
       liveOf: (id) => this.live.get(id),
-      unheardNow: (id, live) => this.unheardNow(id, live),
+      somethingWaits: (id) => this.unheard(id).length > 0,
       toOwner: (id, q) => this.toOwner(id, q),
       diff: (id, full) => this.diff(id, full),
       changedFiles: (id) => this.changedFiles(id),
@@ -550,10 +559,14 @@ export class Workers {
       this.backToWork(cardId);
       if (waiting) {
         // the tool call waits for the owner, so the worker reads nothing else meanwhile: the note refuses it
+        const live = this.live.get(cardId)!;
+        // what they wrote before, while the worker was at work, goes before it
+        const earlier = this.wordsNow(cardId, live);
         log();
         if (text) this.o.onOwnerInput?.(card, 'note', text);
-        waiting({ allow: false, message: `Not run: the owner wrote a note instead of allowing it${how}. If the note settles it, go on; if not, ask again.\n\n${words}` });
-        if (seen.length) this.live.get(cardId)!.session.send('The screenshots of the owner’s note.', seen);
+        waiting({ allow: false, message: `Not run: the owner wrote a note instead of allowing it. If the note settles it, go on; if not, ask again.`, ...withWords(earlier?.text, `The owner's note${how}:\n\n${words}`) });
+        const shots = [...(earlier?.images ?? []), ...seen];
+        if (shots.length) live.session.send('The screenshots of the owner’s note.', shots);
         return;
       }
       send(`A note from the owner instead of an answer${how}. It withdraws your question (“${card.question?.text ?? ''}”): if the note settles it, go on; if not, ask again.`, 'note');
@@ -796,10 +809,13 @@ export class Workers {
     const said = words ? `${w.spoken ? ` (${SPOKEN})` : ''}:\n\n${this.words(card.id, w, words)}` : images.length ? `, with screenshots:${imageNote(images)}` : '.';
     const live = this.live.get(card.id);
     if (live?.permission) {
-      live.permission(allowed ? { allow: true } : { allow: false, message: `Not run: the owner did not allow it${said}` });
+      // what they wrote before, while the worker was at work, goes before it
+      const earlier = this.wordsNow(card.id, live);
+      live.permission(allowed ? { allow: true } : { allow: false, message: 'Not run: the owner did not allow it.', ...withWords(earlier?.text, words || images.length ? `The owner did not allow the call${said}` : undefined) });
       // the call's result can carry no words, the next message can
-      if (allowed && (words || images.length)) live.session.send(`The owner allowed it${said}`, images);
-      else if (images.length) live.session.send('The screenshots of the owner’s answer.', images);
+      const shots = [...(earlier?.images ?? []), ...images];
+      if (allowed && (words || images.length || earlier)) live.session.send([earlier?.text, words || images.length ? `The owner allowed it${said}` : ''].filter(Boolean).join('\n\n---\n\n'), shots);
+      else if (shots.length) live.session.send('The screenshots of the owner’s answer.', shots);
       return;
     }
     // the session that asked is gone: the worker hears the answer when it goes on, and the call runs once it makes it again
@@ -2903,7 +2919,8 @@ export class Workers {
       plugins: [OBEYA_PLUGIN],
       env,
       contextUpdate: () =>
-        [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.unheardNow(cardId, live), this.approvalNote(cardId, live), this.preferencesUpdate(live), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
+        [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.newsNow(cardId, live), this.approvalNote(cardId, live), this.preferencesUpdate(live), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
+      ownersWords: () => this.wordsNow(cardId, live),
       askOwner: (request, signal) => this.askOwner(cardId, live, request, signal),
       askBefore: () => this.o.adapter.askBefore,
       ...(this.folder ? { watch: this.folder.watch(cardId) } : {}),
@@ -3162,13 +3179,15 @@ export class Workers {
     return fromJson(this.o.board.row(cardId).unheard) ?? [];
   }
 
-  /** The owner's words Obeya held for the worker, taken out: they are read from now on. */
-  private takeUnheard(cardId: string): Unheard[] {
+  /** What Obeya held for the worker, taken out, or of it only the `wanted`: the owner's words among it are read from now on. */
+  private takeUnheard(cardId: string, wanted: (u: Unheard) => boolean = () => true): Unheard[] {
     const unheard = this.unheard(cardId);
-    if (!unheard.length) return [];
-    this.o.board.work(cardId, { unheard: null });
-    this.o.board.readNow(cardId, unheard.flatMap((u) => u.said));
-    return unheard;
+    const taken = unheard.filter(wanted);
+    if (!taken.length) return [];
+    const rest = unheard.filter((u) => !taken.includes(u));
+    this.o.board.work(cardId, { unheard: rest.length ? toJson(rest) : null });
+    this.o.board.readNow(cardId, taken.flatMap((u) => u.said));
+    return taken;
   }
 
   /** The planned card became an idea: the notes the owner left on it for a worker go to its exploration agent instead. */
@@ -3194,16 +3213,21 @@ export class Workers {
     return { text: [text, ...unheard.map((u) => u.text)].filter(Boolean).join('\n\n---\n\n'), images: [...images, ...unheard.flatMap((u) => u.images)] };
   }
 
-  /**
-   * The owner's words that waited for the worker's next step, passed with that step's result. A
-   * tool result carries no images: the worker opens the screenshots' files itself.
-   */
-  private unheardNow(cardId: string, live: Live): string | undefined {
+  /** The owner's words that waited for the worker's next step (`AgentSpec.ownersWords`): never what Obeya itself had for it (`newsNow`). */
+  private wordsNow(cardId: string, live: Live): OwnersWords | undefined {
     if (this.live.get(cardId) !== live) return;
-    const unheard = this.takeUnheard(cardId);
-    if (!unheard.length) return;
-    const images = unheard.flatMap((u) => u.images);
-    return [...unheard.map((u) => u.text), ...(images.length ? [`The screenshots cannot come with a tool result: read their files to see them (${images.join(', ')}).`] : [])].join('\n\n---\n\n');
+    const words = this.takeUnheard(cardId, isOwners);
+    if (!words.length) return;
+    const now = { text: words.map((u) => u.text).join('\n\n---\n\n'), images: words.flatMap((u) => u.images) };
+    // a session cut off before it took them gets them again, as it does the message that started its turn
+    live.pending = live.pending ? { text: `${live.pending.text}\n\n---\n\n${now.text}`, images: [...live.pending.images, ...now.images] } : now;
+    return now;
+  }
+
+  /** Obeya's own news that waited for the worker's next step (`tellLater`), passed with that step's result. */
+  private newsNow(cardId: string, live: Live): string | undefined {
+    if (this.live.get(cardId) !== live) return;
+    return this.takeUnheard(cardId, (u) => !isOwners(u)).map((u) => u.text).join('\n\n---\n\n') || undefined;
   }
 
   /**

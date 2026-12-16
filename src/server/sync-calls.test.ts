@@ -30,8 +30,8 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   'canvas-config.ts': { why: "server path, cheap: a folder repository's directory checked as its configuration resolves", calls: { statSync: 1 } },
   'canvas-fixture.ts': { why: "the canvas tests' fixture, not the server", calls: { mkdtempSync: 1 } },
   'claude.ts': {
-    why: "server path at an agent's start: Claude Code's ~/.claude.json read whole to tell whether Chrome is paired (it grows with Claude's history; a candidate for fs/promises), a message's images",
-    calls: { readFileSync: 2 },
+    why: "server path at an agent's start: Claude Code's ~/.claude.json read whole to tell whether Chrome is paired (it grows with Claude's history; a candidate for fs/promises), a message's images, each looked for first, since one may be gone",
+    calls: { existsSync: 1, readFileSync: 2 },
   },
   'config.ts': {
     why: "the configuration file: read at startup, stat'ed when the configuration is asked for (one known path), written when the owner saves; on the server path otherwise only stats of known paths (a repository's path)",

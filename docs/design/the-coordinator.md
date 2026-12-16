@@ -788,9 +788,9 @@ passed the words on through `to_obeya` hears that the owner finds the link under
   interface's strings and its light and dark.
 - **Words added while a look-up runs go into it** (owner, 2026-11-12): asked for a list while
   Obeya was still searching, a second look-up started beside the first, and the owner got two
-  answers, the first one without the list they had asked for. The words reach the agent with its
-  next step rather than as a message of their own, so Obeya knows when the agent has them and can
-  refuse an answer given before. Rejected: queueing them as a follow-up of the answer to come (two
+  answers, the first one without the list they had asked for. Obeya holds the words
+  until the agent's next step rather than sending them at once, so it knows when the agent has them
+  and can refuse an answer given before. Rejected: queueing them as a follow-up of the answer to come (two
   answers again, the second only once the first is in), and stopping the look-up to start it anew
   with both (what it was running would be cut off).
 - **A running look-up can be stopped, and goes on with "Resume"** (owner, 2026-11-12): a look-up

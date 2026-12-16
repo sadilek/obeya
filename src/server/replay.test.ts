@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -390,4 +390,48 @@ test('a path moved to one that holds the other is moved once', () => {
   swap.path('/tmp/take-4481', '/tmp/take-44810');
   swap.path('/tmp/take-4481/home', '/tmp/take-44810/home');
   expect(swap.text('/tmp/take-4481/home/x and /tmp/take-4481/repo')).toBe('/tmp/take-44810/home/x and /tmp/take-44810/repo');
+});
+
+test("the owner's words a step brought are recorded apart from Obeya's news, and a playback waits for them; a recording from before has both in one", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'replay-'));
+  const rec = join(root, 'rec');
+  const fake = new FakeRuntime();
+  const holding = (spec: AgentSpec, has: { news?: string; words?: string }) => ({
+    ...spec,
+    contextUpdate: () => [has.news, (has.news = undefined)][0],
+    ownersWords: () => (has.words === undefined ? undefined : { text: [has.words, (has.words = undefined)][0]!, images: [] }),
+  });
+  recordingRuntime(fake, rec, join(root, 'a', 'home')).start(holding(agent(join(root, 'a'), THEN, heard()), { news: 'A restart is due.', words: '30 days, not 14.' }), 'Start.');
+  expect(fake.last.toolStep()).toBe('A restart is due.\n\n---\n\n30 days, not 14.');
+  fake.last.emit({ type: 'text', text: 'Changed it.' });
+  const entries = readRecording(rec).sessions[0]!.entries;
+  expect(entries.filter((e) => e.type === 'context')).toMatchObject([{ text: 'A restart is due.' }, { text: '30 days, not 14.', words: true }]);
+
+  const play = async (dir: string, name: string) => {
+    const now = heard();
+    const has: { news?: string; words?: string } = { news: 'A restart is due.' };
+    const session = replayRuntime(dir, { home: join(root, name, 'home'), log: () => {} }).start(holding(agent(join(root, name), NOW, now), has), 'Start.');
+    await until(() => has.news === undefined);
+    return { now, has, session };
+  };
+  const { now, has, session } = await play(rec, 'b');
+  await Bun.sleep(20);
+  expect(now.events).toEqual([]);
+  has.words = '30 days, not 14.';
+  await until(() => now.events.some((e) => e.type === 'text'));
+  expect(has.words).toBeUndefined();
+  session.close();
+
+  // as recorded before the words came on a way of their own
+  const old = join(root, 'old');
+  mkdirSync(old);
+  cpSync(join(rec, 'meta.json'), join(old, 'meta.json'));
+  const lines = readFileSync(join(rec, 'session-0.jsonl'), 'utf8').split('\n').filter((l) => !l.includes('"words":true') && !l.includes('A restart is due.'));
+  writeFileSync(join(old, 'session-0.jsonl'), `${[lines[0]!.replace(',"wordsApart":true', ''), JSON.stringify({ type: 'context', text: '30 days, not 14.', seq: 0, at: Date.now() }), ...lines.slice(1)].filter(Boolean).join('\n')}\n`);
+  const before = heard();
+  const waiting: { words?: string } = { words: '30 days, not 14.' };
+  const again = replayRuntime(old, { home: join(root, 'c', 'home'), log: () => {} }).start(holding(agent(join(root, 'c'), NOW, before), waiting), 'Start.');
+  await until(() => before.events.some((e) => e.type === 'text'));
+  expect(waiting.words).toBeUndefined();
+  again.close();
 });

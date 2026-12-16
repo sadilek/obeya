@@ -18,7 +18,7 @@ import {
   tool,
 } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LOST, remote, sessionFiles, type SshHost } from './hosts';
@@ -97,7 +97,7 @@ export const sdkRuntime: AgentRuntime = {
       const dir = there.host.prepare(files);
       inbox.carry = async (text, images) => (await carryTo(there.host, dir, text, images, join(there.host.o.home, 'files'))).text;
     }
-    if (firstMessage !== undefined) inbox.push(firstMessage, images);
+    if (firstMessage !== undefined) void inbox.push(firstMessage, images);
     const abort = new AbortController();
     const obeya = createSdkMcpServer({
       name: 'obeya',
@@ -154,22 +154,15 @@ export const sdkRuntime: AgentRuntime = {
           // the owner may answer days later, after a restart, and this question lapses within minutes: the turn ends, and their answer switches the model
           return { behavior: 'cancelled' };
         },
-        ...(spec.askOwner ? { canUseTool: (name: string, input: Record<string, unknown>, o: { signal: AbortSignal; decisionReason?: string }) => askOwner(spec.askOwner!, name, input, { ...o, before: askedCommand(spec, name, input) }) } : {}),
+        ...(spec.askOwner ? { canUseTool: (name: string, input: Record<string, unknown>, o: { signal: AbortSignal; decisionReason?: string }) => askOwner(spec.askOwner!, name, input, { ...o, before: askedCommand(spec, name, input), say: (words) => inbox.push(words) }) } : {}),
         hooks: {
           PreToolUse: [
             { matcher: 'mcp__obeya__.*', hooks: [async () => ownToolAllowed] },
             ...(spec.watch ? [{ hooks: [async (input: HookInput) => (await spec.watch!.before(toolCall(input)), {})] }] : []),
             commandHooks(spec, (id) => backgroundAgents.has(id)),
           ],
-          // a subagent's step would pass it to the subagent, which the agent may never hear of
-          PostToolUse: [
-            ...watched,
-            { hooks: [async (input) => withContext('PostToolUse', input.agent_id ? undefined : spec.contextUpdate?.())] },
-          ],
-          PostToolUseFailure: [
-            ...watched,
-            { hooks: [async (input) => withContext('PostToolUseFailure', input.agent_id ? undefined : spec.contextUpdate?.())] },
-          ],
+          PostToolUse: [...watched, { hooks: [(input) => afterStep(spec, inbox, input)] }],
+          PostToolUseFailure: [...watched, { hooks: [(input) => afterStep(spec, inbox, input)] }],
         },
       },
     });
@@ -232,7 +225,7 @@ export const sdkRuntime: AgentRuntime = {
       if (lost && !abort.signal.aborted) spec.onEvent(lostEvent(there!.host.name));
     })();
     return {
-      send: (text, images) => inbox.push(text, images),
+      send: (text, images) => void inbox.push(text, images),
       // a switch that fails (a model the account lacks) leaves the model it has
       switchModel: (model) => inbox.hold(q.setModel(model).catch((e: unknown) => console.error(`switching the session to ${model}:`, messageOf(e)))),
       close: () => {
@@ -421,18 +414,22 @@ export function deniedBy(type: string | undefined): DeniedBy {
 }
 
 /**
- * Passes a tool call that needs a person's permission to the owner. Claude Code's own question tool
- * has nobody to answer it in Obeya; the agent's tools of Obeya do.
+ * Passes a tool call that needs a person's permission to the owner, what they wrote with a refusal
+ * going in by `say`. Claude Code's own question tool has nobody to answer it in Obeya; the agent's
+ * tools of Obeya do.
  */
 export async function askOwner(
   ask: NonNullable<AgentSpec['askOwner']>,
   name: string,
   input: Record<string, unknown>,
-  o: { signal: AbortSignal; decisionReason?: string; before?: string },
+  o: { signal: AbortSignal; decisionReason?: string; before?: string; say: (words: string) => Promise<void> },
 ): Promise<{ behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }> {
   if (name === 'AskUserQuestion') return { behavior: 'deny', message: 'Nobody answers this tool here. Ask the owner with the ask tool of Obeya (mcp__obeya__ask) instead.' };
   const answer = await ask({ name, input, ...(o.before ? { before: o.before } : o.decisionReason?.trim() ? { reason: o.decisionReason.trim() } : {}) }, o.signal);
-  return answer.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: answer.message };
+  if (answer.allow) return { behavior: 'allow', updatedInput: input };
+  // what the owner wrote with it is a message of theirs, as any of their words (`AgentSpec.ownersWords`)
+  if (answer.words) await within(o.say(answer.words), WORDS_WAIT_MS);
+  return { behavior: 'deny', message: answer.message };
 }
 
 /** What the settings ask before (`AgentSpec.askBefore`) that a call's command starts with. */
@@ -544,8 +541,21 @@ function toolCall(input: HookInput): ToolCall {
 /** Obeya's own tools run without asking anyone. */
 const ownToolAllowed: HookJSONOutput = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } };
 
-function withContext(event: 'PostToolUse' | 'PostToolUseFailure', text: string | undefined): HookJSONOutput {
-  return text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {};
+/** How long a step waits at most until Claude Code has the owner's words; later ones come with the next step. */
+const WORDS_WAIT_MS = 10_000;
+
+/**
+ * What a step of the agent's own brings it (a subagent's would bring it to the subagent, which the
+ * agent may never hear of): Obeya's news as context of the hook, the owner's words as a user message
+ * (`AgentSpec.ownersWords`). The step waits until Claude Code has the message, which then
+ * goes to the agent with this step's result, in the same turn, rather than with the next one's.
+ */
+export async function afterStep(spec: Pick<AgentSpec, 'contextUpdate' | 'ownersWords'>, inbox: Inbox, input: HookInput): Promise<HookJSONOutput> {
+  if (input.agent_id || (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure')) return {};
+  const news = spec.contextUpdate?.();
+  const words = spec.ownersWords?.();
+  if (words) await within(inbox.push(words.text, words.images), WORDS_WAIT_MS);
+  return news ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: news } } : {};
 }
 
 /**
@@ -559,7 +569,7 @@ export function backgroundWork(tasks: { task_id: string; task_type: string; desc
 
 /** The session's input: an async stream of user messages that stays open until ended. */
 export class Inbox implements AsyncIterable<SDKUserMessage> {
-  private queue: { uuid: string; content: Promise<SDKUserMessage['message']['content']> }[] = [];
+  private queue: { uuid: string; content: Promise<SDKUserMessage['message']['content']>; written: () => void }[] = [];
   /** The messages sent that no turn has taken yet, by their uuid. */
   private untaken = new Set<string>();
   private wake: (() => void) | null = null;
@@ -574,14 +584,17 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
     this.held = Promise.all([this.held, until]).then(() => {});
   }
 
-  push(text: string, images: string[] = []) {
-    // read now: the files may be gone by the time the session takes the message
-    const blocks = images.map((f) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: mediaType(f), data: readFileSync(f).toString('base64') } }));
+  /** Settles once Claude Code has the message. */
+  push(text: string, images: string[] = []): Promise<void> {
+    // read now: the files may be gone by the time the session takes the message; one gone already does not keep the words back
+    const blocks = images.filter((f) => existsSync(f)).map((f) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: mediaType(f), data: readFileSync(f).toString('base64') } }));
     const carried = this.carry ? this.carry(text, images) : Promise.resolve(text);
     const uuid = randomUUID();
     this.untaken.add(uuid);
-    this.queue.push({ uuid, content: carried.then((t) => (blocks.length ? [{ type: 'text' as const, text: t }, ...blocks] : t)) });
+    const written = Promise.withResolvers<void>();
+    this.queue.push({ uuid, content: carried.then((t) => (blocks.length ? [{ type: 'text' as const, text: t }, ...blocks] : t)), written: written.resolve });
     this.wake?.();
+    return written.promise;
   }
 
   /**
@@ -606,9 +619,11 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
     while (true) {
       while (this.queue.length) {
         await this.held;
-        const { uuid, content } = this.queue.shift()!;
+        const { uuid, content, written } = this.queue.shift()!;
         // the CLI names the messages a turn took by their uuid (`taken`); the SDK's type leaves the field out
         yield { type: 'user', message: { role: 'user', content: await content }, parent_tool_use_id: null, uuid } as SDKUserMessage;
+        // the SDK asks for the next message once it has written this one
+        written();
       }
       if (this.ended) return;
       await new Promise<void>((r) => (this.wake = r));

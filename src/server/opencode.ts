@@ -40,7 +40,7 @@ import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
 import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, type PermissionAnswer, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalText, stepNews, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, OWN_GROUP, spawnOutput, startProcess } from './spawn';
@@ -1241,7 +1241,7 @@ class OpencodeSession implements AgentSession {
     const instructions = (this.instructions = join(this.o.dir, 'instructions', `${randomBytes(9).toString('hex')}.md`));
     await mkdir(dirname(instructions), { recursive: true });
     await writeFile(instructions, spec.system);
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
     const own = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
     const { env, start: started } = await this.box(own);
     const start = await started(startArgv(bin, ['acp']), spec.cwd);
@@ -1306,7 +1306,7 @@ class OpencodeSession implements AgentSession {
     if (w.code !== 0) throw new Error(`${host.name}: ${failureText(w)}`);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => spec.contextUpdate?.() }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
     // a port of its own there for each, so two forwards of one session never clash (which would end it as a lost connection)
     const hookPort = portThere();
     const tools = this.tools ? new URL(this.tools.url) : undefined;
@@ -1644,7 +1644,7 @@ class OpencodeSession implements AgentSession {
       // what changed meanwhile (the owner's note) steers the turn after the step, as for Codex;
       // Obeya's own tools carry it with their result already
       if (h.event === 'after' && !OBEYA_TOOL.test(h.tool ?? '')) {
-        const update = this.spec.contextUpdate?.();
+        const update = stepNews(this.spec);
         if (update) this.send(update);
       }
       return {};
@@ -1674,7 +1674,7 @@ class OpencodeSession implements AgentSession {
     }
     if (call.name === 'Bash' || SHELL_ACTION.test(h.action ?? '')) {
       const word = await this.ownersWord(h.id ?? '', String(call.input.command ?? ''), SHELL_ACTION.test(h.action ?? '') ? resources : []);
-      if (word && !word.allow) return { effect: 'deny', message: word.message };
+      if (word && !word.allow) return { effect: 'deny', message: refusalText(word) };
     }
     const writes = WRITES.test(tool) || h.action === 'edit';
     const outside = writes && (h.action === 'external_directory' || h.action === 'edit') ? await this.refused(resources) : [];

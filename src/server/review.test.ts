@@ -774,7 +774,8 @@ describe('a review card', () => {
     // written while the worker works: they wait for its next step
     workers.message(id, 'Ask him to keep the file in its folder.');
     expect(board.events(id).at(-1)!.unread).toBe(true);
-    expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact(), review: results })).toContain('Ask him to keep the file in its folder.');
+    expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact(), review: results })).toContain('reaches you only now');
+    expect(runtime.last.toolStep()).toContain('Ask him to keep the file in its folder.');
     expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.' })).toContain('waits for amerlander');
     // a second request needs the owner's word again
     expect(await runtime.last.call('request_changes', { body: 'And one more thing.' })).toContain('Not sent');

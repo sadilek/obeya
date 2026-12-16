@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Forge } from './forge';
-import type { AgentEvent, AgentRuntime, AgentSession, AgentSpec, PermissionAnswer } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type PermissionAnswer, stepNews } from './runtime';
 import { PATIENCE } from './patience';
 import type { Running } from './folder-processes';
 import { runs } from './process-start';
@@ -84,7 +84,7 @@ export class FakeSession implements AgentSession {
   private static calls = 0;
   /** A tool step of the agent: what the session hands it with the step's result. */
   toolStep(): string | undefined {
-    return this.spec.contextUpdate?.();
+    return stepNews(this.spec);
   }
   emit(e: AgentEvent) {
     this.spec.onEvent(e);

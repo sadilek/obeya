@@ -428,9 +428,9 @@ export interface Resolving {
 }
 
 /**
- * The owner's words Obeya holds for the worker while it is in a turn (`CardRow.unheard`), each with
- * the lines of the log it carries: it takes them in with its next tool step's result, or, should
- * the turn end before one, as the message that starts the next.
+ * What Obeya holds for the worker while it is in a turn (`CardRow.unheard`): the owner's words, each
+ * with the lines of the log it carries (`said`), and news of Obeya's own, which has none. It takes
+ * them in with its next tool step, or, should the turn end before one, as the message that starts the next.
  */
 export interface Unheard {
   said: number[];

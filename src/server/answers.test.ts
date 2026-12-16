@@ -406,7 +406,8 @@ describe('a looked-up answer goes on', () => {
     await say('und mit Dezember', {}, 'look_up', { question: 'Q with December?', follows: `A${first}`, confirm: 'Moment.' });
     const refused = String(await a.call('answer_owner', { text: 'Ohne Dezember.' }));
     expect(refused).toContain('Nothing was shown yet');
-    expect(refused).toContain('und mit Dezember');
+    expect(a.toolStep()).toContain('und mit Dezember');
+    a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
     expect(board().sheet.latest().at(-1)!.answer).toBeUndefined();
     await a.call('answer_owner', { text: 'Mit Dezember.' });
     a.emit({ type: 'idle' });
@@ -766,14 +767,17 @@ describe('a thread on a Question card', () => {
     canvas.press(card.id, { action: 'unsay', id: forget!.id });
     // an answer before the agent has them is refused with them; screenshots come as their files
     const refused = String(a.call('answer_owner', { text: 'Oktober: 12 ct.' }));
-    expect(refused).toContain('als Tabelle wie hier');
-    expect(refused).toContain(canvas.images.path(shot)!);
+    expect(refused).toContain('Nothing was shown yet');
     expect(refused).toContain('answer_owner');
-    expect(refused).not.toContain('vergiss es');
+    const heard = a.toolStep()!;
+    expect(heard).toContain('als Tabelle wie hier');
+    expect(heard).toContain(canvas.images.path(shot)!);
+    expect(heard).not.toContain('vergiss es');
     expect(a.toolStep()).toBeUndefined();
     expect(board().events(card.id).find((e) => e.id === table!.id)!.unread).toBeUndefined();
     // the answer comes once, and no turn follows for words it already answered
     const sessions = runtime.sessions.length;
+    a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
     a.call('answer_owner', { text: 'Oktober als Tabelle: 12 ct.' });
     a.emit({ type: 'idle' });
     await settle();
@@ -791,7 +795,7 @@ describe('a thread on a Question card', () => {
     a.emit({ type: 'tool', name: 'Bash', input: { command: 'ls' } });
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
     expect(a.toolStep()).toContain('und November?');
-    expect(String(a.call('answer_owner', { text: 'Oktober: 12 ct.' }))).toContain('und November?');
+    expect(String(a.call('answer_owner', { text: 'Oktober: 12 ct.' }))).toContain('Nothing was shown yet');
     // written after it had them, the answer counts
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
     a.call('answer_owner', { text: 'Oktober: 12 ct. November: noch nichts.' });

@@ -26,7 +26,7 @@ import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, family
 import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, type SshHost } from './hosts';
 import { which } from './path';
-import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
+import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, refusalText, stepNews, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
 import { codexCost, type CodexTokens } from './prices';
 import { OWN_GROUP, spawnOutput, startProcess } from './spawn';
@@ -687,7 +687,7 @@ class CodexSession implements AgentSession {
         return refused;
       }
       const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
-      if (word && !word.allow) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: word.message } };
+      if (word && !word.allow) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusalText(word) } };
       if (word) this.allowed.add(command);
       if (!this.spec.watch) return {};
       this.hooked.add(h.tool_use_id ?? '');
@@ -776,7 +776,7 @@ class CodexSession implements AgentSession {
         }
         // what changed meanwhile goes with the step, as Claude Code's agent reads it with a tool's result
         if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall' || item.type === 'webSearch') {
-          const update = this.spec.contextUpdate?.();
+          const update = stepNews(this.spec);
           if (update) this.send(update);
         }
         return;
@@ -837,7 +837,7 @@ class CodexSession implements AgentSession {
           text = messageOf(e);
           success = false;
         }
-        const update = spec.contextUpdate?.();
+        const update = stepNews(spec);
         return { contentItems: [{ type: 'inputText', text: update ? `${text}\n\n${update}` : text }], success };
       }
       case 'item/commandExecution/requestApproval': {

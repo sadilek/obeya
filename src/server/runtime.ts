@@ -117,7 +117,18 @@ export interface PermissionRequest {
   before?: string;
 }
 
-export type PermissionAnswer = { allow: true } | { allow: false; message: string };
+/** `words`: what the owner wrote with the refusal, as the agent reads it (`ownersWords`). */
+export type PermissionAnswer = { allow: true } | { allow: false; message: string; words?: string };
+
+/** A refusal as one text, for a harness that takes no message of the owner's in the middle of a turn. */
+export const refusalText = (a: Extract<PermissionAnswer, { allow: false }>) => [a.message, a.words].filter(Boolean).join('\n\n');
+
+/** What the owner wrote to an agent at work, as it reads it. */
+export interface OwnersWords {
+  text: string;
+  /** Files of the screenshots with it. */
+  images: string[];
+}
 
 export interface AgentSpec {
   /** Where the agent works; a workspace on another machine (`ssh://<host>/…`) runs it there (`hosts.ts`). */
@@ -161,10 +172,19 @@ export interface AgentSpec {
   harness?: Harness;
   /**
    * Asked after every tool step of the agent's own (not a subagent's): what changed since the
-   * session's instructions were built, or what waited for its next step, for the agent to read with
-   * that step's result without being stopped; nothing when nothing did. Asking takes it: it is read.
+   * session's instructions were built, or what news of Obeya's waited for its next step, for the
+   * agent to read with that step's result without being stopped; nothing when nothing did. Asking
+   * takes it: it is read. The owner's own words come by `ownersWords`.
    */
   contextUpdate?: () => string | undefined;
+  /**
+   * Asked as `contextUpdate` is: the owner's words that waited for the agent's next step. They are
+   * told apart from everything else a step brings because Claude Code's auto mode counts only a
+   * message of the user's as what the owner asked for: a change they ask for against the task, read
+   * with a tool's result, it refuses as unwanted. So they go in as such a message where the harness
+   * takes one in the middle of a turn, and only what the owner said comes this way.
+   */
+  ownersWords?: () => OwnersWords | undefined;
   /**
    * Told before and after each tool call of the agent and its subagents, and waited for: what a
    * call changes in a folder without git becomes the card's (`FolderWorkspaces.watch`).
@@ -188,6 +208,17 @@ export interface AgentSpec {
    */
   onLimit?: OnLimit;
   onEvent: (e: AgentEvent) => void;
+}
+
+/**
+ * What a step brings the agent (`contextUpdate`, `ownersWords`) as one text, for a harness that
+ * hands both over with the step's result. A result carries no images: the agent opens their files.
+ */
+export function stepNews(spec: Pick<AgentSpec, 'contextUpdate' | 'ownersWords'>): string | undefined {
+  const news = spec.contextUpdate?.();
+  const words = spec.ownersWords?.();
+  const files = words?.images.length ? `The screenshots cannot come with a tool result: read their files to see them (${words.images.join(', ')}).` : undefined;
+  return [news, words?.text, files].filter(Boolean).join('\n\n---\n\n') || undefined;
 }
 
 export interface AgentSession {
