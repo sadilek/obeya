@@ -6,22 +6,25 @@
 //
 //   bun scripts/check-voice.ts [<voice>:<language> …] [--keep]
 //
-// Without arguments: Kokoro in English and Piper in German (umlauts on stdin). Prints one line per
-// check; exits 1 when one failed. --keep leaves the scratch directory.
+// Without arguments: Kokoro in English and Piper in German (umlauts on stdin), and the voice of the
+// conversation mode in both languages (`converse:de` names it), which is installed and speaks through
+// the process Obeya keeps for it. Prints one line per check; exits 1 when one failed. --keep leaves
+// the scratch directory.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DemoSettings } from '../plugin/skills/demo/lib/settings.ts';
 import { installState, installVoice, sample } from '../plugin/skills/demo/lib/voices.ts';
+import type { Language } from '../src/core/locale';
+import { KokoroSpeaker } from '../src/server/converse-voice';
 import { check, expect, finish } from './check-harness';
 import { script } from './common';
 
 const { values: options, positionals: wanted } = script('check-voice').args({ keep: { type: 'boolean' } });
-const voices = (wanted.length ? wanted : ['kokoro:en', 'piper:de']).map((v) => {
-  const [voice, language] = v.split(':');
-  return { voice, language } as DemoSettings;
-});
+const all = (wanted.length ? wanted : ['kokoro:en', 'piper:de', 'converse:en', 'converse:de']).map((v) => v.split(':') as [string, Language]);
+const voices = all.flatMap(([voice, language]) => (voice === 'converse' ? [] : [{ voice, language } as DemoSettings]));
+const conversing = all.flatMap(([voice, language]) => (voice === 'converse' ? [language] : []));
 
 const dir = mkdtempSync(join(tmpdir(), 'obeya-check-voice-'));
 const home = join(dir, 'home');
@@ -80,6 +83,23 @@ for (const s of voices) {
     return `${wav.seconds.toFixed(1)} s of speech at ${wav.rate} Hz in ${took.toFixed(1)} s, RMS ${wav.rms.toFixed(3)}`;
   });
 }
+
+const SAID: Record<Language, string> = { de: 'Der Export läuft. Über die Größe entscheidest du später.', en: 'The export is running. You can decide about its size later.' };
+const speaker = new KokoroSpeaker(home);
+for (const language of conversing)
+  await check(`conversation mode (${language}): installs, and speaks`, async () => {
+    const at = performance.now();
+    await speaker.ready(language);
+    const loaded = performance.now();
+    const out = join(dir, `converse-${language}.wav`);
+    writeFileSync(out, Buffer.from(await speaker.speak(SAID[language], language), 'base64'));
+    const spoke = performance.now();
+    const wav = wavStats(out);
+    expect(wav.seconds > 2, `only ${wav.seconds.toFixed(1)} s of audio`);
+    expect(wav.rms > 0.01, `silent (RMS ${wav.rms.toFixed(4)})`);
+    return `ready after ${((loaded - at) / 1000).toFixed(1)} s, ${wav.seconds.toFixed(1)} s of speech in ${((spoke - loaded) / 1000).toFixed(1)} s, RMS ${wav.rms.toFixed(3)}`;
+  });
+speaker.stop();
 
 if (options.keep) console.log(`scratch: ${dir}`);
 else rmSync(dir, { recursive: true, force: true });

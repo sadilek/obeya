@@ -448,14 +448,14 @@ and the reply says what to click.
 
 #### Starting and ending
 
-The first start fetches the voice (about 450 MB) and, where dictating never needed it, the speech
-recognition; later starts take about 4 to 9 s, until a greeting. A page opened anew may make no
-sound before the first click in some browsers, and says so. At the usage limit Obeya says so and the
-mode ends; without uv it offers the voice settings. Where the connection breaks (Obeya starts again,
-or something the page told did not arrive), the page opens the conversation anew, trying for half a
-minute; what was being said then is lost, and the greeting tells the owner that Obeya listens again.
-A restart waits while something is being said, asked or passed on, but not for a page that has gone
-quiet for 5 minutes in the middle of it.
+The first start fetches the voice (790 MB, less where a demo voice brought some of it) and, where
+dictating never needed it, the speech recognition; later starts take about 4 to 9 s, until a
+greeting. A page opened anew may make no sound before the first click in some browsers, and says so.
+At the usage limit Obeya says so and the mode ends; without uv it offers the voice settings. Where
+the connection breaks (Obeya starts again, or something the page told did not arrive), the page
+opens the conversation anew, trying for half a minute; what was being said then is lost, and the
+greeting tells the owner that Obeya listens again. A restart waits while something is being said,
+asked or passed on, but not for a page that has gone quiet for 5 minutes in the middle of it.
 
 ### Voice latency of the conversation mode
 

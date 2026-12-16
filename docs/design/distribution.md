@@ -183,7 +183,7 @@ is packed again. `bun scripts/check-app.ts <program>` checks an installed app in
 `.github/workflows/build.yml` builds the app on GitHub's runners, each platform on its own (the
 AppImage on Ubuntu 22.04 for its glibc), checks the compiled server there with
 `scripts/check-binary.ts`, and runs typecheck and tests on Linux, Windows and macOS (with uv and
-ffmpeg for the demo voice's tests). `scripts/check-voice.ts` installs the local demo voices (Kokoro, Piper) afresh on
+ffmpeg for the demo voice's tests). `scripts/check-voice.ts` installs the local demo voices (Kokoro, Piper) and the conversation mode's afresh on
 Linux, Windows and macOS and has each speak a sentence through the renders' own path, which makes
 each clip a WAV with ffmpeg, so that job installs ffmpeg too. Kokoro's espeak-ng refused a data path of
 over 150 characters, which only a deep home (a temporary directory) showed (2026-11-06). Under such a path a clip reads a copy of that data in the system's temporary directory, and each clip makes it complete again: macOS deletes files there that were not read for three days but keeps their directories, and a copy reused once its `phontab` was there broke every clip on that Mac (2026-11-12). A run takes about ten minutes. Tauri's DMG script now and then fails on the Intel
