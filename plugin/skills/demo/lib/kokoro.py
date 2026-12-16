@@ -141,6 +141,9 @@ class Kokoro:
         options = ort.SessionOptions()
         options.log_severity_level = 3
         options.intra_op_num_threads = threads
+        # waiting for each other without spinning: as fast, and on a machine busy with agents the slowest
+        # sentence took 0.9 s instead of 1.25 s
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self._session = ort.InferenceSession(str(cached(file)), options, providers=["CPUExecutionProvider"])
 
     def speak(self, text: str):
