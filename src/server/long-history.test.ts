@@ -55,6 +55,10 @@ async function setup(scale: number): Promise<Setup> {
   board.work(history.onCanvas.find((id) => board.row(id).state === 'waiting')!, { snoozed: JSON.stringify({ by: 'owner', on: { card: until!, state: 'done' } }) });
   board.changed();
   await heard();
+  // the notice of outdated pages asks for the repository's theme, and once git has read it, judges
+  // every page again: that belongs to the start, not to a round that a test counts or times
+  for (const r of canvas['repos']) await canvas['reads'].themeOf(r.info.path);
+  await heard();
   return { dir, store, canvas, history };
 }
 
