@@ -323,9 +323,10 @@ Telling a subagent to wait with Monitor or `run_in_background` and end its turn 
 Code, which stops a subagent's watchers when the subagent gives its final response and tells it to
 wait in a foreground Bash command instead.
 
-`timeout N` (or `gtimeout`) bounds the command it starts wherever it stands in the line. Heredoc
-text counts only when a shell runs it (`bash <<EOF`, `ssh host <<EOF`). The refusal names two
-bounded waits that pass, one without `timeout`, which macOS lacks.
+`timeout N` (or `gtimeout`) bounds the command it starts wherever it stands in the line. Quoted text
+and heredoc text count only when a shell runs them (`bash -c`, `sh -c`, `ssh host '…'`, `eval`,
+`bash <<EOF`, `ssh host <<EOF`); command substitutions in double quotes still count. The refusal
+names two bounded waits that pass, one without `timeout`, which macOS lacks.
 
 Codex refuses the same commands through its hooks (see Codex in Agents and workspaces). Codex has no
 background task that wakes the session, so its workers are told, and its refusal says, to wait in

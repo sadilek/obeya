@@ -257,12 +257,14 @@ export function writesNothing(command: string): boolean {
   return done();
 }
 
-/** Where a substitution that opened before `i` (`$(`, `<(`) closes in `line`: the index of its `)`, or the line's end. */
+/** Where a substitution that opened before `i` (`$(`, `<(`, `>(`) closes in `line`: the index of its `)`, or the line's end. */
 function closing(line: string, i: number): number {
   for (let depth = 1; i < line.length; i++) {
     const c = line[i]!;
     if (c === '\\') i++;
-    else if (c === "'") i = end(line.indexOf("'", i + 1), line);
+    else if (line.startsWith("$'", i)) {
+      for (i += 2; i < line.length && line[i] !== "'"; i++) if (line[i] === '\\') i++;
+    } else if (c === "'") i = end(line.indexOf("'", i + 1), line);
     else if (c === '"') for (i++; i < line.length && line[i] !== '"'; i++) line.startsWith('$(', i) ? (i = closing(line, i + 2)) : line[i] === '\\' && i++;
     else if (c === '(') depth++;
     else if (c === ')' && --depth === 0) return i;
@@ -271,6 +273,134 @@ function closing(line: string, i: number): number {
 }
 
 const end = (found: number, line: string) => (found < 0 ? line.length : found);
+
+/** A word of a command line: its text with quotes taken off, whether any part was quoted, and substitutions it runs. */
+type Word = { text: string; quoted: boolean; subs: string[] };
+/** A scanned item of a command line: a word, a control operator, or a redirection's target (whose substitutions still run). */
+type ShellToken = { word: Word } | { op: string } | { redirect: Word };
+
+/**
+ * Scan a command line into words (quotes taken off, substitutions recorded), control operators and
+ * redirection targets. Command substitutions inside double quotes and arithmetic expansions are
+ * recorded too; single quotes and comments are skipped.
+ */
+function scan(line: string): ShellToken[] {
+  const out: ShellToken[] = [];
+  let word: Word | null = null;
+  // the word under way is a redirection's target
+  let target = false;
+  const ensure = () => (word ??= { text: '', quoted: false, subs: [] });
+  const endWord = () => {
+    if (word !== null) {
+      out.push(target ? { redirect: word } : { word });
+      target = false;
+      word = null;
+    }
+  };
+  const add = (text: string, quoted = false) => {
+    const w = ensure();
+    w.text += text;
+    if (quoted) w.quoted = true;
+  };
+  // a substitution at `i`: its code is recorded on the current word; returns where it ends, or undefined
+  const substitution = (i: number): number | undefined => {
+    if (line[i] === '`') {
+      let close = i + 1;
+      while (close < line.length && line[close] !== '`') close += line[close] === '\\' ? 2 : 1;
+      close = Math.min(close, line.length);
+      ensure().subs.push(line.slice(i + 1, close));
+      return close + 1;
+    }
+    if (line.startsWith('$((', i)) {
+      ensure();
+      let j = i + 3;
+      for (let depth = 2; j < line.length && depth > 0; ) {
+        if (line[j] === '\\') j += 2;
+        else if (line[j] === '`' || (line.startsWith('$(', j) && !line.startsWith('$((', j))) j = substitution(j)!;
+        else {
+          if (line[j] === '(') depth++;
+          else if (line[j] === ')') depth--;
+          j++;
+        }
+      }
+      return j;
+    }
+    if (!/^[$<>]\(/.test(line.slice(i, i + 2))) return undefined;
+    const close = closing(line, i + 2);
+    ensure().subs.push(line.slice(i + 2, close));
+    return close + 1;
+  };
+  for (let i = 0; i < line.length; ) {
+    const c = line[i]!;
+    const past = substitution(i);
+    if (past !== undefined) i = past;
+    else if (c === '\\') {
+      if (line[i + 1] !== '\n') add(line[i + 1] ?? '', true);
+      i += 2;
+    } else if (line.startsWith("$'", i)) {
+      add('', true);
+      for (i += 2; i < line.length && line[i] !== "'"; i++) {
+        if (line[i] === '\\' && i + 1 < line.length) {
+          const esc = line[++i]!;
+          add(esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === 'r' ? '\r' : esc, true);
+        } else add(line[i]!, true);
+      }
+      i++;
+    } else if (c === "'") {
+      const close = end(line.indexOf("'", i + 1), line);
+      add(line.slice(i + 1, close), true);
+      i = close + 1;
+    } else if (c === '"') {
+      add('', true);
+      for (i++; i < line.length && line[i] !== '"'; ) {
+        const inner = /[$`]/.test(line[i]!) ? substitution(i) : undefined;
+        if (inner !== undefined) i = inner;
+        else if (line[i] === '\\' && i + 1 < line.length) {
+          const next = line[i + 1]!;
+          if (next === '\n') i += 2;
+          else if (/[$`"\\]/.test(next)) {
+            add(next, true);
+            i += 2;
+          } else {
+            add('\\' + next, true);
+            i += 2;
+          }
+        } else {
+          add(line[i]!, true);
+          i++;
+        }
+      }
+      i++;
+    } else if (c === '#' && word === null) i = end(line.indexOf('\n', i), line);
+    else {
+      const rest = line.slice(i);
+      const redirect = /^(?:&>>?|\d*(?:>>|>\||>&|<<<|<<-?|<&|<>|>|<))/.exec(rest)?.[0];
+      if (redirect && (/^[&<>]/.test(redirect) || word === null)) {
+        endWord();
+        target = true;
+        i += redirect.length;
+        continue;
+      }
+      const multi = /^(?:&&|\|\||\|&|;;&|;;|;&)/.exec(rest)?.[0];
+      if (multi) {
+        endWord();
+        target = false;
+        out.push({ op: multi });
+        i += multi.length;
+        continue;
+      }
+      if (/[;&|()\n]/.test(c)) {
+        endWord();
+        target = false;
+        out.push({ op: c });
+      } else if (/\s/.test(c)) endWord();
+      else add(c);
+      i++;
+    }
+  }
+  endWord();
+  return out;
+}
 
 /**
  * The commands of a command line, each as its words with the quotes taken off: what stands between
@@ -281,79 +411,21 @@ const end = (found: number, line: string) => (found < 0 ? line.length : found);
 function simpleCommands(line: string): string[][] {
   const out: string[][] = [];
   let words: string[] = [];
-  let word: string | null = null;
-  // the word under way is a redirection's target
-  let target = false;
-  const endWord = () => {
-    if (word !== null && !target) words.push(word);
-    if (word !== null) target = false;
-    word = null;
-  };
-  const endCommand = () => {
-    endWord();
-    target = false;
+  const flush = () => {
     if (words.length) out.push(words);
     words = [];
   };
-  const add = (text: string) => (word = (word ?? '') + text);
-  // a substitution at `i`: its commands count, and its output is part of the word; where it ends
-  const substitution = (i: number): number | undefined => {
-    if (line[i] === '`') {
-      const close = end(line.indexOf('`', i + 1), line);
-      out.push(...simpleCommands(line.slice(i + 1, close)));
-      add('');
-      return close + 1;
-    }
-    if (line.startsWith('$((', i)) {
-      const close = line.indexOf('))', i);
-      add('');
-      return close < 0 ? line.length : close + 2;
-    }
-    if (!/^[$<>]\(/.test(line.slice(i, i + 2))) return undefined;
-    const close = closing(line, i + 2);
-    out.push(...simpleCommands(line.slice(i + 2, close)));
-    add('');
-    return close + 1;
+  const collectSubs = (w: Word) => {
+    for (const code of w.subs) out.push(...simpleCommands(code));
   };
-  for (let i = 0; i < line.length; ) {
-    const c = line[i]!;
-    const past = substitution(i);
-    if (past !== undefined) i = past;
-    else if (c === '\\') {
-      if (line[i + 1] !== '\n') add(line[i + 1] ?? '');
-      i += 2;
-    } else if (c === "'") {
-      const close = end(line.indexOf("'", i + 1), line);
-      add(line.slice(i + 1, close));
-      i = close + 1;
-    } else if (c === '"') {
-      add('');
-      for (i++; i < line.length && line[i] !== '"'; ) {
-        const inner = /[$`]/.test(line[i]!) ? substitution(i) : undefined;
-        if (inner !== undefined) i = inner;
-        else {
-          if (line[i] === '\\') i++;
-          add(line[i] ?? '');
-          i++;
-        }
-      }
-      i++;
-    } else if (c === '#' && word === null) i = end(line.indexOf('\n', i), line);
-    else {
-      const redirect = /^(?:&>>?|\d*(?:>>|>\||>&|<<<|<<-?|<&|<>|>|<))/.exec(line.slice(i))?.[0];
-      if (redirect && (/^[&<>]/.test(redirect) || word === null)) {
-        endWord();
-        target = true;
-        i += redirect.length;
-        continue;
-      }
-      if (/[;&|()\n]/.test(c)) endCommand();
-      else if (/\s/.test(c)) endWord();
-      else add(c);
-      i++;
-    }
+  for (const t of scan(line)) {
+    if ('word' in t) {
+      collectSubs(t.word);
+      words.push(t.word.text);
+    } else if ('redirect' in t) collectSubs(t.redirect);
+    else flush();
   }
-  endCommand();
+  flush();
   return out;
 }
 
@@ -379,9 +451,8 @@ const WRAPPERS = new Map(
   }).map(([name, options]) => [name, new Set(options.split(' '))]),
 );
 
-/** Programs a command line is given to run, by the option before it: `bash -lc '…'`, `pwsh -Command …`. */
+/** Non-POSIX shells a command line is given to run, by the option before it: `pwsh -Command …`, `cmd /c …`. */
 const GIVEN: [program: RegExp, option: RegExp][] = [
-  [SHELL, /^-[a-z]*c[a-z]*$/],
   [/^(?:pwsh|powershell)$/i, /^-c(?:ommand)?$/i],
   [/^cmd$/i, /^\/[ck]$/i],
 ];
@@ -420,16 +491,33 @@ export function commandsIn(line: string, depth = 0): string[][] {
 /** The command line a command's program runs in turn, where it is one that does. */
 function givenTo(words: string[]): string | undefined {
   const program = programName(words[0]!);
-  if (program === 'eval') return words.slice(1).join(' ');
+  if (program === 'eval') {
+    const start = words[1] === '--' ? 2 : 1;
+    return start < words.length ? words.slice(start).join(' ') : undefined;
+  }
   if (program === 'ssh') {
     let i = 1;
-    for (; words[i]?.startsWith('-'); i++) if (SSH_VALUE.test(words[i]!)) i++;
-    return words.slice(i + 1).join(' ');
+    for (; i < words.length && words[i]!.startsWith('-'); i++) {
+      if (words[i] === '--') {
+        i++;
+        break;
+      }
+      if (SSH_VALUE.test(words[i]!)) i++;
+    }
+    return i + 1 < words.length ? words.slice(i + 1).join(' ') : undefined;
+  }
+  if (SHELL.test(program)) {
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i]!;
+      if (w === '--' || !/^[-+]/.test(w)) return undefined;
+      if (/^-[a-z]*c[a-z]*$/.test(w)) return words[w.includes('o') ? i + 2 : i + 1];
+      if (/^[-+][a-z]*o$/.test(w) || w === '--rcfile' || w === '--init-file') i++;
+    }
+    return undefined;
   }
   const option = GIVEN.find(([p]) => p.test(program))?.[1];
   const at = option ? words.findIndex((w, k) => k > 0 && option.test(w)) : -1;
-  // a POSIX shell takes one word, the others all that follow
-  return at < 0 ? undefined : SHELL.test(program) ? words[at + 1] : words.slice(at + 1).join(' ');
+  return at < 0 ? undefined : words.slice(at + 1).join(' ');
 }
 
 /** Whether a command (its words) starts with `prefix` (`git push`), the program's options before its subcommand passed over (`git -C app push`). */
@@ -475,45 +563,119 @@ export function refuseLongWait(command: string, reason: string) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason } };
 }
 
+/** Shell keywords that introduce or continue a command without opening or closing a loop/group of their own. */
+const SKIP_KEYWORDS = new Set(['!', 'then', 'else', 'elif', 'do']);
+
+/** Duration token accepted by `sleep` and `timeout`. */
+const DURATION = /^(?:\d+(?:\.\d+)?[smhd]?|inf(?:inity)?)$/;
+
 /**
  * How many seconds a shell command sleeps in the foreground, read from the command line alone:
  * `sleep` with its durations (`sleep 90`, `sleep 5m`, `sleep 1m 30s`), times the iterations of the
  * loop it is in (a `for` over a word list, `seq` or `{a..b}`; `while` and `until` have no bound).
  * A command that `timeout N` starts counts at most N, wherever it stands (`cd app && timeout 30 bash
- * -c 'until …; do sleep 2; done'`). What runs behind `&` does not count, nor does the text of a
- * heredoc unless a shell runs it (`bash <<EOF`, `cat <<EOF | sh`). Commands that only sleep inside
- * scripts or programs they call are not seen.
+ * -c 'until …; do sleep 2; done'`). What runs behind `&` does not count, nor does quoted text or a
+ * heredoc's text unless a shell runs it (`bash -c`, `sh -c`, `ssh host '…'`, `eval`, `bash <<EOF`,
+ * `cat <<EOF | sh`); command substitutions in double quotes still count. Commands that only sleep
+ * inside scripts or programs they call are not seen.
  */
-export function foregroundSleep(command: string): number {
-  // redirections such as 2>&1 are words, not `&`
-  const tokens = boundTimeouts(withoutHeredocs(command)).replace(/['"`]/g, ' ').match(/\d*[<>]&\d*-?|&>>?|&&|\|\||[;&|(){}\n]|[^\s;&|(){}<>]+|[<>]+/g) ?? [];
+export function foregroundSleep(command: string, depth = 0): number {
+  if (depth > 8) return 0;
   // per open loop or group (and the command line itself): seconds of finished commands, and of the one in progress
   type Frame = { done: number; current: number; iterations: number; closer: string };
   const stack: Frame[] = [{ done: 0, current: 0, iterations: 1, closer: '' }];
   const top = () => stack.at(-1)!;
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    if (t === 'sleep') {
-      let s = 0;
-      while (i + 1 < tokens.length && /^(\d+(\.\d+)?[smhd]?|inf(inity)?)$/.test(tokens[i + 1]!)) s += seconds(tokens[++i]!);
-      top().current += s;
-    } else if (t === 'while' || t === 'until') stack.push({ done: 0, current: 0, iterations: Infinity, closer: 'done' });
-    else if (t === '(' || t === '{') stack.push({ done: 0, current: 0, iterations: 1, closer: t === '(' ? ')' : '}' });
-    else if (t === 'for') {
-      // the words up to `do` say how often the body runs
-      const header: string[] = [];
-      while (i + 1 < tokens.length && tokens[i + 1] !== 'do') header.push(tokens[++i]!);
-      stack.push({ done: 0, current: 0, iterations: iterations(header), closer: 'done' });
-    } else if (t === top().closer) {
-      const loop = stack.pop()!;
-      const body = loop.done + loop.current;
-      top().current += body > 0 ? body * loop.iterations : 0;
-    } else if (t === '&') top().current = 0;
-    else if (t === ';' || t === '&&' || t === '||' || t === '\n') {
-      top().done += top().current;
-      top().current = 0;
+  const closeFrame = () => {
+    const loop = stack.pop()!;
+    const body = loop.done + loop.current;
+    top().current += body > 0 ? body * loop.iterations : 0;
+  };
+
+  let words: Word[] = [];
+  let subSleep = 0;
+  const runSubs = (w: Word) => {
+    for (const code of w.subs) subSleep += foregroundSleep(code, depth + 1);
+  };
+
+  const flushCommand = () => {
+    if (!words.length && subSleep === 0) return;
+    const cmdWords = words;
+    const subs = subSleep;
+    words = [];
+    subSleep = 0;
+
+    let i = 0;
+    while (i < cmdWords.length) {
+      const w = cmdWords[i]!;
+      if (!w.quoted) {
+        if (w.text === 'while' || w.text === 'until') {
+          stack.push({ done: 0, current: 0, iterations: Infinity, closer: 'done' });
+          i++;
+          continue;
+        }
+        if (w.text === 'for') {
+          // substitutions in the `for` header run once in the enclosing frame before the loop
+          top().current += subs;
+          stack.push({ done: 0, current: 0, iterations: forIterations(cmdWords.slice(i + 1)), closer: 'done' });
+          return;
+        }
+        if (w.text === 'if') {
+          stack.push({ done: 0, current: 0, iterations: 1, closer: 'fi' });
+          i++;
+          continue;
+        }
+        if (w.text === 'case') {
+          stack.push({ done: 0, current: 0, iterations: 1, closer: 'esac' });
+          top().current += subs;
+          return;
+        }
+        if (w.text === '{') {
+          stack.push({ done: 0, current: 0, iterations: 1, closer: '}' });
+          i++;
+          continue;
+        }
+        if (w.text === top().closer && (w.text === 'done' || w.text === '}' || w.text === 'fi' || w.text === 'esac')) {
+          closeFrame();
+          i++;
+          continue;
+        }
+        if (w.text === 'time') {
+          i++;
+          if (cmdWords[i] && !cmdWords[i]!.quoted && cmdWords[i]!.text === '-p') i++;
+          continue;
+        }
+        if (SKIP_KEYWORDS.has(w.text)) {
+          i++;
+          continue;
+        }
+      }
+      break;
+    }
+
+    // substitutions in a command's words run before the command itself (not bounded by `timeout`)
+    top().current += subs;
+    if (i < cmdWords.length) top().current += commandSleep(cmdWords.slice(i).map((w) => w.text), depth);
+  };
+
+  for (const t of scan(withoutHeredocs(command))) {
+    if ('word' in t) {
+      runSubs(t.word);
+      words.push(t.word);
+    } else if ('redirect' in t) {
+      runSubs(t.redirect);
+    } else {
+      flushCommand();
+      if (t.op === '(') stack.push({ done: 0, current: 0, iterations: 1, closer: ')' });
+      else if (t.op === ')' && top().closer === ')') closeFrame();
+      else if (t.op === '&') top().current = 0;
+      else if (t.op === ';' || t.op === '\n' || t.op === ';;') {
+        top().done += top().current;
+        top().current = 0;
+      }
     }
   }
+  flushCommand();
+
   // loops left open (a command line cut off) count as they stand
   let total = 0;
   for (let k = stack.length - 1; k >= 0; k--) {
@@ -524,55 +686,55 @@ export function foregroundSleep(command: string): number {
   return total;
 }
 
-/** `timeout` (or coreutils' `gtimeout` on macOS) where a command begins: variables set for it, options, then the duration. */
-const TIMEOUT = /^(?:\w+=\S*\s+)*g?timeout(?:\s+(?:-[ks]\s*\S+|--?[a-zA-Z][\w-]*(?:=\S+)?))*\s+(\d+(?:\.\d+)?[smhd]?)(?=\s)/;
-
-/** Words after which a command begins, as after `;`. */
-const COMMAND_BEFORE = new Set(['do', 'then', 'else', 'elif', '!', 'time']);
-
-/**
- * The command line with each command that `timeout N` starts replaced by a `sleep` as long as it
- * can wait: N, or less if what it runs sleeps less (`timeout 0` sets no bound). Quotes count here,
- * so a loop handed to `bash -c '…'` stays in the command it belongs to.
- */
-function boundTimeouts(command: string): string {
-  let out = '';
-  let start = true;
-  for (let i = 0; i < command.length; ) {
-    const rest = command.slice(i);
-    const t = start ? TIMEOUT.exec(rest) : null;
-    if (t) {
-      const end = i + commandEnd(rest);
-      const bound = seconds(t[1]!) || Infinity;
-      out += `sleep ${Math.min(bound, foregroundSleep(command.slice(i + t[0].length, end)))} `;
-      i = end;
-      start = false;
+/** How many seconds one simple command sleeps in the foreground, unwrapping wrappers (`timeout`, `sudo`, `env`, …) and shells (`bash -c`, `ssh`, `eval`). */
+function commandSleep(words: string[], depth: number): number {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i]!;
+    if (KEYWORDS.has(w) || /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) {
+      i++;
       continue;
     }
-    const unit = rest.match(/^(?:[ \t]+|\d*[<>]&\d*-?|&>>?|[<>]+|[;&|(){}\n]|'[^']*'?|"(?:\\.|[^"\\])*"?|\\.|[^\s;&|(){}<>'"\\]+)/)?.[0] ?? rest[0]!;
-    out += unit;
-    i += unit.length;
-    if (/^[;&|({\n]$/.test(unit)) start = true;
-    else if (!/^[ \t]+$/.test(unit) && !/^\d*[<>]/.test(unit)) start = COMMAND_BEFORE.has(unit);
+    const program = programName(w);
+    if (program === 'timeout' || program === 'gtimeout') {
+      const options = WRAPPERS.get(program)!;
+      for (i++; i < words.length && words[i]!.startsWith('-'); i++) {
+        if (words[i] === '--') {
+          i++;
+          break;
+        }
+        if (options.has(words[i]!)) i++;
+      }
+      const dur = words[i];
+      if (dur === undefined) return 0;
+      const bound = DURATION.test(dur) ? seconds(dur) || Infinity : Infinity;
+      return Math.min(bound, commandSleep(words.slice(i + 1), depth));
+    }
+    const options = WRAPPERS.get(program);
+    if (options) {
+      for (i++; i < words.length && words[i]!.startsWith('-'); i++) {
+        if (words[i] === '--') {
+          i++;
+          break;
+        }
+        if (options.has(words[i]!)) i++;
+      }
+      continue;
+    }
+    break;
   }
-  return out;
-}
-
-/** Where the command at the start of `text` ends: at `;`, `&`, `|`, a line break or a `)` it did not open, outside quotes. */
-function commandEnd(text: string): number {
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
-    if (c === '\\') i++;
-    else if (c === "'") i = text.indexOf("'", i + 1) < 0 ? text.length : text.indexOf("'", i + 1);
-    else if (c === '"') {
-      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === '\\') i++;
-    } else if (c === '(') depth++;
-    else if (c === ')' && depth-- === 0) return i;
-    else if (c === '&' && (/[<>]/.test(text[i - 1] ?? '') || text[i + 1] === '>')) continue;
-    else if (/[;&|\n]/.test(c) && depth === 0) return i;
+  const rest = words.slice(i);
+  if (!rest.length) return 0;
+  const program = programName(rest[0]!);
+  if (program === 'sleep') {
+    let s = 0;
+    let k = 1;
+    if (rest[k] === '--') k++;
+    while (k < rest.length && DURATION.test(rest[k]!)) s += seconds(rest[k++]!);
+    return s;
   }
-  return text.length;
+  const given = givenTo(rest);
+  return given === undefined ? 0 : foregroundSleep(given, depth + 1);
 }
 
 function seconds(d: string): number {
@@ -582,18 +744,39 @@ function seconds(d: string): number {
 }
 
 /** How often a `for` runs from its header (`i in a b c`, `i in $(seq 1 60)`, `i in {1..60}`); unknown counts as unbounded. */
-function iterations(header: string[]): number {
-  const at = header.indexOf('in');
+function forIterations(header: Word[]): number {
+  const at = header.findIndex((w) => !w.quoted && w.text === 'in');
   if (at < 0) return Infinity;
-  const words = header.slice(at + 1).filter((w) => !/^(&&|\|\||[;&|(){}\n])$/.test(w));
-  const list = words.join(' ');
-  const range = list.match(/^(-?\d+)\.\.(-?\d+)$/);
-  if (range) return Math.abs(Number(range[2]) - Number(range[1])) + 1;
-  const seq = list.match(/^\$? ?seq (-?\d+)(?: (-?\d+))?(?: (-?\d+))?$/);
-  if (seq) {
-    const [first, step, last] =
-      seq[3] !== undefined ? [Number(seq[1]), Number(seq[2]), Number(seq[3])] : seq[2] !== undefined ? [Number(seq[1]), 1, Number(seq[2])] : [1, 1, Number(seq[1])];
-    return step === 0 ? Infinity : Math.max(0, Math.floor((last - first) / step) + 1);
+  let total = 0;
+  for (const w of header.slice(at + 1)) {
+    if (w.subs.length) {
+      if (w.quoted) {
+        total += 1;
+        continue;
+      }
+      const seq = w.text === '' && w.subs.length === 1 ? w.subs[0]!.trim().match(/^seq\s+(-?\d+)(?:\s+(-?\d+))?(?:\s+(-?\d+))?$/) : null;
+      if (!seq) return Infinity;
+      const [first, step, last] =
+        seq[3] !== undefined ? [Number(seq[1]), Number(seq[2]), Number(seq[3])] : seq[2] !== undefined ? [Number(seq[1]), 1, Number(seq[2])] : [1, 1, Number(seq[1])];
+      if (step === 0) return Infinity;
+      total += Math.max(0, Math.floor((last - first) / step) + 1);
+      continue;
+    }
+    if (!w.quoted) {
+      const range = w.text.match(/^\{(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?\}$/);
+      if (range) {
+        const first = Number(range[1]);
+        const last = Number(range[2]);
+        const rawStep = range[3] !== undefined ? Number(range[3]) : first <= last ? 1 : -1;
+        if (rawStep === 0) return Infinity;
+        total += Math.floor(Math.abs(last - first) / Math.abs(rawStep)) + 1;
+        continue;
+      }
+      if (w.text.includes('$')) return Infinity;
+    } else if (/^\$[@*]$/.test(w.text) || /^\$\{[^}]*\[[@*]\]\}$/.test(w.text)) {
+      return Infinity;
+    }
+    total += 1;
   }
-  return words.some((w) => w.startsWith('$')) ? Infinity : words.length;
+  return total;
 }
