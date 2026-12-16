@@ -18,7 +18,8 @@ up to 90 s for it, so the app started during a checkout's self-update opens that
 
 The app and a checkout share the home (`OBEYA_HOME` moves it for both): canvases, settings, voices,
 models and worktrees carry over, and workers one paused the other resumes. The database starts from
-the schema Obeya was released with; later changes are migrations. An Obeya older than the database
+the schema Obeya was released with; later changes are migrations, run all in one transaction: where one
+fails, the Obeya before it can still open the database. An Obeya older than the database
 (`PRAGMA user_version` above its migrations) leaves it alone and says to update; a database a
 pre-release Obeya left below the release schema is left alone too, naming the commit to start once.
 

@@ -24,7 +24,11 @@
 // Windows the temp folder goes by its long name: a user name longer than eight letters
 // (`runneradmin` on GitHub's runners) gives `TEMP` its short one (`C:\Users\RUNNER~1\…`), which git
 // spells out in full where it names a path back, so a test comparing the two took the same folder
-// for another. The args and the exit code pass through, the output too, as it comes.
+// for another. And Node's program is read once from end to end before the tests start: nothing has
+// read it yet on a fresh machine, and Windows then fetches it piece by piece as Node starts, which
+// on GitHub's runners took 4 s on an idle machine and up to over 25 s beside other test files, all
+// of it in the first test that starts Node; read in one go, it takes 0.6 s, and Node then starts in
+// 0.02 s (2026-12-16). The args and the exit code pass through, the output too, as it comes.
 //
 // A failing run ends with a summary (`bun run test 2>&1 | tail -30` shows it): each failing test
 // file with its failing tests under it, read from Bun's output (`test-summary.ts`). Before it,
@@ -35,7 +39,7 @@
 // small already), nor when more than `RERUN_AT_MOST` files failed (a broken tree, where reruns
 // would only double the time). A rerun that ran no file (a path Bun found nothing at) says so rather
 // than count as failing. A passing run prints nothing more.
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PATIENCE, patienceAt } from '../src/server/patience';
@@ -57,7 +61,15 @@ for (const [i, [key, value]] of [['maintenance.auto', 'false'], ['gc.auto', '0']
 }
 env.GIT_CONFIG_COUNT = String(count + 2);
 env.GIT_CONFIG_NOSYSTEM = '1';
-if (process.platform === 'win32') env.TEMP = env.TMP = realpathSync.native(tmpdir());
+if (process.platform === 'win32') {
+  env.TEMP = env.TMP = realpathSync.native(tmpdir());
+  try {
+    const node = Bun.which('node');
+    if (node) readFileSync(node);
+  } catch {
+    // an alias Windows lets no one read: Node starts as it did
+  }
+}
 
 /** Runs `bun test` with `argv`; `echo` passes its output on as it comes. Its exit code and output. */
 async function bunTest(argv: string[], echo: boolean): Promise<{ code: number | null; output: string }> {

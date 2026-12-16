@@ -8,14 +8,19 @@ import { Sheet } from './sheet';
 
 /**
  * A database as an Obeya left it that knew the first `n` migrations: the released schema and those,
- * at their `user_version`. A test puts its rows in by SQL, in the shape of that time.
+ * at their `user_version`. A test puts its rows in by SQL, in the shape of that time. Nothing of it
+ * waits for the disk: with each statement a commit of its own, which SQLite has the disk confirm
+ * several times, a busy Windows machine took 45 s for it.
  */
 function databaseBefore(path: string, n: number) {
   const db = new Database(path, { strict: true });
-  db.run(SCHEMA);
-  for (const migration of MIGRATIONS.slice(0, n)) db.run(migration);
-  db.run(`PRAGMA user_version = ${RELEASED + n}`);
-  db.run("INSERT INTO canvases (id, name, created_at) VALUES ('c', 'C', '2026-10-01T00:00:00.000Z')");
+  db.run('PRAGMA synchronous = OFF');
+  db.transaction(() => {
+    db.run(SCHEMA);
+    for (const migration of MIGRATIONS.slice(0, n)) db.run(migration);
+    db.run(`PRAGMA user_version = ${RELEASED + n}`);
+    db.run("INSERT INTO canvases (id, name, created_at) VALUES ('c', 'C', '2026-10-01T00:00:00.000Z')");
+  })();
   return db;
 }
 
@@ -53,6 +58,23 @@ test('a database an Obeya before the release left behind it is left alone, not o
     old.close();
     expect(() => new Store(path)).toThrow(OlderDatabase);
     expect(version(path)).toBe(RELEASED - 1);
+  }));
+
+test('a migration that fails leaves the database as it was, for the Obeya before it to open', () =>
+  withPath((path) => {
+    const n = MIGRATIONS.length - 1;
+    databaseBefore(path, n).close();
+    MIGRATIONS.push('CREATE TABLE half_way (id TEXT); INSERT INTO no_such_table VALUES (1);');
+    try {
+      expect(() => new Store(path)).toThrow('no_such_table');
+    } finally {
+      MIGRATIONS.pop();
+    }
+    expect(version(path)).toBe(RELEASED + n);
+    const after = new Store(path);
+    expect(after.canvasName('c')).toBe('C');
+    expect(after.db.query("SELECT 1 FROM sqlite_master WHERE name = 'half_way'").get()).toBeNull();
+    after.db.close();
   }));
 
 test('what an Obeya before the release kept in earlier shapes is in today’s', () =>

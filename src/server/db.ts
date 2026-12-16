@@ -832,17 +832,19 @@ export class Store {
       this.db.close();
       throw user_version > latest ? new NewerDatabase(path, user_version, latest) : new OlderDatabase(path, user_version);
     }
-    if (user_version === 0)
-      this.db.transaction(() => {
-        this.db.run(SCHEMA);
-        this.db.run(`PRAGMA user_version = ${RELEASED}`);
-      })();
-    for (let v = Math.max(user_version, RELEASED); v < latest; v++) {
-      this.db.transaction(() => {
-        this.db.run(MIGRATIONS[v - RELEASED]!);
-        this.db.run(`PRAGMA user_version = ${v + 1}`);
-      })();
-    }
+    // in one transaction: a migration that fails leaves the database as the Obeya before this one can
+    // still open it, and the disk, which every commit waits for, is waited for once
+    if (user_version < latest)
+      try {
+        this.db.transaction(() => {
+          if (user_version === 0) this.db.run(SCHEMA);
+          for (const migration of MIGRATIONS.slice(Math.max(user_version - RELEASED, 0))) this.db.run(migration);
+          this.db.run(`PRAGMA user_version = ${latest}`);
+        })();
+      } catch (e) {
+        this.db.close();
+        throw e;
+      }
     // a canvas reads its shared cards and its archive afresh when it opens, and only then follows the
     // logs of their writes: what they hold now no canvas reads, and one never opened again would never drop it
     this.db.run('DELETE FROM shared_changes');
