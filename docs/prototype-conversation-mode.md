@@ -14,7 +14,8 @@ Nothing to install by hand on a machine that has `uv` and `ffmpeg`, and a Claude
 - **Turn it on:** "Conversation mode" left of the microphone button. The first time, `uv` fetches
   PyTorch and the voice (Thorsten-Voice/Kokoro, about 1 GB in all); after that it is ready in 4 to 17
   seconds. The microphone is open, and the red dot shows, until you switch it off.
-- **Bridge sound:** the checkbox in the panel. Off by default.
+- **Bridge sound:** „Moment.“ when nothing has been heard 2 seconds after your sentence. On by default;
+  the checkbox in the panel turns it off.
 - **Voice:** Kokoro; where it does not start, the Piper voice Obeya's demo settings install.
   `OBEYA_TALK_VOICE=piper` takes Piper from the start.
 - **Measured turns:** one line each in `conversation.jsonl` in Obeya's home, all times in
@@ -59,15 +60,17 @@ agents at work (load 7 to 45), the server at the low priority agents run at. Med
 |---|---|---|---|---|---|
 | Haiku starts once the sentence is over (0.5 s pause) | 0.59 s | 1.35 s | 1.64 s | – | **1.68 s** (1.57–1.83) |
 | Haiku starts after 0.19 s of silence, the sentence is over after 0.7 s | 0.29 s | 1.03 s | 1.37 s | – | **1.40 s** (1.18–1.82) |
-| The same with the bridge sound | 0.29 s | 1.01 s | 1.41 s | 0.67 s | **1.56 s** (1.41–1.78) |
+| The same with a bridge sound at once (tried, dropped) | 0.29 s | 1.01 s | 1.41 s | 0.67 s | **1.56 s** (1.41–1.78) |
 
-- **Under one second** comes only the bridge sound, and an answer that needs no model ("Yes" to a
-  question: 0.87 s).
+- **Under one second** comes only an answer that needs no model ("Yes" to a question: 0.87 s), and
+  came a bridge sound played at once.
 - **The early start is the biggest gain.** Haiku begins on what may be the whole sentence; nothing
   is spoken or passed on before the pause confirms it, and if you speak on, it is dropped. So the
   pause can be longer (0.7 s instead of 0.5 s) at no cost, and cuts off fewer thoughts. Its price is
   an extra Haiku answer for a pause in the middle of a sentence.
-- **The bridge sound costs 0.15 s**: the answer waits until „Moment.“ is over.
+- **A bridge sound at once cost 0.15 s**: the answer waited until „Moment.“ was over. So it now comes
+  only where an answer is slow, after 2 seconds (owner's choice). Checked by holding the voice up for
+  some seconds: „Moment.“ after 2.0 s, and none before answers that took 1.3 and 1.4 s.
 - **The rest is Haiku:** about 0.7 s to its first word. Transcribing takes 0.1 s, speaking a
   sentence 0.15 to 0.3 s.
 - With the machine overloaded (load above 80) the first sound took 2.3 to 4.5 s.

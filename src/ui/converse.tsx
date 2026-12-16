@@ -17,8 +17,10 @@ import { t } from './strings';
 const PAUSE_MS = 700;
 /** The silence after which Obeya begins on the answer, in case the sentence is over. */
 const DRAFT_MS = 190;
+/** How long after the owner's last word Obeya says "Moment.", if nothing was heard of the answer yet. */
+const BRIDGE_MS = 2000;
 const FRAME_MS = 32;
-/** For measuring: `<pause>,<draft>` in milliseconds instead, under this key of localStorage. */
+/** For measuring: `<pause>,<draft>,<bridge>` in milliseconds instead, under this key of localStorage. */
 const PAUSES_KEY = 'obeya.converse.pauses';
 const BRIDGE_KEY = 'obeya.converse.bridge';
 
@@ -159,7 +161,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
     /** What the page tells, one after the other: on a busy machine one request overtakes another. */
     let telling: Promise<unknown> = Promise.resolve();
     const signal = (x: Record<string, unknown>) => void (telling = telling.then(() => api.converseSignal(x)));
-    const [pauseMs = PAUSE_MS, draftMs = DRAFT_MS] = read(local, PAUSES_KEY)?.split(',').map(Number) ?? [];
+    const [pauseMs = PAUSE_MS, draftMs = DRAFT_MS, bridgeMs = BRIDGE_MS] = read(local, PAUSES_KEY)?.split(',').map(Number) ?? [];
     let vad: Vad | null = null;
     let stream: MediaStream | null = null;
     let gone = false;
@@ -174,8 +176,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
     let silent = 0;
     let draft = 0;
     let positive = 0.5;
-    let confirming = false;
-    let bridges: AudioBuffer[] = [];
+    let bridgeSound: AudioBuffer | null = null;
     const sounded = new Set<number>();
     setPhase('loading');
     setLines([]);
@@ -212,6 +213,20 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
       },
     );
     const bridged = new Map<number, number>();
+    let bridging: { turn: number; timer: ReturnType<typeof setTimeout> } | undefined;
+    /** Says "Moment." once the answer to `turn` has been a while in coming. */
+    const bridgeFor = (turn: number) => {
+      const end = lastEnd;
+      const timer = setTimeout(
+        () => {
+          if (gone || !bridgeRef.current || heldRef.current || speaks || p.busy || !bridgeSound) return;
+          bridged.set(turn, performance.now() - end);
+          p.add({ turn: 0, text: '', buffer: bridgeSound });
+        },
+        Math.max(0, end + bridgeMs - performance.now()),
+      );
+      bridging = { turn, timer };
+    };
     player.current = p;
     void p.ctx.resume();
 
@@ -219,8 +234,9 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
     let chain: Promise<void> = Promise.resolve();
     async function take(e: Record<string, any>) {
       if (gone) return;
+      if (e.type === 'heard' || (e.turn === bridging?.turn && ['nothing', 'audio', 'end'].includes(e.type))) clearTimeout(bridging?.timer);
       if (e.type === 'ready') {
-        bridges = await Promise.all((e.bridges as string[]).map((b) => p.ctx.decodeAudioData(bytes(b))));
+        bridgeSound = await p.ctx.decodeAudioData(bytes(e.bridge));
         await vad?.start();
         setPhase('open');
       } else if (e.type === 'failed') over(e.limit ? t.converse.limit : t.converse.failed);
@@ -236,13 +252,9 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
         ends.set(e.turn, lastEnd);
         setPhase('thinking');
         setLines((ls) => [...ls.slice(-5), { who: 'you', turn: e.turn, text: [e.text] }]);
-        if (bridgeRef.current && !confirming && bridges.length) {
-          bridged.set(e.turn, performance.now() - lastEnd);
-          p.add({ turn: 0, text: '', buffer: bridges[e.turn % bridges.length]! });
-        }
+        bridgeFor(e.turn);
       } else if (e.type === 'sent') setLines((ls) => ls.map((l) => (l.who === 'you' && l.turn === e.turn ? { ...l, to: e.to === 'agent' ? t.converse.toAgent(e.title) : t.converse.toObeya } : l)));
       else if (e.type === 'confirm') {
-        confirming = !!e.question;
         setQuestion(e.question);
       } else if (e.type === 'audio') {
         const buffer = e.wav ? await p.ctx.decodeAudioData(bytes(e.wav)) : null;
@@ -365,7 +377,7 @@ function useConversation(on: boolean, where: () => Where, held: boolean, bridge:
 /** The switch beside the microphone, and while the mode is on, the panel with what is said. */
 export function Conversation({ where, held, tell }: { where: () => Where; held: boolean; tell: (text: string) => void }) {
   const [on, setOn] = useState(false);
-  const [bridge, setBridge] = useState(() => read(local, BRIDGE_KEY) === 'on');
+  const [bridge, setBridge] = useState(() => read(local, BRIDGE_KEY) !== 'off');
   const c = useConversation(on, where, held, bridge, (why) => {
     setOn(false);
     if (why) tell(why);
@@ -425,7 +437,7 @@ export function Conversation({ where, held, tell }: { where: () => Where; held: 
             checked={bridge}
             onChange={(e) => {
               setBridge(e.target.checked);
-              write(local, BRIDGE_KEY, e.target.checked ? 'on' : null);
+              write(local, BRIDGE_KEY, e.target.checked ? null : 'off');
             }}
           />
           {t.converse.bridge}

@@ -27,7 +27,7 @@ const MODEL = 'claude-haiku-5-5';
 /** How long a question for a yes stands. */
 const CONFIRM_MS = 45_000;
 /** What the server says itself, word for word the same each time: spoken once, ahead. */
-const FIXED = ['Moment.', 'Okay.', 'Ist weitergegeben.', 'Moment, ich kümmere mich darum.'];
+const FIXED = ['Moment.', 'Ist weitergegeben.', 'Moment, ich kümmere mich darum.'];
 /** An utterance that goes on within this time of the one before is the same thought, after a pause to think. */
 const SAME_THOUGHT_MS = 2500;
 
@@ -339,8 +339,8 @@ export class Conversation {
       this.transcriber.warm?.();
       const [error] = await Promise.all([this.answerer.ask(null, () => `${this.context({})}\n[The owner just turned the conversation on. Reply with "@none".]`, () => {}), this.speaker.ready()]);
       if (error) throw new Error(error);
-      const bridges = (await Promise.all(FIXED.map((x) => this.speaker.speak(x)))).slice(0, 2);
-      this.send({ type: 'ready', voice: this.speaker.voice, bridges: bridges.map((b) => b.wav) });
+      const [moment] = await Promise.all(FIXED.map((x) => this.speaker.speak(x)));
+      this.send({ type: 'ready', voice: this.speaker.voice, bridge: moment!.wav });
     } catch (e) {
       console.error('conversation:', messageOf(e));
       this.send({ type: 'failed', limit: messageOf(e) === 'limit' });
