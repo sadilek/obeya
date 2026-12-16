@@ -1824,12 +1824,17 @@ export class CanvasRuntime {
     // an agent still at work on what was said aloud, or yet to read it, may pass that on after these words
     const item = this.board.snapshot().items.find((i) => i.id === cardId);
     const pending = item?.state === 'working' || item?.inTurn || item?.idea?.thinking || this.board.events(cardId).some((e) => e.author === 'owner' && e.unread);
-    if (said.aloud || !pending || this.refused.has(cardId)) this.markAloud(cardId, !!said.aloud);
-    this.refused.delete(cardId);
+    const open = this.openAloud.get(cardId) ?? 1;
+    if (said.aloud) this.openAloud.set(cardId, this.saidAloud().includes(cardId) ? open + 1 : 1);
+    if (said.aloud || !pending || open <= 0) this.markAloud(cardId, !!said.aloud);
   }
 
-  /** The cards whose agent passed on what needed a spoken yes when no conversation ran: the owner knows, and what they type next counts. */
-  private readonly refused = new Set<string>();
+  /**
+   * By card, how many of the things said aloud its agent may still pass on (unknown after a restart: at
+   * least one). One goes where a request was refused for want of a spoken yes: the owner knows, and with
+   * none left what they type next counts.
+   */
+  private readonly openAloud = new Map<string, number>();
 
   /**
    * The cards whose agent may still pass on words said in the conversation mode, kept in the database:
@@ -1840,6 +1845,7 @@ export class CanvasRuntime {
   }
 
   private markAloud(cardId: string, aloud: boolean) {
+    if (!aloud) this.openAloud.delete(cardId);
     const before = this.saidAloud();
     if (before.includes(cardId) !== aloud) this.board.setSetting(SAID_ALOUD, JSON.stringify(aloud ? [...before, cardId] : before.filter((c) => c !== cardId)));
   }
@@ -1882,7 +1888,7 @@ export class CanvasRuntime {
     const h = await this.commander.forward(cardId, request, { ...said, aloud });
     const went = this.commander.announce(h, cardId, undefined, aloud);
     if (h.token && went === 'refused') {
-      this.refused.add(cardId);
+      this.openAloud.set(cardId, (this.openAloud.get(cardId) ?? 1) - 1);
       return `${NOTHING_PASSED} the owner said these words in the conversation mode, where this needs their spoken yes, and the conversation is over. Obeya told them how to confirm it; do not pass it on again.`;
     }
     if (h.token && went === 'aloud') return `${h.confirm} (Obeya tells the owner by voice and, where it approves, stops or deletes something, first asks them to confirm it: it has not happened yet.)`;

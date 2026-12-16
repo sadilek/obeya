@@ -172,7 +172,8 @@ export class Conversing {
   private signal(s: ConverseSignal) {
     if (!this.ready) return;
     const { id } = this;
-    this.tell(id, (signal) => api.converseSignal(id, s, signal));
+    const at = performance.now();
+    this.tell(id, (signal) => api.converseSignal(id, s.type === 'idle' ? { ...s, ago: performance.now() - at } : s, signal));
   }
 
   private tell(id: string, request: (signal: AbortSignal) => Promise<unknown>) {
@@ -212,7 +213,7 @@ export class Conversing {
         // what was begun is lost with the server's side of it
         this.ready = false;
         this.utterances.reset();
-        this.player.drop(Infinity);
+        this.player.reset();
         this.player.resume('speech');
         this.endBridge();
         this.set({ ...FRESH, held: this.view.held });

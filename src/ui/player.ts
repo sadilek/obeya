@@ -114,6 +114,12 @@ export class Player {
     if (!this.hushed.size) void this.ctx.resume();
   }
 
+  /** Drops everything, and counts clips from the start: another conversation begins. */
+  reset() {
+    this.drop(Infinity);
+    this.done = this.sounded = 0;
+  }
+
   /** Drops what is left of turns before `turn`. */
   drop(turn: number) {
     this.queue = this.queue.filter((c) => c.turn >= turn);

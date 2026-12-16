@@ -40,7 +40,7 @@ export type ConverseSignal =
   /** The utterance `draft` was all of it. */
   | { type: 'done'; draft: number }
   /** Nothing plays any more, everything up to clip `clip` being over; `heard`: the last one the owner heard to its end. */
-  | { type: 'idle'; clip: number; heard: number }
+  | { type: 'idle'; clip: number; heard: number; /** How long ago (ms), as it waits for what was told before it. */ ago?: number }
   /** The owner heard the first of the answer `ms` after their last word. */
   | { type: 'sounded'; turn: number; ms: number };
 
@@ -55,7 +55,7 @@ export interface Spoken {
 
 /** Where the owner's words go, as the answerer says with the tag its reply starts with. */
 export interface Route {
-  to: 'say' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'undo' | 'none';
+  to: 'say' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'undo' | 'wait' | 'none';
   /** The number of the card to approve, stop or delete. */
   card?: number;
 }
@@ -68,7 +68,7 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
   if (!s.startsWith('@')) return { route: { to: 'say' }, rest: s };
   const grave = /^@(approve|stop|delete)\s+K?\s?(\d+)(?=\D|$)/i.exec(s);
   if (grave && (whole || s.length > grave[0].length)) return { route: { to: grave[1]!.toLowerCase() as Route['to'], card: Number(grave[2]) }, rest: '' };
-  const m = /^@(say|agent|obeya|undo|none)\b[\s:—-]*/i.exec(s);
+  const m = /^@(say|agent|obeya|undo|wait|none)\b[\s:—-]*/i.exec(s);
   if (m && (whole || s.length > m[0].length)) return { route: { to: m[1]!.toLowerCase() as Route['to'] }, rest: s.slice(m[0].length) };
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;
 }

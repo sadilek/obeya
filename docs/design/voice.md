@@ -393,7 +393,9 @@ answer begins to be written after 0.19 s: nothing of it is spoken or passed on b
 over, and if the owner goes on, it is dropped. Where they go on before anything was said or passed
 on, both halves are read as one, so that nothing is lost while an answer is slow; said about another
 card, the new words stand for themselves, and the earlier ones go out first, to the card they were
-about.
+about. To words that break off in the middle of a sentence Obeya says nothing, and what follows
+within 15 s is joined to them; words that were for somebody else are never joined to an instruction,
+since an agent would read them.
 
 The owner can cut in: Obeya falls silent at the first sign of speech, goes on from there after a
 cough or words that were nobody's, and drops the rest after words meant for it. The answerer hears

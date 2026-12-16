@@ -380,6 +380,57 @@ describe('what the owner says', () => {
     expect(page.said()).toEqual([]);
   });
 
+  test('goes out though they say more and more about other cards before it was answered', async () => {
+    const [a, b, c] = [await working('Export'), await working('Import'), await working('Login')];
+    const page = await converse();
+    await page.say('Use semicolons', { card: a.id });
+    await asked(2);
+    const second = page.say('Read Excel too', { card: b.id });
+    await settle();
+    page.draft('Ask for a code', { card: c.id });
+    await settle();
+    write('@agent');
+    await second;
+    expect(canvas.board.events(a.id).at(-1)).toMatchObject({ author: 'owner', text: 'Use semicolons' });
+  });
+
+  test('asks for a yes though an answer to what they said next was begun', async () => {
+    const [a, b] = [await handed('Export'), await working('Import')];
+    const page = await converse();
+    await page.say('Approve the export', { card: a.id });
+    await asked(2);
+    page.draft('How is the import going', { card: b.id });
+    write(`@approve K${a.number}`);
+    await asked(3);
+    write('@say It is being written.');
+    await settle();
+    await page.talk!.signal({ type: 'done', draft: 2 });
+    await page.says('It is being written.');
+    expect(page.said()).toEqual(['Shall I really approve “Export”?', 'It is being written.']);
+    expect(canvas.board.item(a.id)!.state).toBe('waiting');
+  });
+
+  test('that broke off in the middle of a sentence waits for the rest', async () => {
+    const page = await converse();
+    await page.say('The export should use');
+    await asked(2);
+    write('@wait');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual([]);
+    await page.say('semicolons.', {}, { length: -5000 });
+    expect(page.of('heard').at(-1)!.text).toBe('The export should use semicolons.');
+  });
+
+  test('is not joined to words that were for somebody else', async () => {
+    const page = await converse();
+    await page.say('Coffee for me, please');
+    await asked(2);
+    write('@none');
+    await until(() => page.of('nothing').length);
+    await page.say('Use semicolons.');
+    expect(page.of('heard').at(-1)!.text).toBe('Use semicolons.');
+  });
+
   test('may be a number', async () => {
     const page = await converse();
     await page.say('2.');
@@ -580,6 +631,19 @@ describe('approving, stopping and deleting', () => {
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
   });
 
+  test('has its time from when the question was heard, however late the page could tell', async () => {
+    const c = await handed();
+    const page = await converse({ confirmMs: 5000 });
+    page.listening = true;
+    await page.say('Approve the export');
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await until(() => page.of('confirm').length);
+    void page.talk!.signal({ type: 'idle', clip: 1, heard: 1, ago: 6000 });
+    await until(() => page.of('confirm').at(-1)!.question === null);
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
   test('does not happen when the card changed after the question', async () => {
     const c = await handed();
     const page = await converse();
@@ -647,6 +711,18 @@ describe('approving, stopping and deleting', () => {
       canvas.tell(c.id, 'Looks good, then off it goes', [], true, undefined, undefined, true);
       canvas.tell(c.id, 'The header is fine too', [], false);
       expect(await passedOn(c)).toStartWith('Nothing passed on:');
+    });
+
+    test('waits for a yes after one request was refused, while another may still come', async () => {
+      const c = await handed();
+      canvas.tell(c.id, 'Looks good', [], true, undefined, undefined, true);
+      canvas.tell(c.id, 'Off it goes then', [], true, undefined, undefined, true);
+      expect(await passedOn(c)).toStartWith('Nothing passed on:');
+      canvas.tell(c.id, 'The header is fine too', [], false);
+      expect(await passedOn(c)).toStartWith('Nothing passed on:');
+      // now nothing said aloud is left
+      canvas.tell(c.id, 'Approve it', [], false);
+      expect(await passedOn(c)).not.toStartWith('Nothing passed on:');
     });
 
     test('names what it would do, also where the Coordinator does not', async () => {
