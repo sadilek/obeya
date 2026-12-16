@@ -980,8 +980,8 @@ const de = {
     you: 'Du',
     obeya: 'Obeya',
     speaks: 'Obeya spricht',
-    toAgent: (title: string) => `an den Agenten: ${title}`,
-    toObeya: 'an Obeya',
+    toAgent: (title: string) => `Agent: ${title}`,
+    toObeya: 'Obeya',
     over: {
       limit: 'Dein Claude-Limit ist erreicht. Der Gesprächsmodus ist aus.',
       elsewhere: 'Das Gespräch läuft jetzt in einem anderen Fenster.',
@@ -3565,8 +3565,8 @@ const en: Strings = {
     you: 'You',
     obeya: 'Obeya',
     speaks: 'Obeya speaks',
-    toAgent: (title: string) => `to the agent: ${title}`,
-    toObeya: 'to Obeya',
+    toAgent: (title: string) => `Agent: ${title}`,
+    toObeya: 'Obeya',
     over: {
       limit: 'Your Claude limit is reached. Conversation mode is off.',
       elsewhere: 'The conversation goes on in another window now.',

@@ -8,7 +8,7 @@
 // free again at once: each spoken command has its own line above it while it is read, which becomes
 // its confirmation; a typed one gets its line with the confirmation.
 
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Place } from '../core/layout';
 import { MAX_IMAGES } from '../core/types';
 import { ApiError, api, type Heard, holdRestart, type Where, failText } from './api';
@@ -465,7 +465,7 @@ export const IntoField = ({ draft }: { draft: string }) => (
  * names while they wait there. Those for Obeya stay in view: they go into Obeya's field when it
  * opens, and back beside the microphone when it closes, the paths that still stand in its words too.
  */
-export function PushToTalk({ phase, level, flat, target, field, onDown }: { phase: Phase; level: number; flat: boolean; target: string | null; field: string | null; onDown: () => void }) {
+export function PushToTalk({ phase, level, flat, target, field, onDown, left }: { phase: Phase; level: number; flat: boolean; target: string | null; field: string | null; onDown: () => void; /** On its other side than the screenshots. */ left?: ReactNode }) {
   const on = useFieldOn(field);
   const key = on ? field! : MIC_DRAFT;
   const shots = useShotInput({ draft: key, off: !takesImages(key) });
@@ -519,6 +519,7 @@ export function PushToTalk({ phase, level, flat, target, field, onDown }: { phas
           <span className="ring" />
           <MicIcon />
         </button>
+        {left && <div className="ptt-left">{left}</div>}
         {key === MIC_DRAFT && (
           <div className="ptt-shots">
             <AttachButton shots={shots} title={t.voice.attach} />

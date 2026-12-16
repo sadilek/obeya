@@ -12,17 +12,27 @@ import { t } from './strings';
 /** On in this tab: it goes on after a reload (Obeya started again, say) and on another canvas. */
 const ON_KEY = 'obeya-converse';
 
-/** `dictating`: the owner holds Space or the microphone; `onSetUp`: opens the settings of the voice input. */
-export function Conversation({ where, dictating, onSetUp }: { where: () => Where; dictating: boolean; onSetUp: () => void }) {
-  const [on, setOn] = useState(() => read(session, ON_KEY) === '1');
+export const wasConversing = () => read(session, ON_KEY) === '1';
+
+/** Beside the microphone while the mode is off. */
+export const ConversationSwitch = ({ onTurnOn }: { onTurnOn: () => void }) => (
+  <button id="converse-on" title={t.converse.turnOn} onClick={onTurnOn}>
+    <TalkWaves />
+    <span>{t.converse.name}</span>
+  </button>
+);
+
+/** The mode turned on. `dictating`: the owner holds Space or the microphone; `onSetUp`: opens the settings of the voice input. */
+export function Conversation({ where, dictating, onSetUp, onOff }: { where: () => Where; dictating: boolean; onSetUp: () => void; onOff: () => void }) {
   const [view, setView] = useState<View>(FRESH);
+  // counts the owner's "Try again"
+  const [take, setTake] = useState(0);
   const whereNow = useLatest(where);
   const conversing = useRef<Conversing | null>(null);
   const dot = useRef<HTMLSpanElement>(null);
-  const over = on ? view.over : null;
+  const { over } = view;
 
   useEffect(() => {
-    if (!on) return;
     setView(FRESH);
     const c = new Conversing(
       () => whereNow.current(),
@@ -34,22 +44,15 @@ export function Conversation({ where, dictating, onSetUp }: { where: () => Where
       conversing.current = null;
       c.close();
     };
-  }, [on]);
+  }, [take]);
   // one that ended does not begin again by itself with the next reload
-  useEffect(() => void write(session, ON_KEY, on && !view.over ? '1' : null), [on, view.over]);
-  useEffect(() => conversing.current?.dictate(dictating), [dictating, on]);
-
-  const turn = (to: boolean) => {
-    setView(FRESH);
-    setOn(to);
+  useEffect(() => void write(session, ON_KEY, over ? null : '1'), [over]);
+  useEffect(() => conversing.current?.dictate(dictating), [dictating, take]);
+  const off = () => {
+    write(session, ON_KEY, null);
+    onOff();
   };
-  if (!on)
-    return (
-      <button id="converse-on" title={t.converse.turnOn} onClick={() => turn(true)}>
-        <TalkWaves />
-        <span>{t.converse.name}</span>
-      </button>
-    );
+
   const { phase, held, lines, question } = view;
   const status =
     phase === 'loading'
@@ -108,19 +111,23 @@ export function Conversation({ where, dictating, onSetUp }: { where: () => Where
               <button
                 className="cv-do"
                 onClick={() => {
-                  turn(false);
+                  off();
                   onSetUp();
                 }}
               >
                 {t.converse.setUp}
               </button>
             ) : (
-              over.why !== 'limit' && <Again onAgain={() => (turn(false), setTimeout(() => turn(true)))} />
+              over.why !== 'limit' && (
+                <button className="cv-do" onClick={() => setTake(take + 1)}>
+                  {t.converse.again}
+                </button>
+              )
             )}
-            <button onClick={() => turn(false)}>{t.converse.close}</button>
+            <button onClick={off}>{t.converse.close}</button>
           </>
         ) : (
-          <button className="cv-switch" role="switch" aria-checked="true" title={t.converse.turnOff} onClick={() => turn(false)}>
+          <button className="cv-switch" role="switch" aria-checked="true" title={t.converse.turnOff} onClick={off}>
             {t.converse.name}
             <i />
           </button>
@@ -129,12 +136,6 @@ export function Conversation({ where, dictating, onSetUp }: { where: () => Where
     </section>
   );
 }
-
-const Again = ({ onAgain }: { onAgain: () => void }) => (
-  <button className="cv-do" onClick={onAgain}>
-    {t.converse.again}
-  </button>
-);
 
 const TalkWaves = () => (
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">

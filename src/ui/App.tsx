@@ -45,7 +45,7 @@ import { PlanDirNote, useHiddenEmptyNotes } from './planDirs';
 import { pastedShots, pastedText } from './pasteHint';
 import { filesTo, imageFiles, textAsFile } from './shots';
 import { cardDraft, drafted, fieldOn, focusedDraft, insertPasted, keepDrafts, fieldOrMic, OBEYA_DRAFT, takesImages, withPasted } from './draft';
-import { Conversation } from './converse';
+import { Conversation, ConversationSwitch, wasConversing } from './converse';
 import { HoldToTalk, PushToTalk, SPACE_SHOWS_MS, TAP_MS, ToldList, usePushToTalk, useTold } from './voice';
 import { videoOf } from './spot';
 import { CardView, shownState, Edges, Minimap, TalkIcon } from './parts';
@@ -397,6 +397,8 @@ function Canvas({
   const [helpOn, setHelpOn] = useState(false);
   // "Connect a phone", from the section "Other devices" of the configuration
   const [phoneOn, setPhoneOn] = useState(false);
+  /** The conversation mode is on, in this tab. */
+  const [conversing, setConversing] = useState(wasConversing);
   const wishOn = useWish().open;
   // the bar's `?` button stays until the owner opened the legend with the key; the legend's foot says so
   const [helpKnown, knowHelp] = useKnown(HELP_KEY_KNOWN);
@@ -1760,16 +1762,20 @@ function Canvas({
           target={target}
           field={draftFor(where())}
           onDown={() => press(false)}
+          left={!conversing && <ConversationSwitch onTurnOn={() => setConversing(true)} />}
         />
-        <Conversation
-          key={`converse ${snapshot.canvas.id}`}
-          where={where}
-          dictating={ptt.phase === 'listening'}
-          onSetUp={() => {
-            showVoiceSection();
-            setCOn(true);
-          }}
-        />
+        {conversing && (
+          <Conversation
+            key={`converse ${snapshot.canvas.id}`}
+            onOff={() => setConversing(false)}
+            where={where}
+            dictating={ptt.phase === 'listening'}
+            onSetUp={() => {
+              showVoiceSection();
+              setCOn(true);
+            }}
+          />
+        )}
         <Sheet
           project={sheetProject}
           kids={sheetKids}

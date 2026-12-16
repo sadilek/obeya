@@ -2086,6 +2086,7 @@ button.link:hover { text-decoration: underline; }
 #target .hint { color: var(--muted); }
 /* screenshots for the next recording: a small button and thumbnails to the right of the mic, which stays centred */
 .ptt-row { position: relative; }
+.ptt-left { position: absolute; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); }
 .ptt-shots { position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 10px; }
 #ptt .c-attach { position: static; width: 34px; height: 34px; border-radius: 3px; display: grid; place-items: center; padding: 0; background: var(--card); box-shadow: var(--shadow); }
 #ptt .c-attach:hover { color: var(--ink); box-shadow: var(--lift); }
@@ -2764,8 +2765,8 @@ button.link:hover { text-decoration: underline; }
 .finding .f-comment textarea { display: block; box-sizing: border-box; width: 100%; resize: none; font: inherit; line-height: 1.4; padding: 5px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--card); color: var(--ink); min-height: 32px; max-height: 40vh; }
 .finding .f-comment textarea:focus { outline: none; border-color: var(--waiting); }
 
-/* The conversation mode (prototype): its switch left of the microphone, its panel in the corner. */
-#converse-on { position: fixed; z-index: 50; bottom: 34px; left: calc(50% + (var(--left, 0px) - var(--side, 0px)) / 2 - 48px); transform: translateX(-100%); transition: left .45s cubic-bezier(.3,.9,.3,1); display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; border-radius: 3px; background: var(--card); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; font-size: 13px; white-space: nowrap; }
+/* The conversation mode: its switch left of the microphone, its panel in the corner. */
+#converse-on { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; border-radius: 3px; background: var(--card); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; font-size: 13px; white-space: nowrap; }
 #converse-on:hover { color: var(--ink); box-shadow: var(--lift); }
 #converse { position: fixed; z-index: 55; bottom: 22px; right: calc(var(--side, 0px) + 14px); width: min(384px, calc((100vw - var(--left, 0px) - var(--side, 0px)) / 2 - 208px)); box-sizing: border-box; background: var(--card); border-radius: 4px; box-shadow: var(--lift); padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.4; }
 #converse .cv-lines { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow-y: auto; }

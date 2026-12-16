@@ -175,12 +175,15 @@ const theVoice = () => {
 };
 /** The player the voice speaks for. */
 let speaker: Playback | undefined;
-/** A WAV without a sample, played in the first tap or click. */
-const NOTHING = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=';
+/**
+ * A hundredth of a second of silence, played in the first tap or click. Not a WAV without a sample:
+ * WebKit fails on it, so that its sound was not allowed and the element counted as playing for good.
+ */
+const SILENT = `data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0Ya${'A'.repeat(218)}`;
 const allowSound = () => {
   if (speaker) return;
   const voice = theVoice();
-  voice.src = NOTHING;
+  voice.src = SILENT;
   voice.play().then(
     () => {
       for (const e of ['click', 'touchend']) removeEventListener(e, allowSound, true);
