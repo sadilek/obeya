@@ -1,8 +1,11 @@
 # ffmpeg on the runner, where its image has none: tts.py makes every voice's clip a WAV with it, for
-# the tests and the voice check alike. Windows takes a build from GitHub (BtbN/FFmpeg-Builds, with
-# libx264 like the demos need): Chocolatey's feed answered 503 at times, and its install then
-# reported success without ffmpeg. The last step fails the job where ffmpeg is missing, rather than
-# the voices failing later without naming it.
+# the tests and the voice check alike. Windows downloads a pinned release of Gyan's essentials build
+# (with libx264 as the demos need) and checks its SHA-256 before extracting: GyanD/codexffmpeg on
+# GitHub first (which archives every release permanently), with gyan.dev as a mirror of the same
+# file. BtbN/FFmpeg-Builds (later moved to FFmpeg-Builds/FFmpeg-Builds) dropped its floating
+# "latest" release without notice and expires its dated autobuilds; Chocolatey's feed answered 503
+# at times and then reported success without ffmpeg. The last step fails the job where ffmpeg or
+# libx264 is missing, rather than tests or voices failing later without naming it.
 name: ffmpeg
 description: Installs ffmpeg unless the runner has it
 runs:
@@ -15,12 +18,33 @@ runs:
           Linux) sudo apt-get update && sudo apt-get install -y -o Acquire::Retries=3 ffmpeg ;;
           macOS) brew install ffmpeg ;;
           Windows)
-            name=ffmpeg-master-latest-win64-gpl-shared
-            curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
-              -o "$RUNNER_TEMP/ffmpeg.zip" "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name.zip"
+            version=9.1
+            name="ffmpeg-$version-essentials_build"
+            sha256=b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+            zip="$RUNNER_TEMP/$name.zip"
+            urls=(
+              "https://github.com/GyanD/codexffmpeg/releases/download/$version/$name.zip"
+              "https://www.gyan.dev/ffmpeg/builds/packages/$name.zip"
+            )
+            fetched=
+            for url in "${urls[@]}"; do
+              if curl --fail --location --silent --show-error --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 \
+                -o "$zip" "$url"; then
+                got="$(sha256sum < "$zip" | cut -d' ' -f1)"
+                if [ "$got" = "$sha256" ]; then
+                  fetched=1
+                  break
+                fi
+                echo "SHA-256 mismatch for $url: got $got, expected $sha256" >&2
+              fi
+              rm -f "$zip"
+            done
+            [ -n "$fetched" ] || { echo "::error::failed to download verified $name.zip"; exit 1; }
+            rm -rf "$RUNNER_TEMP/$name"
             # Windows' own tar reads zip files
-            /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/ffmpeg.zip")" -C "$(cygpath -w "$RUNNER_TEMP")"
+            /c/Windows/System32/tar.exe -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$RUNNER_TEMP")"
+            rm -f "$zip"
             cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH" ;;
         esac
     - shell: bash
-      run: command -v ffmpeg && ffmpeg -hide_banner -version > /dev/null
+      run: command -v ffmpeg && ffmpeg -hide_banner -version > /dev/null && ffmpeg -hide_banner -encoders | grep -w libx264 > /dev/null
