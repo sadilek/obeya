@@ -366,8 +366,9 @@ over into the file (but not a trusted `keep` that went beside them).
 
 Held groups are the problem `untrusted` in "Configuration": what each group does, a diff of the
 lines as last trusted against the main branch's now, with the files they bring (scripts, the Claude
-Code configuration) one by one, only those that changed, a long one folded to its name and length
-so that the button and the settings below stay in reach (see Diffs of settings), and "Trust these commands", which trusts
+Code configuration) one by one, only those that changed; one whose diff shows many lines is folded
+to its name and how many are new or changed, so that the button and the settings below stay in reach,
+while a small change in a long script is always in sight (see Diffs of settings), and "Trust these commands", which trusts
 exactly what was shown (refused where it changed meanwhile; also for a repository not saved yet), and
 the canvases follow at once. Held values show "from the repository, not trusted yet". A worker's
 own workspace may change Claude Code configuration: that counts while the main branch's is trusted
@@ -862,7 +863,8 @@ its status lines in German).
   thread** (2026-10-15): run one after another (109 calls for three canvases), they froze the server,
   every page load included, for seconds; now 41 calls take about 60 ms.
 - **What git read of a repository stands until its refs, its checkout's commit or its git
-  configuration change** (2026-12-15), told by file times and contents without git: on Windows the
+  configuration change** (2026-12-15; the repository's and the owner's, with the files they include),
+  told by file times and contents without git: on Windows the
   check of 32 repositories took 15 to 40 s, and it runs with every edit in the dialog, several times
   for one save and once more for each canvas, so a save outlasted the request and the dialog seemed
   not to save. A read during which a git process did not start or crashed is not kept.
