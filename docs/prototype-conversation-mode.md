@@ -45,8 +45,7 @@ app's window first, which takes a few minutes once; macOS may ask for the microp
 6. **Dropouts** (the app above all): does its voice stutter when the mode starts, or a demo video
    playing beside it?
 7. **An agent:** start "Rückgabe", open it, say „Schreib dazu, dass auch reduzierte Ware
-   zurückgegeben werden kann.“, and wait until
-   Obeya says it is done. Then „Gib die Karte bitte frei.“ and „Ja.“
+   zurückgegeben werden kann.“, and wait until Obeya says it is done. Then „Gib die Karte bitte frei.“ and „Ja.“
 
 `bun scripts/try-conversation.ts log` lists the turns with their times; what Obeya heard of itself
 stands there as "you".
