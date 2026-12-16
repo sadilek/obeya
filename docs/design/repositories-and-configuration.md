@@ -487,7 +487,11 @@ friction and costs there. Its agents stop, look-ups in its sheet included. Its f
 `files/`, `answers/` and `undo/`, each under the canvas's id) move aside at once and are removed in
 the background, after the apps and processes running from its workspaces ended: the clones and
 worktrees Obeya made for it, read trees, screenshots, files, looked-up answers and a folder's undo
-snapshots. Git forgets its worktrees, and the cards' local branches go from the repository (a branch
+snapshots. Windows refuses to move or remove a folder while any program has a file in it open or
+works in it, if only for a moment (a virus scanner, Obeya's own git still reading a card's changes), so
+there both are tried again, for 10 seconds after Obeya's own last git call in the folder ended and
+for a minute at most; that git call is waited for rather than ended, as one that writes would leave
+its lock in the owner's repository. Git forgets its worktrees, and the cards' local branches go from the repository (a branch
 of the owner's that a card took over stays). Never touched: the repository or folder itself, clones
 the owner listed, clones on other machines, branches pushed to a remote, open pull requests and
 shared demo pages; nor anything a canvas of the configuration lists (as it ran, and as the delete

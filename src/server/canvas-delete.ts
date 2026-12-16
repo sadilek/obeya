@@ -6,7 +6,7 @@ import { lstat, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { messageOf } from '../core/text';
 import { usableId } from './canvas-config';
-import { gitTry } from './git';
+import { gitRunsIn, gitTry } from './git';
 
 /** Obeya's own directories that hold something per canvas, each in a directory named by the canvas's id. */
 export const CANVAS_DIRS = ['workspaces', 'read', 'images', 'files', 'answers', 'undo'] as const;
@@ -51,7 +51,7 @@ export async function removeCanvasRemains(r: CanvasRemains): Promise<{ removed: 
     await gitTry(repo.path, 'worktree', 'prune');
     for (const branch of repo.branches) await gitTry(repo.path, 'branch', '-D', '--', branch);
   }
-  const removed = Promise.all(trash.map((t) => rm(t, { recursive: true, force: true }).catch((e) => console.error(`Obeya: removing ${t}: ${messageOf(e)}`)))).then(() => {});
+  const removed = Promise.all(trash.map((t) => onceFree(t, () => rm(t, { recursive: true, force: true })).catch((e) => console.error(`Obeya: removing ${t}: ${messageOf(e)}`)))).then(() => {});
   return { removed };
 }
 
@@ -78,11 +78,39 @@ async function moveAside(dir: string, keep: string[], home: string): Promise<str
   }
   const to = `${dir}.deleted-${Date.now()}`;
   try {
-    await rename(dir, to);
+    await onceFree(dir, () => rename(dir, to));
     return [to];
   } catch (e) {
     console.error(`Obeya: moving ${dir} aside: ${messageOf(e)}`);
     return [];
+  }
+}
+
+/** What Windows refuses to move or remove a folder with while a program has something in it open, or works in it. */
+const HELD = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+
+/** How long `onceFree` tries again, in ms: after the last git call of Obeya's own in the folder, and in all. */
+const TRIES = { free: 10_000, all: 60_000 };
+
+/**
+ * Does `step`, which moves or removes the folder `dir`, on Windows again for a while where a program
+ * holds the folder: it refuses that as long as any program has a file in it open or works in it, if
+ * only for a moment (a virus scanner; a git call of Obeya's own that still reads a card's changes,
+ * which `endProcessesIn` leaves alone). A git call of Obeya's own is waited for, not ended: one that
+ * writes would leave its lock in the repository a worktree belongs to.
+ */
+export async function onceFree<T>(dir: string, step: () => Promise<T>, o: { windows?: boolean; tries?: typeof TRIES } = {}): Promise<T> {
+  const { windows = process.platform === 'win32', tries = TRIES } = o;
+  const start = Date.now();
+  for (let busy = start; ; await Bun.sleep(50)) {
+    try {
+      return await step();
+    } catch (e) {
+      if (!windows || !HELD.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      const now = Date.now();
+      if (gitRunsIn(dir)) busy = now;
+      if (now - busy >= tries.free || now - start >= tries.all) throw e;
+    }
   }
 }
 

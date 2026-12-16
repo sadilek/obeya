@@ -206,8 +206,20 @@ export async function gitRun(cwd: string, args: string[], o: { env?: Record<stri
       ...(env ? { env: { ...process.env, ...env } } : {}),
       ...(o.timeout ? { timeout: o.timeout } : {}),
     });
-  return process.platform === 'win32' ? pastConfigRace(args, run) : run();
+  const started = { dir: commandOf(cwd, args).dir };
+  running.add(started);
+  try {
+    return await (process.platform === 'win32' ? pastConfigRace(args, run) : run());
+  } finally {
+    running.delete(started);
+  }
 }
+
+/** `gitRun`'s calls on this machine that have not ended, each with the folder it runs in. */
+const running = new Set<{ dir: string }>();
+
+/** Whether a git call of Obeya's own (`gitRun`) runs in `dir` or a folder inside it now: on Windows that keeps `dir` from moving. */
+export const gitRunsIn = (dir: string): boolean => [...running].some((r) => inside(r.dir, dir));
 
 /**
  * Whether the git call `args` failed only because another git was replacing the repository's

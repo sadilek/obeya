@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasConfig } from '../core/config';
+import { onceFree, removeCanvasRemains } from './canvas-delete';
 import { Canvases } from './canvases';
 import { Config } from './config';
 import { Store } from './db';
-import { git } from './git';
+import { git, gitRun } from './git';
 import { BadRequest } from './board';
 import { artifact, commit, FakeRuntime, gitClone, gitRepo, noForge, PATIENCE, plainFolder, primeCanvasClones, removeDir, searchOnlyForPrograms, until } from './testing';
 
@@ -149,6 +150,57 @@ test('deleting a canvas takes its cards, workspaces, branches and files, and lea
   expect(set.get('shop')!.board.items().map((i) => i.title)).not.toContain('Checkout');
   expect(store.everyCard('shop').map((c) => c.id)).not.toContain(card.id);
 }, 15_000 * PATIENCE);
+
+test('a folder a program works in for a moment, or a git call of Obeya’s own, goes once that ends', async () => {
+  const errors = spyOn(console, 'error');
+  const under = join(home, 'workspaces', 'shop');
+  const [held, read] = [gitClone(shop, join(under, 'held')), gitClone(shop, join(under, 'read'))];
+  // Windows moves neither the folder a program works in nor one above it
+  const program = Bun.spawn([process.execPath, '-e', "console.log('here'); setTimeout(() => {}, 1000)"], { cwd: held, stdout: 'pipe', windowsHide: true });
+  await program.stdout.getReader().read();
+  const reading = gitRun(read, ['-c', 'alias.hold=!sleep 1', 'hold']);
+  try {
+    const { removed } = await removeCanvasRemains({ canvas: 'shop', home, keep: [], repos: [] });
+    expect(existsSync(under)).toBe(false);
+    await removed;
+    expect(readdirSync(join(home, 'workspaces'))).toEqual([]);
+    expect(errors.mock.calls).toEqual([]);
+  } finally {
+    errors.mockRestore();
+    await Promise.all([program.exited, reading]);
+  }
+});
+
+test('a held folder is tried again on Windows only, as long as a git call of Obeya’s own runs in it and a while after', async () => {
+  const refused = (code: string) => Object.assign(new Error(code), { code });
+  let tried = 0;
+  const step = (code: string, until = Infinity) => {
+    tried = 0;
+    return async () => {
+      if (++tried < until) throw refused(code);
+      return 'moved';
+    };
+  };
+  const tries = { free: 200, all: 60_000 };
+  expect(await onceFree(shop, step('EBUSY', 3), { windows: true, tries })).toBe('moved');
+  // nothing lets go of it
+  expect(await onceFree(shop, step('EPERM'), { windows: true, tries }).catch((e) => e.code)).toBe('EPERM');
+  expect(tried).toBeGreaterThan(1);
+  // another failure, or another system, where a held folder moves all the same
+  for (const [code, windows] of [['ENOENT', true], ['EPERM', false]] as const) {
+    expect(await onceFree(shop, step(code), { windows, tries }).catch((e) => e.code)).toBe(code);
+    expect(tried).toBe(1);
+  }
+  // git runs in the folder for longer than it would be tried otherwise
+  let ended = false;
+  const reading = gitRun(join(shop, 'docs'), ['-c', 'alias.hold=!sleep 1', 'hold']).then(() => (ended = true));
+  expect(await onceFree(shop, async () => (ended ? 'moved' : Promise.reject(refused('EBUSY'))), { windows: true, tries })).toBe('moved');
+  await reading;
+  // but not forever
+  const stuck = gitRun(shop, ['-c', 'alias.hold=!sleep 1', 'hold']);
+  expect(await onceFree(shop, step('EBUSY'), { windows: true, tries: { free: 200, all: 300 } }).catch((e) => e.code)).toBe('EBUSY');
+  await stuck;
+});
 
 test("a clone the owner listed stays as it is; the clones Obeya made go", async () => {
   const listed = gitClone(shop, join(dir, 'shop-listed'));
