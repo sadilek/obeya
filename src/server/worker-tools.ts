@@ -1069,6 +1069,13 @@ export class WorkerTools {
   }
 
   /**
+   * By proposing card and the card its last proposal was held for: the addendum that went there for
+   * it, if any. The agent's objection may come with a clearer title, which no longer tells which it was;
+   * after a restart only the title does.
+   */
+  private lastAdded = new Map<string, string>();
+
+  /**
    * A worker's proposal for a card on `board`: checked against the cards there (duplicates.ts), it
    * becomes a card, with the one it overlaps with named on it, or, where one is about the same
    * already, what it adds goes to that one. `distinct`: the worker says it is not the same as the
@@ -1091,29 +1098,30 @@ export class WorkerTools {
       own.log(cardId, 'activity', 'worker', p.idea ? t.proposedIdea(made.title, there) : t.proposedCard(made.title, there));
       return made;
     };
-    // what it replaces may have gone to another card as an addendum: that is taken back before this one is settled, which may go there too
-    const replaced = (by: Superseded) => (o.replaces ? ` ${this.retract(cardId, o.replaces, by)}` : '');
     if (o.distinct) {
       const why = clip(String(o.distinct.why ?? '').trim(), 1000);
       if (!why) return 'Not proposed: say in distinct why the two are not the same.';
       const other = board.numbered(cardNumbersIn(String(o.distinct.card))[0] ?? -1)?.row;
       if (!other) return `Not proposed: there is no card ${o.distinct.card}; give distinct the number Obeya's result named (K12).`;
       const title = board.item(other.id)?.title ?? other.title ?? '';
-      const takenBack = other.canvas_id === board.canvas.id && board.takeBackAddendum(other.id, cardId, p.title, true);
+      const takenBack = other.canvas_id === board.canvas.id && !other.deleted_at && board.takeBackAddendum(other.id, cardId, p.title, this.lastAdded.get(`${cardId} ${other.id}`));
       own.log(cardId, 'state', 'obeya', t.notTheSame(p.title, title, why, takenBack), { created: [{ id: other.id, title }] });
       const made = make({ card: { id: other.id, title }, why, objected: true });
-      return `Proposed; the owner decides.${takenBack ? ` What went to ${cardTag(other.number)} is taken back.` : ''}${replaced({ by: made.id, title: made.title })} Continue with your task.`;
+      return `Proposed; the owner decides.${takenBack ? ` What went to ${cardTag(other.number)} is taken back.` : ''}${o.replaces ? ` ${this.retract(cardId, o.replaces, { by: made.id, title: made.title })}` : ''} Continue with your task.`;
     }
     const settle = (found?: Found): string => {
+      // what it replaces may have gone to another card as an addendum: that goes before this one is settled, which may go there too
       const old = o.replaces ? this.takeBackAddenda(cardId, o.replaces) : undefined;
-      const after = (by: Superseded) => (old ? ` ${old}` : replaced(by));
+      const after = (by: Superseded) => (o.replaces ? ` ${old ?? this.retractCard(cardId, o.replaces, by)}` : '');
       if (found?.result !== 'duplicate') {
         const made = make(found && { card: { id: found.card.id, title: found.card.title }, why: found.why });
         const beside = found ? ` Obeya notes on it that it shares a part with ${cardTag(found.card.number)} “${found.card.title}”: ${found.why}` : '';
         return `Proposed; the owner decides.${beside}${after({ by: made.id, title: made.title })} Continue with your task.`;
       }
       const { card, why, addendum } = found;
-      if (card.fate === 'takes') board.addAddendum(card.id, { from: { id: cardId, title: myTitle }, title: p.title, ...(addendum ? { text: addendum } : {}) });
+      const added = card.fate === 'takes' ? board.addAddendum(card.id, { from: { id: cardId, title: myTitle }, title: p.title, ...(addendum ? { text: addendum } : {}) }) : undefined;
+      if (added) this.lastAdded.set(`${cardId} ${card.id}`, added);
+      else this.lastAdded.delete(`${cardId} ${card.id}`);
       const how = card.fate === 'covers' ? 'covered' : card.fate === 'dismissed' ? 'dismissed' : addendum ? 'adds' : 'same';
       own.log(cardId, 'state', 'obeya', t.foundThere(p.title, card.title, how, why), { created: [{ id: card.id, title: card.title }] });
       return duplicateText(found, after(card.fate === 'dismissed' ? { why } : { by: card.id, title: card.title }));
@@ -1134,6 +1142,7 @@ export class WorkerTools {
           ...(o.replaces ? { replaces: o.replaces } : {}),
         },
         but: [cardId, ...(old ? [old.id] : [])],
+        ...(o.replaces ? { instead: { from: cardId, title: o.replaces } } : {}),
         ...(board === own ? { spendOn: cardId } : {}),
       },
       settle,
@@ -1153,8 +1162,11 @@ export class WorkerTools {
 
   /** The worker takes back one of its proposals by title, or marks it replaced (`s.by`): what became of it, as the tool's result. */
   private retract(cardId: string, title: string, s: Superseded): string {
-    const added = this.takeBackAddenda(cardId, title);
-    if (added) return added;
+    return this.takeBackAddenda(cardId, title) ?? this.retractCard(cardId, title, s);
+  }
+
+  /** `retract`, where the proposal is a card of its own. */
+  private retractCard(cardId: string, title: string, s: Superseded): string {
     // the proposal may be on another canvas: where none of this card's has the title, the next one is asked
     const mine: Extract<Retracted, { kind: 'unknown' }>['mine'] = [];
     let r: Retracted = { kind: 'unknown', mine };

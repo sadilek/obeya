@@ -274,6 +274,27 @@ describe('the agent objects', () => {
     expect(store.card(there.id)!.unheard).toBeNull();
   });
 
+  test('to a card the owner dismissed', async () => {
+    const first = await working('Read the log');
+    await propose(first.s, 'Flaky settings test');
+    const there = board.items().find((i) => i.state === 'proposal')!;
+    board.remove(there.id);
+    const { s } = await working('Build the export');
+    expect(await propose(s, 'The dialog test fails', { distinct: { card: `K${there.number}`, why: 'It is another test.' } })).toBe('Proposed; the owner decides. Continue with your task.');
+    expect(titles()).toContain('The dialog test fails');
+  });
+
+  test('to a finding that added nothing, which leaves what it reported before', async () => {
+    const there = card('The settings test fails at random');
+    const { s } = await working('Build the export');
+    await merged(there.id, s);
+    const second = propose(s, 'The dialog test fails');
+    await verdict({ result: 'duplicate', card: tag(there.id), why: 'The same test.' });
+    await second;
+    expect(await propose(s, 'The dialog test fails on Windows', objection(there.id))).toBe('Proposed; the owner decides. Continue with your task.');
+    expect(item(there.id).addenda!.map((a) => a.text)).toEqual(['It is the wait.']);
+  });
+
   test('only with a reason, and against a card there is', async () => {
     const there = card('The settings test fails at random');
     const { s } = await working('Build the export');
@@ -288,6 +309,54 @@ describe('the agent objects', () => {
     await merged(there.id, s);
     expect(s.call('withdraw_proposal', { title: 'flaky settings test', why: 'Wrong.' })).toBe('What “flaky settings test” had added to “The settings test fails at random” is taken back.');
     expect(item(there.id).addenda).toBeUndefined();
+  });
+});
+
+describe('what changes while a proposal is checked or stands', () => {
+  test('a card handed over or rewritten during the check does not swallow the proposal', async () => {
+    const there = await working('The settings test fails at random', 'It fails on Windows.');
+    const { s } = await working('Build the export');
+    const first = propose(s, 'Flaky settings test');
+    await tick();
+    board.work(there.id, { state: 'waiting', need: 'review', detail: JSON.stringify({ summary: 'Done.' }) });
+    await verdict({ result: 'duplicate', card: tag(there.id), why: 'The same test.', addendum: 'It is the wait.' });
+    expect(await first).toContain('Proposed; the owner decides. Obeya notes on it');
+    expect(board.items().find((i) => i.title === 'Flaky settings test')!.overlaps!.card.id).toBe(there.id);
+
+    const planned = card('Slow start', 'It takes a second.');
+    const second = propose(s, 'The start is slow');
+    await tick();
+    board.work(planned.id, { body: 'Something else.' });
+    await verdict({ result: 'duplicate', card: tag(planned.id), why: 'The same.', addendum: 'More.' });
+    expect(await second).toContain('Proposed; the owner decides.');
+    expect(item(planned.id).addenda).toBeUndefined();
+  });
+
+  test('a replacement of what went to another card is not held against what it replaces, and takes its place', async () => {
+    const there = card('The settings test fails at random');
+    const { s } = await working('Build the export');
+    const first = propose(s, 'Flaky settings test');
+    await verdict({ result: 'duplicate', card: tag(there.id), why: 'The same test.', addendum: 'It is the wait.' });
+    await first;
+    const result = propose(s, 'Flaky settings test', { replaces: 'Flaky settings test' });
+    await tick();
+    expect(checks.last.inbox[0]).not.toContain('It is the wait.');
+    await verdict({ result: 'duplicate', card: tag(there.id), why: 'The same test.', addendum: 'It is the timer.' });
+    await result;
+    expect(item(there.id).addenda!.map((a) => a.text)).toEqual(['It is the timer.']);
+  });
+
+  test('a replacement of the same title that goes to another card takes its own card away, not the addendum', async () => {
+    const { s } = await working('Build the export');
+    const there = card('The settings test fails at random');
+    const first = propose(s, 'Flaky settings test');
+    await verdict({ result: 'new' });
+    await first;
+    const result = propose(s, 'Flaky settings test', { replaces: 'Flaky settings test' });
+    await verdict({ result: 'duplicate', card: tag(there.id), why: 'The same test.', addendum: 'It is the timer.' });
+    expect(await result).toContain('is gone from the canvas');
+    expect(titles()).not.toContain('Flaky settings test');
+    expect(item(there.id).addenda!.map((a) => a.text)).toEqual(['It is the timer.']);
   });
 });
 
@@ -364,6 +433,12 @@ test('a proposal is compared with what was finished or dismissed in the last thr
   store.update(deleted.id, { deleted_at: long });
   const stopped = card('Archived before it was done');
   store.update(stopped.id, { archived_at: new Date().toISOString() });
+  for (const title of ['Dropped lately', 'Dropped long ago']) {
+    const idea = card(title);
+    board.work(idea.id, { state: 'idea' });
+    board.setIdea(idea.id, { status: 'dropped' });
+    store.addEvent({ cardId: idea.id, kind: 'state', author: 'owner', text: 'Dropped.', at: title === 'Dropped lately' ? new Date().toISOString() : long });
+  }
   const { s } = await working('Build the export');
   const one = propose(s, 'Wrong finding');
   await verdict({ result: 'new' });
@@ -375,7 +450,8 @@ test('a proposal is compared with what was finished or dismissed in the last thr
   const brief = checks.last.inbox[0]!;
   expect(brief).toContain('Finished lately\n(finished on ');
   expect(brief).toContain('Archived before it was done\n(dismissed by the owner on ');
-  for (const gone of ['Finished long ago', 'Deleted long ago', 'Wrong finding']) expect(brief).not.toContain(gone);
+  expect(brief).toContain('Dropped lately\n(dismissed by the owner on ');
+  for (const gone of ['Dropped long ago', 'Finished long ago', 'Deleted long ago', 'Wrong finding']) expect(brief).not.toContain(gone);
   await verdict({ result: 'new' });
   await result;
 });

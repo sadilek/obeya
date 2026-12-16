@@ -755,19 +755,21 @@ export class Board {
   // ---------------------------------------------------------------- the same matter reported twice (duplicates.ts)
 
   /**
-   * The repository's tasks and ideas that were finished, or that the owner dismissed, deleted or
-   * archived unfinished, since `since`: when, which of the two, and what its worker last handed over. What its own agent took back is
-   * not among them: the owner decided nothing about it.
+   * The repository's tasks and ideas that were finished, or that the owner dismissed, dropped, deleted
+   * or archived unfinished, since `since`: when, which of the two, and what its worker last handed
+   * over. What its own agent took back is not among them: the owner decided nothing about it.
    */
   overSince(repo: string, since: string): { item: Item; at: string; dismissed: boolean; summary?: string }[] {
     const gone = this.store.goneSince(this.canvas.id, since);
     const at = new Map(gone.map((r) => [r.id, (r.deleted_at ?? r.archived_at)!]));
     const deleted = gone.filter((r) => r.deleted_at && !r.plan_ref && !fromJson(r.proposal)?.superseded).map((r) => this.itemOf(r));
     const archived = this.archived.entries(gone.filter((r) => !r.deleted_at).map((r) => r.id));
-    const all = [...this.items().filter((i) => finished(i.state)), ...archived, ...deleted].filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && i.title.trim());
-    const changed = this.store.stateChanged(all.filter((i) => finished(i.state)).map((i) => i.id));
+    // a dropped idea stays on the canvas, and its log says since when, as a finished card's does
+    const ended = (i: Item) => finished(i.state) || i.idea?.status === 'dropped';
+    const all = [...this.items().filter(ended), ...archived, ...deleted].filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && i.title.trim());
+    const changed = this.store.stateChanged(all.filter(ended).map((i) => i.id));
     return all
-      .map((item) => (finished(item.state) ? { item, at: changed.get(item.id) ?? item.changedAt ?? '', dismissed: false } : { item, at: at.get(item.id) ?? at.get(item.parent ?? '') ?? '', dismissed: true }))
+      .map((item) => ({ item, at: (ended(item) ? (changed.get(item.id) ?? item.changedAt) : (at.get(item.id) ?? at.get(item.parent ?? ''))) ?? '', dismissed: !finished(item.state) }))
       .filter((x) => x.at >= since)
       .map((x) => {
         // a deleted one is not the board's to read any more (`summary`)
@@ -781,28 +783,30 @@ export class Board {
    * adds (`a.text`). Its worker, once it has started, hears the addition with its next step, and the
    * report stands in its conversation; an idea's agent hears it with its next message (explorers.ts).
    * A card that reported it before, or whose agent proposed this one, is noted again only with something to add.
+   * Returns the addendum's id, or nothing where none was made.
    */
-  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text'>) {
+  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text'>): string | undefined {
     const row = this.own(id);
     const all = fromJson(row.addenda) ?? [];
-    if (!a.text && (row.from_id === a.from.id || all.some((x) => x.from.id === a.from.id && !x.gone))) return;
+    if (!a.text && (row.from_id === a.from.id || all.some((x) => x.from.id === a.from.id && !x.gone))) return undefined;
     const working = row.state === 'working' || row.state === 'waiting';
     const addendum: StoredAddendum = { id: crypto.randomUUID(), ...a, at: new Date().toISOString(), ...(working ? { noted: true } : {}) };
     this.work(id, { addenda: toJson([...all, addendum]), ...(working && a.text ? { unheard: toJson([...(fromJson(row.unheard) ?? []), { said: [], text: addendumNote(addendum), images: [] }]) } : {}) });
     if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), { created: [a.from] });
+    return addendum.id;
   }
 
   /**
    * The agent of card `fromId` says that what it proposed as `title` is not what card `id` is about,
-   * or takes that proposal back: what went to the card for it goes again (the latest of that title;
-   * with `any`, else its latest at all), and an agent that has heard it hears that it is not part of
-   * its task. Says whether there was any.
+   * or takes that proposal back: what went to the card for it goes again (the latest of that title,
+   * else the addendum `addendum`), and an agent that has heard it hears that it is not part of its
+   * task. Says whether there was any.
    */
-  takeBackAddendum(id: string, fromId: string, title: string, any = false): boolean {
+  takeBackAddendum(id: string, fromId: string, title: string, addendum?: string): boolean {
     const row = this.own(id);
     const all = fromJson(row.addenda) ?? [];
     const mine = all.filter((a) => a.from.id === fromId && !a.gone);
-    const a = mine.findLast((x) => titleKey(x.title) === titleKey(title)) ?? (any ? mine.at(-1) : undefined);
+    const a = mine.findLast((x) => titleKey(x.title) === titleKey(title)) ?? mine.find((x) => x.id === addendum);
     if (!a) return false;
     const rest = all.filter((x) => x !== a);
     const kept = (list: StoredAddendum[]) => (list.length ? toJson<StoredAddendum[]>(list) : null);

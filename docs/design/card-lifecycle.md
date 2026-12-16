@@ -47,8 +47,9 @@ of it:
   whose agent reported it, and its agent reads that with the task; an idea's agent that has begun
   hears it with its next message, a worker at work with its next step, where it stands in the
   conversation. With nothing to add, the card only says who reported it too. Work handed over or
-  finished gets nothing added, and makes a proposal a duplicate only where it covers all of it. What
-  the owner dismissed does not come back as another agent's proposal within the three days. Either
+  finished gets nothing added, and makes a proposal a duplicate only where it covers all of it; a card
+  handed over or rewritten while the check ran only counts as sharing a part. What the owner dismissed
+  (a dropped idea too) does not come back as another agent's proposal within the three days. Either
   way the proposing card's conversation says with a link where the finding went.
 
 The worker waits for the result, which is the tool call's: the number of the card that is there, its

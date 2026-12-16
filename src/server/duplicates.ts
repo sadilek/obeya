@@ -8,7 +8,7 @@ import { finished, handedOver } from '../core/card';
 import { LANGUAGE_NAMES } from '../core/locale';
 import { clip, messageOf } from '../core/text';
 import type { Item } from '../core/types';
-import type { Board } from './board';
+import { type Board, titleKey } from './board';
 import { type AgentRuntime, type AgentTool, readSession } from './runtime';
 
 /** How long a proposal waits at most for its check, the checks before it included: then its card appears unchecked. */
@@ -19,8 +19,6 @@ export const COMPARED_MS = 3 * 24 * 60 * 60_000;
 /** How much of a card's text the list gives: an open card's, and that of one finished or dismissed. */
 const OPEN_CUT = 1200;
 const OVER_CUT = 120;
-/** The most of one card's text, its handover included, the agent reads when it asks for it. */
-const FULL_CUT = 12_000;
 const ADDENDUM_MAX = 3000;
 
 /**
@@ -69,7 +67,6 @@ const day = (iso: string) => `${iso.slice(0, 16)}Z`;
 /** What an item of the canvas means for a proposal that says the same, and how its state reads to the agent. */
 export function standing(i: Item, over?: { at: string; dismissed: boolean }): Pick<Compared, 'fate' | 'state'> {
   if (over?.dismissed) return { fate: 'dismissed', state: `dismissed by the owner on ${day(over.at)}` };
-  if (i.state === 'idea' && i.idea?.status === 'dropped') return { fate: 'dismissed', state: 'an idea the owner dropped' };
   if (finished(i.state)) return { fate: 'covers', state: `finished${over ? ` on ${day(over.at)}` : ''}` };
   if (handedOver(i)) return { fate: 'covers', state: "handed over, waits for the owner's approval" };
   if (i.state === 'inPr' || i.state === 'approved') return { fate: 'covers', state: 'approved, its pull request open' };
@@ -113,7 +110,7 @@ export async function judge(
               const c = named(tag);
               if (!c) return `${tag}: no card of the list.`;
               whole.add(c.id);
-              return entry(c, FULL_CUT, true);
+              return entry(c, Infinity, true);
             })
             .join('\n\n') || 'Name the cards to read.',
       },
@@ -147,6 +144,8 @@ export interface Check {
   proposal: ProposedCard;
   /** Cards it is not compared with: the one whose agent proposes it, the proposal it replaces. */
   but: string[];
+  /** What its agent had already added to one of them as `title`, which this proposal takes the place of: it does not count as known there. */
+  instead?: { from: string; title: string };
   /** The card its cost counts to, where that is on this canvas. */
   spendOn?: string;
 }
@@ -227,20 +226,24 @@ export class Duplicates {
     if (!verdict || verdict.result === 'new') return undefined;
     // the card may have moved on while the agent read: what it is now counts; one gone by then holds nothing any more
     const card = this.compared(c).find((x) => x.id === verdict.card);
-    return card && { ...verdict, card };
+    if (!card) return undefined;
+    const read = cards.find((x) => x.id === card.id)!;
+    // handed over or rewritten meanwhile, it is not the card the agent judged: nothing is lost with a card of its own beside it
+    const moved = card.body !== read.body || (card.fate === 'covers' && (read.fate !== 'covers' || card.more !== read.more));
+    return { ...verdict, ...(moved ? { result: 'overlaps' as const } : {}), card };
   }
 
   /** The cards of the repository a proposal is compared with: the open ones, and those finished or dismissed in the last days. */
-  private compared({ repo, but }: Pick<Check, 'repo' | 'but'>): Compared[] {
+  private compared({ repo, but, instead }: Pick<Check, 'repo' | 'but' | 'instead'>): Compared[] {
     const { board } = this.o;
     const items = board.items();
     const of = (i: Item, over?: { at: string; dismissed: boolean; summary?: string }): Compared => {
       const from = i.from ? (items.find((x) => x.id === i.from)?.title ?? i.fromElsewhere?.title) : undefined;
       const more = [i.idea?.brief ?? i.brief, over ? over.summary : board.summary(i.id)].filter((x) => x?.trim()).join('\n\n');
-      const addenda = (i.addenda ?? []).flatMap((a) => (a.text ? [a.text] : []));
+      const addenda = (i.addenda ?? []).flatMap((a) => (a.text && !(a.from.id === instead?.from && titleKey(a.title) === titleKey(instead.title)) ? [a.text] : []));
       return { id: i.id, number: i.number, title: i.title, body: i.body, ...standing(i, over), ...(from ? { from } : {}), ...(addenda.length ? { addenda } : {}), ...(more ? { more } : {}) };
     };
-    const open = items.filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && !finished(i.state) && !i.superseded && i.title.trim());
+    const open = items.filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && !finished(i.state) && i.idea?.status !== 'dropped' && !i.superseded && i.title.trim());
     const over = board.overSince(repo, new Date(Date.now() - COMPARED_MS).toISOString());
     return [...open.map((i) => of(i)), ...over.map((x) => of(x.item, x))].filter((c) => !but.includes(c.id));
   }
@@ -257,7 +260,7 @@ function entry(c: Compared, max: number, full = false): string {
     `(${c.state}${c.from && (full || c.fate === 'takes') ? `; came from the card “${c.from}”` : ''})`,
     body.length > max ? `${body.slice(0, max)} … [cut]` : body,
     ...(c.addenda?.length ? [`Other agents reported it too and added:\n${c.addenda.map((a) => `- ${a}`).join('\n')}`] : []),
-    ...(full && c.more ? [`What came of it so far:\n${clip(c.more, max)}`] : []),
+    ...(full && c.more ? [`What came of it so far:\n${c.more}`] : []),
   ]
     .filter(Boolean)
     .join('\n');
