@@ -703,12 +703,14 @@ export class Commander {
     this.runAt(token, w, Date.now() + ms);
   }
 
-  /** The undo window of `token`, where it has begun, ends in `ms` from now: the owner is saying something, or is done with it. */
-  postpone(token: string, ms: number) {
+  /** The undo window of `token`, where it has begun, ends in `ms` from now: the owner is saying something, or is done with it. Returns what was left of it. */
+  postpone(token: string, ms: number): number | undefined {
     const w = this.waiting.get(token);
-    if (!w?.timer || w.running) return;
+    if (!w?.timer || w.running) return undefined;
     clearTimeout(w.timer);
+    const left = Math.max(0, w.due! - Date.now());
     this.runAt(token, w, Date.now() + ms);
+    return left;
   }
 
   /** Runs the commands at `due`, also where Obeya restarts before. */

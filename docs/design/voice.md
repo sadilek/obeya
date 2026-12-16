@@ -391,7 +391,9 @@ The page cuts the open microphone into utterances by Silero's voice activity det
 Runtime Web, served by Obeya itself). A sentence counts as over after 0.7 s of silence, and the
 answer begins to be written after 0.19 s: nothing of it is spoken or passed on before the 0.7 s are
 over, and if the owner goes on, it is dropped. Where they go on before anything was said or passed
-on, both halves are read as one, so that nothing is lost while an answer is slow.
+on, both halves are read as one, so that nothing is lost while an answer is slow; said about another
+card, the new words stand for themselves, and the earlier ones go out first, to the card they were
+about.
 
 The owner can cut in: Obeya falls silent at the first sign of speech, goes on from there after a
 cough or words that were nobody's, and drops the rest after words meant for it. The answerer hears
@@ -418,8 +420,8 @@ characters a fresh session takes over, knowing the cards and the last exchanges.
 The Coordinator's reply is spoken (three sentences of it; the sheet has the whole) once nobody else
 speaks. A command it makes of the words shows its notice with "Undo" as ever, for as long as the
 sentence takes plus 8 s, so that there is time to say "undo that"; while the owner speaks, and until
-their words are written down, the window stays open. "Undo" also takes back words to an agent that
-has not read them yet.
+their words are written down, the window stands still, and then goes on with what was left of it.
+"Undo" also takes back words to an agent that has not read them yet.
 
 Obeya also tells by itself, in one or two sentences and never while the owner or Obeya speaks or a
 yes is awaited: an agent's question, a handover, a landing, an agent's reply to what the owner told
@@ -434,16 +436,18 @@ Words said into the room are misheard more easily than a button is missed, so wh
 back needs a yes: approving, stopping, deleting, and the Coordinator's other actions of that weight
 (dismissing a proposal, dropping an idea, discarding a prototype, merging tasks, changing the
 configuration, and a step it is to take by itself once a card gets somewhere). The server reads out
-the question with the card's title, also for an action of the Coordinator's, whatever the
-Coordinator wrote, and itself judges the answer, no model. Nothing but agreement within 45 s of the
-question's end is a yes: "Yes, but later", a no, other words or silence let it lapse. A yes does not
-count where more than the last second of the question was still unheard when the owner began it, nor
-for a card that changed meanwhile.
+the question, naming every such action and its card, whatever the Coordinator wrote, and itself
+judges the answer, no model. Nothing but agreement within 45 s of the question's end is a yes: "Yes,
+but later", a no, another of these actions ("Delete it" to the question about approving), other words
+or silence let it lapse. The question's end is when the page has played it, so a question that never
+sounded cannot be agreed to. A yes does not count where more than the last second of the question was
+still unheard when the owner began it, nor for a card that changed meanwhile, its title and text
+included.
 
 This holds whichever way the words take: also where an agent, told something aloud, passes it on to
 Obeya (see Passing a request on to Obeya). Words said aloud are marked as such on the card, over a
-restart too, and what the owner types while the agent is still at work on them does not lift that,
-since the agent may pass on either. With the conversation over by then, such an action is not taken
+restart too, and what the owner types while the agent is still at work on them, or has not read them
+yet, does not lift that, since the agent may pass on either. With the conversation over by then, such an action is not taken
 and the reply says what to click.
 
 #### Starting and ending

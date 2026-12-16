@@ -15,6 +15,8 @@ const BRIDGE_MS = 2000;
 /** A stream that broke (Obeya started again) is begun anew, after so long, so many times in a row. */
 const AGAIN_MS = 2000;
 const AGAIN = 15;
+/** What the page tells the server on its own machine takes no longer, or went nowhere. */
+const TELL_MS = 20_000;
 
 /** A line of the conversation as the panel shows it. */
 export interface Line {
@@ -82,12 +84,12 @@ export class Conversing {
   private view: View = FRESH;
   private gone = false;
   private abort = new AbortController();
-  /** Ends the stream of the conversation that runs: what the page told did not arrive, so that the server no longer knows what goes on. */
-  private broke = () => {};
+  /** Ends the stream of the conversation that runs, and what is being told in it: something did not arrive, so that the server no longer knows what goes on. */
+  private stream = new AbortController();
   private id = '';
   /** What the page tells, one after the other: on a busy machine one request overtakes another. */
   private telling: Promise<unknown> = Promise.resolve();
-  private stream?: MediaStream;
+  private mic?: MediaStream;
   private ear?: Ear;
   private player: Player;
   private utterances = new Utterances();
@@ -121,7 +123,7 @@ export class Conversing {
       },
       (done) => {
         this.set({ ...(this.view.phase === 'speaking' ? { phase: 'open' as const } : {}), lines: this.view.lines.map(({ at: _, ...l }) => l) });
-        this.signal({ type: 'idle', clip: done });
+        this.signal({ type: 'idle', clip: done, heard: this.player.heard() });
         this.leaveWhenQuiet();
       },
     );
@@ -170,14 +172,15 @@ export class Conversing {
   private signal(s: ConverseSignal) {
     if (!this.ready) return;
     const { id } = this;
-    this.tell(id, () => api.converseSignal(id, s));
+    this.tell(id, (signal) => api.converseSignal(id, s, signal));
   }
 
-  private tell(id: string, request: () => Promise<unknown>) {
-    this.telling = this.telling.then(() => (id === this.id ? request() : undefined)).catch((e: unknown) => {
+  private tell(id: string, request: (signal: AbortSignal) => Promise<unknown>) {
+    const { stream } = this;
+    this.telling = this.telling.then(() => (id === this.id ? request(AbortSignal.any([stream.signal, AbortSignal.timeout(TELL_MS)])) : undefined)).catch((e: unknown) => {
       if (this.gone || !this.ready || id !== this.id) return;
       console.error('conversation mode:', e);
-      this.broke();
+      stream.abort();
     });
   }
 
@@ -190,13 +193,13 @@ export class Conversing {
 
   private async run() {
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch {
       return this.end({ why: 'noMic' });
     }
-    if (this.gone) return this.stream.getTracks().forEach((track) => track.stop());
+    if (this.gone) return this.mic.getTracks().forEach((track) => track.stop());
     try {
-      this.ear = await openEar(this.stream, (frame, speech) => this.hear(frame, speech));
+      this.ear = await openEar(this.mic, (frame, speech) => this.hear(frame, speech));
       if (this.gone) return this.ear.close();
       let tries = 0;
       while (!this.gone && !this.view.over) {
@@ -226,9 +229,9 @@ export class Conversing {
   /** Follows a conversation until its stream ends. */
   private async converse() {
     this.id = crypto.randomUUID();
-    const stream = new AbortController();
-    this.broke = () => stream.abort();
-    const res = await api.converse(this.id, AbortSignal.any([this.abort.signal, stream.signal]));
+    this.stream = new AbortController();
+    this.telling = Promise.resolve();
+    const res = await api.converse(this.id, AbortSignal.any([this.abort.signal, this.stream.signal]));
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
     for (;;) {
@@ -327,7 +330,7 @@ export class Conversing {
     for (const cut of this.utterances.push(frame, speech, { wary: this.gate.sounds, owner })) {
       if (cut.type === 'start') {
         // at once, before anybody knows what is being said
-        this.cutInto = { over: this.player.saying(), unheard: this.player.left() };
+        this.cutInto = { over: this.player.saying(), heard: this.player.heard() };
         this.player.hush('speech');
         this.set({ phase: 'hearing' });
         this.signal({ type: 'speaking' });
@@ -341,13 +344,13 @@ export class Conversing {
     }
   }
   /** What Obeya was saying when the owner began to speak. */
-  private cutInto = { over: '', unheard: 0 };
+  private cutInto = { over: '', heard: 0 };
 
   /** Sends what was said so far, for Obeya to begin on the answer. */
   private say(frames: Float32Array[], length: number) {
     const ended = performance.now() - DRAFT_MS;
-    const [id, draft, audio, where, { over, unheard }] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
-    this.tell(id, () => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, unheard, ...(over ? { over } : {}) }));
+    const [id, draft, audio, where, { over, heard }] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
+    this.tell(id, (signal) => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, heard, ...(over ? { over } : {}) }, signal));
   }
 
   private leaveWhenQuiet() {
@@ -371,6 +374,6 @@ export class Conversing {
   private deaf() {
     this.ear?.close();
     this.ear = undefined;
-    this.stream?.getTracks().forEach((track) => track.stop());
+    this.mic?.getTracks().forEach((track) => track.stop());
   }
 }

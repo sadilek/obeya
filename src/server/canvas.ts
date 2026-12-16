@@ -1821,9 +1821,10 @@ export class CanvasRuntime {
   /** The owner's latest words to a card's agent. */
   private heardOn(cardId: string, said: { text: string; spoken: boolean; aloud?: boolean }) {
     this.said.set(cardId, said);
-    // an agent still at work on what was said aloud may pass that on after these words
+    // an agent still at work on what was said aloud, or yet to read it, may pass that on after these words
     const item = this.board.snapshot().items.find((i) => i.id === cardId);
-    if (said.aloud || !(item?.inTurn || item?.idea?.thinking) || this.refused.has(cardId)) this.markAloud(cardId, !!said.aloud);
+    const pending = item?.state === 'working' || item?.inTurn || item?.idea?.thinking || this.board.events(cardId).some((e) => e.author === 'owner' && e.unread);
+    if (said.aloud || !pending || this.refused.has(cardId)) this.markAloud(cardId, !!said.aloud);
     this.refused.delete(cardId);
   }
 

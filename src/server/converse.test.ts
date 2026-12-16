@@ -70,6 +70,8 @@ class Page {
   events: ConverseEvent[] = [];
   ended = false;
   listening = false;
+  /** What plays is not heard. */
+  deaf = false;
   private abort = new AbortController();
   private drafts = 0;
 
@@ -90,7 +92,7 @@ class Page {
       for (const p of parts) {
         const e = JSON.parse(p.slice(6)) as ConverseEvent;
         this.events.push(e);
-        if (e.type === 'audio' && !this.listening) void this.talk?.signal({ type: 'idle', clip: e.clip });
+        if (e.type === 'audio' && !this.listening) void this.talk?.signal({ type: 'idle', clip: e.clip, heard: this.deaf ? 0 : e.clip });
       }
     }
     this.ended = true;
@@ -116,14 +118,14 @@ class Page {
   }
 
   /** The owner says `text` and stops for long enough. */
-  async say(text: string, focus: Focus = {}, o: { over?: string; length?: number; unheard?: number } = {}) {
+  async say(text: string, focus: Focus = {}, o: { over?: string; length?: number; heard?: number } = {}) {
     this.draft(text, focus, o);
     await this.talk!.signal({ type: 'done', draft: this.drafts });
   }
   /** The owner says `text` and pauses. */
-  draft(text: string, focus: Focus = {}, o: { over?: string; length?: number; unheard?: number } = {}) {
+  draft(text: string, focus: Focus = {}, o: { over?: string; length?: number; heard?: number } = {}) {
     void this.talk!.signal({ type: 'speaking' });
-    this.talk!.hear(++this.drafts, new Blob([text]), focus, { ended: 0, length: 0, ...o });
+    this.talk!.hear(++this.drafts, new Blob([text]), focus, { ended: 0, length: 0, heard: this.of('audio').at(-1)?.clip ?? 0, ...o });
   }
 }
 
@@ -342,6 +344,42 @@ describe('what the owner says', () => {
     expect(page.of('heard').at(-1)!.text).toBe('Make a card for Excel. And one for PDF. Thanks.');
   });
 
+  test('stays whole while they go on with many pauses', async () => {
+    const page = await converse();
+    await page.say('Make a card for Excel.');
+    // ten seconds later they begin again, pause, and go on
+    page.draft('And one', {}, { length: -10_000 });
+    await until(() => answerers()[0]!.inbox.length >= 2);
+    await settle();
+    await page.say('And one for PDF.', {}, { length: -10_000 });
+    expect(page.of('heard').at(-1)!.text).toBe('Make a card for Excel. And one for PDF.');
+  });
+
+  test('about one card goes to its agent, though they said more on another before it was answered', async () => {
+    const [a, b] = [await working('Export'), await working('Import')];
+    const page = await converse();
+    await page.say('Use semicolons', { card: a.id });
+    await asked(2);
+    const second = page.say('Read Excel too', { card: b.id });
+    await settle();
+    write('@agent');
+    await second;
+    expect(canvas.board.events(a.id).at(-1)).toMatchObject({ author: 'owner', text: 'Use semicolons' });
+    expect(await asked(3)).toContain('The owner says: Read Excel too');
+    write('@agent');
+    await until(() => canvas.board.events(b.id).at(-1)!.text === 'Read Excel too');
+    expect(canvas.board.events(a.id).filter((e) => e.author === 'owner').map((e) => e.text)).not.toContain('Read Excel too');
+  });
+
+  test('is answered by nothing while they go on, also where the answerer wrote nothing', async () => {
+    const page = await converse();
+    page.draft('Could you');
+    await asked(2);
+    write('');
+    await settle();
+    expect(page.said()).toEqual([]);
+  });
+
   test('may be a number', async () => {
     const page = await converse();
     await page.say('2.');
@@ -381,6 +419,24 @@ describe('an order to the Coordinator', () => {
     expect(canvas.board.items()).toEqual([]);
     // the Coordinator's exchange stands as the Coordinator wrote it
     expect(canvas.board.snapshot().talk[0]).toMatchObject({ said: 'Make a card for Excel', reply: 'New task “Excel”.', aloud: 'command', undone: true });
+  });
+
+  test('waits while the owner speaks, and then for no longer than it would have', async () => {
+    const page = await converse();
+    await page.say('Make a card for Excel');
+    await asked(2);
+    write('@obeya');
+    await until(() => page.said().length);
+    await decides('act', { actions: [card], confirm: 'New task “Excel”.' });
+    await until(() => notices.length);
+    const token = notices[0]!.token!;
+    const due = () => (canvas.commander as unknown as { waiting: Map<string, { due: number }> }).waiting.get(token)!.due - Date.now();
+    for (let i = 0; i < 3; i++) {
+      void page.talk!.signal({ type: 'speaking' });
+      expect(due()).toBeGreaterThan(60_000);
+      void page.talk!.signal({ type: 'quiet' });
+    }
+    expect(due()).toBeLessThanOrEqual(8010);
   });
 
   test('happens once its window is over, also where the conversation ended before it was told', async () => {
@@ -479,7 +535,7 @@ describe('approving, stopping and deleting', () => {
     write('@say A lot.');
     await until(() => page.said().at(-1) === 'A lot.');
     await asks(page, 'Approve the export', `@approve K${c.number}`);
-    await page.say('Yes', {}, { length: 60_000 });
+    await page.say('Yes', {}, { heard: 0 });
     expect(await asked(6)).toContain('The owner says: Yes');
     write('@none');
     await settle();
@@ -500,7 +556,7 @@ describe('approving, stopping and deleting', () => {
     let fails = false;
     const page = await converse({ speaker: voice({ speak: async (text) => (fails && text.startsWith('Shall') ? Promise.reject(new Error('no voice')) : clip) }) });
     await asks(page, 'Approve the export', `@approve K${c.number}`);
-    await page.say('Yes', {}, { unheard: 1500 });
+    await page.say('Yes', {}, { heard: 0 });
     expect(await asked(3)).toContain('did not say yes or no');
     write('@none');
     fails = true;
@@ -533,6 +589,16 @@ describe('approving, stopping and deleting', () => {
     await page.say('Yes');
     await page.says('Something just changed on “Export”, so I did nothing.');
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
+  test('does not happen to a task that was rewritten after the question', async () => {
+    const c = canvas.board.create({ title: 'Export', x: 0, y: 0 });
+    const page = await converse();
+    await asks(page, 'Delete the export', `@delete K${c.number}`);
+    canvas.board.patch(c.id, { body: 'Now something else.' });
+    await page.say('Yes, delete it');
+    await page.says('Something just changed on “Export”, so I did nothing.');
+    expect(canvas.board.item(c.id)).toBeDefined();
   });
 
   test('is refused for a card it does not fit', async () => {
@@ -583,6 +649,17 @@ describe('approving, stopping and deleting', () => {
       expect(await passedOn(c)).toStartWith('Nothing passed on:');
     });
 
+    test('names what it would do, also where the Coordinator does not', async () => {
+      const [a, b] = [canvas.board.create({ title: 'CSV', x: 0, y: 0 }), canvas.board.create({ title: 'Excel', x: 0, y: 0 })];
+      const page = await converse();
+      await page.say('Make one of them');
+      await asked(2);
+      write('@obeya');
+      await decides('act', { actions: [{ do: 'merge', cards: [`K${a.number}`, `K${b.number}`], title: 'Exports' }], confirm: 'All right.' });
+      await until(() => page.of('confirm').length);
+      expect(page.said().at(-1)).toBe('Shall I really merge “CSV” and “Excel” into “Exports”?');
+    });
+
     test('does not happen once the conversation is over, also after a restart', async () => {
       const c = await handed();
       canvas.tell(c.id, 'Looks good, then off it goes', [], true, undefined, undefined, true);
@@ -622,7 +699,7 @@ describe('news', () => {
     // "Fine." still plays
     expect(answerers()[0]!.inbox).toHaveLength(2);
     void page.talk!.signal({ type: 'speaking' });
-    void page.talk!.signal({ type: 'idle', clip: 1 });
+    void page.talk!.signal({ type: 'idle', clip: 1, heard: 1 });
     await settle();
     // and now the owner speaks
     expect(answerers()[0]!.inbox).toHaveLength(2);
@@ -689,7 +766,7 @@ test('the Coordinator hears with its next command what was said without it', asy
 
 test('a restart waits while something is being said', async () => {
   const held: boolean[] = [];
-  const page = await converse({ hold: (busy) => held.push(busy) });
+  const page = await converse({ hold: (_what, busy) => held.push(busy) });
   expect(held.at(-1)).toBe(false);
   await page.say('What is going on?');
   await asked(2);

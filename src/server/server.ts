@@ -988,7 +988,7 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
-  const conversations = x.converse && new Conversations({ ...x.converse, hold: (busy) => restarter?.hold('conversation', busy ? ['voice'] : []) });
+  const conversations = x.converse && new Conversations({ ...x.converse, hold: (what, busy) => restarter?.hold(what, busy ? ['voice'] : []) });
   /** The one a page speaks in; gone, the page begins a new one. */
   const conversation = (id: string) => {
     const running = conversations?.of(id);
@@ -1083,7 +1083,7 @@ function voiceRoutes(x: Routing) {
         conversation(req.params.id!).hear(Number(q.get('draft')), audio, focusOf(req, c), {
           ended: Number(q.get('ended')) || 0,
           length: Number(q.get('length')) || 0,
-          unheard: Number(q.get('unheard')) || 0,
+          heard: Number(q.get('heard')) || 0,
           ...(over ? { over } : {}),
         });
       }),

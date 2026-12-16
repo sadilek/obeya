@@ -39,8 +39,8 @@ export type ConverseSignal =
   | { type: 'quiet' }
   /** The utterance `draft` was all of it. */
   | { type: 'done'; draft: number }
-  /** Nothing plays any more, everything up to clip `clip` being over. */
-  | { type: 'idle'; clip: number }
+  /** Nothing plays any more, everything up to clip `clip` being over; `heard`: the last one the owner heard to its end. */
+  | { type: 'idle'; clip: number; heard: number }
   /** The owner heard the first of the answer `ms` after their last word. */
   | { type: 'sounded'; turn: number; ms: number };
 
@@ -48,8 +48,8 @@ export type ConverseSignal =
 export interface Spoken {
   ended: number;
   length: number;
-  /** How long what Obeya still had to say then would have taken (ms). */
-  unheard?: number;
+  /** The last clip they had heard then, but for a last word. */
+  heard?: number;
   over?: string;
 }
 
@@ -92,18 +92,25 @@ export function sentences(text: string, whole: boolean): { done: string[]; rest:
 }
 
 // the recognition hears a short „Ja, bitte“ as English now and then ("Yeah, bitter")
-const AGREES = "ja|yeah|yep|yes|yup|jo|jawohl|jep|genau|okay|ok|klar|sure|sicher|natürlich|absolut(?:ely)?|definitely|of course|gerne?|(?:please )?(?:do|approve|delete) (?:it|that|so)|go ahead|(?:bitte )?(?:mache?|tu|lösche?) (?:das|es)|gib (?:es |sie |das )?frei";
+const AGREES = "ja|yeah|yep|yes|yup|jo|jawohl|jep|genau|okay|ok|klar|sure|sicher|natürlich|absolut(?:ely)?|definitely|of course|gerne?|(?:please )?do (?:it|that|so)|go ahead|(?:bitte )?(?:mache?|tu) (?:das|es)";
 const POLITE = 'bitte|bitter|please|doch|das|that|it|gerne?|mal|then|dann';
 /** Nothing but agreement, from its first word to its last. */
 const YES = new RegExp(`^(?:${POLITE} )?(?:${AGREES})(?: (?:${AGREES}|${POLITE}))*$`, 'iu');
 const NO = /(?<!\p{L})(nein|nee|nicht|stopp?|halt|abbrechen|warte|no|nope|don['’]t|not|cancel|wait)(?!\p{L})/iu;
+/** Naming the very action asked about agrees to it; naming another does not. */
+const NAMES: Record<string, RegExp> = {
+  approve: /(?<!\p{L})(?:approve (?:it|that)|gib (?:es |sie |das |ihn )?frei)(?!\p{L})/giu,
+  stop: /(?<!\p{L})(?:stop|stoppe?) (?:it|that|es|das|ihn|sie)(?!\p{L})/giu,
+  delete: /(?<!\p{L})(?:delete (?:it|that)|lösche? (?:es|das|ihn|sie))(?!\p{L})/giu,
+};
 /**
  * Whether `text` is a clear yes or no to the question just read out. A yes with anything else in it is
- * none („Ja, aber später“, "Please keep it"): it would do what cannot be taken back. `stopping`: the
- * question was whether to stop something, so that "Yes, stop it" is no no.
+ * none („Ja, aber später“, "Please keep it"): it would do what cannot be taken back. `acts`: what the
+ * question was about, so that "Yes, stop it" agrees to stopping, and is a no to approving.
  */
-export function yesOrNo(text: string, stopping = false): boolean | null {
-  const s = stopping ? text.trim().replace(/(?<!\p{L})(?:stop|stoppe?) (?:it|that|es|das|ihn|sie)(?!\p{L})/iu, 'do it') : text.trim();
+export function yesOrNo(text: string, acts: readonly string[] = []): boolean | null {
+  const named = acts.length > 0 && acts.every((a) => a === acts[0]) ? NAMES[acts[0]!] : undefined;
+  const s = named ? text.trim().replace(named, 'do it') : text.trim();
   if (NO.test(s)) return s.split(/\s+/).length <= 6 ? false : null;
   return !s.includes('?') && YES.test(s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()) ? true : null;
 }

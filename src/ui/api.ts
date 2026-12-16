@@ -412,9 +412,9 @@ export const api = {
   /** A conversation of the conversation mode (conversing.ts), named `id`: what Obeya says and does, as server-sent events, until `signal`. */
   converse: (id: string, signal: AbortSignal) => raw(at(`/converse/${id}`), { signal }),
   /** An utterance in it that may be over. */
-  converseSay: (id: string, draft: number, audio: Blob, where: Where, o: Spoken) =>
-    raw(at(`/converse/${id}/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}&unheard=${Math.round(o.unheard ?? 0)}${o.over ? `&over=${encodeURIComponent(o.over)}` : ''}`), { method: 'POST', body: audio }),
-  converseSignal: (id: string, signal: ConverseSignal) => raw(at(`/converse/${id}/signal`), { method: 'POST', body: JSON.stringify(signal) }),
+  converseSay: (id: string, draft: number, audio: Blob, where: Where, o: Spoken, signal: AbortSignal) =>
+    raw(at(`/converse/${id}/say${query(where)}${where ? '&' : '?'}draft=${draft}&ended=${Math.round(o.ended)}&length=${Math.round(o.length)}&heard=${o.heard ?? 0}${o.over ? `&over=${encodeURIComponent(o.over)}` : ''}`), { method: 'POST', body: audio, signal }),
+  converseSignal: (id: string, what: ConverseSignal, signal: AbortSignal) => raw(at(`/converse/${id}/signal`), { method: 'POST', body: JSON.stringify(what), signal }),
   /** Whether the recording `voice` sent as `sent` arrived whole. */
   voiceArrived: async (sent: string) => (await call<{ arrived: boolean }>('GET', at(`/voice/arrived/${encodeURIComponent(sent)}`))).arrived,
   /** The owner started speaking, or with `ahead` may speak or type a command soon: Obeya gets ready to read it. */

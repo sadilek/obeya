@@ -26,16 +26,20 @@ test('sentences end where one is said to end', () => {
 });
 
 describe('a yes or a no', () => {
-  test.each(['Ja.', 'Ja, bitte', 'Yes!', 'Yeah, bitter', 'Okay, mach das', 'Go ahead', 'Sure', 'Ja, gib es frei.', 'Yes, please do it', 'Okay then', 'Mach das'])('%p is a yes', (s) => expect(yesOrNo(s)).toBe(true));
+  test.each(['Ja.', 'Ja, bitte', 'Yes!', 'Yeah, bitter', 'Okay, mach das', 'Go ahead', 'Sure', 'Yes, please do it', 'Okay then', 'Mach das'])('%p is a yes', (s) => expect(yesOrNo(s)).toBe(true));
   test.each(['Nein.', 'Nee, lieber nicht', 'No', 'Ja nicht!', 'Don’t', 'Stopp', 'Yes, no, wait'])('%p is a no', (s) => expect(yesOrNo(s)).toBe(false));
   test.each(['', 'Was hat sich geändert?', 'Januar', 'Ja also das mit dem Export ist mir noch unklar', 'Jahrelang schon', 'Ja, aber später', 'Please keep it.', 'Please undo that', 'Okay, what changed?', 'Ja, oder?', 'Yes, approve the other one', 'Bitte', 'Okay, lass mal', 'Ja?'])('%p is neither', (s) => expect(yesOrNo(s)).toBeNull());
 });
 
-test('"stop it" agrees to stopping, and to nothing else', () => {
-  expect(yesOrNo('Yes, stop it.', true)).toBe(true);
-  expect(yesOrNo('Ja, stopp das', true)).toBe(true);
-  expect(yesOrNo('Don’t stop it', true)).toBe(false);
-  expect(yesOrNo('Yes, stop it.')).toBe(false);
+test('naming the action agrees to it, and to no other', () => {
+  expect(yesOrNo('Yes, stop it.', ['stop'])).toBe(true);
+  expect(yesOrNo('Ja, stopp das', ['stop'])).toBe(true);
+  expect(yesOrNo('Don’t stop it', ['stop'])).toBe(false);
+  expect(yesOrNo('Yes, stop it.', ['approve'])).toBe(false);
+  expect(yesOrNo('Ja, gib es frei.', ['approve'])).toBe(true);
+  expect(yesOrNo('Delete it', ['approve'])).toBeNull();
+  expect(yesOrNo('Delete it', ['delete'])).toBe(true);
+  expect(yesOrNo('Delete it', ['delete', 'approve'])).toBeNull();
 });
 
 test('the plainest words take back what went out last', () => {

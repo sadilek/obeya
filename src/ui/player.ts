@@ -14,6 +14,9 @@ export interface Clip {
 /** Why it is silent though there is something to say: the owner speaks, or is busy otherwise. */
 type Hush = 'speech' | 'held';
 
+/** So much of a clip (seconds) may be missing for it to be heard: people come in on its last word. */
+const LAST_WORD = 1;
+
 /** After its last word it still comes back out of the room for so long. */
 const TAIL_MS = 800;
 
@@ -28,6 +31,8 @@ export class Player {
   private ended = 0;
   /** The last clip of the server's that is over. */
   private done = 0;
+  /** The last one that played to its end. */
+  private sounded = 0;
 
   constructor(
     /** `clip` begins, heard at `at` (`performance.now()`). */
@@ -53,10 +58,10 @@ export class Player {
     return Math.sqrt(this.samples.reduce((s, x) => s + x * x, 0) / this.samples.length);
   }
 
-  /** How long it would still play (ms): what the owner has not heard yet. */
-  left(): number {
-    const now = this.now ? this.now.clip.buffer!.duration - (this.ctx.currentTime - this.now.began) : 0;
-    return (Math.max(0, now) + this.queue.reduce((s, c) => s + (c.buffer?.duration ?? 0), 0)) * 1000;
+  /** The last clip of the server's that was heard, or is but for its last word. */
+  heard(): number {
+    const { now } = this;
+    return now?.clip.clip && now.clip.buffer!.duration - (this.ctx.currentTime - now.began) < LAST_WORD ? now.clip.clip : this.sounded;
   }
 
   /** What was begun of what Obeya says, while it speaks or has just spoken. */
@@ -89,6 +94,7 @@ export class Player {
       if (this.now?.node !== node) return;
       this.now = null;
       this.done = clip.clip || this.done;
+      this.sounded = clip.clip || this.sounded;
       this.next();
     };
     this.now = { clip, node, began: this.ctx.currentTime };
