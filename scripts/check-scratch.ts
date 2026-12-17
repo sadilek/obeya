@@ -9,9 +9,9 @@
 // Prints one line per check; exits 1 when one failed.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, parse } from 'node:path';
+import { isAbsolute, join, parse, relative, sep } from 'node:path';
 import { check, expect, finish, until } from './check-harness';
 import { alive, scratchBase, scratchDir } from './common';
 
@@ -26,6 +26,21 @@ const run = (...args: string[]) => {
   return r.stdout;
 };
 
+/**
+ * Whether the existing path `inner` lies in the existing folder `outer`, as the file system sees
+ * them: both resolved to their final long form (a Windows runner's temp folder reads
+ * C:\Users\RUNNER~1\… from tmpdir(), the same folder as C:\Users\runneradmin\…), and on Windows
+ * without regard to case, as Windows compares paths.
+ */
+const within = (inner: string, outer: string) => {
+  const real = (p: string) => {
+    const r = realpathSync.native(p);
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const rel = relative(real(outer), real(inner));
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
 let staged: { url: string; port: number; dir: string; pid: number } | undefined;
 const driveTmp = join(parse(process.cwd()).root, 'tmp');
 
@@ -38,7 +53,7 @@ if (staged) {
   const s = staged;
   await check('the scratch dir lies where this platform keeps it', () => {
     expect(s.dir === scratchDir(s.port), `${s.dir} is not in ${scratchBase()}`);
-    if (process.platform === 'win32') expect(s.dir.startsWith(tmpdir()), `${s.dir} is not in the system temp folder ${tmpdir()}`);
+    if (process.platform === 'win32') expect(within(s.dir, tmpdir()), `${s.dir} is not in the system temp folder ${tmpdir()}`);
     expect(existsSync(join(s.dir, 'staged.json')), 'no staged.json in it');
     // the claim goes once the staging is done
     expect(!existsSync(`${s.dir}.claim`), `${s.dir}.claim is left behind`);
