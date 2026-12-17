@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { type AddressInfo, createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -191,25 +192,89 @@ print(json.dumps(out))
 });
 
 describe('a hosted voice', () => {
+  /** `tts.py` with these arguments; not spawnSync: the server in this process answers while it waits. */
+  const tts = async (...args: string[]) => {
+    // without the wait after a dropped connection
+    const script = `import sys; sys.path.insert(0, sys.argv[1]); import tts; tts.DROPPED_WAIT = 0; sys.argv = sys.argv[1:]; tts.main()`;
+    const p = Bun.spawn([python, '-c', script, LIB, ...args], { stdout: 'pipe', stderr: 'pipe' });
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    return { err, code };
+  };
+  const httpVoice = (port: number) => {
+    writeFileSync(join(dir, 'http.json'), JSON.stringify(voiceSpec({ language: 'en', voice: 'http', url: `http://127.0.0.1:${port}/tts` })));
+    writeFileSync(join(dir, 'jobs.json'), JSON.stringify([{ id: 's0', text: 'Hello.' }]));
+  };
+  const sample = () => tts('--sample', join(dir, 'http.json'), 'en', 'Hello.', join(dir, 'sample.wav'));
+  const render = () => tts(join(dir, 'http.json'), 'en', join(dir, 'jobs.json'), join(dir, 'out'));
+
   test('whose daily quota is spent ends a sample with what to do, as it ends a render, not with a traceback', async () => {
-    // a rate limit "per day", as Gemini answers it once the free tier is used up
-    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('{"error":{"code":429,"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}}', { status: 429 }) });
+    // a rate limit "per day", as Gemini answers it once the free tier is used up. The request is
+    // read before the answer: answered after its headers, the body still on its way, the server
+    // reset the connection on closing it, and Windows threw the 429 away unread.
+    const server = Bun.serve({
+      port: 0, hostname: '127.0.0.1',
+      fetch: async (req) => (await req.text(), new Response('{"error":{"code":429,"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel"}]}}', { status: 429 })),
+    });
     try {
-      writeFileSync(join(dir, 'http.json'), JSON.stringify(voiceSpec({ language: 'en', voice: 'http', url: `http://127.0.0.1:${server.port}/tts` })));
-      writeFileSync(join(dir, 'jobs.json'), JSON.stringify([{ id: 's0', text: 'Hello.' }]));
-      // not spawnSync: the server in this process answers while tts.py waits
-      const tts = async (...args: string[]) => {
-        const p = Bun.spawn([python, join(LIB, 'tts.py'), ...args], { stdout: 'pipe', stderr: 'pipe' });
-        const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
-        return { err, code };
-      };
-      for (const r of [await tts('--sample', join(dir, 'http.json'), 'en', 'Hello.', join(dir, 'sample.wav')), await tts(join(dir, 'http.json'), 'en', join(dir, 'jobs.json'), join(dir, 'out'))]) {
+      httpVoice(server.port!);
+      for (const r of [await sample(), await render()]) {
         expect(r.err).not.toContain('Traceback');
         expect(r.err.trim()).toBe('the daily http TTS quota is used up; choose another voice (or DEMO_GEMINI_MODEL) or wait a day');
         expect(r.code).toBe(1);
       }
     } finally {
       server.stop(true);
+    }
+  });
+
+  test('that drops the connection, also midway through a refusal, is asked again, and one that keeps dropping it ends a sample and a render with what happened, not with a traceback', async () => {
+    // a second of silence, as the voice answers once it answers
+    const silence = Buffer.alloc(44 + 48000);
+    silence.write('RIFF', 0); silence.writeUInt32LE(36 + 48000, 4); silence.write('WAVEfmt ', 8);
+    silence.writeUInt32LE(16, 16); silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22);
+    silence.writeUInt32LE(24000, 24); silence.writeUInt32LE(48000, 28); silence.writeUInt16LE(2, 32); silence.writeUInt16LE(16, 34);
+    silence.write('data', 36); silence.writeUInt32LE(48000, 40);
+    let drops = 0;
+    let cut = 0;
+    // once the whole request is in: closes the connection without an answer `drops` times, then
+    // midway through a 503 `cut` times, then answers
+    const server = createServer((socket) => {
+      let request = Buffer.alloc(0);
+      socket.on('data', (data: Buffer) => {
+        request = Buffer.concat([request, data]);
+        const head = request.indexOf('\r\n\r\n');
+        const length = Number(/content-length: *(\d+)/i.exec(request.subarray(0, head).toString())?.[1] ?? 0);
+        if (head < 0 || request.length < head + 4 + length) return;
+        if (drops > 0) {
+          drops--;
+          socket.end();
+        } else if (cut > 0) {
+          cut--;
+          socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{"error":');
+        } else {
+          socket.end(Buffer.concat([Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: ${silence.length}\r\nConnection: close\r\n\r\n`), silence]));
+        }
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      httpVoice((server.address() as AddressInfo).port);
+      drops = 2;
+      cut = 1;
+      const asked = await sample();
+      expect(asked.err.trim().split(/\r?\n/)).toEqual(Array(3).fill('http dropped the connection, trying again in 0 s'));
+      expect(asked.code).toBe(0);
+      expect(readFileSync(join(dir, 'sample.wav')).length).toBe(silence.length);
+      for (const run of [sample, render]) {
+        drops = Infinity;
+        const r = await run();
+        expect(r.err).not.toContain('Traceback');
+        expect(r.err.trim().split(/\r?\n/).at(-1)).toMatch(/^http TTS dropped the connection at http:\/\/127\.0\.0\.1:\d+\/tts, still after 6 attempts: .+$/);
+        expect(r.code).toBe(1);
+      }
+    } finally {
+      server.close();
     }
   });
 });

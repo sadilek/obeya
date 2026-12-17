@@ -16,7 +16,9 @@ The voice comes as a spec from `voices.ts`, one of two kinds:
   does not hold voices, leaves the voice to this process, as without Obeya.
 - `http`: a request from a template, for Gemini, OpenAI, ElevenLabs, Azure, or the owner's own
   endpoint (`http`: POST `{"text", "language"}` as JSON, audio back). The key comes from the
-  service's environment variable, else from the key file in the spec.
+  service's environment variable, else from the key file in the spec. A rate limit (429, 503) and
+  a dropped connection are asked again, a few times; a spent daily quota, and any failure that
+  stays, end the render with one line that says what happened.
 
 Whatever comes back is made a mono 16-bit WAV, with ffmpeg where it is none yet:
 
@@ -59,6 +61,7 @@ from __future__ import annotations
 
 import hashlib
 import base64
+import http.client
 import json
 import os
 import queue
@@ -437,6 +440,18 @@ class HeldVoice(Voice):
         self._local.close()
 
 
+#: How often a hosted voice is asked for a clip before the render gives up.
+HTTP_ATTEMPTS = 6
+#: How long to wait after a rate limit that names no wait, in seconds.
+RATE_LIMIT_WAIT = 30
+#: How long to wait after a hosted voice dropped the connection, in seconds: a blip of the network
+#: or a server restarting behind its load balancer, which the next request no longer meets.
+DROPPED_WAIT = 5
+#: What a dropped connection raises: reset or aborted (on Windows, which then also discards an
+#: answer that arrived but was not read yet), closed without an answer, or closed midway through it.
+DROPPED = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, http.client.IncompleteRead)
+
+
 class HttpVoice(Voice):
     """A hosted voice. The whole clip in one request, for one continuous prosody."""
 
@@ -464,24 +479,38 @@ class HttpVoice(Voice):
 
     def _post(self, url: str, body: bytes, headers: dict) -> bytes:
         request = urllib.request.Request(url, data=body, headers={"User-Agent": "obeya-demo", **headers})
-        for attempt in range(6):
+        for attempt in range(HTTP_ATTEMPTS):
+            last = attempt == HTTP_ATTEMPTS - 1
             try:
-                with urllib.request.urlopen(request, timeout=180) as response:
-                    return response.read()
-            except urllib.error.HTTPError as error:
-                detail = error.read().decode(errors="replace")
-                # A spent daily quota answers 429 too, but waiting does not help there.
-                if error.code == 429 and "PerDay" in detail:
-                    sys.exit(f"the daily {self._service} TTS quota is used up; choose another voice (or DEMO_GEMINI_MODEL) or wait a day")
-                if error.code not in (429, 503) or attempt == 5:
-                    sys.exit(f"{self._service} TTS failed ({error.code}): {detail[:600]}")
-                # A rate limit says how long to wait, in a header or (Gemini) in the body.
-                delay = error.headers.get("Retry-After") or (re.search(r'"retryDelay":\s*"(\d+)', detail) or [None, None])[1]
-                wait = int(float(delay)) + 1 if delay else 30
-                print(f"{self._service} rate limit, waiting {wait} s", file=sys.stderr)
-                time.sleep(wait)
-            except urllib.error.URLError as error:
-                sys.exit(f"{self._service} TTS unreachable at {url}: {error.reason}")
+                try:
+                    with urllib.request.urlopen(request, timeout=180) as response:
+                        return response.read()
+                except urllib.error.HTTPError as error:
+                    # read here, so a connection dropped while reading a refusal counts as dropped
+                    code, answer, detail = error.code, error.headers, error.read().decode(errors="replace")
+            except (OSError, http.client.HTTPException) as error:
+                # urllib wraps what fails while it connects and sends in URLError, not what fails
+                # while it reads the answer
+                reason = error.reason if isinstance(error, urllib.error.URLError) else error
+                if not isinstance(reason, DROPPED):
+                    if isinstance(error, urllib.error.URLError):
+                        sys.exit(f"{self._service} TTS unreachable at {url}: {reason}")
+                    sys.exit(f"{self._service} TTS failed at {url}: {reason or type(reason).__name__}")
+                if last:
+                    sys.exit(f"{self._service} TTS dropped the connection at {url}, still after {HTTP_ATTEMPTS} attempts: {reason or type(reason).__name__}")
+                print(f"{self._service} dropped the connection, trying again in {DROPPED_WAIT} s", file=sys.stderr)
+                time.sleep(DROPPED_WAIT)
+                continue
+            # A spent daily quota answers 429 too, but waiting does not help there.
+            if code == 429 and "PerDay" in detail:
+                sys.exit(f"the daily {self._service} TTS quota is used up; choose another voice (or DEMO_GEMINI_MODEL) or wait a day")
+            if code not in (429, 503) or last:
+                sys.exit(f"{self._service} TTS failed ({code}): {detail[:600]}")
+            # A rate limit says how long to wait, in a header or (Gemini) in the body.
+            delay = answer.get("Retry-After") or (re.search(r'"retryDelay":\s*"(\d+)', detail) or [None, None])[1]
+            wait = int(float(delay)) + 1 if delay else RATE_LIMIT_WAIT
+            print(f"{self._service} rate limit, waiting {wait} s", file=sys.stderr)
+            time.sleep(wait)
         raise AssertionError("unreachable")
 
     def synthesize(self, text: str, target: Path, script: str | None = None) -> dict | None:
