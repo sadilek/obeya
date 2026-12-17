@@ -514,9 +514,12 @@ Where every model that may answer is at its usage limit, Obeya says so and the m
 uv it offers the voice settings. Where
 the connection breaks (Obeya starts again, or something the page told did not arrive), the page
 opens the conversation anew, trying for half a minute; what was being said then is lost, and the
-greeting tells the owner that Obeya listens again. On another canvas the conversation begins anew
-without a greeting where the owner heard one already in that tab: switching canvases is no news to
-them. A restart waits while something is being said,
+greeting tells the owner that Obeya listens again. Switching canvases takes the conversation along:
+the microphone stays open, nothing loads and nothing is said; the answerer hears the other canvas's
+cards with the next words, and what waited on the canvas left (a yes, an agent's reply to be told,
+"undo that") goes as it goes without a conversation. Where something is still being said, asked or
+answered, or the other canvas has another conversation language, a conversation begins on it
+instead, without the greeting the owner heard already. A restart waits while something is being said,
 asked or passed on, but not for a page that has gone quiet for 5 minutes in the middle of it.
 
 ### Voice latency of the conversation mode
@@ -727,6 +730,10 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   understand), waiting for the fetch (a minute of silence).
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.
+- **The conversation follows the owner to another canvas** (owner, 2026-12-17): switching canvases
+  is no news to them, so the conversation goes on, with the same answerer, voice and microphone.
+  Rejected: a new conversation per canvas, which greyed out the microphone, said "Loading the voice"
+  and greeted again for seconds on every switch, while nothing the owner said was heard.
 - **Conversation mode lives on the microphone button, with a transient strip above it** (owner,
   2026-12-17): a short click (< 250 ms) on the microphone turns conversation mode on and off while
   holding stays push-to-talk, the live state shows on the microphone and the line beneath it, and

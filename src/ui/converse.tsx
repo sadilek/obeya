@@ -20,10 +20,21 @@ export const CONVERSE_KNOWN = 'obeya-converse-known';
 export const STRIP_LINGER_MS = 5500;
 
 /**
- * Whether the owner heard the greeting since turning conversation mode on in this page: the page
- * keeps it across canvases (each canvas's view mounts anew), and a reload greets again.
+ * The page's conversation between the view of the canvas left and that of the next one, which takes
+ * it over (each canvas's view mounts anew): it goes on there instead of beginning anew. Nobody takes
+ * it within `PARK_MS`, it ends.
  */
-let greeted = false;
+let parked: { c: Conversing; timer: ReturnType<typeof setTimeout> } | null = null;
+const PARK_MS = 2000;
+
+/** The parked conversation, if it still runs, for the view that takes it over. */
+function unpark(): Conversing | null {
+  if (!parked) return null;
+  clearTimeout(parked.timer);
+  const { c } = parked;
+  parked = null;
+  return c.ended ? null : c;
+}
 
 export const wasConversing = () => read(session, ON_KEY) === '1';
 
@@ -139,7 +150,7 @@ export function useConversation({
   onOpen: (card: string | null) => void;
   onOff: () => void;
 }) {
-  const [view, setView] = useState<View>(FRESH);
+  const [view, setView] = useState<View>(() => (parked && !parked.c.ended ? parked.c.current : FRESH));
   // counts the owner's "Try again"
   const [take, setTake] = useState(0);
   const whereNow = useLatest(where);
@@ -150,25 +161,35 @@ export function useConversation({
 
   useEffect(() => {
     if (!on) {
-      greeted = false;
+      unpark()?.close();
       setView(FRESH);
       levelNow.current(0);
       return;
     }
-    setView(FRESH);
-    const c = new Conversing(
-      () => whereNow.current(),
-      setView,
-      (n) => levelNow.current(n),
-      (card) => openNow.current(card),
-      greeted,
-      () => (greeted = true),
-    );
+    const views = { where: () => whereNow.current(), show: setView, level: (n: number) => levelNow.current(n), opens: (card: string | null) => openNow.current(card) };
+    let c = unpark();
+    if (c) {
+      c.bind(views);
+      c.moveTo(canvas);
+    } else {
+      setView(FRESH);
+      c = new Conversing(canvas, views.where, views.show, views.level, views.opens);
+    }
     conversing.current = c;
     return () => {
       conversing.current = null;
-      c.close();
       levelNow.current(0);
+      // one that is over is not taken along; "Try again" begins anew
+      if (c.ended || c.current.over) return c.close();
+      parked?.c.close();
+      parked = {
+        c,
+        timer: setTimeout(() => {
+          if (parked?.c !== c) return;
+          parked = null;
+          c.close();
+        }, PARK_MS),
+      };
     };
   }, [on, canvas, take]);
 
@@ -186,10 +207,7 @@ export function useConversation({
     write(session, ON_KEY, null);
     onOff();
   };
-  const retry = () => {
-    greeted = false;
-    setTake((n) => n + 1);
-  };
+  const retry = () => setTake((n) => n + 1);
   const wokeBy = (e: Event) => conversing.current?.wokeBy(e) ?? false;
 
   return { view: on ? view : null, off, retry, wokeBy };

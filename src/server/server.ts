@@ -1100,6 +1100,8 @@ function voiceRoutes(x: Routing) {
         });
       }),
     },
+    // the owner went to this canvas: whether the conversation goes on here (else the page begins one here)
+    '/api/c/:canvas/converse/:id/move': { POST: on((c, req) => ({ moved: conversation(req.params.id!).moveTo(c) })) },
     '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversation(req.params.id!).signal((await fields(req)) as unknown as ConverseSignal)) },
     '/api/c/:canvas/command': {
       POST: on(async (c, req) => {

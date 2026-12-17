@@ -300,6 +300,37 @@ export class Conversation implements Listener {
     }
   }
 
+  /**
+   * The owner went to canvas `c`: the conversation goes on there, with its answerer, voice and
+   * microphone, so that nothing loads anew and nothing is said. False where it cannot: something is
+   * being said, asked or answered on the canvas left, or the other canvas speaks another language;
+   * the page then begins a conversation there.
+   */
+  moveTo(c: CanvasRuntime): boolean {
+    if (c === this.c) return true;
+    if (this.closed || !this.ready || this.busy || c.board.conversation() !== this.language) return false;
+    for (const end of this.ends.splice(0)) end();
+    // what waited on the canvas left takes the way it takes without a conversation
+    for (const w of this.replies.splice(0)) w.drop?.();
+    this.news = [];
+    this.asked.clear();
+    this.ordered.clear();
+    this.last = undefined;
+    this.settle();
+    this.c = c;
+    this.known.clear();
+    for (const i of c.board.snapshot().items) this.known.set(i.id, this.newsOf(i).key);
+    this.ends.push(
+      c.board.onChange(() => this.look()),
+      c.converse(this),
+    );
+    // the answerer hears the cards of this canvas with the next message
+    this.cards = this.glanced = '';
+    this.note += `[The owner went to the canvas “${c.board.canvas.name}”: the cards below are its cards, and what was said about cards before was about another canvas]\n`;
+    console.log(`conversation ${this.id} goes on on ${c.id}`);
+    return true;
+  }
+
   /** Loads everything before the owner is told to speak: the first answer of a new session takes seconds. */
   private async start() {
     try {

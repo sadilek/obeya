@@ -97,6 +97,11 @@ export class Conversing {
   private utterances = new Utterances();
   private gate = new EchoGate();
   private ready = false;
+  /** Whether the owner heard the greeting; `quiet`: the next conversation's greeting stays unsaid, since they did. */
+  private greeted = false;
+  private quiet = false;
+  /** The conversation that runs ends for one on another canvas, not because something broke. */
+  private moving = false;
   private dictating = false;
   private video = false;
   private frames = 0;
@@ -109,19 +114,14 @@ export class Conversing {
   private bridging?: { turn: number; timer: ReturnType<typeof setTimeout> };
 
   constructor(
+    /** The canvas it speaks about. */
+    private canvas: string,
     private where: () => Where,
     private show: (v: View) => void,
     /** How loud the microphone is, from 0 to 1. */
     private level: (n: number) => void,
     /** Opens the card the owner asked to see (its id); null closes the open one. */
     private opens: (card: string | null) => void = () => {},
-    /**
-     * The conversation goes on from another canvas: the first greeting stays unsaid, since the owner
-     * heard it already. Greeted once the connection opens anew all the same.
-     */
-    private quiet = false,
-    /** The conversation is ready, and the owner has heard the greeting (or did on the canvas before). */
-    private greeted: () => void = () => {},
   ) {
     this.player = new Player(
       (clip, at) => {
@@ -141,6 +141,44 @@ export class Conversing {
     );
     for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, this.wake, { capture: true, signal: this.abort.signal });
     void this.run();
+  }
+
+  /** What the page shows of it now. */
+  get current(): View {
+    return this.view;
+  }
+
+  /** Whether it ended (turned off, or over). */
+  get ended() {
+    return this.gone;
+  }
+
+  /** Another view of the page takes it over (the canvas's view mounts anew with each canvas). */
+  bind(o: { where: () => Where; show: (v: View) => void; level: (n: number) => void; opens: (card: string | null) => void }) {
+    Object.assign(this, o);
+    this.show(this.view);
+  }
+
+  /**
+   * The owner went to `canvas`: the conversation goes on there, with microphone and voice as they
+   * are, and says nothing of it. Where the server cannot take it along, it begins anew there, quietly.
+   */
+  moveTo(canvas: string) {
+    if (canvas === this.canvas || this.gone) return;
+    this.canvas = canvas;
+    if (!this.ready) return this.begin();
+    const { id } = this;
+    this.tell(id, async (signal) => {
+      const { moved } = (await (await api.converseMove(id, signal)).json()) as { moved: boolean };
+      if (!moved && id === this.id) this.begin();
+    });
+  }
+
+  /** Ends the conversation that runs, for one on the canvas now shown: greeted only where the owner was not yet. */
+  private begin() {
+    this.quiet = this.greeted;
+    this.moving = true;
+    this.stream.abort();
   }
 
   private set(v: Partial<View>) {
@@ -241,6 +279,12 @@ export class Conversing {
         this.player.resume('speech');
         this.endBridge();
         this.set({ ...FRESH, held: this.view.held });
+        if (this.moving) {
+          this.moving = false;
+          continue;
+        }
+        // Obeya started again, say: the owner is told that it listens again
+        this.quiet = false;
         tries = performance.now() - began > 30_000 ? 1 : tries + 1;
         if (tries > AGAIN) throw broke;
         await new Promise((r) => setTimeout(r, AGAIN_MS));
@@ -289,7 +333,9 @@ export class Conversing {
       const [greeting, bridge] = await Promise.all([this.player.decode(e.greeting.wav), this.player.decode(e.bridge.wav)]);
       this.bridge = { text: e.bridge.text, buffer: bridge };
       this.ready = true;
-      this.greeted();
+      const quiet = this.quiet;
+      this.quiet = false;
+      this.greeted = true;
       this.set(after(this.view, e));
       if (this.held) this.signal({ type: 'speaking' });
       // a page opened anew makes no sound before a click, and then hears nothing either
@@ -297,10 +343,7 @@ export class Conversing {
         await Promise.race([Promise.all([this.held ? undefined : this.player.ctx.resume(), this.ear!.ctx.resume()]), new Promise((r) => setTimeout(r, 300))]);
         if (this.ear!.ctx.state !== 'running') this.set({ phase: 'asleep' });
       }
-      if (this.quiet) {
-        this.quiet = false;
-        return;
-      }
+      if (quiet) return;
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }
     if (e.type === 'open') return this.opens(e.card);

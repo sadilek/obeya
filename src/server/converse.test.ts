@@ -326,6 +326,53 @@ describe('starting', () => {
   });
 });
 
+describe('another canvas', () => {
+  const other = (conversation: 'de' | 'en' = 'en') =>
+    CanvasRuntime.start(
+      { name: conversation === 'en' ? 'Website' : 'Blog', repos: [{ path: plainFolder(join(dir, `site-${conversation}`)), git: false }] },
+      { store, home: dir, runtime, forge: noForge, commandDelayMs: 20, language: () => 'en', conversation: () => conversation },
+    );
+
+  test('the conversation goes on there, with its answerer, without a word, and about that canvas’s cards', async () => {
+    const page = await converse();
+    const site = await other();
+    try {
+      site.board.create({ title: 'FAQ page', x: 0, y: 0 });
+      expect(page.talk!.moveTo(site)).toBe(true);
+      page.draft('What is on here?');
+      const message = await asked(2);
+      expect(message).toContain('“Website”');
+      expect(message).toContain('FAQ page');
+      write('@say The FAQ page is planned.');
+      await page.talk!.signal({ type: 'done', draft: 1 });
+      await until(() => page.of('end').length);
+      // no new answerer, no new start, nothing said but the answer
+      expect(answerers()).toHaveLength(1);
+      expect(page.of('ready')).toHaveLength(1);
+      expect(page.said()).toEqual(['The FAQ page is planned.']);
+      // kept in writing on the canvas it was said on
+      expect(site.board.snapshot().talk.at(-1)).toMatchObject({ said: 'What is on here?', reply: 'The FAQ page is planned.' });
+      expect(canvas.board.snapshot().talk).toEqual([]);
+    } finally {
+      site.shutdown();
+    }
+  });
+
+  test('begins anew where something is still being said, or the canvas speaks another language', async () => {
+    const page = await converse();
+    const site = await other();
+    const german = await other('de');
+    try {
+      expect(page.talk!.moveTo(german)).toBe(false);
+      page.draft('What is');
+      expect(page.talk!.moveTo(site)).toBe(false);
+    } finally {
+      site.shutdown();
+      german.shutdown();
+    }
+  });
+});
+
 describe('what the owner says', () => {
   test('is answered sentence by sentence, and kept in writing', async () => {
     const page = await converse();
