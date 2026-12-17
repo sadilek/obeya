@@ -438,10 +438,13 @@ idea, the workers' elsewhere; where the card chose no harness and model and the 
 setting differs, it names that one too ("as an idea: …", "building it: …"). Picking what the group
 has is no choice of the card's: it follows the setting. Only while the card has a choice of its own
 does the button name it beside the icon ("Fable 5.2 · effort high"; a Codex model with "Codex"),
-with a × that goes back to the groups' settings. Those cards' conversation heading names no model;
-once an agent is at work (or a card waits in the queue, which has no such button), it names what the
-agent's session runs on, and the host where it works on one. Beside the chip stands a second button
-for the machine, where the repository has several (see Choosing the machine).
+with a × that goes back to the groups' settings. Those cards' conversation heading names no model
+until an agent has a session there: once an agent is at work (or a card waits in the queue, which
+has no such button), and on an idea once its exploration agent has started, it names what that
+session runs on, and the host where it works on one. On an idea the two may differ for a while: the
+heading names the model the discussion runs on now, the chip what the owner's next message runs on.
+Beside the chip stands a second button for the machine, where the repository has several (see
+Choosing the machine).
 
 The choice goes with every session of the next run of a worker, the ones resumed after a restart
 included, and with the instructions that differ by harness (how a worker waits). It changes only

@@ -531,11 +531,12 @@ export const Check = ({ on }: { on: boolean }) => (
  * Beside the conversation's heading: the harness, model and effort the card's agent session runs on;
  * once the card is started and before that session is there (Obeya checks it, it waits in the queue,
  * its workspace is made ready), what it will run on: the card's choice over the workers' setting. Not on a card whose buttons start its
- * agent, which names that among them.
+ * agent, which names that among them, unless it is an idea whose exploration agent has a session already: that one's model shows.
  */
 export function RunsOn({ item }: { item: Item }) {
-  // a card whose buttons start its agent names that among them, once (`AgentChoice`)
-  const among = (item.state === 'planned' && !item.queue) || item.state === 'proposal' || (item.state === 'idea' && !item.archivedAt);
+  // a card whose buttons start its agent names that among them, once (`AgentChoice`); an idea's exploration agent at work is no
+  // agent those buttons start, and the chip names only what the next message runs on
+  const among = (item.state === 'planned' && !item.queue) || item.state === 'proposal' || (item.state === 'idea' && !item.archivedAt && !item.runsOn);
   const starting = !item.runsOn && (item.state === 'working' || (item.state === 'planned' && !!item.queue));
   // Codex's, Gemini's and OpenCode's models go by the names their harness gives them, as in the menu and before the session started
   const codex = !!item.runsOn && named(item.runsOn.harness);
