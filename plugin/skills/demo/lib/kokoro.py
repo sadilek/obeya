@@ -108,7 +108,8 @@ class Kokoro:
     """The model and one voice of it, loaded. `language`: `en`, or `de` for a German fine-tune of it."""
 
     def __init__(self, repo: str, file: str, voice: str, *, revision: str | None = None, language: str = "en",
-                 british: bool = False, threads: int = 0) -> None:
+                 british: bool = False, threads: int = 0, voices: str | None = None,
+                 tokenizer: str | None = None) -> None:
         import numpy as np
         import onnxruntime as ort
         import espeakng_loader
@@ -120,15 +121,23 @@ class Kokoro:
         # misaki points espeak-ng at the package's data on import; under a long path, at a copy
         EspeakWrapper.set_data_path(espeak_data(espeakng_loader.get_data_path()))
 
-        def cached(name: str) -> Path:
+        def cached(name: str, source: str = repo) -> Path:
             try:
-                return Path(hf_hub_download(repo, name, revision=revision, local_files_only=True))
+                return Path(hf_hub_download(source, name, revision=revision if source == repo else None,
+                                            local_files_only=True))
             except LocalEntryNotFoundError:
-                sys.exit(f"Kokoro: {name} of {repo} is not installed (a voice name Kokoro does not have?)")
+                sys.exit(f"Kokoro: {name} of {source} is not installed (a voice name Kokoro does not have?)")
 
         self._np = np
-        self._vocab: dict[str, int] = json.loads(cached("tokenizer.json").read_text(encoding="utf-8"))["model"]["vocab"]
-        self._pack = np.fromfile(cached(f"voices/{voice}.bin"), dtype=np.float32).reshape(-1, 1, STYLE_DIM)
+        # a fine-tune keeps Kokoro's phoneme signs and may leave out their table
+        vocab = cached("tokenizer.json", tokenizer or repo)
+        self._vocab: dict[str, int] = json.loads(vocab.read_text(encoding="utf-8"))["model"]["vocab"]
+        if voices:
+            # its voices in one NumPy archive, a style per length of input under each voice's name
+            with np.load(cached(voices)) as pack:
+                self._pack = pack[voice].astype(np.float32).reshape(-1, 1, STYLE_DIM)
+        else:
+            self._pack = np.fromfile(cached(f"voices/{voice}.bin"), dtype=np.float32).reshape(-1, 1, STYLE_DIM)
         if language == "de":
             g2p = espeak.EspeakG2P(language="de")
             # the model has no sign for espeak-ng's short ü
@@ -145,6 +154,8 @@ class Kokoro:
         # sentence took 0.9 s instead of 1.25 s
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self._session = ort.InferenceSession(str(cached(file)), options, providers=["CPUExecutionProvider"])
+        # `input_ids` in Kokoro's export, `tokens` in others
+        self._input = self._session.get_inputs()[0].name
 
     def speak(self, text: str):
         """The samples of `text`; none where nothing in it can be said."""
@@ -156,7 +167,7 @@ class Kokoro:
             if not ids:
                 continue
             wav = self._session.run(None, {
-                "input_ids": np.array([[0, *ids, 0]], dtype=np.int64),
+                self._input: np.array([[0, *ids, 0]], dtype=np.int64),
                 # the voice holds a style per length of input
                 "style": self._pack[min(len(ids), len(self._pack)) - 1],
                 "speed": np.array([1.0], dtype=np.float32),
@@ -218,13 +229,15 @@ def main() -> None:
     ap.add_argument("--file", required=True, help="the model's file in that repository")
     ap.add_argument("--revision", help="the repository's revision, where it is pinned")
     ap.add_argument("--voice", required=True)
+    ap.add_argument("--voices", help="the voices' NumPy archive in the repository, instead of voices/<voice>.bin")
+    ap.add_argument("--tokenizer", help="the repository whose tokenizer.json to read, where the model's has none")
     ap.add_argument("--language", choices=["en", "de"], default="en")
     ap.add_argument("--british", action="store_true", help="British English pronunciation (the b… voices)")
     ap.add_argument("--out", help="the WAV to write what stdin says into")
     ap.add_argument("--serve", action="store_true", help="stay loaded and speak line by line")
     args = ap.parse_args()
     load = lambda threads: Kokoro(args.model, args.file, args.voice, revision=args.revision, language=args.language,
-                                  british=args.british, threads=threads)
+                                  british=args.british, threads=threads, voices=args.voices, tokenizer=args.tokenizer)
     if args.serve:
         # most of the cores, for somebody who waits: with 4 threads a sentence took twice as long as with 8
         return serve(load(max(2, min(8, (os.cpu_count() or 4) - 2))), args.language)

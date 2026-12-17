@@ -479,8 +479,9 @@ in text are written, in the card's conversation, the Coordinator's sheet and the
 
 The conversation mode speaks with Kokoro on ONNX Runtime, without PyTorch, whatever the demo
 settings name: that voice may cost money by the sentence, or take seconds for one. English is
-Kokoro's `af_heart`, German a fine-tune of Kokoro with the same interface (`df_kerstin`, pinned to a
-revision of its model). The language is that of the conversations (see Language in Repositories and
+Kokoro's `af_heart`, German a fine-tune of Kokoro on a single male speaker (Martin, pinned to a
+revision of its model), which keeps Kokoro's phoneme signs but publishes its voice as a NumPy archive
+and no tokenizer of its own: Kokoro's is read. The language is that of the conversations (see Language in Repositories and
 configuration). The process stays loaded for 5 minutes after a conversation.
 
 The recognition of voice in on this machine hears each sentence of a walkthrough back, for the times
@@ -600,7 +601,10 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   Obeya speaks (no cutting in). Where an owner's loudspeakers still defeat it, headphones do away
   with the echo.
 - **The German voice is a Kokoro fine-tune published as ONNX** (2026-12-16): one program and one
-  Python environment speak both languages, without PyTorch. Rejected: the Thorsten fine-tune of
-  Kokoro, published as PyTorch weights (about 1 GB with PyTorch).
+  Python environment speak both languages, without PyTorch. **Of those, Martin** (owner, 2026-12-17,
+  from samples of the same answers): it sounded engaged and spoke at a natural pace, 0.2 to 0.6 s
+  per sentence. Rejected: Kerstin (sounded bored and slow: the same four sentences took 13.6 s
+  against Martin's 12.4 s), Anna; the Thorsten fine-tune of Kokoro, published as PyTorch weights
+  (about 1 GB with PyTorch).
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.

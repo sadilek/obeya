@@ -52,11 +52,18 @@ const KOKORO_PACKAGES = [
   'https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl',
 ];
 /**
- * Kokoro in German, for the conversation mode (`converseServe`): a fine-tune with the interface of
- * `KOKORO_MODEL`, trained on espeak-ng's phonemes of a recorded CC0 voice. Pinned to the revision
+ * Kokoro in German, for the conversation mode (`converseServe`): a fine-tune on espeak-ng's phonemes
+ * of a single speaker, exported to ONNX with its voice in a NumPy archive and without Kokoro's
+ * tokenizer, whose phoneme signs it keeps (`KOKORO_MODEL`'s is read instead). Pinned to the revision
  * it was tried with.
  */
-const KOKORO_GERMAN = { repo: 'crane-local-ai/Kokoro-82M-v1.0-German-ONNX', revision: 'eeccb15741604cdc894053e1f4c72bb56c1a59be', file: 'onnx/model.onnx', voice: 'df_kerstin' };
+const KOKORO_GERMAN = {
+  repo: 'Godelaune/Kokoro-82M-ONNX-German-Martin',
+  revision: 'a1cba7fbf0e72fbae38f0a3a48ce0dc8e6077804',
+  file: 'kokoro-martin.onnx',
+  voices: 'voices-martin.npz',
+  voice: 'martin',
+};
 /** Qwen3-TTS: a stock speaker from the CustomVoice model, or a clone of a clip with the Base model. */
 export const QWEN3_SPEAKER = 'ryan';
 /**
@@ -261,23 +268,29 @@ const kokoroEnv = (home: string) => pythonEnv(voiceDir('kokoro', home), KOKORO_P
 /** What the voice of the conversation mode needs installed for `language`: Kokoro, in either. */
 export function converseVoice(language: NarrationLanguage, home = obeyaHome()): Component[] {
   if (language === 'en') return components({ language, voice: 'kokoro' }, home);
-  const { repo, revision, file, voice } = KOKORO_GERMAN;
-  const files = ['tokenizer.json', file, `voices/${voice}.bin`];
+  const { repo, revision, file, voices } = KOKORO_GERMAN;
+  const python = voicePython('kokoro', home);
   return [
     kokoroEnv(home),
     {
       label: PART_WORDS[language].model(repo),
-      mb: 340,
-      installed: () => hfFilesPresent(repo, files, revision),
-      install: hfDownload(voicePython('kokoro', home), repo, files, revision),
+      mb: 330,
+      installed: () => hfFilesPresent(repo, [file, voices], revision) && hfFilesPresent(KOKORO_MODEL.repo, ['tokenizer.json']),
+      install: async (log) => {
+        await hfDownload(python, repo, [file, voices], revision)(log);
+        await hfDownload(python, KOKORO_MODEL.repo, ['tokenizer.json'])(log);
+      },
     },
   ];
 }
 
 /** The command that keeps the conversation mode's voice loaded and speaks line by line (`kokoro.py --serve`). */
 export function converseServe(language: NarrationLanguage, home = obeyaHome()): string[] {
-  const { repo, file, voice, revision } = language === 'de' ? KOKORO_GERMAN : { ...KOKORO_MODEL, voice: KOKORO_VOICE, revision: undefined };
-  return [voicePython('kokoro', home), '-W', 'ignore', lib('kokoro.py'), '--model', repo, ...(revision ? ['--revision', revision] : []), '--file', file, '--voice', voice, '--language', language, '--serve'];
+  const head = [voicePython('kokoro', home), '-W', 'ignore', lib('kokoro.py')];
+  const tail = ['--language', language, '--serve'];
+  if (language === 'en') return [...head, '--model', KOKORO_MODEL.repo, '--file', KOKORO_MODEL.file, '--voice', KOKORO_VOICE, ...tail];
+  const { repo, revision, file, voices, voice } = KOKORO_GERMAN;
+  return [...head, '--model', repo, '--revision', revision, '--file', file, '--voices', voices, '--voice', voice, '--tokenizer', KOKORO_MODEL.repo, ...tail];
 }
 
 /** What the voice of these settings needs installed; empty for a voice that needs nothing from Obeya. */
