@@ -211,10 +211,10 @@ Looking through the demo directory and counting it never hold up the server: bot
 system asynchronously and a little at a time (looked through synchronously, a thousand demos held
 it up for half a second).
 
-The default applies only to the Obeya in the default home (`~/.obeya`): another one (a scratch
-Obeya, a test, a render's own Obeya) shares the demo directory without sharing the owner's demo
-settings, so it deletes frames only where its own `demo.json` says so (a scratch Obeya with the
-default would go against an owner's `always`).
+The default applies only to the Obeya in the default home (`~/.obeya`): another one (a test, a
+render's own Obeya, a scratch Obeya whose stage names the owner's demo directory) may share the demo
+directory without sharing the owner's demo settings, so it deletes frames only where its own
+`demo.json` says so (one with the default would go against an owner's `always`).
 
 Below the setting the section shows what the demo directory takes and how much of it is in work
 directories, counted in the background (some 30 s for two million files): after each deletion,
@@ -340,7 +340,9 @@ A scratch Obeya speaks the stage's `language`, else the demos' language, and the
 conversations are written in it, so the screen matches the narration. What an agent would do meanwhile (a line arriving in an open conversation, an
 artifact handed over again) the script does as a staged card's agent through the server, which runs
 that agent's own tools for it, so the page sees it as from a real agent. A staged HTML artifact is a
-copy, so a take never changes the stage's files.
+copy, so a take never changes the stage's files. The scratch Obeya's agents put their demos and
+HTML artifacts into a demo directory inside its scratch directory, which goes with it, unless the
+stage names another: live checks and takes leave nothing among the owner's demos.
 
 For a live check with real agents the script stands for the owner the same way: it does what a
 card's buttons do, restarts the server as the owner's "Restart now" does (agents cut off in their
@@ -803,6 +805,10 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   restarted on the worker's commit, a staged working card a real agent resumed, agents the
   Coordinator started mid-take). The script writes cards straight into the database, so any state is
   a line in the stage file.
+- **A scratch Obeya's agents demo into its own scratch directory** (2026-12-17): with the
+  machine's demo directory, every live check and take with real agents left folders of made-up
+  cards among the owner's demos. A stage that needs the machine's directory (a render that keeps
+  what its agents made) names it.
 - **Retakes of a demo with real agents play a recording back** (owner, 2026-10-22): a hero render
   with a new run took about 13 minutes, cost Claude usage, and came out different each time (the
   form, the status lines, whether the agent proposed a card); a playback takes minutes and comes out

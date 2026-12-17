@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanvasSnapshot } from '../src/core/types';
@@ -19,8 +19,13 @@ const script = join(import.meta.dir, 'scratch-obeya.ts');
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-stage-'));
 const base = join(tmp, 'scratches');
 mkdirSync(base);
+// the machine's Obeya, whose demo settings name a demo directory of their own
+const machine = join(tmp, 'machine');
+const machineDemos = join(tmp, 'machine-demos');
+mkdirSync(machine);
+writeFileSync(join(machine, 'demo.json'), JSON.stringify({ voice: 'none', directory: machineDemos }));
 // idle workers are in a turn that never ends, so a stop always waits out its grace; the sweep looks at every process of the machine
-const env = { ...process.env, OBEYA_SCRATCH_BASE: base, OBEYA_NO_SWEEP: '1', OBEYA_STOP_GRACE_MS: '100' };
+const env = { ...process.env, OBEYA_HOME: machine, OBEYA_SCRATCH_BASE: base, OBEYA_NO_SWEEP: '1', OBEYA_STOP_GRACE_MS: '100' };
 
 /** The script with `args`, in a process of its own. */
 async function run(args: string[], more: Record<string, string> = {}) {
@@ -44,7 +49,8 @@ async function staged(name: string, stage: object, more?: Record<string, string>
 }
 
 const artifact = join(tmp, 'artifact');
-const other = { cards: [{ key: 'A', title: 'Export' }] };
+// with the machine's voice
+const other = { voice: true, cards: [{ key: 'A', title: 'Export' }] };
 // two stagings at the same time, neither with a port
 let shop: Staged;
 let idle: Staged;
@@ -189,6 +195,26 @@ test("--say and --artifact act as a staged card's agent, through the server", as
   const website = (await (await fetch(`http://127.0.0.1:${port}/api/c/${shop.canvasOf.S}/canvas`, { headers })).json()) as CanvasSnapshot;
   expect(website.items.find((i) => i.id === shop.cards.S)!.statusLine).toBe('Drawing the hero');
 }, 10_000 * PATIENCE);
+
+test("a scratch Obeya's agents put their demos into its scratch dir, not the machine's demo directory, unless the stage names one", async () => {
+  /** The demo directory and voice the scratch Obeya on `port` works with, as its workers are told. */
+  const demos = async (s: Pick<Staged, 'port' | 'dir'>) => {
+    const { settings, check } = (await (await fetch(`http://127.0.0.1:${s.port}/api/demo-settings`, { headers: ownerHeaders(join(s.dir, 'home')) })).json()) as { settings: { voice: string }; check: { directory: string } };
+    return { voice: settings.voice, directory: check.directory };
+  };
+  // the default settings, or the machine's voice: either way a directory that goes with the scratch dir
+  expect(await demos(shop)).toEqual({ voice: 'kokoro', directory: join(shop.dir, 'demos') });
+  expect(await demos(idle)).toEqual({ voice: 'none', directory: join(idle.dir, 'demos') });
+  // a stage that asks for another directory gets it
+  const own = join(tmp, 'own-demos');
+  const named = await staged('named', { voice: { directory: own }, cards: [{ key: 'A', title: 'Export' }] });
+  try {
+    expect(await demos(named)).toEqual({ voice: 'none', directory: own });
+  } finally {
+    await run(['--stop', String(named.port), '--force']);
+  }
+  expect(existsSync(machineDemos)).toBe(false);
+}, 60_000 * PATIENCE);
 
 test('--act presses a card\'s buttons, --wait waits for its agent, --restart brings the server back on its port', async () => {
   const dir = join(tmp, 'act');

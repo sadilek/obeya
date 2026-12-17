@@ -122,7 +122,9 @@ export interface Stage {
    * copy of its demo settings and a link to its installed voices, for what Obeya itself speaks (a
    * walkthrough). An object: demo settings over the machine's (`{ "voice": "kokoro" }`, another
    * voice than the owner's, so a demo tells what Obeya says apart from its own narration). Without
-   * it the scratch home has the default settings and no voice installed.
+   * it the scratch home has the default settings and no voice installed. Either way its agents put
+   * their demos and HTML artifacts into <dir>/demos, which goes with the scratch Obeya, not into
+   * the machine's demo directory; an object's `directory` names another one.
    */
   voice?: boolean | Record<string, unknown>;
   /** What "Agents and models" sets per group, as `settings.json` keeps it under `agents` (Codex for workers, say). */
@@ -311,7 +313,7 @@ export async function stageObeya(o: Staging): Promise<Staged> {
   rmSync(dir, { recursive: true, force: true });
 
   const home = join(dir, 'home');
-  makeHome(stage, home);
+  makeHome(stage, home, dir);
   const repos = makeRepositories(stage, dir);
   const code = chooseCode(o, dir);
   const server = await startServer(stage, { dir, home, port, repos, code, supervised: !!o.restarts });
@@ -393,17 +395,19 @@ type Context = {
 
 const keyOf = (c: StageCard, i: number) => c.key ?? String(i);
 
-/** The home's settings: the languages and agents of the stage, and the machine's voice where it asks for it. */
-function makeHome(stage: Stage, home: string) {
+/**
+ * The home's settings: the languages and agents of the stage, the machine's voice where it asks for
+ * it, and a demo directory in the scratch dir `dir`, so that its agents leave nothing among the
+ * machine's demos, unless the stage names another.
+ */
+function makeHome(stage: Stage, home: string, dir: string) {
   mkdirSync(home, { recursive: true });
   // the languages of Obeya's interface and of its agents' conversation with the owner (src/server/settings.ts)
   writeFileSync(join(home, 'settings.json'), `${JSON.stringify({ language: stage.language ?? demoSettingsHere().language, ...(stage.conversation ? { conversationLanguage: stage.conversation } : {}), ...(stage.agents ? { agents: stage.agents } : {}) })}\n`);
-  if (stage.voice) {
-    const machine = obeyaHome();
-    const settings = existsSync(join(machine, 'demo.json')) ? (JSON.parse(readFileSync(join(machine, 'demo.json'), 'utf8')) as Record<string, unknown>) : {};
-    writeFileSync(join(home, 'demo.json'), `${JSON.stringify({ ...settings, ...(typeof stage.voice === 'object' ? stage.voice : {}) }, null, 2)}\n`);
-    if (existsSync(join(machine, 'voices')) && !existsSync(join(home, 'voices'))) symlinkSync(join(machine, 'voices'), join(home, 'voices'));
-  }
+  const machine = obeyaHome();
+  const settings = stage.voice && existsSync(join(machine, 'demo.json')) ? (JSON.parse(readFileSync(join(machine, 'demo.json'), 'utf8')) as Record<string, unknown>) : {};
+  writeFileSync(join(home, 'demo.json'), `${JSON.stringify({ ...settings, directory: join(dir, 'demos'), ...(typeof stage.voice === 'object' ? stage.voice : {}) }, null, 2)}\n`);
+  if (stage.voice && existsSync(join(machine, 'voices')) && !existsSync(join(home, 'voices'))) symlinkSync(join(machine, 'voices'), join(home, 'voices'));
 }
 
 /** A git repository at `path` with what is there committed on `branch`. */
