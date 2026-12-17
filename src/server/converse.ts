@@ -102,6 +102,8 @@ interface Turn {
   /** The sentences sent so far, and the last one's clip. */
   said: string[];
   clip?: number;
+  /** When it was written down, the answer began, its first sentence was complete, and was sent as sound: where the time goes. */
+  marks: { heard?: number; began?: number; sentence?: number; sent?: number };
   /** Its sentences are made into sound one after the other. */
   sound: Promise<unknown>;
   /** It stands in the Coordinator's sheet as said and answered here; not what stands elsewhere, or was for nobody. */
@@ -140,6 +142,8 @@ export class Conversation implements Listener {
   private controller?: ReadableStreamDefaultController<Uint8Array>;
   private beat?: ReturnType<typeof setInterval>;
   private turns = 0;
+  /** The last turns, by number, for the log of where their time went. */
+  private made = new Map<number, Turn>();
   private current: Turn | null = null;
   /** The newest utterance, begun on before it was sure to be over. */
   private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; stale: boolean; /** The owner was done: it is no longer dropped, only still being written down. */ done?: true } | null = null;
@@ -293,7 +297,7 @@ export class Conversation implements Listener {
       // the page could not play it
       if (this.confirm && this.played >= this.confirm.clip && this.confirm.due === Infinity) this.lapse();
     }
-    else if (s.type === 'sounded') console.log(`conversation on ${this.c.id}: turn ${s.turn} answered after ${(s.ms / 1000).toFixed(1)} s`);
+    else if (s.type === 'sounded') console.log(`conversation on ${this.c.id}: turn ${s.turn} answered after ${(s.ms / 1000).toFixed(1)} s${this.marksOf(s.turn)}`);
     this.pump();
   }
 
@@ -344,6 +348,7 @@ export class Conversation implements Listener {
     const began = ended - how.length;
     const { taking } = this;
     const said = await transcribe(this.o.transcriber, this.c, audio);
+    const heardAt = Date.now();
     // what they said before comes before
     await taking;
     // a cough, a door, or Obeya itself out of the loudspeakers
@@ -358,6 +363,7 @@ export class Conversation implements Listener {
       note = '[They went on speaking before you answered; this replaces what they said last]\n';
     }
     const t = (draft.made = this.make(text, focus, ended, began, how.heard ?? 0));
+    t.marks.heard = heardAt;
     if (goesOn) t.before = before;
     // an answer to a question needs no model
     if (!this.confirm) void this.take(t, note);
@@ -419,11 +425,24 @@ export class Conversation implements Listener {
 
   // ------------------------------------------------------------ a turn
 
+  /** Where the time of turn `n` went, from the owner's last word on, as the log shows it. */
+  private marksOf(n: number): string {
+    const t = this.made.get(n);
+    if (!t) return '';
+    const at = (label: string, when?: number) => (when === undefined ? [] : [`${label} ${((when - t.ended) / 1000).toFixed(1)} s`]);
+    const { heard, began, sentence, sent } = t.marks;
+    const parts = [...at('written down', heard), ...at('answer begun', began), ...at('first sentence', sentence), ...at('its sound sent', sent)];
+    return parts.length ? ` (${parts.join(', ')})` : '';
+  }
+
   private make(text: string, focus: Focus, ended: number, began: number, heard = 0): Turn {
     const { promise: went, resolve: go } = Promise.withResolvers<void>();
     const { promise: whole, resolve: complete } = Promise.withResolvers<void>();
     const { promise: gate, resolve: open } = Promise.withResolvers<boolean>();
-    return { n: ++this.turns, text, focus, ended, began, heard, went, go, whole, complete, gate, open, sound: Promise.resolve(), counts: false, taken: false, out: false, cancelled: false, over: false, said: [], written: true };
+    const t: Turn = { n: ++this.turns, text, focus, ended, began, heard, went, go, whole, complete, gate, open, marks: {}, sound: Promise.resolve(), counts: false, taken: false, out: false, cancelled: false, over: false, said: [], written: true };
+    this.made.set(t.n, t);
+    this.made.delete(t.n - RECENT);
+    return t;
   }
 
   /** A turn that begins by itself. */
@@ -584,7 +603,10 @@ export class Conversation implements Listener {
         done.push(clause[1]!);
         rest = rest.slice(clause[0].length);
       }
-      if (done.length) first = false;
+      if (done.length) {
+        first = false;
+        t.marks.sentence ??= Date.now();
+      }
       for (const s of done) void this.say(t, s, spoken);
     };
     const failed = await this.answerer.ask(
@@ -592,6 +614,7 @@ export class Conversation implements Listener {
       () => (t.cancelled ? undefined : message()),
       (d) => {
         text += d;
+        t.marks.began ??= Date.now();
         if (spoken) rest += d;
         flow(false);
       },
@@ -656,6 +679,7 @@ export class Conversation implements Listener {
       t.said.push(text);
       t.go();
       t.clip = this.clips + 1;
+      t.marks.sent ??= Date.now();
       this.told = Date.now();
       this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}) });
       return wav ? wavSeconds(wav) : 0;
