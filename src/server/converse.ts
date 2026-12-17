@@ -1040,7 +1040,8 @@ export class Conversation implements Listener {
   private fallbackSeed(): string {
     const cards = this.c.commander.digest().join('\n');
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
-    return `[The cards now:\n${cards || '(none)'}]\n${recent}`;
+    // and the open card's text as last sent: the backend that takes over did not hear it, and it is not sent again while it stays the same
+    return `[The cards now:\n${cards || '(none)'}]\n${this.glanced}${recent}`;
   }
 
   private warm(answerer: Talker) {

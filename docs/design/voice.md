@@ -430,7 +430,7 @@ settings and no thinking. For much lower latency across macOS, Windows and Linux
 configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras, Groq, or any
 compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
 directly with low reasoning effort where the model supports it, and falls back seamlessly to Claude
-Haiku (seeded with the current cards and recent exchanges) on a rate limit (429), timeout, or
+Haiku (seeded with the current cards, the open card's text and recent exchanges) on a rate limit (429), timeout, or
 error. If the owner already stored a Groq API key for cloud speech recognition, Groq reuses it
 without typing it again. The answerer knows the list of cards as the Coordinator reads it (sent
 again when it changed), which card is open, with that card's task and the last three messages of its
