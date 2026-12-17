@@ -14,15 +14,16 @@ export const ownersLanguage = (conversation: Language, first?: string, written?:
     written ? `${LANGUAGE_NAMES[written]}, the language ${first} is written in` : first ? `the language ${first} is written in (where it tells none, ${LANGUAGE_NAMES[conversation]})` : LANGUAGE_NAMES[conversation]
   }. What you write to the owner is in the owner's language, also where what you work on is in another.`;
 
-/** Words frequent in prose of one language and rare in the other's. */
+/** Words frequent in prose or speech of one language and rare in the other's. */
 const COMMON: Record<Language, Set<string>> = {
-  de: new Set('der die das und ist nicht ein eine einen dem den des mit auf für sich auch wird werden wenn dann noch nur oder aber wie bei zu im zum zur von sie es er ich du wir'.split(' ')),
-  en: new Set('the and is not a of to with on for it its this that be are when then only or but how at from by they you we what which'.split(' ')),
+  de: new Set('der die das und ist nicht ein eine einen dem den des mit auf für sich auch wird werden wenn dann noch nur oder aber wie bei zu im zum zur von sie es er ich du wir ja nein dich dir mir mich hat hast habe sind gibt kein keine jetzt schon bitte gerade läuft wer warum'.split(' ')),
+  en: new Set('the and is not a of to with on for it its this that be are when then only or but how at from by they you we what which yes no please your my me have has there were does do'.split(' ')),
 };
 
 /**
  * The language a text of some sentences is written in, as far as its most common words tell (an
- * answer a walkthrough is to tell, a card's task); `undefined` where they tell none.
+ * answer a walkthrough is to tell, a card's task, a sentence said in the conversation mode);
+ * `undefined` where they tell none.
  */
 export function writtenIn(text: string): Language | undefined {
   const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];

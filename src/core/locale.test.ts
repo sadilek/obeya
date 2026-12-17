@@ -10,6 +10,16 @@ describe('the language of a text', () => {
     expect(writtenIn('Review-Karten, PRs.')).toBeUndefined();
   });
 
+  test('shows in a sentence said aloud', () => {
+    expect(writtenIn('Ja, mache ich.')).toBe('de');
+    expect(writtenIn('Was gibt es Neues bei dir?')).toBe('de');
+    expect(writtenIn('Zwei Karten warten auf dich, Export for landlords und Login.')).toBe('de');
+    expect(writtenIn('Yes, two cards have news.')).toBe('en');
+    expect(writtenIn('No, please cancel.')).toBe('en');
+    expect(writtenIn('Was läuft gerade?')).toBe('de');
+    expect(writtenIn('Okay.')).toBeUndefined();
+  });
+
   test("of a task is that of the owner's own words, not of what they quoted", () => {
     // a user's bug report, pasted in quotation marks: the decimal comma tells nothing of the owner's language
     expect(writtenIn(ownWords('Bug report from a user: “I typed 84,50 and Tipjar says the tip is $0.00.” It should also accept a comma as the decimal point.'))).toBe('en');

@@ -26,4 +26,8 @@ test('the panel says that the voice is fetched, and what waits for a yes', () =>
   const v = through({ type: 'installing', mb: 330 }, { type: 'ready', greeting: { text: '', wav: '' }, bridge: { text: '', wav: '' } }, { type: 'confirm', question: 'Shall I?' });
   expect(v).toMatchObject({ installing: null, phase: 'open', question: 'Shall I?' });
   expect(after(v, { type: 'confirm', question: null }).question).toBeNull();
+  // the voice of a language the owner turned to, fetched while the conversation runs
+  const fetching = after(v, { type: 'installing', mb: 330 });
+  expect(fetching).toMatchObject({ installing: 330, phase: 'open' });
+  expect(after(fetching, { type: 'installed' }).installing).toBeNull();
 });

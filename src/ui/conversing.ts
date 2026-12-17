@@ -60,6 +60,8 @@ export function after(v: View, e: ConverseEvent): View {
   switch (e.type) {
     case 'installing':
       return { ...v, installing: e.mb };
+    case 'installed':
+      return { ...v, installing: null };
     case 'ready':
       return { ...v, installing: null, phase: 'open' };
     case 'heard':
@@ -290,6 +292,12 @@ export class Conversing {
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }
     if (e.type === 'open') return this.opens(e.card);
+    if (e.type === 'bridge') {
+      this.bridge = undefined;
+      const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
+      if (buffer) this.bridge = { text: e.text ?? '', buffer };
+      return;
+    }
     if (e.type === 'audio') {
       const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
       this.set(after(this.view, e));

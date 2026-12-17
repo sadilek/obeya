@@ -24,11 +24,12 @@ export const wasConversing = () => read(session, ON_KEY) === '1';
 /** The live status line shown under `#mic` while conversation mode is active. */
 export function converseStatus(view: View): string {
   const { phase, held, question } = view;
-  return phase === 'loading'
-    ? view.installing
-      ? t.converse.installing(view.installing)
-      : t.converse.loading
-    : phase === 'asleep'
+  // a voice is being fetched: the conversation's, or that of a language the owner turned to
+  return view.installing
+    ? t.converse.installing(view.installing)
+    : phase === 'loading'
+      ? t.converse.loading
+      : phase === 'asleep'
       ? t.converse.asleep
       : held
         ? t.converse.held[held]

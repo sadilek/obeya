@@ -531,8 +531,17 @@ The conversation mode speaks with Kokoro on ONNX Runtime, without PyTorch, whate
 settings name: that voice may cost money by the sentence, or take seconds for one. English is
 Kokoro's `af_heart`, German a fine-tune of Kokoro on a single male speaker (Martin, pinned to a
 revision of its model), which keeps Kokoro's phoneme signs but publishes its voice as a NumPy archive
-and no tokenizer of its own: Kokoro's is read. The language is that of the conversations (see Language in Repositories and
-configuration). The process stays loaded for 5 minutes after a conversation.
+and no tokenizer of its own: Kokoro's is read. Obeya speaks the owner's language: the one of their
+most recent words that tell one (by their most common words, as for a card's task), before those the
+language of the conversations (see Language in Repositories and configuration). The answerer is told
+that language with each of the owner's words; words for somebody else in the room, or half a
+sentence, change it not. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
+approving) follow it, and each sentence is spoken in the voice of the language it is written in,
+cards' titles in quotation marks aside, falling back to the language of the words it answers where
+its own tell none: a German answer is never read in the English voice. The voice of a language the owner turns to loads as soon as their words are
+written down; where the machine does not have it yet, it is fetched in the background, the panel
+says so, and what Obeya says in that language meanwhile stands in writing only. Each voice's
+process stays loaded for 5 minutes after a conversation.
 
 The recognition of voice in on this machine hears each sentence of a walkthrough back, for the times
 of its words, which the caption's pointer follows. Demo narration is separate (see Demos).
@@ -669,6 +678,11 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   per sentence. Rejected: Kerstin (sounded bored and slow: the same four sentences took 13.6 s
   against Martin's 12.4 s), Anna; the Thorsten fine-tune of Kokoro, published as PyTorch weights
   (about 1 GB with PyTorch).
+- **The voice follows the language of what is said** (owner, 2026-12-17): the owner spoke German in
+  a conversation whose language was English; Obeya answered in German, read in the English voice,
+  which was hard to understand. Rejected: the conversation language alone (the owner speaks the one
+  they think in); speaking a sentence in the other voice while its own is fetched (as hard to
+  understand), waiting for the fetch (a minute of silence).
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.
 - **Conversation mode lives on the microphone button, with a transient strip above it** (owner,

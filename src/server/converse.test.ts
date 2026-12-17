@@ -200,7 +200,110 @@ describe('starting', () => {
     await converse({ speaker: voice({ speak: async (text, l) => (languages.add(l), spoken.push(text), clip) }) });
     expect([...languages]).toEqual(['de']);
     expect(spoken).toContain('Ich höre zu.');
-    expect(answerers()[0]!.spec.system).toContain('in German, with "du"');
+    expect(answerers()[0]!.spec.system).toContain('before they said anything, German');
+  });
+
+  test('answers in the language the owner speaks, in its voice', async () => {
+    const voices: string[] = [];
+    const ready: string[] = [];
+    const page = await converse({
+      speaker: voice({ ready: async (l) => void ready.push(l), speak: async (text, l) => (voices.push(`${l} ${text}`), clip) }),
+    });
+    expect(answerers()[0]!.spec.system).toContain('the one of their most recent words');
+    expect(ready).toEqual(['en']);
+    await page.say('Was ist mit dem Export?');
+    // the German voice loads while the answer is being written
+    expect(ready).toEqual(['en', 'de']);
+    expect(await asked(2)).toContain('The owner says (in German): Was ist mit dem Export?');
+    write('@say Der Export läuft noch. Export for landlords ist fertig.');
+    await page.says('Export for landlords ist fertig.');
+    expect(voices).toContain('de Der Export läuft noch.');
+    expect(voices).toContain('de Export for landlords ist fertig.');
+    // what it says without a model is in German too, and the page's bridge with it
+    await until(() => page.of('bridge').length === 2);
+    // the English one goes at once, the German one comes once its voice is there
+    expect(page.of('bridge')).toEqual([{ type: 'bridge' }, { type: 'bridge', text: 'Moment.', wav: clip }]);
+    await page.say('Sag dem Agenten, er soll weitermachen.', { card: (await working()).id });
+    await asked(3);
+    write('@agent');
+    await page.says('Ist weitergegeben.');
+    expect(voices).toContain('de Ist weitergegeben.');
+    // a word that tells no language changes nothing; English words turn it back
+    await page.say('Okay.');
+    await asked(4);
+    write('@say Gut.');
+    await page.says('Gut.');
+    expect(voices.at(-1)).toBe('de Gut.');
+    await page.say('And what about the login?');
+    await asked(5);
+    write('@say It waits for you.');
+    await page.says('It waits for you.');
+    expect(voices.at(-1)).toBe('en It waits for you.');
+  });
+
+  test('writes what it says in a language whose voice is still being fetched, and says so', async () => {
+    let fetched = () => {};
+    const voices: string[] = [];
+    const page = await converse({
+      speaker: voice({
+        ready: (l, installing) => (l === 'de' ? (installing?.(330), new Promise<void>((r) => (fetched = r))) : Promise.resolve()),
+        speak: async (text, l) => (voices.push(`${l} ${text}`), clip),
+      }),
+    });
+    await page.say('Was gibt es Neues bei dir?');
+    expect(page.of('installing')).toEqual([{ type: 'installing', mb: 330 }]);
+    await asked(2);
+    write('@say Nichts Neues, alle Karten warten.');
+    await page.says('alle Karten warten.');
+    // never in the English voice
+    expect(page.of('audio').map((e) => [e.text, e.wav])).toEqual([
+      ['Nichts Neues,', undefined],
+      ['alle Karten warten.', undefined],
+    ]);
+    expect(voices.filter((v) => v.includes('Karten'))).toEqual([]);
+    fetched();
+    await until(() => page.of('installed').length);
+    await until(() => page.of('bridge').at(-1)?.text === 'Moment.');
+    await page.say('Und jetzt?');
+    await asked(3);
+    write('@say Jetzt höre ich dich auch.');
+    await page.says('Jetzt höre ich dich auch.');
+    expect(page.of('audio').at(-1)!.wav).toBe(clip);
+    expect(voices).toContain('de Jetzt höre ich dich auch.');
+  });
+
+  test('words for somebody else in the room leave its language as it was', async () => {
+    const voices: string[] = [];
+    const page = await converse({ speaker: voice({ speak: async (text, l) => (voices.push(`${l} ${text}`), clip) }) });
+    await page.say('Ich komme gleich, ich bin noch am Telefon.');
+    await asked(2);
+    write('@none');
+    await until(() => page.of('nothing').length);
+    await page.say('Okay.');
+    await asked(3);
+    write('@say Fine.');
+    await page.says('Fine.');
+    await page.say('Read Excel too', { card: (await working()).id });
+    await asked(4);
+    write('@agent');
+    await page.says('Passed on.');
+    expect(voices.filter((v) => v.startsWith('de'))).toEqual([]);
+  });
+
+  test("a card's title in another language leaves the voice of the sentence, and a yes is answered in its own language", async () => {
+    const voices: string[] = [];
+    const c = await handed('Die Anmeldung');
+    const page = await converse({ speaker: voice({ speak: async (text, l) => (voices.push(`${l} ${text}`), clip) }) });
+    await page.say('Approve the login card.');
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await page.says('Shall I really approve “Die Anmeldung”?');
+    expect(voices.at(-1)).toBe('en Shall I really approve “Die Anmeldung”?');
+    await until(() => page.of('confirm').at(-1)?.question);
+    await page.say('Ja, bitte.');
+    await until(() => page.said().length > 1);
+    expect(page.said().at(-1)).toBe('„Die Anmeldung“ ist freigegeben.');
+    expect(voices.at(-1)).toBe('de „Die Anmeldung“ ist freigegeben.');
   });
 
   test('says why it cannot start', async () => {
@@ -227,7 +330,7 @@ describe('what the owner says', () => {
   test('is answered sentence by sentence, and kept in writing', async () => {
     const page = await converse();
     page.draft('What is going on?');
-    expect(await asked(2)).toContain('The owner says: What is going on?');
+    expect(await asked(2)).toContain('The owner says (in English): What is going on?');
     const s = answerers()[0]!;
     s.emit({ type: 'delta', text: '@say Nothing much. ' });
     s.emit({ type: 'delta', text: 'All cards are ' });
@@ -252,7 +355,7 @@ describe('what the owner says', () => {
     await page.say('the export?');
     // what was asked of the first half is cut off
     write('@say Which');
-    expect(await asked(3)).toContain('The owner says: And what about the export?');
+    expect(await asked(3)).toContain('The owner says (in English): And what about the export?');
     write('@say It runs.');
     await until(() => page.said().length);
     await until(() => canvas.board.snapshot().talk.length);
@@ -747,7 +850,7 @@ describe('approving, stopping and deleting', () => {
     await until(() => page.said().at(-1) === 'A lot.');
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('Yes', {}, { heard: 0 });
-    expect(await asked(6)).toContain('The owner says: Yes');
+    expect(await asked(6)).toContain('The owner says (in English): Yes');
     write('@none');
     await settle();
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
@@ -773,7 +876,7 @@ describe('approving, stopping and deleting', () => {
     fails = true;
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await page.say('Yes');
-    expect(await asked(5)).toContain('The owner says: Yes');
+    expect(await asked(5)).toContain('The owner says (in English): Yes');
     write('@none');
     await settle();
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
@@ -785,7 +888,7 @@ describe('approving, stopping and deleting', () => {
     await asks(page, 'Approve the export', `@approve K${c.number}`);
     await until(() => page.of('confirm').at(-1)?.question === null);
     await page.say('Yes');
-    expect(await asked(3)).toContain('The owner says: Yes');
+    expect(await asked(3)).toContain('The owner says (in English): Yes');
     write('@none');
     await settle();
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
@@ -983,7 +1086,7 @@ test('a long conversation goes on with a new answerer that knows what was said l
   write('@none');
   await until(() => answerers()[0]!.closed);
   await page.say('And then?');
-  expect(await asked(2)).toContain('The owner says: And then?');
+  expect(await asked(2)).toContain('The owner says (in English): And then?');
 });
 
 test('the Coordinator hears with its next command what was said without it', async () => {

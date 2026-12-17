@@ -10,10 +10,14 @@ export const VAD_BASE = `/vad/${vadVersion}-${ortVersion}/`;
 
 /** What the server tells the page, in order, as long as the conversation runs. */
 export type ConverseEvent =
-  /** The voice is being fetched, once: about this many megabytes. */
+  /** A voice is being fetched, once: about this many megabytes. Before `ready`, the conversation's; after it, that of a language the owner turned to. */
   | { type: 'installing'; mb: number }
+  /** The voice is no longer being fetched: it is there, or fetching it failed. */
+  | { type: 'installed' }
   /** Everything is loaded. `greeting` and `bridge`: what Obeya says now, and where an answer is slow in coming (`wav`: base64). */
   | { type: 'ready'; greeting: { text: string; wav: string }; bridge: { text: string; wav: string } }
+  /** What Obeya says where an answer is slow in coming, from now on: the owner turned to another language. Without `wav`, nothing until the next. */
+  | { type: 'bridge'; text?: string; wav?: string }
   /** The conversation ends: the usage limit, another window that took it over, or why it did not start. */
   | { type: 'over'; why: 'limit' | 'elsewhere' | 'noUv' | 'failed'; detail?: string }
   /** What the owner said counts, as turn `turn` (`draft`: when accepted early on a likely end of sentence). */
