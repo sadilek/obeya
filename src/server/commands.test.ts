@@ -354,6 +354,43 @@ describe('the Coordinator remembers', () => {
     expect(slow.holding()).toBe(false);
   });
 
+  test('a card created in one turn is known in the next, also while its undo window still runs: more for it reaches it as a note', async () => {
+    // the conversation mode holds the undo window open while the owner goes on speaking
+    const k = new Commander({ board, runtime, cwd: '/r', delayMs: 60_000, execute: (c) => (executed.push(c), c.do === 'newCard' ? board.create({ title: c.title, body: c.body, x: 0, y: 0 }).id : undefined) });
+    const title = 'Live mode says “one moment” and then another filler right after';
+    const first = await say(k, 'Create a card for this.', 'act', { actions: [{ do: 'new_card', title, body: 'Only one filler.' }], confirm: 'New task: one filler only. The agent starts.' });
+    k.arm(first.heard.token!);
+    expect(board.items().some((i) => i.title === title)).toBe(false);
+    // the owner heard the confirmation and goes on: what it confirmed happens before their next words are read
+    const [sessions, messages] = [runtime.sessions.length, runtime.last.inbox.length];
+    const next = k.hear('Tell that new task that it shall analyze the conversations we had so far.', {});
+    await until(() => runtime.sessions.length > sessions || runtime.last.inbox.length > messages);
+    const card = board.items().find((i) => i.title === title)!;
+    expect(card).toBeDefined();
+    const brief = runtime.last.inbox.at(-1)!;
+    expect(brief.slice(brief.indexOf('Cards on the canvas now'))).toContain(`${tag(card)} [planned] "${title}"`);
+    runtime.last.call('act', { actions: [{ do: 'note', card: tag(card), text: 'Analyze the conversations we had so far.' }], confirm: 'I passed that on to the new task.' });
+    runtime.last.emit({ type: 'idle' });
+    const heard = await next;
+    expect(k.undo(first.heard.token!)).toBe(false);
+    k.arm(heard.token!, 0);
+    await ran(k);
+    expect(executed.map((c) => c.do)).toEqual(['newCard', 'note']);
+    expect(executed[1]).toMatchObject({ do: 'note', card: card.id });
+    expect(board.items().filter((i) => i.title === title)).toHaveLength(1);
+  });
+
+  test('what the owner has not heard confirmed yet waits, and the Coordinator reads that its cards are still to come', async () => {
+    const k = new Commander({ board, runtime, cwd: '/r', delayMs: 60_000, execute: (c) => void executed.push(c) });
+    const first = await say(k, 'neue Aufgabe Archiv', 'act', { actions: [{ do: 'new_card', title: 'Archiv', body: 'Archiv.' }], confirm: 'Neue Aufgabe „Archiv“.' });
+    // not armed: the confirmation has not reached the owner yet
+    const { brief } = await say(k, 'und was läuft gerade?', 'reply', { text: 'Nichts.' });
+    expect(executed).toEqual([]);
+    expect(brief).toContain('What you confirmed that has not happened yet');
+    expect(brief).toContain('- "Neue Aufgabe „Archiv“.": new_card "Archiv" (started)');
+    expect(k.undo(first.heard.token!)).toBe(true);
+  });
+
   test('a new task starts at once, like "Start agent", unless the owner says it should wait', async () => {
     const k = commander();
     const { heard, session } = await say(k, 'Tipjar soll die Rechnung aufteilen', 'act', {

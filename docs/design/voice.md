@@ -332,7 +332,12 @@ time as news with the next command.
 One confirmation covers all actions of a command; they run in order a few seconds after it reached
 the owner, so "Undo" takes back anything, an approval included. A page opened in that window
 shows the confirmation with "Undo" for the rest of it. Only talk to an idea goes on at once: it
-changes nothing.
+changes nothing. Once the owner sends the Coordinator new words, what they heard confirmed and did
+not take back runs before it reads them, its window cut short: the Coordinator reads a canvas with
+the cards it just said it creates, so more words for a new card reach that card instead of making
+it a second time (the conversation mode holds a window open while the owner speaks on, so this was
+the common case). What the owner has not heard confirmed yet, or not said yes to, keeps waiting,
+and the Coordinator reads that its cards are still to come (2026-12-17).
 
 The owner's words to the Coordinator show at once (spoken ones once written down) in the
 conversation of the open card, or else in the sheet, with "Obeya is reading …" until the

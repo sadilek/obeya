@@ -366,6 +366,9 @@ interface Waiting {
   event?: number;
 }
 
+/** A command in the Commander's hands: its undo window ends at `due`, where it has begun (`timer`); `running` once it runs. */
+type Pending = Waiting & { due?: number; timer?: ReturnType<typeof setTimeout>; running?: Promise<void> };
+
 /**
  * What goes from words said aloud only with a yes to the question whether it should: what the undo
  * window is too short for where nobody has read the words. A wait too, as the step taken after it
@@ -410,7 +413,7 @@ export class Commander {
    * confirmation, and from then on they are kept in the database too, so a restart in the undo
    * window does not lose them.
    */
-  private waiting = new Map<string, Waiting & { due?: number; timer?: ReturnType<typeof setTimeout>; running?: boolean }>();
+  private waiting = new Map<string, Pending>();
   private session: Session | null = null;
   /** Commands are read one after the other, each once the previous turn has ended. */
   private turns: Promise<unknown> = Promise.resolve();
@@ -548,6 +551,9 @@ export class Commander {
           }).id
         : undefined;
     };
+    // words of the owner's are read once what they heard confirmed before happened; a step taken up by itself cuts no undo window short
+    const before = input.after || input.answered ? undefined : this.runHeard();
+    if (before) await before;
     let decision: Decision;
     try {
       decision = await this.interpret(held);
@@ -744,12 +750,29 @@ export class Commander {
     for (const x of this.o.board.sheet.answeredSteps()) this.answerIn(x.id);
   }
 
-  private schedule(token: string, w: Waiting & { due?: number; timer?: ReturnType<typeof setTimeout>; running?: boolean }, due: number) {
+  private schedule(token: string, w: Pending, due: number) {
     // kept in the database: the canvas runs them once it runs again, as after a restart
     if (this.stopped) return;
     w.due = due;
-    w.timer = setTimeout(async () => {
-      w.running = true;
+    w.timer = setTimeout(() => void this.runWaiting(token, w), Math.max(0, due - Date.now()));
+  }
+
+  /**
+   * Runs what the owner heard confirmed and has not taken back (`arm`), also where its undo window
+   * runs still: their next words are read with what it does done, its new cards on the canvas. The
+   * Coordinator would otherwise read a canvas without the cards it just said it creates.
+   */
+  private runHeard(): Promise<unknown> | undefined {
+    // a stopped canvas runs them once it runs again (`resume`)
+    const heard = this.stopped ? [] : [...this.waiting].filter(([, w]) => w.timer || w.running);
+    // with none, the words are read without a pause
+    return heard.length ? Promise.all(heard.map(([token, w]) => this.runWaiting(token, w))) : undefined;
+  }
+
+  /** Runs the commands that wait as `token`, once: settles when they ran. */
+  private runWaiting(token: string, w: Pending): Promise<void> {
+    clearTimeout(w.timer);
+    return (w.running ??= (async () => {
       // a restart while they run cuts them off rather than running them twice
       this.o.board.sheet.dropCommand(token);
       // what the owner takes back is not learned from either
@@ -777,7 +800,7 @@ export class Commander {
         }
       }
       this.waiting.delete(token);
-    }, Math.max(0, due - Date.now()));
+    })());
   }
 
   /**
@@ -1836,6 +1859,8 @@ export class Commander {
       return [`${cardTag(n)} [${row.state ?? 'planned'}] "${row.title ?? ''}" — ${row.deleted_at ? 'deleted' : `on the canvas "${canvasName}"`}`];
     });
     const project = focus.project ? items.find((i) => i.id === focus.project) : undefined;
+    // what the owner heard confirmed ran before these words were read (`runHeard`): what is left waits for them to hear it, or for their yes
+    const unrun = [...this.waiting.values()].filter((w) => !w.running);
     // look-ups still running that the owner's words may add to: Obeya's own, not those asked of a project's agent in its sheet or gone onto a Question card
     const reading = this.o.board.sheet
       .lookingUp()
@@ -1917,6 +1942,11 @@ export class Commander {
       ...(this.waits().length
         ? [`Cards you wait on, to take a step once each gets there (wait_for; stop_waiting drops one):\n${this.waits().map(({ talk, wait }) => `- ${tag(wait.card)} "${wait.title}" until it ${reaches(wait.state)} (since ${when(talk.at)}), then: ${wait.then}`).join('\n')}`]
         : []),
+      ...(unrun.length
+        ? [
+            `What you confirmed that has not happened yet, as the owner has not heard your confirmation yet or not said yes to it (they may still take it back); the cards it creates come onto the canvas once it happens:\n${unrun.map((w) => `- "${clip(oneLine(w.confirm), 300)}": ${w.commands.map((c) => pendingLine(c, tag)).join('; ')}`).join('\n')}`,
+          ]
+        : []),
       `Groups on the canvas: ${groupList.map((g) => `"${g.name}"`).join(', ') || '(none yet)'}`,
       rules.length
         ? `The owner's rules, which every agent follows (follow them yourself too):\n${rules.map((r, n) => `${n + 1}. ${r.text}`).join('\n')}`
@@ -1928,6 +1958,14 @@ export class Commander {
         : []),
     ].join('\n\n');
   }
+}
+
+/** A command that has not run yet, as the Coordinator reads it: what it creates by its title, else its action and card. */
+function pendingLine(c: Command, tag: (id: string) => string): string {
+  if (c.do === 'newCard') return `new_card "${c.title}"${c.start ? ' (started)' : ''}`;
+  if (c.do === 'newIdea') return `new_idea "${c.title}"`;
+  const cards = 'card' in c && c.card ? [c.card] : 'cards' in c ? c.cards : [];
+  return `${c.do}${cards.length ? ` ${cards.map(tag).join(', ')}` : ''}`;
 }
 
 /** What a card's line for the Coordinator needs beyond the card: the canvas's cards and groups, and each card's tag. */

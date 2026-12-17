@@ -1651,11 +1651,13 @@ test('a canvas that stops reads no words the usage limit held and runs no comman
   await pass(5);
   coordinators()[0]!.call('act', { actions: [{ do: 'start', card: `K${a.number}` }], confirm: '„Export“ startet.' });
   coordinators()[0]!.emit({ type: 'idle' });
-  canvas.commander.arm((await started).token!);
+  const { token } = await started;
   const held = canvas.commander.hear('was läuft?', {});
   await pass(5);
   coordinators()[0]!.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 60 } });
   expect((await held).confirm).toStartWith('Das Nutzungslimit ist erreicht.');
+  // armed only now: words the owner sends after hearing a confirmation have it run first
+  canvas.commander.arm(token!);
 
   // the canvas stops (it left the configuration, say) before either is due
   await stop(canvas);
