@@ -441,6 +441,12 @@ hears the words), else to the Coordinator. That they were passed on is said by t
 they were. After 120,000 characters a fresh session takes over, knowing the cards and the last
 exchanges.
 
+The answerer has no tools, yet now and then writes a tool call as text (`<invoke …>`,
+`<parameter …>`, special tokens such as `<|channel|>`), sometimes followed by an error message it
+invented. None of that is ever spoken: the reply is cut where such markup begins, the sentences
+finished before it stand, and where nothing was said yet the same message is sent once more; a
+second reply of markup is answered with "That did not work just now, please say it again."
+
 The answerer also opens the card the owner asks to see ("open the returns page"), in place of the
 one open, and closes the open card; what it says with that is spoken. What it does not know it asks
 the server for with a tag, and answers once that came: another card's text (its task and the last

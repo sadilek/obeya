@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
+import { markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -20,6 +20,19 @@ test('a reply says with its tag where the words go, once enough of it is there',
   expect(routeOf('Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
   expect(routeOf('@unknown Two cards', true)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
   expect(routeOf('  ', true)).toBeNull();
+  // markup is no answer before it is whole
+  expect(routeOf('<', false)).toBeNull();
+});
+
+test('markup is found where a reply turns into a tool call written as text', () => {
+  expect(markupAt('<parameter name="tag">@say</parameter> </invoke> Error: invalid parameters')).toBe(0);
+  expect(markupAt('@say Yes. <invoke name="say">')).toBe(10);
+  expect(markupAt('@say <function_calls>')).toBe(5);
+  expect(markupAt('<|channel|>final<|message|>@say Yes.')).toBe(0);
+  expect(markupAt('@say <tool_call>{"name": "say"}</tool_call>')).toBe(5);
+  // words with angle brackets are words
+  expect(markupAt('@say Three is < four, and “<Button> shows” is done.')).toBe(-1);
+  expect(markupAt('@say The parameters card is done.')).toBe(-1);
 });
 
 test('sentences end where one is said to end', () => {

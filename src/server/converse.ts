@@ -6,7 +6,7 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { type ConverseEvent, type ConverseSignal, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -660,19 +660,27 @@ export class Conversation implements Listener {
     for (const go of this.waiters.splice(0)) go();
   }
 
-  /** Has the answerer write; `route` acts on its tag and says whether what follows is spoken. */
-  private async answer(t: Turn, message: () => string, route: (r: Route) => Promise<boolean>) {
+  /**
+   * Has the answerer write; `route` acts on its tag and says whether what follows is spoken. A reply
+   * that turns into markup (a tool call written as text) is cut off there: what it said before stands,
+   * and where that was nothing, it is asked once more (`again`).
+   */
+  private async answer(t: Turn, message: () => string, route: (r: Route) => Promise<boolean>, again = false): Promise<void> {
     let text = '';
     let rest = '';
     let spoken: Promise<boolean> | undefined;
+    let taken: Route | undefined;
     let says = false;
     let first = true;
+    let asked: string | undefined;
+    let broken: string | undefined;
     const flow = (whole: boolean) => {
       if (t.cancelled) return;
       if (!spoken) {
         const tag = routeOf(text, whole);
         if (!tag) return;
         rest = tag.rest;
+        taken = tag.route;
         says = SPOKEN.includes(tag.route.to);
         spoken = route(tag.route).catch((e: unknown) => {
           console.error(`conversation on ${this.c.id}:`, messageOf(e));
@@ -698,17 +706,36 @@ export class Conversation implements Listener {
     };
     const failed = await this.answerer.ask(
       t,
-      () => (t.cancelled ? undefined : message()),
+      () => (t.cancelled ? undefined : (asked = message())),
       (d) => {
-        text += d;
+        if (broken !== undefined) return;
         t.marks.began ??= Date.now();
-        if (spoken) rest += d;
-        flow(false);
+        const all = text + d;
+        const at = markupAt(all);
+        if (at < 0) {
+          text = all;
+          if (spoken) rest += d;
+          return flow(false);
+        }
+        // a sentence never ends inside markup: what of it was taken for words is still in `rest`
+        broken = all.slice(at);
+        if (spoken) rest = (rest + d).slice(0, Math.max(0, rest.length + d.length - (all.length - at)));
+        text = all.slice(0, at);
+        this.answerer.interrupt(t);
+        // a sentence it finished before stands; half of one does not
+        flow(/[.!?…]["“”»)]?\s*$/.test(text));
       },
     );
     if (t.cancelled || this.closed) return;
-    if (failed) return void (await this.unanswered(t, failed));
-    flow(true);
+    if (broken !== undefined) {
+      console.warn(`conversation on ${this.c.id}: the answerer wrote markup, which is not spoken: ${clip(oneLine(broken), 200)}`);
+      // nothing of an answer was said: it is asked once more, with what it was asked
+      if (first && (!taken || taken.to === 'say')) {
+        if (!again && asked !== undefined) return this.answer(t, () => asked!, route, true);
+        return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
+      }
+    } else if (failed) return void (await this.unanswered(t, failed));
+    else flow(true);
     // it wrote nothing at all
     if (!spoken) return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
     await spoken;

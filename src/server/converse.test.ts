@@ -275,6 +275,48 @@ describe('what the owner says', () => {
     await page.says('That did not work just now, please say it again.');
   });
 
+  test('is never answered with a tool call the answerer wrote as text: it is asked once more', async () => {
+    const page = await converse();
+    await page.say('Is the side panel answering differently?');
+    const question = await asked(2);
+    const s = answerers()[0]!;
+    // in pieces, as it streams: the markup is clear only once more of it is there
+    s.emit({ type: 'delta', text: '<' });
+    s.emit({ type: 'delta', text: 'parameter name="tag">@say</parameter> </invoke> Error: invalid parameters for tool — this is a plain-text voice reply, no tool call is needed. ' });
+    s.emit({ type: 'delta', text: 'Reply with the tag and spoken text directly.' });
+    s.emit({ type: 'idle' });
+    expect(await asked(3)).toBe(question);
+    write('@say Yes, it is another model.');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Yes, it is another model.']);
+  });
+
+  test('is asked to say it again where the answerer writes markup twice', async () => {
+    const page = await converse();
+    await page.say('What is going on?');
+    await asked(2);
+    write('<|channel|>commentary to=functions.say<|message|>{"tag":"@say"}');
+    await asked(3);
+    write('@say <invoke name="say"><parameter name="text">Nothing.</parameter></invoke>');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['That did not work just now, please say it again.']);
+    expect(answerers()[0]!.inbox).toHaveLength(3);
+  });
+
+  test('keeps what was said before the answerer turned to markup, and nothing after it', async () => {
+    const page = await converse();
+    await page.say('What is going on?');
+    await asked(2);
+    const s = answerers()[0]!;
+    s.emit({ type: 'delta', text: '@say Two cards wait for you. <function_calls> <inv' });
+    s.emit({ type: 'delta', text: 'oke name="open">' });
+    s.emit({ type: 'delta', text: 'The export is done. ' });
+    s.emit({ type: 'idle' });
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Two cards wait for you.']);
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+  });
+
   test('goes to the open card’s agent in their own words, and that is said once it is true', async () => {
     const c = await working();
     const page = await converse();

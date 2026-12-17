@@ -68,6 +68,8 @@ export interface Route {
 export function routeOf(text: string, whole: boolean): { route: Route; rest: string } | null {
   const s = text.trimStart();
   if (!s) return null;
+  // markup is no answer before it is clear what it is (`markupAt`)
+  if (s.startsWith('<') && !whole) return null;
   // a reply that forgot its tag is an answer
   if (!s.startsWith('@')) return { route: { to: 'say' }, rest: s };
   const numbered = /^@(approve|stop|delete|open|read)\s+K?\s?(\d+)(?=\D|$)/i.exec(s);
@@ -80,6 +82,12 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
   if (m && (whole || s.length > m[0].length)) return { route: { to: m[1]!.toLowerCase() as Route['to'] }, rest: s.slice(m[0].length) };
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;
 }
+
+/** The markup of a tool call, or a model's special tokens, that a model with no tools writes as text now and then. */
+const MARKUP = /<\/?(?:[\w-]+:)?(?:invoke|parameters?|function_calls|function_results|functions?|tool_calls?|tool_use|tool_results?|tool)\b|<\|[\w-]+\|>/i;
+
+/** Where a reply turns into markup that is no words to speak (a tool call written as text), or -1. */
+export const markupAt = (text: string): number => text.search(MARKUP);
 
 /** The sentences complete in `text` (`whole`: there is no more), and what remains of it. */
 export function sentences(text: string, whole: boolean): { done: string[]; rest: string } {
