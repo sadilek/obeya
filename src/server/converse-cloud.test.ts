@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Talker } from './answerer';
-import { CloudAnswerer, testConverseCloud } from './converse-cloud';
+import { CloudAnswerer, RateBudget, testConverseCloud } from './converse-cloud';
 import { FallbackAnswerer } from './answerer';
 import { converseCloudFrom, converseCloudInUse, converseCloudView, readVoiceFile, VOICE_FILE, writeVoiceFile } from './voice-cloud';
 import { VoiceSetup } from './voice-setup';
@@ -69,6 +69,81 @@ test('CloudAnswerer omits reasoning_effort for arbitrary OpenAI-compatible endpo
   expect(aborted).toBe(true);
   expect(sentBody?.reasoning_effort).toBeUndefined();
   expect(ans.read).toBe(0);
+});
+
+test('RateBudget counts down what Cerebras says is left in each window, and fills up again once the window has passed', () => {
+  let now = 0;
+  const b = new RateBudget(() => now);
+  expect(b.room(1000)).toBe(Infinity);
+  b.sending(1000);
+  now = 300;
+  b.read(
+    new Headers({
+      'x-ratelimit-limit-requests-minute': '5',
+      'x-ratelimit-remaining-requests-minute': '4',
+      'x-ratelimit-limit-requests-hour': '150',
+      'x-ratelimit-remaining-requests-hour': '149',
+      'x-ratelimit-remaining-tokens-minute': '29000',
+    }),
+  );
+  expect(b.room(1000)).toBe(4);
+  // broken off before its answer came: it counts all the same
+  now = 400;
+  b.sending(1000);
+  b.sending(1000);
+  expect(b.room(1000)).toBe(2);
+  // the tokens a minute are the tighter limit for big requests
+  expect(b.room(10_000)).toBe(2);
+  expect(b.room(14_000)).toBe(1);
+  // a minute after the first: it went out of the window, the two after it not yet
+  now = 60_350;
+  expect(b.room(1000)).toBe(3);
+  now = 61_000;
+  expect(b.room(1000)).toBe(5);
+});
+
+test('RateBudget reads Groq\'s requests a day and tokens a minute, each until the time it is said to fill up again', () => {
+  let now = 0;
+  const b = new RateBudget(() => now);
+  b.sending(3000);
+  b.read(
+    new Headers({
+      'x-ratelimit-limit-requests': '100',
+      'x-ratelimit-remaining-requests': '3',
+      'x-ratelimit-reset-requests': '14m24s',
+      'x-ratelimit-limit-tokens': '8000',
+      'x-ratelimit-remaining-tokens': '5000',
+      'x-ratelimit-reset-tokens': '22.5s',
+    }),
+  );
+  expect(b.room(2000)).toBe(2);
+  expect(b.room(500)).toBe(3);
+  // the requests fill up later than the tokens; of these, the last minute's count until it has passed
+  now = 23_000;
+  expect(b.room(2000)).toBe(2);
+  now = 61_000;
+  expect(b.room(2000)).toBe(3);
+  now = 15 * 60_000;
+  expect(b.room(2000)).toBe(4);
+});
+
+test('CloudAnswerer knows its room from the headers of its last answer, a refusal included', async () => {
+  let status = 200;
+  let left = 3;
+  const fetcher = (async () => {
+    const res = status === 200 ? sseResponse([{ choices: [{ delta: { content: '@say Hi.' } }] }]) : new Response('{"message":"Requests per minute limit exceeded"}', { status });
+    res.headers.set('x-ratelimit-limit-requests-minute', '5');
+    res.headers.set('x-ratelimit-remaining-requests-minute', String(left));
+    return res;
+  }) as unknown as typeof fetch;
+  const ans = new CloudAnswerer({ preset: 'cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', key: 'sk-room' }, 'Sys', fetcher, new RateBudget());
+  expect(ans.room()).toBe(Infinity);
+  await ans.ask({}, () => 'Hello?');
+  expect(ans.room()).toBe(3);
+  status = 429;
+  left = 0;
+  expect(await ans.ask({}, () => 'And?')).toMatchObject({ status: 429 });
+  expect(ans.room()).toBe(0);
 });
 
 test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, and goes back to the cloud after the cooldown, seeded', async () => {

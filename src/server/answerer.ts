@@ -54,6 +54,8 @@ export interface Talker {
   /** Short name for the latency log ("Haiku", "Cerebras", …). */
   readonly label?: string;
   ask(by: object, text: () => string | undefined, delta?: (text: string) => void): Promise<Unanswered | undefined>;
+  /** How many more messages it may send now before a rate limit; left out where it knows none. */
+  room?(): number;
   interrupt(by: object): void;
   close(): void;
 }
@@ -261,6 +263,12 @@ export class FallbackAnswerer implements Talker {
     });
     this.last = run;
     return run;
+  }
+
+  /** The room of the one that would answer now. */
+  room(): number {
+    const i = this.candidates()[0];
+    return (i === undefined ? undefined : this.talkers[i]?.room?.()) ?? Infinity;
   }
 
   interrupt(by: object) {

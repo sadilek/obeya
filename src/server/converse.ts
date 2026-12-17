@@ -56,6 +56,13 @@ const READ = { task: 4000, messages: 8, message: 1200 };
 const SPOKEN: Route['to'][] = ['say', 'ask', 'open', 'close'];
 /** How many of the last answers' times the answerer is sent when the owner asks how fast it is. */
 const TIMES = 5;
+/**
+ * A draft asks the answerer before the owner is done only while it may send more than this many
+ * messages before its rate limit: these are kept for the words that count, which ask once the owner
+ * is done. Replayed on a conversation of five minutes, with a service that allows five a minute, three
+ * kept all words that counted on it, while fewer let some go to the slower stand-in.
+ */
+const SPARE = 3;
 /** What of a card's conversation it reads: what was said on it (its handover too), not what its agent did, nor its status lines, which the list of cards has. */
 const SAID: CardEvent['kind'][] = ['say', 'question', 'answer', 'review', 'talk'];
 
@@ -206,7 +213,18 @@ export class Conversation implements Listener {
   private made = new Map<number, Turn>();
   private current: Turn | null = null;
   /** The newest utterance, begun on before it was sure to be over. */
-  private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; route?: Route; likely?: true; stale: boolean; /** The owner was done: it is no longer dropped, only still being written down. */ done?: true } | null = null;
+  private draft: {
+    id: number;
+    turn: Promise<Turn | null>;
+    made?: Turn;
+    route?: Route;
+    likely?: true;
+    stale: boolean;
+    /** The owner was done: it is no longer dropped, only still being written down. */
+    done?: true;
+    /** Wakes what waits to ask the answerer (`mayAsk`) once the pause grew, the owner was done, or the draft was dropped. */
+    wake?: () => void;
+  } | null = null;
   /** Settles once the utterances the owner was done with are taken in, in their order. */
   private taking: Promise<unknown> = Promise.resolve();
   private ready = false;
@@ -300,6 +318,7 @@ export class Conversation implements Listener {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.beat);
+    if (this.draft) stir(this.draft);
     for (const end of this.ends) end();
     if (this.current) this.cancel(this.current);
     this.answerer.close();
@@ -494,6 +513,7 @@ export class Conversation implements Listener {
     if (!d || d.done) return;
     this.draft = null;
     d.stale = true;
+    stir(d);
     if (d.made) this.cancel(d.made);
   }
 
@@ -502,6 +522,7 @@ export class Conversation implements Listener {
     const draft = this.draft;
     if (draft?.id !== id || draft.done || draft.stale) return;
     draft.likely = true;
+    stir(draft);
     return this.maybeAcceptLikely(draft);
   }
 
@@ -522,6 +543,7 @@ export class Conversation implements Listener {
     const draft = this.draft;
     if (draft?.id === id && !draft.done) {
       draft.done = true;
+      stir(draft);
       this.taking = this.takeIn(draft, early);
     } else this.pump();
     return this.taking as Promise<void>;
@@ -643,6 +665,8 @@ export class Conversation implements Listener {
       if (await t.gate) await this.act(t, { to: 'wait' });
       return;
     }
+    if (draft) await this.mayAsk(draft);
+    if (t.cancelled || this.closed) return;
     await this.answer(
       t,
       () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says${t.language ? ` (in ${LANGUAGE_NAMES[t.language]})` : ''}: ${t.text}`,
@@ -654,6 +678,20 @@ export class Conversation implements Listener {
         return this.route(t, r);
       },
     );
+  }
+
+  /**
+   * Until a draft may ask the answerer: at once where its rate limit leaves room for it and for the
+   * words that count, else once the owner is done (or the room grew meanwhile). Every pause in a long
+   * thought would otherwise be a message, and a service that allows a few a minute refuses the one
+   * that counts.
+   */
+  private async mayAsk(draft: NonNullable<Conversation['draft']>) {
+    while (!draft.done && !draft.stale && !this.closed) {
+      const room = this.answerer.room?.() ?? Infinity;
+      if (room > SPARE) return;
+      await new Promise<void>((wake) => (draft.wake = wake));
+    }
   }
 
   /** Acts on the answerer's tag once the owner is done; a look-up it makes at once, as it changes nothing. */
@@ -1339,6 +1377,13 @@ export class Conversation implements Listener {
     if (this.ready && !this.closed && !this.busy && this.played >= this.clips) (this.replies.shift() ?? this.news.shift())?.begin();
     this.hold();
   }
+}
+
+/** Wakes what waits on draft `d` to ask the answerer. */
+function stir(d: { wake?: () => void }) {
+  const wake = d.wake;
+  d.wake = undefined;
+  wake?.();
 }
 
 /** How long a WAV (base64) plays. */

@@ -1368,3 +1368,55 @@ describe('adaptive end-of-sentence pause', () => {
     expect(page.of('heard').at(-1)).toMatchObject({ text: 'No', draft: 3 });
   });
 });
+
+describe('an answerer with a rate limit', () => {
+  /** The answerer may send `room()` more messages before its limit. */
+  function limited(room: () => number) {
+    const make = canvas.answerer.bind(canvas);
+    spyOn(canvas, 'answerer').mockImplementation((system, seed) => Object.assign(make(system, seed), { room }));
+  }
+
+  test('is asked at the first short pause while it has room to spare, as before', async () => {
+    limited(() => 4);
+    const page = await converse();
+    page.draft('What is running?');
+    expect(await asked(2)).toContain('The owner says (in English): What is running?');
+  });
+
+  test('with little room left, is asked only of the words that count, once the owner is done', async () => {
+    let room = 3;
+    limited(() => room);
+    const page = await converse();
+    page.draft('So one thing that I also want');
+    await settle();
+    // they went on: the first pause asked nothing, nor does the longer one
+    page.draft('So one thing that I also want a card for is the export.');
+    await page.talk!.signal({ type: 'likely', draft: 2 });
+    await settle();
+    expect(answerers()[0]!.inbox).toHaveLength(1);
+    await page.talk!.signal({ type: 'done', draft: 2 });
+    expect(await asked(2)).toContain('The owner says (in English): So one thing that I also want a card for is the export.');
+    write('@obeya');
+    await until(() => page.of('heard').length === 1);
+    // the room grew while the owner paused
+    page.draft('And one for the import.');
+    await settle();
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+    room = 4;
+    await page.talk!.signal({ type: 'likely', draft: 3 });
+    expect(await asked(3)).toContain('And one for the import.');
+  });
+
+  test('of a dropped draft that waited, asks nothing', async () => {
+    limited(() => 0);
+    const page = await converse();
+    page.draft('Wait');
+    await settle();
+    await page.say('What is running?');
+    expect(await asked(2)).toContain('What is running?');
+    write('@say Nothing.');
+    await page.says('Nothing.');
+    await settle();
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+  });
+});

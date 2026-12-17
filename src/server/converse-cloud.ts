@@ -19,8 +19,111 @@ interface ChatMessage {
 /** A failure with its HTTP status, so that `FallbackAnswerer` knows how long to leave the service alone. */
 type CloudFailure = Unanswered & { status?: number };
 
+const WINDOW_MS = { minute: 60_000, hour: 3_600_000, day: 86_400_000 } as const;
+type Window = keyof typeof WINDOW_MS;
+type Measure = 'requests' | 'tokens';
+
+/** What a service said of one of its limits, at `at`: how many it allows in the window, how many are left, when it fills up again. */
+interface Reading {
+  measure: Measure;
+  ms: number;
+  limit?: number;
+  remaining?: number;
+  at: number;
+  resetAt?: number;
+}
+
+/** A duration as Groq writes it ("2m59.56s", "7.66s", "120ms"), in ms. */
+function duration(s: string): number | undefined {
+  let ms = 0;
+  let any = false;
+  for (const [, n, unit] of s.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    any = true;
+    ms += Number(n) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : unit === 's' ? 1000 : 1);
+  }
+  return any ? ms : undefined;
+}
+
+/**
+ * What a cloud service still lets the conversation mode send, as its rate-limit headers last said,
+ * less what went out since: Cerebras names each window (`x-ratelimit-remaining-requests-minute`,
+ * `-hour`, `-day`, the same for tokens); Groq counts requests per day and tokens per minute without
+ * naming the window, and says when each fills up again (`x-ratelimit-reset-requests`). Requests
+ * count where they were broken off, too.
+ */
+export class RateBudget {
+  private readings = new Map<string, Reading>();
+  private sent: { at: number; tokens: number }[] = [];
+
+  constructor(private now: () => number = Date.now) {}
+
+  /** A request of about `tokens` tokens goes out. */
+  sending(tokens: number) {
+    const now = this.now();
+    this.sent = [...this.sent.filter((s) => now - s.at < WINDOW_MS.day), { at: now, tokens }];
+  }
+
+  /** The headers of an answer, a refusal included. */
+  read(headers: Headers) {
+    const at = this.now();
+    const reading = (measure: Measure, window: Window) => {
+      const key = `${measure}-${window}`;
+      const r = this.readings.get(key);
+      if (r?.at === at) return r;
+      const fresh: Reading = { measure, ms: WINDOW_MS[window], at };
+      this.readings.set(key, fresh);
+      return fresh;
+    };
+    for (const [name, value] of headers) {
+      const m = /^x-ratelimit-(limit|remaining|reset)-(requests|tokens)(?:-(minute|hour|day))?$/.exec(name.toLowerCase());
+      if (!m) continue;
+      const [, kind, measure, named] = m as unknown as [string, 'limit' | 'remaining' | 'reset', Measure, Window | undefined];
+      // without a name: Groq's, requests a day and tokens a minute
+      const r = reading(measure, named ?? (measure === 'requests' ? 'day' : 'minute'));
+      if (kind === 'reset') {
+        const ms = duration(value) ?? (Number.isFinite(Number(value)) ? Number(value) * 1000 : undefined);
+        if (ms !== undefined) r.resetAt = at + ms;
+      } else {
+        const n = Number(value);
+        if (Number.isFinite(n)) r[kind] = n;
+      }
+    }
+  }
+
+  /** How many requests of about `tokens` tokens may go out now before a limit; `Infinity` where the service told none. */
+  room(tokens: number): number {
+    const now = this.now();
+    let room = Infinity;
+    for (const r of this.readings.values()) {
+      const cost = (s: { tokens: number }) => (r.measure === 'requests' ? 1 : s.tokens);
+      const used = (since: number) => this.sent.filter((s) => s.at > since).reduce((n, s) => n + cost(s), 0);
+      let left = Infinity;
+      // what was left then, less what went out since, until the window has passed
+      if (r.remaining !== undefined && now < (r.resetAt ?? r.at + r.ms)) left = r.remaining - used(r.at);
+      if (r.limit !== undefined) left = Math.min(left, r.limit - used(now - r.ms));
+      room = Math.min(room, r.measure === 'requests' ? left : left / Math.max(1, tokens));
+    }
+    return Math.max(0, Math.floor(room));
+  }
+}
+
+const budgets = new Map<string, RateBudget>();
+/** The budget of a service's model on one key, shared by the conversations and the answerers that follow each other. */
+export function budgetOf(c: CloudConverse): RateBudget {
+  const key = `${c.baseUrl} ${c.model} ${c.key}`;
+  let b = budgets.get(key);
+  if (!b) budgets.set(key, (b = new RateBudget()));
+  return b;
+}
+
+/** About how many tokens a request with `messages` takes (Cerebras holds back the most it may write, too). */
+const tokensOf = (messages: ChatMessage[], maxTokens: number) => Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4) + maxTokens;
+const MAX_TOKENS = 256;
+/** What the next message adds, about: the owner's words and what came with them. */
+const NEXT_MESSAGE = 1500;
+
 /** Builds the `/chat/completions` request body; disables deep thinking on known reasoning models. */
-function payload(c: CloudConverse, messages: ChatMessage[], maxTokens = 256): Record<string, unknown> {
+function payload(c: CloudConverse, messages: ChatMessage[], maxTokens = MAX_TOKENS): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: c.model,
     messages,
@@ -157,6 +260,7 @@ export class CloudAnswerer implements Talker {
     private config: CloudConverse,
     system: string,
     private fetcher: typeof fetch = fetch,
+    private budget: RateBudget = budgetOf(config),
   ) {
     this.label = converseServiceName(config);
     this.messages = [{ role: 'system', content: system }];
@@ -172,6 +276,7 @@ export class CloudAnswerer implements Talker {
       const timeout = AbortSignal.timeout(CLOUD_CONVERSE_TIMEOUT_MS);
       const signal = AbortSignal.any([abort.signal, timeout]);
       const sent: ChatMessage[] = [...this.messages, { role: 'user', content: message }];
+      this.budget.sending(tokensOf(sent, MAX_TOKENS));
       try {
         const res = await this.fetcher(`${this.config.baseUrl}/chat/completions`, {
           method: 'POST',
@@ -180,6 +285,7 @@ export class CloudAnswerer implements Talker {
           body: JSON.stringify(payload(this.config, sent)),
           signal,
         });
+        this.budget.read(res.headers);
         if (res.status >= 300 && res.status < 400) return { error: `${this.label}: ${res.status}: redirects are not followed`, status: res.status };
         if (!res.ok) {
           const err = apiError(res.status, await res.text().catch(() => ''), this.config.key);
@@ -207,6 +313,11 @@ export class CloudAnswerer implements Talker {
     });
     this.last = run;
     return run;
+  }
+
+  /** How many more messages it may send now before the service's rate limit, as far as the service told. */
+  room(): number {
+    return this.budget.room(tokensOf(this.messages, MAX_TOKENS) + NEXT_MESSAGE / 4);
   }
 
   interrupt(by: object) {

@@ -407,7 +407,11 @@ walkthrough plays, the conversation neither listens nor speaks, and says so.
 
 The page cuts the open microphone into utterances by Silero's voice activity detection (v6, ONNX
 Runtime Web, served by Obeya itself). The answer begins to be written after 0.13 s of silence:
-if the owner goes on, it is dropped. A clearly finished sentence or safe short answer ("No", "Undo")
+if the owner goes on, it is dropped. Where the answerer is a cloud service with a request limit,
+that early start is a request each time the owner pauses, and a broken-off request counts too: so
+the answer starts early only while the service has more than three requests left (as its response
+headers last said, less what went out since); the rest are kept for the words that count, which ask
+once the owner is done. A clearly finished sentence or safe short answer ("No", "Undo")
 counts as over after 0.38 s of silence once the answerer has routed it as complete; an unfinished
 thought, a pause, or a positive "Yes" to a grave action waits for the full 0.7 s, so thoughts are
 not cut off mid-sentence and a qualified "Yes, but later" is never accepted early. Where the
@@ -440,7 +444,11 @@ settings and no thinking. For much lower latency across macOS, Windows and Linux
 configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras, Groq, or any
 compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
 directly with low reasoning effort where the model supports it. If the owner already stored a Groq
-API key for cloud speech recognition, Groq reuses it without typing it again.
+API key for cloud speech recognition, Groq reuses it without typing it again. The free tiers limit
+requests tightly, and by model: on Cerebras, gpt-oss-120b allows 5 a minute and 150 an hour,
+qwen-3.8-27b 450 a minute; Groq's gpt-oss-120b allows 10 a minute, 100 a day and 8,000 tokens a
+minute (less than a longer conversation sends with one message). A talk where the owner says
+something every 12 s on average reaches five a minute with no draft at all (see Hearing).
 
 Where the one that answers cannot, the next answers the same words, so the owner hears an answer,
 not the failure: the cloud service (where one is set up), then Claude Haiku, then a small model of
@@ -564,6 +572,15 @@ first word, 0.84 s to the first sentence), the pipeline optimisations bring it t
 Fixed answers without a model play from cache ("No" or "Undo" after the 0.38 s pause in about
 0.4–0.5 s; a positive "Yes" to a grave action after the full 0.7 s pause in about 0.7–0.8 s,
 instead of 0.9–1.0 s).
+
+Where the cloud service's limit leaves three requests or fewer, the words that count ask once the
+owner is done, 0.57 s later than an answer begun at the first pause: about 1.3 s to the first sound,
+against 2.9–9.3 s measured where Claude Haiku stood in after a refusal. Replayed on five minutes of
+the owner's talk (2026-12-17, 15 utterances that counted, 41 pauses that began an answer, 42
+requests with the warm-up; four refusals in ten minutes), a limit of five a minute then refuses none
+and slows 12 of the 15 answers by those 0.57 s. With qwen-3.8-27b on Cerebras (450 a minute),
+nothing is held back: 0.30–0.34 s to the first word (median), all 50 cases of the routing eval
+routed right.
 
 The open card's text (about 1,200 characters) leaves Claude Haiku's first words as they were (0.71 s
 against 0.72 s without it, the mean of six questions); a look-up costs a second message, about 0.7 s
@@ -729,6 +746,15 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   confused card states); Claude Haiku 4.5 (hallucinated actions). Cerebras and Groq offer free
   tiers with strong models (`gpt-oss-120b`), identical speed on macOS, Windows and Linux, and
   automatic fallback to Claude Haiku on rate limits (429) or errors.
+- **Drafts yield to the cloud service's rate limit** (2026-12-17). Every pause of the owner began an
+  answer, and so a request: a five-minute talk sent 42 requests to Cerebras for 15 utterances that
+  counted, gpt-oss-120b's free tier refused one of every few, and Claude Haiku answered in its place
+  in 2.9–9.3 s. The service's own rate-limit headers tell what is left, so the early start stays
+  where the limit leaves room and gives way only where it does not: a generous limit costs no
+  latency at all. Rejected: debouncing drafts within an utterance or waiting for the longer pause
+  by a fixed rule (slower on every service, the generous ones too, and the replay showed the
+  owner's pace alone reaching five a minute, so a fixed rule still lost answers to the stand-in);
+  acting on the 429 alone (the answer that counts is the one refused).
 - **Where Claude cannot answer, the other harnesses' small models do** (owner, 2026-12-17): the
   conversation mode depended on Claude Code alone, so it was gone for an owner without Claude Code,
   logged out, or at the limit, though Codex or Gemini were at hand. Their fastest model each (Luna,
