@@ -213,8 +213,9 @@ are jobs without a runner, it runs those again, up to ten attempts in all. A bui
 else failed stays red, a cancelled one is left alone, and so is one whose branch has a newer build,
 which it would cancel. The branch of the library update is left out, as that update starts its
 builds again by itself. GitHub starts this workflow after every attempt, also after one that the
-workflow's own token started, which its documentation leaves open; it takes the workflow from the
-default branch, for tags too.
+workflow's own token started, which its documentation leaves open: on 16 December 2026 a build that
+twice found no runner for one Mac job got its third attempt that way, and that one passed. It takes
+the workflow from the default branch, for tags too.
 
 A commit that has not landed is tested on the three systems without a build: the workflow
 `tests.yml`, started by hand only, runs the type check and the suite, or single test files, or
