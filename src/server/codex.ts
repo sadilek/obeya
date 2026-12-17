@@ -464,6 +464,20 @@ export const codexRuntime: AgentRuntime = {
   start: (spec, firstMessage, images) => new CodexSession(spec, firstMessage, images),
 };
 
+/**
+ * Codex's configuration for a talker: none of its tools, connectors, plugins or MCP servers, whose
+ * descriptions it would read with every message and which it would reach for (measured: an app
+ * call added 10 s to an answer), nor the repository's instructions.
+ */
+const TALKER_CONFIG: Record<string, unknown> = {
+  project_doc_max_bytes: 0,
+  web_search: 'disabled',
+  mcp_servers: {},
+  ...Object.fromEntries(
+    ['apps', 'browser_use', 'browser_use_external', 'computer_use', 'code_mode_host', 'goals', 'image_generation', 'multi_agent', 'plugins', 'shell_tool', 'sleep_tool', 'unified_exec', 'view_image', 'tool_suggest', 'hooks'].map((f) => [`features.${f}`, false]),
+  ),
+};
+
 class CodexSession implements AgentSession {
   readonly done: Promise<void>;
   private server: AppServer | undefined;
@@ -587,6 +601,7 @@ class CodexSession implements AgentSession {
   }
 
   private async run() {
+    if (this.spec.talker) return this.talk();
     const spec = this.spec;
     const there = this.there;
     const cwd = there ? there.path : spec.cwd;
@@ -680,6 +695,52 @@ class CodexSession implements AgentSession {
   }
 
   /**
+   * The session of a talker (`AgentSpec.talker`): Codex's own instructions replaced by `system`, no
+   * tools beyond a read-only sandbox it is never asked about, the least thinking the model takes,
+   * nothing kept of the thread, and its text in pieces as it is written (`item/agentMessage/delta`).
+   */
+  private async talk() {
+    const spec = this.spec;
+    const bin = codexExecutable({ ...process.env, ...spec.env });
+    if (!bin) throw new Error(`${NOT_INSTALLED}: no \`codex\` on the PATH`);
+    const server = (this.server = new AppServer({ bin, cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env } }));
+    server.onNotification = (method, params) => this.heard(method, params);
+    server.onRequest = async () => ({ decision: 'decline' });
+    const exited = server.exited;
+    await server.init();
+    // the least thinking: low, or the nearest the model takes
+    this.effort ??= 'low';
+    const model = await this.model(server);
+    if (this.closed) return;
+    const opened = await server
+      .request<{ thread: { id: string }; model?: string }>('thread/start', {
+        cwd: spec.cwd,
+        model,
+        approvalPolicy: 'never',
+        sandbox: 'read-only',
+        config: TALKER_CONFIG,
+        baseInstructions: spec.system,
+        ephemeral: true,
+      })
+      .catch((e) => {
+        if (e instanceof CodexError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(null, e.message));
+        throw e;
+      });
+    this.thread = opened.thread.id;
+    this.modelId = opened.model ?? model;
+    this.emit({ type: 'session', id: `${CODEX_SESSION}${this.thread}`, model: this.modelId, ...(this.effort ? { effort: this.effort } : {}) });
+    this.pump();
+    const code = await exited;
+    if (!this.closed) this.emit({ type: 'error', message: ended(code, server.stderr) });
+  }
+
+  /** Cuts off the turn a talker is writing, which then ends (`idle`). */
+  interrupt() {
+    if (!this.spec.talker || !this.server || !this.thread || !this.turn) return;
+    this.server.request('turn/interrupt', { threadId: this.thread, turnId: this.turn }).catch(() => {});
+  }
+
+  /**
    * A hook's call (`Hooks`): a command that would wait too long in the foreground is refused
    * before it runs, one the settings ask before waits for the owner's word, and a folder's watch hears of a command or patch before it runs and after.
    */
@@ -765,6 +826,9 @@ class CodexSession implements AgentSession {
         if (!e.willRetry) this.failure = { message: e.error.message, info: e.error.codexErrorInfo };
         return;
       }
+      case 'item/agentMessage/delta':
+        if (this.spec.talker && typeof p.delta === 'string' && p.delta) this.emit({ type: 'delta', text: p.delta });
+        return;
       case 'item/started': {
         const item = p.item as Item;
         // a call no hook told of (a Codex without hooks, a host without curl) is watched as late as Codex reports it

@@ -212,6 +212,27 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     expect(thread.approvalsReviewer).toBeUndefined();
   });
 
+  test("a talker runs on its system prompt alone, without tools or a kept thread, with the least effort, its text in pieces, and can be cut off", async () => {
+    const s = start({ talker: true, tools: [], model: 'gpt-#-luna', system: 'Answer briefly.' }, 'stream Hello there');
+    await until(() => s.idles() === 1);
+    expect(s.events.flatMap((e) => (e.type === 'delta' ? [e.text] : []))).toEqual(['Hello ', 'there ']);
+    const methods = s.requests().map((r) => r.method);
+    // no plugins, skills or hooks to wait for
+    expect(methods).not.toContain('plugin/list');
+    expect(methods).not.toContain('hooks/list');
+    const thread = s.requests().find((r) => r.method === 'thread/start')!.params;
+    expect(thread).toMatchObject({ baseInstructions: 'Answer briefly.', ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never' });
+    expect(thread.developerInstructions).toBeUndefined();
+    expect(thread.dynamicTools).toBeUndefined();
+    expect(thread.config).toMatchObject({ 'features.shell_tool': false, 'features.apps': false, mcp_servers: {}, project_doc_max_bytes: 0 });
+    expect(s.requests().find((r) => r.method === 'turn/start')!.params.effort).toBe('low');
+    s.session.send('wait');
+    await until(() => s.texts().includes('waiting'));
+    s.session.interrupt!();
+    await until(() => s.idles() === 2);
+    expect(s.requests().find((r) => r.method === 'turn/interrupt')!.params).toEqual({ threadId: 'thread-1', turnId: 'turn-2' });
+  });
+
   test('a repository whose settings wait for the owner: Codex reads none of its instructions', async () => {
     const s = start({ untrusted: true }, 'hi');
     await until(() => s.idles() === 1);

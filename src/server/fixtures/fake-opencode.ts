@@ -15,6 +15,7 @@
 //   cancelled (`session/cancel`, without a word).
 // - `big <chars>`: a request to the model of that size, posted as Obeya's plugin does; says `big done`.
 // - `slow`: the turn goes on until a steer comes too late for it (`FAKE_OPENCODE_LATE_STEER`), says `slow done`.
+// - `stream <words>`: says each word as a piece of its own.
 // - `fail`: the turn fails with a provider's error.
 // - anything else: says `echo: <text>`.
 //
@@ -209,6 +210,9 @@ function acp() {
     } else if (verb === 'slow') {
       await new Promise<void>((done) => (turn = { tooLate: done }));
       say(sessionId, 'slow done');
+    } else if (verb === 'stream') {
+      // the answer in pieces as it is written
+      for (const piece of rest) say(sessionId, `${piece} `);
     } else if (verb === 'fail') {
       return { error: 'OpenRouter: 401 User not found.' };
     } else say(sessionId, `echo: ${text}`);

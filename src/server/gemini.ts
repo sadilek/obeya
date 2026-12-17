@@ -798,6 +798,9 @@ export function quotaExhausted(message: string): boolean {
   return /RESOURCE_EXHAUSTED|\bquota\b|\b429\b|exhausted your capacity|rate.?limit|spend.?cap|prepaid balance/i.test(message);
 }
 
+/** What a talker's hook tells agy of a tool call it refuses. */
+const TALKER_REFUSAL = 'You have no tools here: answer in words alone.';
+
 /** Obeya's tools for every Gemini session, one server for all of them. */
 const toolServer = new McpToolServer();
 
@@ -978,6 +981,11 @@ class GeminiSession implements AgentSession {
     this.spec.onEvent(e);
   }
 
+  /** Cuts off the turn a talker is writing, which then ends (`idle`). */
+  interrupt() {
+    if (this.spec.talker && this.acp && this.id && this.prompts > 0) this.acp.notify('session/cancel', { sessionId: this.id });
+  }
+
   /** The name of the machine the session runs on, for what it says: the host's, else none. */
   private get host(): string | null {
     return this.there?.host.name ?? null;
@@ -1093,11 +1101,13 @@ class GeminiSession implements AgentSession {
       throw e;
     }
     if (!this.id) throw new Error('agy opened no session');
+    // a talker thinks as little as the model lets it
+    if (spec.talker) this.effort ??= 'low';
     this.model = this.resolveModel(opened);
     await acp.request('session/set_config_option', { sessionId: this.id, configId: 'model', value: this.model });
     if (this.effort) await acp.request('session/set_config_option', { sessionId: this.id, configId: 'thought_level', value: thoughtLevel(this.effort) });
     // the mode is the session's own, and a resumed one is back at the default: set at every start
-    await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.readOnly ? 'default' : 'auto' });
+    await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.readOnly || spec.talker ? 'default' : 'auto' });
     if (this.closed) return acp.close();
     this.open = true;
     this.emit({ type: 'session', id: `${GEMINI_SESSION}${this.id}`, model: this.model, ...(this.effort ? { effort: this.effort } : {}) });
@@ -1203,7 +1213,9 @@ class GeminiSession implements AgentSession {
     const u = p.update as { sessionUpdate?: string; content?: { type?: string; text?: string } } & AcpToolCall & { args?: Record<string, unknown> };
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
-        if (u.content?.type === 'text' && u.content.text) this.text += u.content.text;
+        if (u.content?.type !== 'text' || !u.content.text) return;
+        this.text += u.content.text;
+        if (this.spec.talker) this.emit({ type: 'delta', text: u.content.text });
         return;
       case 'tool_call': {
         if (this.seen.has(u.toolCallId)) return;
@@ -1224,6 +1236,8 @@ class GeminiSession implements AgentSession {
   private async hook(h: HookCall): Promise<unknown> {
     // the session has ended: nothing of it runs any more
     if (this.closed) return h.hookEventName === 'PreToolUse' ? { decision: 'deny', reason: 'The session has ended.' } : {};
+    // a talker answers in words alone
+    if (this.spec.talker) return h.hookEventName === 'PreToolUse' ? { decision: 'deny', reason: TALKER_REFUSAL } : {};
     const name = h.toolCall?.name ?? '';
     const call = geminiCall(h.toolCall?.id ?? '', name, h.toolCall?.args ?? {});
     if (h.hookEventName === 'PostToolUse') {

@@ -174,6 +174,11 @@ async function play(turn: string, text: string) {
     notify('thread/tokenUsage/updated', { turnId: turn, tokenUsage: { total, last: total, modelContextWindow: null } });
     say(turn, 'done');
     complete(turn);
+  } else if (word === 'stream') {
+    // the answer in pieces as it is written, then as a whole
+    for (const piece of rest) notify('item/agentMessage/delta', { turnId: turn, itemId: 'm-stream', delta: `${piece} ` });
+    say(turn, rest.join(' '));
+    complete(turn);
   } else if (word === 'wait' || word === 'late') {
     waiting = turn;
     late = word === 'late';
@@ -246,6 +251,13 @@ process.stdin.setEncoding('utf8').on('data', (d: string) => {
         void play(turn, textOf(m.params.input));
         break;
       }
+      case 'turn/interrupt':
+        send({ id: m.id, result: {} });
+        if (waiting === m.params.turnId) {
+          notify('turn/completed', { turn: { id: waiting, items: [], status: 'interrupted', error: null } });
+          waiting = null;
+        }
+        break;
       case 'turn/steer':
         if (!waiting || m.params.expectedTurnId !== waiting) {
           send({ id: m.id, error: { code: -32600, message: 'no active turn' } });

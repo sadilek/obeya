@@ -157,8 +157,9 @@ export interface AgentSpec {
   untrusted?: boolean;
   /**
    * The conversation mode's answerer (converse.ts), where every tenth of a second counts: `system` is
-   * its whole system prompt, it has no tools and reads no settings, thinks nothing over, says its
-   * text as it writes it (`delta`), and nothing of its session is kept. Claude Code only.
+   * its whole system prompt (for Gemini, which keeps its own, added to it), it has no tools and reads
+   * no settings, thinks as little as its model lets it, says its text as it writes it (`delta`), and
+   * nothing of its session is kept (OpenCode and Gemini keep theirs as they keep every session).
    */
   talker?: boolean;
   /** Directories of local Claude Code plugins loaded into the session (skills, mainly). */

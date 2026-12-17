@@ -1,6 +1,7 @@
 // Fast cloud answerer for the conversation mode: speaks the OpenAI-compatible `/chat/completions`
 // streaming API (Cerebras, Groq, or any compatible endpoint) for low latency across macOS, Windows
-// and Linux, and falls back seamlessly to Claude Haiku on rate limits (429) or transient failures.
+// and Linux. On rate limits (429) or failures the harnesses' small models answer in its place
+// (`FallbackAnswerer`, answerer.ts).
 
 import { CONVERSE_MODELS } from '../core/types';
 import { messageOf } from '../core/text';
@@ -9,17 +10,13 @@ import { type CloudConverse, CloudError, converseServiceName } from './voice-clo
 
 /** How long a fast cloud answerer request may wait before falling back to Haiku. */
 export const CLOUD_CONVERSE_TIMEOUT_MS = 12_000;
-/** How long to stay on Haiku after a 429 rate limit before retrying the cloud service. */
-const RATE_LIMIT_COOLDOWN_MS = 60_000;
-/** How long to stay on Haiku after a transient network or 5xx error. */
-const ERROR_COOLDOWN_MS = 15_000;
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-/** Internal failure with HTTP status so `FallbackAnswerer` knows how long to cool down. */
+/** A failure with its HTTP status, so that `FallbackAnswerer` knows how long to leave the service alone. */
 type CloudFailure = Unanswered & { status?: number };
 
 /** Builds the `/chat/completions` request body; disables deep thinking on known reasoning models. */
@@ -220,87 +217,5 @@ export class CloudAnswerer implements Talker {
     this.closed = true;
     this.active?.abort.abort();
     this.active = undefined;
-  }
-}
-
-/**
- * Uses the fast cloud answerer first and falls back seamlessly to Claude Haiku when the cloud
- * service hits a rate limit (429), times out, or fails before emitting any text.
- */
-export class FallbackAnswerer implements Talker {
-  private fallback: Talker | undefined;
-  /** Which backend answered the previous turn: switching re-seeds the other with current cards and recent exchanges. */
-  private lastBackend: 'primary' | 'fallback' | null = null;
-  private cooldownUntil = 0;
-  private lastLabel: string;
-  private closed = false;
-  private last: Promise<unknown> = Promise.resolve();
-
-  constructor(
-    private primary: CloudAnswerer,
-    private makeFallback: () => Talker,
-    /** Current cards and recent exchanges, prepended when switching backends mid-conversation. */
-    private seed: () => string = () => '',
-    private now: () => number = Date.now,
-    private cooldowns: { rateLimit?: number; error?: number } = {},
-  ) {
-    this.lastLabel = primary.label;
-  }
-
-  get read() {
-    return Math.max(this.primary.read, this.fallback?.read ?? 0);
-  }
-
-  get label() {
-    return this.lastLabel;
-  }
-
-  ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<Unanswered | undefined> {
-    const run = this.last.then(async (): Promise<Unanswered | undefined> => {
-      if (this.closed) return undefined;
-      const message = text();
-      if (message === undefined) return undefined;
-      if (this.now() >= this.cooldownUntil) {
-        let emitted = false;
-        const primaryPrefix = this.lastBackend === 'fallback' ? this.seed() : '';
-        const failed = await this.primary.ask(
-          by,
-          () => (primaryPrefix ? `${primaryPrefix}${message}` : message),
-          (d) => {
-            emitted = true;
-            delta(d);
-          },
-        );
-        if (!failed) {
-          this.lastBackend = 'primary';
-          this.lastLabel = this.primary.label;
-          return undefined;
-        }
-        if (emitted || this.closed) return failed;
-        const status = failed.status;
-        if (status === 401 || status === 403) this.cooldownUntil = Infinity;
-        else if (status === 429) this.cooldownUntil = this.now() + (this.cooldowns.rateLimit ?? RATE_LIMIT_COOLDOWN_MS);
-        else this.cooldownUntil = this.now() + (this.cooldowns.error ?? ERROR_COOLDOWN_MS);
-        console.warn(`conversation: ${'error' in failed ? failed.error : 'cloud limit'}; falling back to Haiku`);
-      }
-      if (!this.fallback) this.fallback = this.makeFallback();
-      const prefix = this.lastBackend !== 'fallback' ? this.seed() : '';
-      this.lastBackend = 'fallback';
-      this.lastLabel = this.fallback.label ?? 'Haiku';
-      return this.fallback.ask(by, () => (prefix ? `${prefix}${message}` : message), delta);
-    });
-    this.last = run;
-    return run;
-  }
-
-  interrupt(by: object) {
-    this.primary.interrupt(by);
-    this.fallback?.interrupt(by);
-  }
-
-  close() {
-    this.closed = true;
-    this.primary.close();
-    this.fallback?.close();
   }
 }

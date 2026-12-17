@@ -985,7 +985,7 @@ const de = {
     toAgent: (title: string) => `Agent: ${title}`,
     toObeya: 'Obeya',
     over: {
-      limit: 'Dein Claude-Limit ist erreicht. Der Gesprächsmodus ist aus.',
+      limit: 'Die Nutzungslimits aller Modelle, die antworten können, sind erreicht. Der Gesprächsmodus ist aus.',
       elsewhere: 'Das Gespräch läuft jetzt in einem anderen Fenster.',
       noUv: 'Für die Stimme fehlt auf diesem Rechner noch uv, wie für die Spracheingabe.',
       failed: 'Der Gesprächsmodus ist nicht verfügbar.',
@@ -3591,7 +3591,7 @@ const en: Strings = {
     toAgent: (title: string) => `Agent: ${title}`,
     toObeya: 'Obeya',
     over: {
-      limit: 'Your Claude limit is reached. Conversation mode is off.',
+      limit: 'The usage limits of every model that can answer are reached. Conversation mode is off.',
       elsewhere: 'The conversation goes on in another window now.',
       noUv: 'The voice needs uv on this computer, as voice input does.',
       failed: 'Conversation mode is not available.',

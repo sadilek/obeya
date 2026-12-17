@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Talker } from './answerer';
-import { CloudAnswerer, FallbackAnswerer, testConverseCloud } from './converse-cloud';
+import { CloudAnswerer, testConverseCloud } from './converse-cloud';
+import { FallbackAnswerer } from './answerer';
 import { converseCloudFrom, converseCloudInUse, converseCloudView, readVoiceFile, VOICE_FILE, writeVoiceFile } from './voice-cloud';
 import { VoiceSetup } from './voice-setup';
 
@@ -70,11 +71,13 @@ test('CloudAnswerer omits reasoning_effort for arbitrary OpenAI-compatible endpo
   expect(ans.read).toBe(0);
 });
 
-test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, seeds context once, and retries after cooldown', async () => {
+test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, and goes back to the cloud after the cooldown, seeded', async () => {
   let cloudCalls = 0;
   let cloudStatus = 429;
-  const fetcher = (async () => {
+  const cloudBodies: string[] = [];
+  const fetcher = (async (_url: string, init: RequestInit) => {
     cloudCalls++;
+    cloudBodies.push(String(init.body));
     if (cloudStatus !== 200) return new Response(JSON.stringify({ error: { message: 'rate limit exceeded' } }), { status: cloudStatus });
     return sseResponse([{ choices: [{ delta: { content: '@say From cloud.' } }] }]);
   }) as unknown as typeof fetch;
@@ -98,8 +101,9 @@ test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, seeds c
   };
 
   let clock = 1000;
-  const primary = new CloudAnswerer({ preset: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', key: 'gsk-x' }, 'Sys', fetcher);
-  const fb = new FallbackAnswerer(primary, makeFallback, () => '[The cards now:\nK1 "Export"]\n', () => clock, { rateLimit: 5000 });
+  // a new one each time it is tried again, as the canvas makes them
+  const primary = () => new CloudAnswerer({ preset: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', key: 'gsk-x' }, 'Sys', fetcher);
+  const fb = new FallbackAnswerer([{ label: 'Groq', make: primary }, { label: 'Haiku', make: makeFallback }], () => '[The cards now:\nK1 "Export"]\n', () => clock, { rateLimit: 5000 });
 
   let out = '';
   expect(await fb.ask({}, () => 'Status?', (d) => (out += d))).toBeUndefined();
@@ -107,8 +111,8 @@ test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, seeds c
   expect(fb.label).toBe('Haiku');
   expect(cloudCalls).toBe(1);
   expect(haikuCreated).toBe(1);
-  expect(haikuInbox[0]).toContain('[The cards now:\nK1 "Export"]');
-  expect(haikuInbox[0]).toContain('Status?');
+  // nothing was answered before: the message itself is all there is to know
+  expect(haikuInbox[0]).toBe('Status?');
 
   // during cooldown: goes straight to Haiku without hitting rate-limited cloud again, and does not re-seed
   clock += 2000;
@@ -125,6 +129,8 @@ test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, seeds c
   expect(out).toBe('@say From cloud.');
   expect(fb.label).toBe('Groq');
   expect(cloudCalls).toBe(2);
+  // the service it went back to did not hear what Haiku answered: it heard the cards first
+  expect(cloudBodies.at(-1)).toContain('[The cards now:');
 });
 
 test('VoiceSetup tests, saves, reuses Groq key, and switches back from a fast cloud answerer', async () => {

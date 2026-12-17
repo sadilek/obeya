@@ -434,10 +434,22 @@ By default, a session of Claude Haiku answers, held for the whole conversation, 
 settings and no thinking. For much lower latency across macOS, Windows and Linux, the owner can
 configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras, Groq, or any
 compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
-directly with low reasoning effort where the model supports it, and falls back seamlessly to Claude
-Haiku (seeded with the current cards, the open card's text and recent exchanges) on a rate limit (429), timeout, or
-error. If the owner already stored a Groq API key for cloud speech recognition, Groq reuses it
-without typing it again. The answerer knows the list of cards as the Coordinator reads it (sent
+directly with low reasoning effort where the model supports it. If the owner already stored a Groq
+API key for cloud speech recognition, Groq reuses it without typing it again.
+
+Where the one that answers cannot, the next answers the same words, so the owner hears an answer,
+not the failure: the cloud service (where one is set up), then Claude Haiku, then a small model of
+each other harness, Codex's Luna family, Gemini's Hydrogen, and on OpenCode the small model the
+owner's own OpenCode configuration names (`small_model`; OpenCode is left out where it names none).
+A harness takes part where it is installed and logged in and not at its usage limit; one whose turn
+fails before it said a word (its limit, a rate limit, a timeout, an error) is passed over for ten
+minutes at its usage limit, one at the cloud service's rate limit for a minute, one with an error
+for 15 s, and then tried again first. A model that takes over without having heard the last
+exchanges hears the current cards, the open card's text and the recent exchanges first. On every
+harness the answerer runs as on Claude Code: on its system prompt alone where the harness lets it
+(Gemini's own prompt stays, with Obeya's after it), with no tool it could call (a call Gemini tries
+is refused), thinking as little as the model takes, its reply streamed as it is written and cut off
+when the owner speaks again. The answerer knows the list of cards as the Coordinator reads it (sent
 again when it changed), which card is open, with that card's task and the last three messages of its
 conversation (sent again when the open card or these changed), and what was said. It starts each reply with a tag:
 its own answer, or where the owner's words go. The server acts on the tag, and passes on the words
@@ -498,7 +510,8 @@ and the reply says what to click.
 The first start fetches the voice (790 MB, less where a demo voice brought some of it) and, where
 dictating never needed it, the speech recognition; later starts take about 4 to 9 s, until a
 greeting. A page opened anew may make no sound before the first click in some browsers, and says so.
-At the usage limit Obeya says so and the mode ends; without uv it offers the voice settings. Where
+Where every model that may answer is at its usage limit, Obeya says so and the mode ends; without
+uv it offers the voice settings. Where
 the connection breaks (Obeya starts again, or something the page told did not arrive), the page
 opens the conversation anew, trying for half a minute; what was being said then is lost, and the
 greeting tells the owner that Obeya listens again. A restart waits while something is being said,
@@ -524,6 +537,13 @@ instead of 0.9–1.0 s).
 The open card's text (about 1,200 characters) leaves Claude Haiku's first words as they were (0.71 s
 against 0.72 s without it, the mean of six questions); a look-up costs a second message, about 0.7 s
 more.
+
+The other harnesses' small models, measured with three short questions each on an M4 Pro
+(2026-12-17, median to the first word after the first question): Codex Luna 0.75 s (Sol 2.8 s,
+Terra 2.5 s), Gemini Hydrogen 1.8 s (Neon 2.5 s, Carbon 8 s), Claude Haiku 0.90 s in the same run.
+Codex reached that only without its tools: with them, Luna reached for a connector and took 14 s.
+OpenCode starts in 6 to 12 s, which the start of the mode hides; with a fast model through
+OpenRouter it answered in 0.8 s.
 
 ### Voice out
 
@@ -669,6 +689,15 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   confused card states); Claude Haiku 4.5 (hallucinated actions). Cerebras and Groq offer free
   tiers with strong models (`gpt-oss-120b`), identical speed on macOS, Windows and Linux, and
   automatic fallback to Claude Haiku on rate limits (429) or errors.
+- **Where Claude cannot answer, the other harnesses' small models do** (owner, 2026-12-17): the
+  conversation mode depended on Claude Code alone, so it was gone for an owner without Claude Code,
+  logged out, or at the limit, though Codex or Gemini were at hand. Their fastest model each (Luna,
+  Hydrogen) is fixed rather than a setting, chosen by measuring; Claude Haiku stays first, as the
+  model it was built and tuned with. OpenCode joins only with the owner's own small model, since no
+  model reaches every OpenCode login (its free models had a used-up shared limit, the others need a
+  provider's login). Rejected: Codex's faster service tiers (no faster measured, 0.75 to 1.03 s
+  against 0.75 s, and they use the subscription up faster); replacing Gemini's system prompt (agy
+  then answered as a coding agent, without Obeya's prompt).
 - **The open card's text comes with the messages, another card's and the usage only when asked**
   (2026-12-17): most questions are about the card in view, and its text sent once added no
   measurable time; every card's text with the list would make each message long, and the usage,

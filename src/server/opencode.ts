@@ -617,6 +617,30 @@ export async function ownProviders(env: Env = process.env): Promise<Record<strin
   return providersOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null))));
 }
 
+/**
+ * The small model the owner's own OpenCode configuration names (`small_model`, the model OpenCode
+ * takes for its own small jobs), which answers in the conversation mode where the other harnesses'
+ * small models cannot; undefined where it names none.
+ */
+export async function ownSmallModel(env: Env = process.env): Promise<string | undefined> {
+  return smallModelOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null))));
+}
+
+/** The small model of OpenCode's own configuration (`ownSmallModel`), from its files' texts in `CONFIG_FILES`' order, the later file's over the earlier's. */
+export function smallModelOf(texts: (string | null)[]): string | undefined {
+  let model: string | undefined;
+  for (const text of texts) {
+    if (text === null) continue;
+    try {
+      const v = (parseJsonc(text) as Record<string, unknown>).small_model;
+      if (typeof v === 'string' && v.trim()) model = v.trim();
+    } catch {
+      // a file OpenCode could not read either
+    }
+  }
+  return model;
+}
+
 /** The files of OpenCode's own configuration, in the order it reads them. */
 const CONFIG_FILES = ['config.json', 'opencode.json', 'opencode.jsonc'];
 
@@ -1170,6 +1194,20 @@ const effortsOf = (options: ConfigOptions | undefined): AgentEffort[] => {
   return AGENT_EFFORTS.filter((e) => effort?.options?.some((v) => v.value === e));
 };
 
+/** The agent (OpenCode's mode) a talker's session runs as. */
+const TALKER_AGENT = 'obeya-talker';
+
+/**
+ * OpenCode's configuration for a talker (`AgentSpec.talker`): an agent of its own whose prompt is the
+ * talker's system prompt alone, in place of OpenCode's, which takes no tool.
+ */
+export function talkerConfig(instructions: string): string {
+  return JSON.stringify({
+    default_agent: TALKER_AGENT,
+    agent: { [TALKER_AGENT]: { mode: 'primary', prompt: `{file:${instructions}}`, tools: { '*': false }, permission: { '*': 'deny' } } },
+  });
+}
+
 class OpencodeSession implements AgentSession {
   readonly done: Promise<void>;
   private acp: AcpConnection | undefined;
@@ -1273,6 +1311,11 @@ class OpencodeSession implements AgentSession {
       });
   }
 
+  /** Cuts off the turn a talker is writing, which then ends (`idle`). */
+  interrupt() {
+    if (this.spec.talker && this.acp && this.id && this.turn && this.prompted) this.acp.notify('session/cancel', { sessionId: this.id });
+  }
+
   send(text: string, images?: string[]) {
     if (this.closed) return;
     const message = { text, ...(images?.length ? { images } : {}) };
@@ -1322,6 +1365,7 @@ class OpencodeSession implements AgentSession {
    * that calls them), which small models get wrong, with no limit per call (a question to the owner).
    */
   private configContent(instructions: string, tools: string | undefined): string {
+    if (this.spec.talker) return talkerConfig(instructions);
     return JSON.stringify({ instructions: [instructions], ...(tools ? { mcp: { obeya: { type: 'remote', url: tools, codemode: false, timeout: 3_600_000 } } } : {}) });
   }
 
@@ -1336,7 +1380,7 @@ class OpencodeSession implements AgentSession {
     // OpenCode 1 would read the owner's configuration beside Obeya's and not run Obeya's plugin
     const version = await opencodeVersion({ ...process.env, ...spec.env });
     if (version && !opencodeSupported(version)) throw new Error(tooOld(version));
-    if (!spec.readOnly && !(await (this.o.sandbox ?? osSandbox).available()) && !this.o.withoutSandbox?.(null)) throw new Error(noSandbox(null));
+    if (!spec.readOnly && !spec.talker && !(await (this.o.sandbox ?? osSandbox).available()) && !this.o.withoutSandbox?.(null)) throw new Error(noSandbox(null));
     await opencodeDir(this.o.dir).prepare(spec.plugins ?? []);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
     const writable = [spec.cwd, ...(spec.dirs ?? []), tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp', '/private/tmp']), ...(common ? [common] : []), ...(this.o.writable?.() ?? [])].map((d) => resolve(d));
@@ -1371,7 +1415,8 @@ class OpencodeSession implements AgentSession {
    */
   private async box(env: Env): Promise<{ env: Env; start: (argv: string[], cwd: string) => Promise<{ argv: string[]; ended: () => void }> }> {
     const sandbox = this.o.sandbox ?? osSandbox;
-    if (this.spec.readOnly || !(await sandbox.available())) return { env, start: async (argv) => ({ argv, ended: () => {} }) };
+    // a talker runs no command
+    if (this.spec.readOnly || this.spec.talker || !(await sandbox.available())) return { env, start: async (argv) => ({ argv, ended: () => {} }) };
     const caches = join(this.o.dir, 'cache');
     const own = [...ownDirs(env), caches];
     // a place that is not there cannot be let through
@@ -1515,12 +1560,14 @@ class OpencodeSession implements AgentSession {
       options = set.configOptions ?? options;
     }
     this.model = wanted ?? options?.find((o) => o.id === 'model')?.currentValue ?? 'default';
+    // a talker thinks as little as the model lets it
+    if (spec.talker) this.effort ??= 'low';
     // the model's variants decide which efforts it takes: the nearest one, none for a model without
     const takes = effortsOf(options);
     this.effort = this.effort && takes.length ? nearestEffort(this.effort, takes) : undefined;
     if (this.effort) await acp.request('session/set_config_option', { sessionId: this.id, configId: 'effort', value: this.effort });
     // the mode is the session's own, and a resumed one is back at the default: set at every start
-    await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.readOnly ? 'plan' : 'build' }).catch(() => {});
+    await acp.request('session/set_mode', { sessionId: this.id, modeId: spec.talker ? TALKER_AGENT : spec.readOnly ? 'plan' : 'build' }).catch(() => {});
     if (this.closed) return acp.close();
     if (!(await within(this.pluginLoaded, this.o.pluginWaitMs ?? PLUGIN_WAIT_MS))) throw new Error(PLUGIN_MISSING);
     if (this.closed) return acp.close();
@@ -1695,6 +1742,7 @@ class OpencodeSession implements AgentSession {
         this.activity++;
         if (u.content?.type === 'text' && u.content.text) {
           this.text += u.content.text;
+          if (this.spec.talker) this.emit({ type: 'delta', text: u.content.text });
           this.outside();
         }
         return;

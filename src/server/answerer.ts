@@ -1,17 +1,41 @@
-// The fast answerer of the conversation mode: one session of a small model on the Claude login,
-// started with the mode and asked one message at a time, whose reply comes piece by piece as it is
-// written (`AgentSpec.talker`).
+// The fast answerer of the conversation mode: one session of a small model on a harness's login
+// (Claude Haiku first), started with the mode and asked one message at a time, whose reply comes
+// piece by piece as it is written (`AgentSpec.talker`). Where that harness is not set up, not logged
+// in or at its limit, a small model of another answers instead (`FallbackAnswerer`).
 
 import { tmpdir } from 'node:os';
+import type { Harness } from '../core/agents';
 import type { AgentRuntime, AgentSession } from './runtime';
 
 /** Named in full: the short name "haiku" still gave Haiku 4.5, which claimed to have done what it had no tool for. */
 export const ANSWERER_MODEL = 'claude-haiku-5-5';
 
-/** Why an answer did not come: the usage limit, or what went wrong. */
-export type Unanswered = { limit: true } | { error: string };
+/** A small, fast model on a harness that answers in the conversation mode. */
+export interface TalkerModel {
+  harness: Harness;
+  /** As the harness takes it: Claude Code's model id, a Codex or Gemini family (its newest model on the machine), an OpenCode model. */
+  model: string;
+  /** Short name for the latency log. */
+  label: string;
+}
 
-/** What answers the owner in the conversation mode: Claude Haiku (`Answerer`) or a fast cloud service (`converse-cloud.ts`). */
+/**
+ * The harnesses' small models, in the order they answer: each the fastest of its harness to its
+ * first word, measured on 2026-12-17 (`scripts/measure-talkers.ts`; median after the first message):
+ * Claude Haiku 0.90 s, Codex Luna 0.75 s, Gemini Hydrogen 1.79 s (Neon 2.46 s, Carbon 8 s).
+ * OpenCode has no model every login reaches; it answers with the owner's own small model where
+ * OpenCode's configuration names one (`small_model`).
+ */
+export const TALKER_MODELS: readonly TalkerModel[] = [
+  { harness: 'claude', model: ANSWERER_MODEL, label: 'Haiku' },
+  { harness: 'codex', model: 'gpt-#-luna', label: 'Codex Luna' },
+  { harness: 'gemini', model: 'gemini-#-hydrogen', label: 'Gemini Hydrogen' },
+];
+
+/** Why an answer did not come: the usage limit, or what went wrong (`status`: a cloud service's HTTP status). */
+export type Unanswered = ({ limit: true } | { error: string }) & { status?: number };
+
+/** What answers the owner in the conversation mode: a harness's small model (`Answerer`), a fast cloud service (`converse-cloud.ts`), or a chain of them (`FallbackAnswerer`). */
 export interface Talker {
   /** Characters read since start: when large, a fresh instance takes over. */
   readonly read: number;
@@ -29,7 +53,7 @@ interface Asked {
 }
 
 export class Answerer implements Talker {
-  readonly label = 'Haiku';
+  readonly label: string;
   private session: AgentSession | undefined;
   private asked: Asked | undefined;
   private failed: Unanswered | undefined;
@@ -42,7 +66,9 @@ export class Answerer implements Talker {
   constructor(
     private runtime: AgentRuntime,
     private system: string,
+    private on: TalkerModel = TALKER_MODELS[0]!,
   ) {
+    this.label = on.label;
     this.start();
   }
 
@@ -51,7 +77,8 @@ export class Answerer implements Talker {
     const session = this.runtime.start({
       cwd: tmpdir(),
       system: this.system,
-      model: ANSWERER_MODEL,
+      harness: this.on.harness,
+      model: this.on.model,
       tools: [],
       talker: true,
       // there is no repository here whose settings anyone would have to trust
@@ -110,5 +137,126 @@ export class Answerer implements Talker {
     this.session = undefined;
     s?.close();
     this.end();
+  }
+}
+
+/** One that may answer in a chain (`FallbackAnswerer`). */
+export interface Backend {
+  label: string;
+  make(): Talker;
+  /** Whether it may answer now: its harness set up, logged in and not at its limit. Asked before each message. */
+  usable?(): boolean;
+}
+
+/** How long a backend that hit its usage limit is left alone, unless it says it is usable again earlier than that is asked. */
+const LIMIT_COOLDOWN_MS = 10 * 60_000;
+/** How long a cloud service is left alone after a rate limit (429). */
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+/** How long one is left alone after an error (a network failure, a 5xx, a session that failed). */
+const ERROR_COOLDOWN_MS = 15_000;
+
+/**
+ * Answers with the first of `backends` that may answer now, and goes on with the next, for the same
+ * message, where one fails before it said a word (its usage limit, a rate limit, a timeout, an
+ * error): the owner hears the answer of the next, not the failure. One that failed is left alone for
+ * a while, then tried again first. One that takes over without having heard what was said since it
+ * last answered hears it first (`seed`: the cards, the open card's text, the last exchanges).
+ */
+export class FallbackAnswerer implements Talker {
+  private talkers: (Talker | undefined)[];
+  private cooldownUntil: number[];
+  /** Exchanges answered, and up to which each backend's talker heard them. */
+  private answered = 0;
+  private heard: number[];
+  private lastLabel: string;
+  private closed = false;
+  private last: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private backends: Backend[],
+    /** Current cards and recent exchanges, prepended for a backend that takes over mid-conversation. */
+    private seed: () => string = () => '',
+    private now: () => number = Date.now,
+    private cooldowns: { limit?: number; rateLimit?: number; error?: number } = {},
+  ) {
+    this.talkers = backends.map(() => undefined);
+    this.cooldownUntil = backends.map(() => 0);
+    this.heard = backends.map(() => 0);
+    this.lastLabel = backends[0]?.label ?? '';
+  }
+
+  get read() {
+    return Math.max(0, ...this.talkers.map((t) => t?.read ?? 0));
+  }
+
+  get label() {
+    return this.lastLabel;
+  }
+
+  /**
+   * The backends to try now, in their order: those not left alone that may answer; where none may,
+   * the first not left alone, else the first, whose failure then says why there is no answer.
+   */
+  private candidates(): number[] {
+    const now = this.now();
+    const rested = this.backends.map((_, i) => i).filter((i) => now >= this.cooldownUntil[i]!);
+    const open = rested.filter((i) => this.backends[i]!.usable?.() ?? true);
+    return open.length ? open : rested.length ? [rested[0]!] : this.backends.length ? [0] : [];
+  }
+
+  private cooldown(failed: Unanswered): number {
+    if ('limit' in failed) return this.cooldowns.limit ?? LIMIT_COOLDOWN_MS;
+    if (failed.status === 401 || failed.status === 403) return Infinity;
+    if (failed.status === 429) return this.cooldowns.rateLimit ?? RATE_LIMIT_COOLDOWN_MS;
+    return this.cooldowns.error ?? ERROR_COOLDOWN_MS;
+  }
+
+  ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<Unanswered | undefined> {
+    const run = this.last.then(async (): Promise<Unanswered | undefined> => {
+      if (this.closed) return undefined;
+      const message = text();
+      if (message === undefined) return undefined;
+      let failed: Unanswered | undefined;
+      for (const i of this.candidates()) {
+        const backend = this.backends[i]!;
+        let talker = this.talkers[i];
+        if (!talker) {
+          talker = this.talkers[i] = backend.make();
+          // a new one has heard nothing; what was said before, the seed tells it
+          this.heard[i] = 0;
+        }
+        const prefix = this.heard[i]! < this.answered ? this.seed() : '';
+        let emitted = false;
+        failed = await talker.ask(by, () => `${prefix}${message}`, (d) => {
+          emitted = true;
+          delta(d);
+        });
+        if (this.closed) return failed;
+        if (!failed) {
+          this.answered++;
+          this.heard[i] = this.answered;
+          this.lastLabel = talker.label ?? backend.label;
+          return undefined;
+        }
+        if (emitted) return failed;
+        this.cooldownUntil[i] = this.now() + this.cooldown(failed);
+        // its session may be broken: a new one takes over once it is tried again
+        talker.close();
+        this.talkers[i] = undefined;
+        console.warn(`conversation: ${backend.label}: ${'error' in failed ? failed.error : 'usage limit'}; another answers`);
+      }
+      return failed;
+    });
+    this.last = run;
+    return run;
+  }
+
+  interrupt(by: object) {
+    for (const t of this.talkers) t?.interrupt(by);
+  }
+
+  close() {
+    this.closed = true;
+    for (const t of this.talkers) t?.close();
   }
 }

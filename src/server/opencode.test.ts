@@ -7,7 +7,7 @@ import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/ag
 import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
-import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
+import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, parseJsonc, PLUGIN, WAIT_REFUSED, smallModelOf } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
 import { gitRepo, IN_SANDBOX, PATIENCE, removeDir, until } from './testing';
@@ -331,6 +331,26 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()).toEqual(['denied: This agent only reads: it changes no file and runs no command.']);
   });
 
+  test('a talker runs as an agent of its own on its system prompt alone, without tools or the sandbox, its text in pieces, and can be cut off', async () => {
+    const s = start({ talker: true, tools: [], system: 'Answer briefly.', model: 'openrouter/deepseek/deepseek-v4.1-flash', sandbox: { available: async () => true, start: () => Promise.reject(new Error('not wanted')) }, withoutSandbox: () => false }, 'stream Hello there');
+    await s.idle(1);
+    expect(s.events.flatMap((e) => (e.type === 'delta' ? [e.text] : []))).toEqual(['Hello ', 'there ']);
+    const config = JSON.parse(s.requests().find((r) => r.method === 'env')!.params.content);
+    expect(config.instructions).toBeUndefined();
+    expect(config.mcp).toBeUndefined();
+    expect(config.default_agent).toBe('obeya-talker');
+    const agent = config.agent['obeya-talker'];
+    expect(agent).toMatchObject({ mode: 'primary', tools: { '*': false }, permission: { '*': 'deny' } });
+    expect(readFileSync(/^\{file:(.+)\}$/.exec(agent.prompt)![1]!, 'utf8')).toBe('Answer briefly.');
+    expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('obeya-talker');
+    expect(s.requests().find((r) => r.method === 'session/set_config_option' && r.params.configId === 'effort')!.params.value).toBe('low');
+    s.session.send('wait');
+    await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 2);
+    s.session.interrupt!();
+    await s.idle(2);
+    expect(s.requests().find((r) => r.method === 'session/cancel')!.params).toEqual({ sessionId: 'ses_1' });
+  });
+
   test('a folder’s watch hears of each call before it runs and after', async () => {
     const seen: string[] = [];
     const watch = { before: async (c: ToolCall) => void seen.push(`before ${c.name} ${String(c.input.file_path ?? c.input.command)}`), after: async (c: ToolCall) => void seen.push(`after ${c.name} ${String(c.input.file_path ?? c.input.command)}`) };
@@ -538,4 +558,10 @@ describe('OpenCode usage limits', () => {
     expect(await opencodeUsage(env).fetch()).toBeNull();
     await expect(opencodeUsage({ ...env, FAKE_OPENCODE_USAGE: 'fail' }).fetch()).rejects.toThrow('usage limits timed out');
   });
+});
+
+test("OpenCode's own small model: the later configuration file's over the earlier's, none where none names one", () => {
+  expect(smallModelOf([null, '{ "small_model": "openrouter/~openai/gpt-luna-latest" }', null])).toBe('openrouter/~openai/gpt-luna-latest');
+  expect(smallModelOf(['{ "small_model": "a/b" }', '{\n  // the fast one\n  "small_model": "c/d",\n}'])).toBe('c/d');
+  expect(smallModelOf(['{ "model": "a/b" }', 'not json'])).toBeUndefined();
 });

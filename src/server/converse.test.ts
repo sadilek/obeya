@@ -819,10 +819,13 @@ test('an order to the Coordinator that would approve and do more is asked for by
 describe('approving, stopping and deleting', () => {
   const asks = async (page: Page, words: string, tag: string) => {
     const n = answerers()[0]!.inbox.length;
+    // a question asked before does not count: a new one does
+    const before = page.of('confirm').length;
+    const ends = page.of('end').length;
     await page.say(words);
     await asked(n + 1);
     write(tag);
-    await until(() => page.of('confirm').at(-1)?.question || page.of('end').length);
+    await until(() => (page.of('confirm').length > before && page.of('confirm').at(-1)?.question) || page.of('end').length > ends);
   };
 
   test('happens after a spoken yes, which no model hears', async () => {
@@ -1067,28 +1070,51 @@ describe('news', () => {
   });
 });
 
-test('the usage limit ends the conversation, and it says so', async () => {
+test('at the usage limit a small model of another harness answers the same words, knowing the cards', async () => {
   const page = await converse();
   await page.say('What is going on?');
   await asked(2);
   answerers()[0]!.emit({ type: 'error', message: 'limit', limit: {} });
   answerers()[0]!.emit({ type: 'idle' });
+  await until(() => answerers().length === 2 && answerers()[1]!.inbox.length);
+  expect(answerers()[0]!.closed).toBe(true);
+  expect(answerers()[1]!.spec).toMatchObject({ harness: 'codex', model: 'gpt-#-luna', tools: [], talker: true });
+  const message = await asked(1);
+  expect(message).toContain('[The cards now:');
+  expect(message).toContain('The owner says: What is going on?');
+  write('@say Nothing much.');
+  await page.says('Nothing much.');
+  // the next words go to it as well, without the cards again
+  await page.say('And now?');
+  expect(await asked(2)).not.toContain('[The cards now:');
+  expect(answerers()).toHaveLength(2);
+});
+
+test('where every harness is at its usage limit the conversation ends, and it says so', async () => {
+  const page = await converse();
+  await page.say('What is going on?');
+  for (const n of [2, 3, 4]) {
+    await until(() => answerers().length === n - 1 && answerers().at(-1)!.inbox.length);
+    answerers().at(-1)!.emit({ type: 'error', message: 'limit', limit: {} });
+    answerers().at(-1)!.emit({ type: 'idle' });
+  }
+  expect(answerers().map((s) => s.spec.harness)).toEqual(['claude', 'codex', 'gemini']);
   await until(() => page.ended);
-  expect(page.said()).toEqual(['Your Claude limit is reached. I’m turning conversation mode off.']);
+  expect(page.said()).toEqual(['The usage limits of every model that can answer are reached. I’m turning conversation mode off.']);
   expect(page.events.at(-1)).toEqual({ type: 'over', why: 'limit' });
 });
 
-test('another failure of the answerer is said, and the conversation goes on with a new one', async () => {
+test('another failure of the answerer has the next harness answer, and where all fail, it is said', async () => {
   const page = await converse();
   await page.say('What is going on?');
   await asked(2);
   answerers()[0]!.close();
+  await until(() => answerers().length === 2 && answerers()[1]!.inbox.length);
+  answerers()[1]!.close();
+  await until(() => answerers().length === 3 && answerers()[2]!.inbox.length);
+  answerers()[2]!.close();
   await until(() => page.said().length);
   expect(page.said()).toEqual(['That did not work just now, please say it again.']);
-  await page.say('What is going on?');
-  await until(() => answerers().length === 2 && answerers()[1]!.inbox.length);
-  write('@say Nothing.');
-  await until(() => page.said().length === 2);
 });
 
 test('a long conversation goes on with a new answerer that knows what was said last', async () => {

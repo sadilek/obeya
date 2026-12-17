@@ -21,7 +21,9 @@
 // - `quota`: the turn fails as for a used-up quota.
 // - `unauthorized`: the turn fails for a missing login.
 // - `costly`: says `done` and reports the turn's tokens.
-// - `wait`: the turn goes on until another prompt comes, which steers it: it says `steered: <text>`.
+// - `stream <words>`: says each word as a piece of its own.
+// - `wait`: the turn goes on until another prompt comes, which steers it: it says `steered: <text>`;
+//   a cancel ends it with `steered: cancelled`.
 // - anything else: says `echo: <text>`.
 //
 // As the CLI: `--version` says 1.5.13; `models` lists Gemini 4 Neon, 3.8 Flash and agy's others,
@@ -213,6 +215,10 @@ async function turn(id: number, sessionId: string, text: string) {
       if (answer.outcome?.optionId === 'allow') say(sessionId, 'ran');
       return end();
     }
+    case 'stream':
+      // the answer in pieces as it is written
+      for (const piece of rest) say(sessionId, `${piece} `);
+      return end();
     case 'quota':
       return fail(-32603, 'RESOURCE_EXHAUSTED: You have exhausted your weekly quota for Gemini models.');
     case 'unauthorized':
@@ -271,6 +277,14 @@ process.stdin.setEncoding('utf8').on('data', (d: string) => {
         void turn(m.id!, m.params.sessionId, text);
         break;
       }
+      case 'session/cancel':
+        // the turn that waits ends as cancelled
+        if (waiting) {
+          const steer = waiting;
+          waiting = undefined;
+          steer('cancelled');
+        }
+        break;
       case 'session/set_config_option':
       case 'session/set_mode':
       case 'session/close':

@@ -73,9 +73,10 @@ import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf, oneLine } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
-import { Answerer, type Talker } from './answerer';
-import { CloudAnswerer, FallbackAnswerer } from './converse-cloud';
-import { converseCloudInUse } from './voice-cloud';
+import { Answerer, FallbackAnswerer, TALKER_MODELS, type Talker, type TalkerModel } from './answerer';
+import { CloudAnswerer } from './converse-cloud';
+import { converseCloudInUse, converseServiceName } from './voice-cloud';
+import { ownSmallModel } from './opencode';
 
 export type { CanvasConfig, RepoConfig };
 
@@ -355,6 +356,7 @@ export class CanvasRuntime {
     const ready = deps.ready ?? (() => true);
     const avail: Availability = { limit: (h) => limits.of(h), ready };
     this.avail = avail;
+    void ownSmallModel().then((m) => (this.opencodeSmall = m), () => {});
     const runtime = (r: AgentRuntime) =>
       withToolNews(
         withSpend(
@@ -1852,12 +1854,28 @@ export class CanvasRuntime {
     if (before.includes(cardId) !== aloud) this.board.setSetting(SAID_ALOUD, JSON.stringify(aloud ? [...before, cardId] : before.filter((c) => c !== cardId)));
   }
 
-  /** The conversation mode's answerer: a configured fast cloud model with Claude Haiku fallback, else Claude Haiku alone. */
+  /**
+   * The conversation mode's answerer: a configured fast cloud service first, then the harnesses'
+   * small models (`TALKER_MODELS`, and OpenCode's own small model where its configuration names
+   * one), each where its harness is set up, logged in and not at its limit.
+   */
   answerer(system: string, seed?: () => string): Talker {
-    const claude = () => new Answerer(this.deps.runtime, system);
     const cloud = converseCloudInUse(this.deps.home);
-    return cloud ? new FallbackAnswerer(new CloudAnswerer(cloud, system), claude, seed) : claude();
+    const small = this.opencodeSmall;
+    // looked at again for the next conversation
+    void ownSmallModel().then((m) => (this.opencodeSmall = m), () => {});
+    const models: TalkerModel[] = [...TALKER_MODELS, ...(small ? [{ harness: 'opencode' as const, model: small, label: `OpenCode ${small}` }] : [])];
+    return new FallbackAnswerer(
+      [
+        ...(cloud ? [{ label: converseServiceName(cloud), make: () => new CloudAnswerer(cloud, system) }] : []),
+        ...models.map((m) => ({ label: m.label, make: () => new Answerer(this.deps.runtime, system, m), usable: () => this.avail.ready(m.harness) && !this.avail.limit(m.harness) })),
+      ],
+      seed,
+    );
   }
+
+  /** OpenCode's own small model (`ownSmallModel`), as last looked at. */
+  private opencodeSmall: string | undefined;
 
   /** A conversation begins on the canvas; what it returns ends it. */
   converse(listener: Listener): () => void {

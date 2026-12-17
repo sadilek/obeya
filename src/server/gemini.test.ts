@@ -177,6 +177,25 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.requests().find((r) => r.method === 'session/new')!.params.mcpServers).toEqual([]);
   });
 
+  test('a talker runs in the default mode with the least thinking, is refused every tool, says its text in pieces, and can be cut off', async () => {
+    const s = start({ talker: true, tools: [], model: 'gemini-#-neon' }, 'stream Hello there');
+    await until(() => s.idles() === 1);
+    expect(s.events.flatMap((e) => (e.type === 'delta' ? [e.text] : []))).toEqual(['Hello ', 'there ']);
+    expect(s.requests().find((r) => r.method === 'session/set_mode')!.params.modeId).toBe('default');
+    expect(s.requests().filter((r) => r.method === 'session/set_config_option').map((r) => [r.params.configId, r.params.value])).toEqual([
+      ['model', 'gemini-4-neon'],
+      ['thought_level', 'low'],
+    ]);
+    s.session.send('run echo no');
+    await until(() => s.idles() === 2);
+    expect(s.texts().at(-1)).toBe('denied: You have no tools here: answer in words alone.');
+    s.session.send('wait');
+    await until(() => s.requests().filter((r) => r.method === 'session/prompt').length === 3);
+    s.session.interrupt!();
+    await until(() => s.idles() === 3);
+    expect(s.requests().find((r) => r.method === 'session/cancel')!.params).toEqual({ sessionId: 'session-1' });
+  });
+
   test('a folder’s watch hears of each call before it runs and after', async () => {
     const seen: string[] = [];
     const watch = { before: async (c: ToolCall) => void seen.push(`before ${c.name} ${String(c.input.file_path ?? c.input.command)}`), after: async (c: ToolCall) => void seen.push(`after ${c.name} ${String(c.input.file_path ?? c.input.command)}`) };

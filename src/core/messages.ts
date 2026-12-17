@@ -93,7 +93,7 @@ const de = {
     agreed: 'Gut, mache ich.',
     failed: 'Das ging leider nicht.',
     again: 'Das hat gerade nicht geklappt, sag es bitte noch einmal.',
-    limit: 'Dein Claude-Limit ist erreicht. Ich schalte den Gesprächsmodus aus.',
+    limit: 'Die Nutzungslimits aller Modelle, die antworten können, sind erreicht. Ich schalte den Gesprächsmodus aus.',
     changed: (title: string) => `An „${title}“ hat sich gerade etwas geändert, deshalb habe ich nichts getan.`,
     /** The question before approving, stopping or deleting, what is said once it is done, and why it cannot be. */
     ask: {
@@ -827,7 +827,7 @@ const en: Messages = {
     agreed: 'All right, doing it.',
     failed: 'That did not work, sorry.',
     again: 'That did not work just now, please say it again.',
-    limit: 'Your Claude limit is reached. I’m turning conversation mode off.',
+    limit: 'The usage limits of every model that can answer are reached. I’m turning conversation mode off.',
     changed: (title: string) => `Something just changed on “${title}”, so I did nothing.`,
     ask: {
       approve: (t: string) => `Shall I really approve “${t}”?`,
