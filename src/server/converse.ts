@@ -6,7 +6,7 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { brokenOff, type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -71,7 +71,7 @@ You are fast, not powerful: you know only the list of cards that comes with the 
 @obeya — the owner wants something of Obeya: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember, or an answer that takes looking up. Write the tag and nothing else: Obeya reads their words, and its confirmation is spoken.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm. With no card that fits, use @say and ask which one.
 @undo — the owner takes back what was last passed on. Nothing else after it.
-@wait — the words break off in the middle of a sentence: the owner is thinking, and goes on in a moment. Nothing else after it.
+@wait — the words break off in the middle of a sentence: the owner is thinking, and goes on in a moment. The speech recognition ends what it heard before each pause with a full stop, finished or not: words that cannot stand on their own ("When the live mode is on.", "Tell the new task that it shall analyze") are @wait, not a question back. The server then joins the rest to them. Nothing else after it.
 @none — the words were clearly not for you (talk with somebody else in the room, a thinking noise). Nothing else after it.
 
 After the tag, on the same line, comes what is spoken:
@@ -79,6 +79,8 @@ After the tag, on the same line, comes what is spoken:
 - the first sentence carries the answer in at most eight words; details come after it;
 - the cards' texts may be in another language: say what they mean in yours, and keep the cards' titles as they are;
 - only what the list says. How long something will still take you do not know.
+
+Words that go on from what the owner said just before ("And when I switch the canvas …", "conversations we had so far …") finish that thought: read them together with it, and answer or tag the whole.
 
 Messages in [brackets] come from the server, not from the owner. [event] tells of something that happened: tell the owner with @say in one or two sentences, beginning with the card's title where it names one, and what it needs of them.`;
 
@@ -110,6 +112,8 @@ interface Turn {
   complete: () => void;
   /** It broke off in the middle of a sentence. */
   half?: true;
+  /** So plainly that the answerer never read it. */
+  unasked?: true;
   /** The language its words are in, where they tell one. */
   language?: Language;
   /** The answerer has it. */
@@ -411,7 +415,8 @@ export class Conversation implements Listener {
     const goesOn = !!before?.text && !before.out && !before.said.length && before.focus.card === focus.card && before.focus.project === focus.project && (!before.over || (!!before.half && began - before.ended < REST_MS));
     if (goesOn) {
       text = `${before.text} ${said}`;
-      note = '[They went on speaking before you answered; this replaces what they said last]\n';
+      // what you never read replaces nothing
+      if (!before.unasked) note = '[They went on speaking before you answered; this replaces what they said last]\n';
     }
     const t = (draft.made = this.make(text, focus, ended, began, how.heard ?? 0));
     t.marks.heard = heardAt;
@@ -569,6 +574,13 @@ export class Conversation implements Listener {
         this.maybeAcceptLikely(draft);
       }
       if (await t.gate) await this.act(t, { to: 'undo' });
+      return;
+    }
+    // nor do words that plainly break off mid-sentence: whatever a model made of them, the rest is to come
+    if (brokenOff(t.text)) {
+      t.unasked = true;
+      if (draft) draft.route = { to: 'wait' };
+      if (await t.gate) await this.act(t, { to: 'wait' });
       return;
     }
     await this.answer(

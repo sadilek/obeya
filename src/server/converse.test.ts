@@ -566,6 +566,21 @@ describe('what the owner says', () => {
     expect(page.of('heard').at(-1)!.text).toBe('The export should use semicolons.');
   });
 
+  test('that plainly broke off is neither answered nor passed on, and the rest is joined to it', async () => {
+    const page = await converse();
+    await page.say('Tell that new task that it shall analyze the');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual([]);
+    expect(answerers().at(-1)!.inbox).toHaveLength(1);
+    expect(canvas.board.snapshot().talk).toEqual([]);
+    await page.say('conversations we had so far.', {}, { length: -5000 });
+    const message = await asked(2);
+    expect(message).toContain(': Tell that new task that it shall analyze the conversations we had so far.');
+    // it never read the first half, so nothing was replaced
+    expect(message).not.toContain('went on speaking');
+    expect(page.of('heard').at(-1)!.text).toBe('Tell that new task that it shall analyze the conversations we had so far.');
+  });
+
   test('is not joined to words that were for somebody else', async () => {
     const page = await converse();
     await page.say('Coffee for me, please');

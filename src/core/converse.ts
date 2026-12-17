@@ -146,6 +146,30 @@ const DANGLING = new Set([
 ]);
 
 /**
+ * Words no sentence ends on, though the speech recognition puts a full stop after them where the
+ * owner paused to think ("Tell the new task that it shall analyze the."). Left out: those that end
+ * one now and then ("Schalt es ein.", "Plan A.", "Ist gut, oder?").
+ */
+const NEVER_LAST = new Set([
+  'the', 'and', 'because', 'my', 'your', 'our', 'their', 'uh', 'um', 'uhm', 'erm',
+  'und', 'weil', 'dass', 'ob', 'eine', 'einen', 'einem', 'einer', 'eines', 'des', 'mein', 'meine', 'meinen', 'meinem', 'meiner', 'dein', 'deine', 'deinen', 'deinem', 'deiner', 'äh', 'ähm',
+]);
+/** And those that end none where the speech recognition put no full stop after them either. */
+const UNFINISHED = new Set(['a', 'or', 'but', 'if', 'than', 'oder', 'aber', 'wenn', 'als']);
+
+/**
+ * Whether the owner plainly broke off in the middle of a sentence, so sure that no model needs to
+ * tell: the rest is still to come, and nothing is to be answered or passed on before it.
+ */
+export function brokenOff(text: string): boolean {
+  const s = text.trim();
+  if (/[?!]["“”»)]?$/.test(s)) return false;
+  const last = words(s).at(-1);
+  if (!last) return false;
+  return NEVER_LAST.has(last) || (!/[.…]["“”»)]?$/.test(s) && UNFINISHED.has(last));
+}
+
+/**
  * Whether a transcribed utterance looks like a finished sentence or short answer, so Obeya may
  * begin speaking after the short silence threshold instead of waiting the full pause.
  */

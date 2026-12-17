@@ -410,7 +410,11 @@ owner goes on before anything was said or passed on, both halves are read as one
 is lost while an answer is slow; said about another card, the new words stand for themselves, and
 the earlier ones go out first, to the card they were about. To words that break off in the middle
 of a sentence Obeya says nothing, and what follows within 15 s is joined to them; words that were
-for somebody else are never joined to an instruction, since an agent would read them.
+for somebody else are never joined to an instruction, since an agent would read them. The speech
+recognition ends every stretch of speech with a full stop, finished or not, so the answerer is told
+to judge by the words ("When the live mode is on." is not finished). Words that end on one no
+sentence ends on ("the", "and", "dass", "eine"; "or", "aber" and the like where no full stop
+follows) are taken as broken off without asking the answerer at all.
 
 The owner can cut in: Obeya falls silent at the first sign of speech, goes on from there after a
 cough or words that were nobody's, and drops the rest after words meant for it. The answerer hears
@@ -651,6 +655,12 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   0.7 s even when recognition, model and speech synthesis finished sooner. Accepting early only when
   both punctuation/grammar and the answerer's tag agree the sentence is complete keeps mid-sentence
   pauses safe while cutting latency on finished questions and spoken confirmations ("Yes", "Undo").
+- **Plainly broken-off words wait for the rest without asking a model** (2026-12-17). The fast cloud
+  answerer passed "Tell that new task that it shall analyze the" on to the Coordinator, which asked
+  back what was meant, though both had the conversation before; the fragment, not missing history,
+  was the fault. A short list of words no sentence ends on decides alone; what only the meaning
+  tells ("When the live mode is on.") stays with the answerer. Rejected: a longer pause before
+  every answer, which slows down every finished sentence for the sake of a few unfinished ones.
 - **Optional fast OpenAI-compatible cloud answerer (Cerebras, Groq, or custom) with automatic
   Claude Haiku fallback** (owner, 2026-12-17): Claude Haiku 5.5 alone takes ~0.74 s to its first
   word (~0.84 s to its first sentence), making a 50% reduction from 1.4 s impossible without a

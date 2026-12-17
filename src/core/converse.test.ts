@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
+import { brokenOff, markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -89,6 +89,20 @@ describe('sentenceComplete', () => {
   test('waits on unfinished utterances, dangling connectors, and ellipses', () => {
     for (const s of ['', 'Welche Karten warten', 'Leg eine neue Aufgabe an für.', 'Starte die Karte und.', 'Create a task for.', 'Also...', 'Hmm…']) {
       expect(sentenceComplete(s)).toBe(false);
+    }
+  });
+});
+
+describe('brokenOff', () => {
+  test('knows words no sentence ends on, with the full stop the speech recognition puts after a pause', () => {
+    for (const s of ['Tell that new task that it shall analyze the', 'Tell that new task that it shall analyze the.', 'Create a card for the export and', 'Sag dem Agenten, dass', 'Das betrifft eine.', 'Use a', 'Leg sie an, aber', 'Ähm.']) {
+      expect(brokenOff(s)).toBe(true);
+    }
+  });
+
+  test('leaves what may be finished to the answerer', () => {
+    for (const s of ['When the live mode is on.', 'Schalt es ein.', 'Take plan A.', 'Ist gut, oder?', 'And?', 'Und?', 'Create a task for', 'Yes, but.', '']) {
+      expect(brokenOff(s)).toBe(false);
     }
   });
 });
