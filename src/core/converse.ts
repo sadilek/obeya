@@ -28,8 +28,12 @@ export type ConverseEvent =
   | { type: 'sent'; turn: number; title?: string }
   /** Obeya waits for a yes to `question`; null once it no longer does. */
   | { type: 'confirm'; question: string | null }
-  /** A sentence of Obeya's; without `wav` the voice failed on it. `clip` counts them. */
-  | { type: 'audio'; turn: number; clip: number; text: string; wav?: string }
+  /**
+   * A sentence of Obeya's; without `wav` the voice failed on it. `clip` counts them. `hold`: it only
+   * bridges the wait for what follows ("One moment, I'll see to it."), which the page's own "One
+   * moment." did already where it played in this turn.
+   */
+  | { type: 'audio'; turn: number; clip: number; text: string; wav?: string; hold?: true }
   /** Obeya has said all it says in this turn. */
   | { type: 'end'; turn: number }
   /** The owner asked to see the card `card` (its id): the page opens it; null closes the open one. */

@@ -517,7 +517,11 @@ yes is awaited: an agent's question, a handover, a landing, an agent's reply to 
 it aloud, the answer to a question that was looked up. Several wait in line, the newest of each
 card.
 
-When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.".
+When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.". A
+turn bridges the wait once: where "One moment." was said, what the turn then says only to bridge
+the wait for the Coordinator ("One moment, I'll see to it." as words go to it, the quick model's
+"Let me check the plan." as a question does) is neither spoken nor shown in the panel; what the
+Coordinator answers follows as ever.
 
 #### A spoken yes
 
@@ -770,6 +774,13 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   which changes by the minute, would be sent anew with nearly every one.
 - **"One moment." only after 2 s** (owner, 2026-12-16). Rejected: at once after each sentence, which
   delayed the answer by 0.15 s, as it waited for the sound to end; a setting for it.
+- **One sentence that bridges the wait per turn** (2026-12-17): in the owner's conversations, three
+  of eight requests for the Coordinator were answered after 2.9 to 3.5 s, and each was heard as
+  "One moment." followed at once by "One moment, I'll see to it.". The page leaves the second unsaid
+  (the server marks such sentences), as only the page knows whether its "One moment." played, and
+  in which turn. Rejected: shortening the second to "I'll see to it." (still two sentences that
+  only say an answer is coming); the server keeping them back once told of "One moment." (a
+  sentence already on its way would still sound).
 - **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"
   for approving as well (words misheard while the owner looks away would land work).
 - **A proportion learned from the echo tells Obeya's voice from the owner's** (2026-12-16).

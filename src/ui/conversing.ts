@@ -112,6 +112,8 @@ export class Conversing {
   private ends = new Map<number, number>();
   private bridge?: { text: string; buffer: AudioBuffer };
   private bridging?: { turn: number; timer: ReturnType<typeof setTimeout> };
+  /** The turn in which "One moment." was said: what of it only bridges the wait goes unsaid. */
+  private bridged = 0;
 
   constructor(
     /** The canvas it speaks about. */
@@ -280,6 +282,7 @@ export class Conversing {
         this.player.reset();
         this.player.resume('speech');
         this.endBridge();
+        this.bridged = 0;
         this.set({ ...FRESH, held: this.view.held });
         if (this.moving) {
           this.moving = false;
@@ -356,6 +359,8 @@ export class Conversing {
       return;
     }
     if (e.type === 'audio') {
+      // a second "One moment" right after the first: it neither sounds nor stands in the panel, but counts as over
+      if (e.hold && e.turn === this.bridged) return this.player.add({ turn: e.turn, clip: e.clip, text: e.text, buffer: null });
       const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
       this.set(after(this.view, e));
       return this.player.add({ turn: e.turn, clip: e.clip, text: e.text, buffer });
@@ -396,6 +401,7 @@ export class Conversing {
       () => {
         if (!this.bridge || this.held || this.utterances.on || this.player.busy) return;
         this.player.add({ turn: 0, clip: 0, ...this.bridge });
+        this.bridged = turn;
       },
       Math.max(0, this.lastEnd + BRIDGE_MS - performance.now()),
     );

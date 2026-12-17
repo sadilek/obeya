@@ -780,6 +780,8 @@ describe('an order to the Coordinator', () => {
     write('@obeya');
     await until(() => page.said().length);
     expect(page.said()).toEqual(['One moment, I’ll see to it.']);
+    // it only bridges the wait: where the page said "One moment." already, it stays unsaid
+    expect(page.of('audio').map((e) => e.hold)).toEqual([true]);
     await decides('act', { actions: [card], confirm: 'New task “Excel”.' });
     expect(coordinator().inbox[0]).toContain('in the conversation mode');
     await until(() => notices.length);
@@ -868,6 +870,8 @@ describe('a question the answerer cannot answer well', () => {
     coordinator().emit({ type: 'idle' });
     await page.says('The fix is on its way.');
     expect(page.said()).toEqual(['Let me find out.', 'The search.', 'It reads every row twice.', 'The fix is on its way.']);
+    // only what the answerer says while the Coordinator finds out bridges the wait
+    expect(page.of('audio').map((e) => e.hold ?? false)).toEqual([true, false, false, false]);
     expect(canvas.board.items()).toEqual([]);
     expect(notices).toEqual([]);
     // it stands in the sheet as the Coordinator's answer, once
@@ -886,6 +890,7 @@ describe('a question the answerer cannot answer well', () => {
     await asked(2);
     write('@ask');
     await page.says('One moment, I’ll see to it.');
+    expect(page.of('audio').at(-1)!.hold).toBe(true);
     await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
     expect(coordinator().inbox[0]).toContain('as a question');
   });

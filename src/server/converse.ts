@@ -635,6 +635,12 @@ export class Conversation implements Listener {
     if (t.text) console.log(`conversation on ${this.c.id}, turn ${t.n}: “${t.text}”${reply ? ` → “${reply}”` : ''}${t.cancelled ? ' (cut off)' : ''}`);
   }
 
+  /** Says that the Coordinator takes the owner's words on, and ends the turn: its answer follows by itself. */
+  private async holdOn(t: Turn) {
+    void this.say(t, this.lines.toObeya, true, true);
+    await this.finish(t);
+  }
+
   /** Says `text`, if any, and ends the turn once everything in it is spoken. */
   private async finish(t: Turn, ...text: string[]) {
     for (const s of text) void this.say(t, s);
@@ -765,7 +771,7 @@ export class Conversation implements Listener {
         this.send({ type: 'sent', turn: t.n });
         void this.command(t);
         t.go();
-        await this.finish(t, this.lines.toObeya);
+        await this.holdOn(t);
       }
     }
     return false;
@@ -855,7 +861,8 @@ export class Conversation implements Listener {
         bridged = true;
         t.marks.sentence ??= Date.now();
       }
-      for (const s of done) void this.say(t, s, spoken);
+      // a question passed on: what it says meanwhile only bridges the wait for the Coordinator's answer
+      for (const s of done) void this.say(t, s, spoken, taken?.to === 'ask');
     };
     const failed = await this.answerer.ask(
       t,
@@ -893,7 +900,8 @@ export class Conversation implements Listener {
     if (!spoken) return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
     const sure = await spoken;
     // a question passed on with no words of its own: the owner hears that it was
-    await this.finish(t, ...(sure && taken?.to === 'ask' && !bridged && !t.cancelled ? [this.lines.toObeya] : []));
+    if (sure && taken?.to === 'ask' && !bridged && !t.cancelled) await this.holdOn(t);
+    else await this.finish(t);
   }
 
   private async unanswered(t: Turn, failed: Unanswered) {
@@ -986,9 +994,10 @@ export class Conversation implements Listener {
 
   /**
    * Speaks `text` after what is being spoken; nothing of it once the turn is cancelled or `when` says
-   * no. Settles with the seconds it takes, once it is on its way.
+   * no. `hold`: it only bridges the wait (see the `audio` event). Settles with the seconds it takes,
+   * once it is on its way.
    */
-  private say(t: Turn, text: string, when: Promise<boolean> | boolean = true): Promise<number> {
+  private say(t: Turn, text: string, when: Promise<boolean> | boolean = true, hold = false): Promise<number> {
     const sound = t.sound.then(() =>
       t.cancelled || this.closed
         ? undefined
@@ -1000,11 +1009,11 @@ export class Conversation implements Listener {
     t.sound = sound;
     // made into sound before it is sure that it will be said; its place in the line it takes only then,
     // as what it waits for may have to be said first
-    if (typeof when !== 'boolean') return when.then((sure) => (sure ? this.sayNext(t, text, sound) : 0));
-    return when ? this.sayNext(t, text, sound) : Promise.resolve(0);
+    if (typeof when !== 'boolean') return when.then((sure) => (sure ? this.sayNext(t, text, sound, hold) : 0));
+    return when ? this.sayNext(t, text, sound, hold) : Promise.resolve(0);
   }
 
-  private sayNext(t: Turn, text: string, sound: Promise<string | undefined>): Promise<number> {
+  private sayNext(t: Turn, text: string, sound: Promise<string | undefined>, hold: boolean): Promise<number> {
     const said = this.speaking.then(async () => {
       const wav = await sound;
       if (t.cancelled || this.closed) return 0;
@@ -1013,7 +1022,7 @@ export class Conversation implements Listener {
       t.clip = this.clips + 1;
       t.marks.sent ??= Date.now();
       this.told = Date.now();
-      this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}) });
+      this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}), ...(hold ? { hold: true as const } : {}) });
       return wav ? wavSeconds(wav) : 0;
     });
     this.speaking = said;
