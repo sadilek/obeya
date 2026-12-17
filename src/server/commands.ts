@@ -195,6 +195,11 @@ export interface Input {
    * (`GRAVE`) waits for a spoken yes (`CommanderOptions.aloud`), and the rest is told by voice.
    */
   aloud?: true;
+  /**
+   * With `aloud`: the conversation mode's quick answerer passed the words on as a question, for the
+   * Coordinator to answer (reply, look_up) and not to act on, so that a misheard question changes nothing.
+   */
+  question?: true;
   /** The place in the open card's demo video the words are about; only its agent hears of it. */
   spot?: SpotInput;
   /** When the owner said the words, read only now since the usage limit held them (ISO time). */
@@ -1723,6 +1728,9 @@ export class Commander {
         ...(input.forwarded && focus.card ? { from: focus.card } : {}),
         finish: (commands, confirm, lookUp, more) => {
           if (decided) return 'Already decided.';
+          // a question changes nothing: misheard, it would do what nobody asked for
+          if (input.question && (commands.length || lookUp?.then || more?.wish))
+            return 'Nothing recorded: these words came to you as a question, and nothing is done for them. Answer with reply, or with look_up where it needs reading; where they ask for something to be done after all, say in the reply what you would do.';
           decided = true;
           decide({ commands, confirm: confirm.trim(), ...(lookUp ? { lookUp } : {}), ...more });
           return 'Done. End your turn now.';
@@ -1912,7 +1920,13 @@ export class Commander {
             // in reply to a message of the open card's conversation, or of the sheet
             (focused ? replyNote(this.o.board.quoted(focused.id, input.replyTo), 'coordinator') : focus.card ? '' : talkReplyNote(this.o.board.sheet.quote(input.replyTo))).trim(),
           ].filter(Boolean)),
-      ...(input.aloud ? ['They said it in the conversation mode: your confirm or reply is read out to them, so write it as one says it, in one or two short sentences without markdown or card numbers. Before anything like an approval, a stop or a deletion happens, Obeya itself asks them for a yes after your confirm: word that as what you are about to do, and ask nothing.'] : []),
+      ...(input.aloud && input.question
+        ? [
+            "They said it in the conversation mode, and Obeya's quick voice there passed it on to you as a question it could not answer well itself: answer it with reply, or with look_up where it needs reading. It is read out to them a few seconds after they asked, and the talk may have gone on meanwhile: so its first words say that you looked and what it answers, as one says it in conversation when coming back to a question (“I checked why the export needs a byte order mark: …”), and write it as one says it, in up to three short sentences without markdown or card numbers. It goes to you as a question only: where the words ask for something to be done after all, say in your reply what you would do, and they ask for it.",
+          ]
+        : input.aloud
+          ? ['They said it in the conversation mode: your confirm or reply is read out to them, so write it as one says it, in one or two short sentences without markdown or card numbers. Before anything like an approval, a stop or a deletion happens, Obeya itself asks them for a yes after your confirm: word that as what you are about to do, and ask nothing.']
+          : []),
       ...(input.heldSince
         ? [
             input.heldByOutage

@@ -4,11 +4,23 @@
 // in or at its limit, a small model of another answers instead (`FallbackAnswerer`).
 
 import { tmpdir } from 'node:os';
-import type { Harness } from '../core/agents';
+import { type Harness, modelName } from '../core/agents';
 import type { AgentRuntime, AgentSession } from './runtime';
 
 /** Named in full: the short name "haiku" still gave Haiku 4.5, which claimed to have done what it had no tool for. */
 export const ANSWERER_MODEL = 'claude-haiku-5-5';
+/** It, as the answerer names itself to the owner. */
+export const ANSWERER_NAME = `Claude ${modelName(ANSWERER_MODEL)}`;
+
+/**
+ * What an answerer is told of itself, so that it does not make it up when asked: the model it runs
+ * on, the one that answers in its place while it is at its rate limit, or the one it stands in for.
+ */
+export interface AnswererSelf {
+  model: string;
+  standIn?: string;
+  standsInFor?: string;
+}
 
 /** A small, fast model on a harness that answers in the conversation mode. */
 export interface TalkerModel {

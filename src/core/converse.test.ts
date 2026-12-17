@@ -7,6 +7,9 @@ test('a reply says with its tag where the words go, once enough of it is there',
   expect(routeOf('@say Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
   expect(routeOf('@say — Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
   expect(routeOf('@agent', true)).toEqual({ route: { to: 'agent' }, rest: '' });
+  expect(routeOf('@ask Let me check the plan.', false)).toEqual({ route: { to: 'ask' }, rest: 'Let me check the plan.' });
+  expect(routeOf('@ask', true)).toEqual({ route: { to: 'ask' }, rest: '' });
+  expect(routeOf('@ask', false)).toBeNull();
   // a number may still go on
   expect(routeOf('@approve K1', false)).toBeNull();
   expect(routeOf('@approve K12\n', false)).toEqual({ route: { to: 'approve', card: 12 }, rest: '' });

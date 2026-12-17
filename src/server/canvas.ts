@@ -73,7 +73,7 @@ import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf, oneLine } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
-import { Answerer, FallbackAnswerer, TALKER_MODELS, type Talker, type TalkerModel } from './answerer';
+import { Answerer, ANSWERER_NAME, type AnswererSelf, type Backend, FallbackAnswerer, TALKER_MODELS, type Talker, type TalkerModel } from './answerer';
 import { CloudAnswerer } from './converse-cloud';
 import { converseCloudInUse, converseServiceName } from './voice-cloud';
 import { ownSmallModel } from './opencode';
@@ -1857,19 +1857,27 @@ export class CanvasRuntime {
   /**
    * The conversation mode's answerer: a configured fast cloud service first, then the harnesses'
    * small models (`TALKER_MODELS`, and OpenCode's own small model where its configuration names
-   * one), each where its harness is set up, logged in and not at its limit.
+   * one), each where its harness is set up, logged in and not at its limit. Each is told what it
+   * runs on, and the first which one stands in for it, the others which one they stand in for.
    */
-  answerer(system: string, seed?: () => string): Talker {
+  answerer(system: (self: AnswererSelf) => string, seed?: () => string): Talker {
     const cloud = converseCloudInUse(this.deps.home);
     const small = this.opencodeSmall;
     // looked at again for the next conversation
     void ownSmallModel().then((m) => (this.opencodeSmall = m), () => {});
     const models: TalkerModel[] = [...TALKER_MODELS, ...(small ? [{ harness: 'opencode' as const, model: small, label: `OpenCode ${small}` }] : [])];
+    const chain: (Omit<Backend, 'make'> & { name: string; make: (self: AnswererSelf) => Talker })[] = [
+      ...(cloud ? [{ label: converseServiceName(cloud), name: `${cloud.model} on ${converseServiceName(cloud)}`, make: (self: AnswererSelf) => new CloudAnswerer(cloud, system(self)) }] : []),
+      ...models.map((m) => ({ label: m.label, name: m.harness === 'claude' ? ANSWERER_NAME : m.label, usable: () => this.avail.ready(m.harness) && !this.avail.limit(m.harness), make: (self: AnswererSelf) => new Answerer(this.deps.runtime, system(self), m) })),
+    ];
+    const selfOf = (i: number): AnswererSelf => {
+      const model = chain[i]!.name;
+      if (i > 0) return { model, standsInFor: chain[0]!.name };
+      const next = chain.slice(1).find((b) => b.usable?.() ?? true);
+      return next ? { model, standIn: next.name } : { model };
+    };
     return new FallbackAnswerer(
-      [
-        ...(cloud ? [{ label: converseServiceName(cloud), make: () => new CloudAnswerer(cloud, system) }] : []),
-        ...models.map((m) => ({ label: m.label, make: () => new Answerer(this.deps.runtime, system, m), usable: () => this.avail.ready(m.harness) && !this.avail.limit(m.harness) })),
-      ],
+      chain.map((b, i) => ({ ...b, make: () => b.make(selfOf(i)) })),
       seed,
     );
   }

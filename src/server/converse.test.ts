@@ -6,6 +6,7 @@ import type { ConverseEvent } from '../core/converse';
 import type { Notice } from '../core/types';
 import { CanvasRuntime } from './canvas';
 import { type ConverseDeps, type Conversation, Conversations } from './converse';
+import { ROUTE_CASES, type RouteCardKey, type RouteCase } from './converse-routes';
 import { NoUv, type Speaker } from './converse-voice';
 import type { Focus } from './commands';
 import { Store } from './db';
@@ -844,6 +845,118 @@ describe('an order to the Coordinator', () => {
   });
 });
 
+describe('a question the answerer cannot answer well', () => {
+  test('goes to the Coordinator as a question; the conversation goes on, and its answer is spoken once it comes', async () => {
+    const page = await converse();
+    await page.say('Why is the export so slow?');
+    await asked(2);
+    write('@ask Let me find out.');
+    await page.says('Let me find out.');
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    expect(coordinator().inbox[0]).toContain('passed it on to you as a question');
+    expect(coordinator().inbox[0]).toContain('Why is the export so slow?');
+    // nothing is done for a question, whatever the Coordinator makes of it
+    expect(coordinator().call('act', { actions: [{ do: 'new_card', title: 'Faster export', body: 'Make it faster.' }], confirm: 'New task.' })).toContain('Nothing recorded');
+    expect(coordinator().call('look_up', { question: 'Which rows are read twice?', then: 'Make a task for each.', confirm: 'I’ll look.' })).toContain('Nothing recorded');
+    expect(coordinator().call('act', { actions: [{ do: 'wish', text: 'Faster exports.' }], confirm: 'Noted.' })).toContain('Nothing recorded');
+    // meanwhile the owner talks on
+    await page.say('And what is planned?');
+    await asked(3);
+    write('@say The search.');
+    await page.says('The search.');
+    coordinator().call('reply', { confirm: 'It reads every row twice. The fix is on its way.' });
+    coordinator().emit({ type: 'idle' });
+    await page.says('The fix is on its way.');
+    expect(page.said()).toEqual(['Let me find out.', 'The search.', 'It reads every row twice.', 'The fix is on its way.']);
+    expect(canvas.board.items()).toEqual([]);
+    expect(notices).toEqual([]);
+    // it stands in the sheet as the Coordinator's answer, once
+    expect(canvas.board.snapshot().talk.map((x) => [x.said, x.reply])).toEqual([
+      ['Why is the export so slow?', 'It reads every row twice. The fix is on its way.'],
+      ['And what is planned?', 'The search.'],
+    ]);
+    // the answerer knows the answer for what the owner asks next
+    await page.say('Twice?');
+    expect(await asked(4)).toContain('It reads every row twice.');
+  });
+
+  test('passed on with no words of the answerer’s, it is said that it was', async () => {
+    const page = await converse();
+    await page.say('How does the undo window work?');
+    await asked(2);
+    write('@ask');
+    await page.says('One moment, I’ll see to it.');
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    expect(coordinator().inbox[0]).toContain('as a question');
+  });
+
+  test('the answerer knows what it runs on and how fast it was', async () => {
+    const page = await converse();
+    expect(answerers()[0]!.spec.system).toContain('you run on Claude Haiku 5.5');
+    expect(answerers()[0]!.spec.system).toContain('to the Coordinator, the same full model that answers in the side panel');
+    await page.say('Hello');
+    await asked(2);
+    write('@say Hi.');
+    await page.says('Hi.');
+    await page.talk!.signal({ type: 'sounded', turn: page.of('heard').at(-1)!.turn, ms: 950 });
+    // not with every message: only when it asks
+    await page.say('How fast is this?');
+    expect(await asked(3)).not.toContain('How long the owner waited');
+    write('@speed');
+    expect(await asked(4)).toMatch(/\[How long the owner waited for your last answers, .*: 0\.95 s \(of it \d\.\d\d s for Haiku to begin writing\)\. /);
+  });
+});
+
+describe('the routing eval, through the fake answerer', () => {
+  /** What the answerer writes for a route, and what then shows that the words went there. */
+  const routes: Record<string, { reply: (n?: number) => string; went: (page: Page, c: RouteCase, ids: Record<RouteCardKey, { id: string; worker?: FakeSession }>) => Promise<unknown> }> = {
+    say: { reply: () => '@say Sure.', went: (page) => page.says('Sure.') },
+    ask: {
+      reply: () => '@ask Let me check.',
+      went: async (page, c) => {
+        await page.says('Let me check.');
+        await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+        expect(coordinator().inbox[0]).toContain('as a question');
+        expect(coordinator().inbox[0]).toContain(c.said);
+      },
+    },
+    obeya: {
+      reply: () => '@obeya',
+      went: async (_page, c) => {
+        await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+        expect(coordinator().inbox[0]).toContain(c.said);
+        expect(coordinator().inbox[0]).not.toContain('as a question');
+      },
+    },
+    agent: {
+      reply: () => '@agent',
+      went: async (page, c, ids) => (await page.says('Passed on.'), expect(canvas.board.events(ids[c.open!].id).some((e) => e.author === 'owner' && e.text === c.said)).toBe(true)),
+    },
+    approve: { reply: (n) => `@approve K${n}`, went: (page) => until(() => page.of('confirm').some((e) => e.question)) },
+    open: { reply: (n) => `@open K${n} Here it is.`, went: async (page, c, ids) => (await page.says('Here it is.'), expect(page.of('open')).toEqual([{ type: 'open', card: ids[c.card!].id }])) },
+    usage: { reply: () => '@usage', went: async () => expect(await asked(3)).toContain('The usage of the subscription') },
+    read: { reply: (n) => `@read K${n}`, went: async () => expect(await asked(3)).toContain('as you asked') },
+    speed: { reply: () => '@speed', went: async () => expect(await asked(3)).toContain('No answer of yours was measured yet') },
+    wait: { reply: () => '@wait', went: async (page) => (await until(() => page.of('end').length), expect(page.said()).toEqual([])) },
+    none: { reply: () => '@none', went: async (page) => (await until(() => page.of('nothing').length), expect(page.said()).toEqual([])) },
+  };
+
+  test.each(ROUTE_CASES.map((c) => [c.said, c] as const))('%s', async (_said, c) => {
+    const ids = {
+      export: await working('CSV export'),
+      login: await handed('Login fix'),
+      search: canvas.board.create({ title: 'Search', x: 0, y: 0 }),
+    } as Record<RouteCardKey, { id: string; number: number; worker?: FakeSession }>;
+    const route = routes[c.routes[0]!]!;
+    expect(route).toBeDefined();
+    const page = await converse();
+    await page.say(c.said, c.open ? { card: ids[c.open].id } : {});
+    await asked(2);
+    write(route.reply(ids[c.card ?? 'login'].number));
+    await route.went(page, c, ids);
+  });
+});
+
 test('an order to the Coordinator that would approve and do more is asked for by name, and not done when the card changed', async () => {
   const c = await handed();
   const page = await converse();
@@ -1128,7 +1241,7 @@ test('at the usage limit a small model of another harness answers the same words
   expect(answerers()[1]!.spec).toMatchObject({ harness: 'codex', model: 'gpt-#-luna', tools: [], talker: true });
   const message = await asked(1);
   expect(message).toContain('[The cards now:');
-  expect(message).toContain('The owner says: What is going on?');
+  expect(message).toContain('The owner says (in English): What is going on?');
   write('@say Nothing much.');
   await page.says('Nothing much.');
   // the next words go to it as well, without the cards again

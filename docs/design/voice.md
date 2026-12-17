@@ -463,6 +463,27 @@ hears the words), else to the Coordinator. That they were passed on is said by t
 they were. After 120,000 characters a fresh session takes over, knowing the cards and the last
 exchanges.
 
+The answerer answers only with what it was told outright: what the list of cards says, what the
+server told it (news, a card's text, a reply of the Coordinator's), what it is; small talk, or a
+question back. Every other question (why and how, what a card or plan holds beyond that, advice,
+the code, Obeya itself) goes to the Coordinator, the same session and memory that answers in the
+sheet, so that a spoken answer is as good as a typed one. The answerer says a short sentence of its
+own that it is finding out ("Let me check the plan."), and the conversation goes on; the
+Coordinator gets the owner's words as a question to answer, never to act on (it may reply or look
+the answer up; an action it takes for them is refused), so that a misheard question changes nothing
+and needs no "Undo". Its answer is spoken once nobody speaks, after a few seconds, or, where it is
+looked up, as the look-up's answer 10 to 30 s later; since the talk may have gone on meanwhile,
+it begins with what it answers ("I checked why the export needs a byte order mark: …"). Words that ask for something to be done go to
+it as a command, with Obeya working out what is missing (a title, say) rather than the answerer
+asking for it. The answerer is told which model it runs on and which one stands in for it (or which
+one it stands in for), and, when the owner asks how fast it is, asks the server for how long they waited for its last five
+answers (from their last word to the first sound, and how long of that the model took to begin), so
+that it does not make either up; the times do not come with every message, since that question is
+rare. A fixed set of utterances with the routes right for each, among them questions about
+the answerer itself and words that break off, runs through the fake answerer in the tests and live
+against both the cloud model and Claude Haiku (`scripts/converse-routes.ts`), since a limit
+switches between them in the middle of a conversation.
+
 The answerer has no tools, yet now and then writes a tool call as text (`<invoke …>`,
 `<parameter …>`, special tokens such as `<|channel|>`), sometimes followed by an error message it
 invented. None of that is ever spoken: the reply is cut where such markup begins, the sentences
@@ -680,6 +701,15 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
 - **A fast model answers and passes on, the Coordinator acts**: the Coordinator's turn takes 2 s and
   more, too long for talk; the fast model has no tools, so that it can do no harm, and passes the
   owner's own words on, since its rewordings would lose or invent something.
+- **What the answerer was not told goes to the Coordinator, as a question** (owner, 2026-12-17):
+  answering from a list of titles and states, the fast model made up what it did not know (its own
+  speed, that it could not pass a question on), and asked for a title where it should have passed
+  a request on. Handed on, a question gets the answer the sheet would give; as a route of its own,
+  apart from commands, it can do nothing, misheard or not. Rejected: shadow answering, where the
+  fast model answers at once and the full model adds to or corrects it afterwards (two answers to
+  one question, a Coordinator turn for every question, and a correction heard later is harder to
+  follow than one answer a few seconds later); a second Opus session for the conversation mode
+  (its answers would differ from the sheet's).
 - **The answer is begun after 0.13 s of silence, and clearly finished sentences go ahead after
   0.38 s; unfinished pauses wait 0.7 s** (2026-12-17). A fixed 0.7 s wait capped every reply above
   0.7 s even when recognition, model and speech synthesis finished sooner. Accepting early only when
