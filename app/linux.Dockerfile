@@ -7,7 +7,7 @@
 #
 # The run copies the checkout into /work (without its node_modules, which are another platform's),
 # builds with scripts/build-app.ts, puts the bundles into /out, installs the .deb and checks both
-# with scripts/check-app.ts in a virtual display, with a PulseAudio null sink's monitor as microphone.
+# with scripts/check-app.ts in a virtual display, with a tone through PulseAudio as microphone.
 # Ubuntu 22.04: an AppImage runs on systems with the glibc it was built with or newer.
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive

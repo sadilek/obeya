@@ -8,9 +8,10 @@
 // or /usr/bin/obeya from the .deb. On a scratch repository and a scratch home it checks:
 //   - the app starts its server and its window shows the canvas, which knows it runs in the app;
 //   - the microphone: the page gets a stream without being asked, and records it as src/ui/recorder.ts
-//     does (MediaRecorder; on Linux Web Audio's samples). --fake-mic gives WebView2 Chromium's fake
-//     device, for a machine without one; on Linux a PulseAudio source is needed, not a sink's
-//     monitor (WebKitGTK lists none): module-sine-source will do;
+//     does (MediaRecorder; on Linux Web Audio's samples, which must hold sound: they count from the
+//     first block that is not silent). --fake-mic gives WebView2 Chromium's fake device, for a
+//     machine without one; on Linux a PulseAudio source is needed, not a sink's monitor (WebKitGTK
+//     lists none): app/linux-run.sh remaps one into a source and plays a tone into its sink;
 //   - a demo video (H.264 and AAC in MP4, as the demo skill renders it) plays;
 //   - the settings offer "Open in browser" (--screenshot takes the window with them open);
 //   - starting the app a second time brings the first to the front and ends;
@@ -84,32 +85,52 @@ try {
   const recorder = new MediaRecorder(stream);
   const chunks = [];
   let error = '';
-  let samples = 0;
   recorder.ondataavailable = (e) => chunks.push(e.data);
   recorder.onerror = (e) => (error = String(e.error ?? e));
   const stopped = new Promise((r) => (recorder.onstop = r));
+  // the peak of each block Web Audio delivers, as recorder.ts takes them
+  const blocks = [];
   const tap = ctx.createScriptProcessor(4096, 1, 1);
   if (pcm) {
-    tap.onaudioprocess = (e) => (samples += e.inputBuffer.length);
+    tap.onaudioprocess = (e) => blocks.push(e.inputBuffer.getChannelData(0).reduce((m, x) => Math.max(m, Math.abs(x)), 0));
     ctx.createMediaStreamSource(stream).connect(tap);
     tap.connect(ctx.destination);
   }
   // WebKit on a Mac resumes only after a gesture of the owner's, which a check has none of
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 500))]);
   recorder.start();
+  const t0 = performance.now();
   let level = 0;
   const buf = new Float32Array(analyser.fftSize);
-  for (let i = 0; i < 15; i++) {
-    await new Promise((r) => setTimeout(r, 100));
+  const meter = () => {
     analyser.getFloatTimeDomainData(buf);
     level = Math.max(level, ...buf.map(Math.abs));
-  }
+  };
+  let wav = null;
+  if (pcm) {
+    // a microphone takes a moment to deliver (up to 2 s in the Docker check's PulseAudio, silence
+    // before): the recording counts from its first block that is not silent, for 10 blocks
+    const WANT = 10;
+    let first = -1;
+    while (performance.now() - t0 < 10000) {
+      await new Promise((r) => setTimeout(r, 100));
+      meter();
+      if (first < 0) first = blocks.findIndex((p) => p > 0);
+      if (first >= 0 && blocks.length >= first + WANT) break;
+    }
+    const taken = first < 0 ? [] : blocks.slice(first, first + WANT);
+    wav = { blocks: blocks.length, heardAfter: first < 0 ? null : Math.round(((first + 1) * 4096 / ctx.sampleRate) * 1000), bytes: taken.length * 4096 * 2, peak: Math.max(0, ...taken), want: WANT * 4096 * 2 };
+  } else
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      meter();
+    }
   recorder.stop();
   await stopped;
   ctx.close();
   stream.getTracks().forEach((t) => t.stop());
   const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/wav'].filter((t) => MediaRecorder.isTypeSupported(t));
-  out.mic = { ok: true, mimeType: recorder.mimeType, bytes: chunks.reduce((n, c) => n + c.size, 0), device: stream.getAudioTracks()[0]?.label ?? '', types, level, error, pcm, wavBytes: samples * 2 };
+  out.mic = { ok: true, mimeType: recorder.mimeType, bytes: chunks.reduce((n, c) => n + c.size, 0), device: stream.getAudioTracks()[0]?.label ?? '', types, level, error, wav };
 } catch (e) {
   out.mic = { ok: false, error: String(e) };
 }
@@ -161,7 +182,17 @@ const env: Record<string, string> = {
 };
 delete env.OBEYA_SUPERVISED;
 const entry = () => recorded(home);
-const startApp = () => Bun.spawn([program], { env, stdout: 'ignore', stderr: 'ignore' });
+// a group of its own: the AppImage runs the app as a child of its runtime, which a kill of the
+// runtime alone leaves running (and its window open, taking the next start's place)
+const startApp = () => Bun.spawn([program], { env, stdout: 'ignore', stderr: 'ignore', detached: !win });
+const quit = (p: Subprocess | undefined) => {
+  if (!p) return;
+  if (!win)
+    try {
+      process.kill(-p.pid);
+    } catch {}
+  p.kill();
+};
 
 /** The app's window (macOS), else the screen, as a PNG. */
 async function screenshot(pid: number, file: string) {
@@ -211,15 +242,22 @@ try {
       return String(page.userAgent);
     });
     await check('the microphone records', () => {
-      const mic = page.mic as { ok: boolean; error?: string; mimeType?: string; bytes?: number; device?: string; types?: string[]; level?: number; pcm?: boolean; wavBytes?: number };
+      const mic = page.mic as {
+        ok: boolean; error?: string; mimeType?: string; bytes?: number; device?: string; types?: string[]; level?: number;
+        wav?: { blocks: number; heardAfter: number | null; bytes: number; peak: number; want: number } | null;
+      };
       expect(mic.ok, mic.error ?? 'no stream');
       const level = `peak ${mic.level?.toFixed(2)}`;
-      if (mic.pcm) {
-        expect(mic.wavBytes! > 0 && mic.level! > 0, `Web Audio gave ${mic.wavBytes} bytes, ${level} (MediaRecorder: ${mic.bytes} bytes)`);
-        return `${mic.wavBytes} bytes of WAV from Web Audio (MediaRecorder: ${mic.bytes}) from ${mic.device || 'the default device'}, ${level}`;
+      const from = mic.device || 'the default device';
+      const wav = mic.wav;
+      if (wav) {
+        expect(wav.blocks > 0, `Web Audio delivered no samples in 10 s from ${from} (MediaRecorder: ${mic.bytes} bytes)`);
+        expect(wav.heardAfter !== null, `Web Audio delivered ${wav.blocks * 4096 * 2} bytes of silence in 10 s from ${from}`);
+        expect(wav.bytes === wav.want, `Web Audio delivered sound after ${wav.heardAfter} ms, then stopped: ${wav.bytes} of ${wav.want} bytes`);
+        return `${wav.bytes} bytes of WAV from Web Audio (MediaRecorder: ${mic.bytes}) from ${from}, sound after ${wav.heardAfter} ms, peak ${wav.peak.toFixed(2)} (level meter: ${level})`;
       }
       expect(mic.bytes! > 0, `MediaRecorder recorded nothing (${[level, mic.error, `it records ${mic.types?.join(', ') || 'no type'}`].filter(Boolean).join('; ')})`);
-      return `${mic.bytes} bytes of ${mic.mimeType || 'audio'} from ${mic.device || 'the default device'}, ${level}`;
+      return `${mic.bytes} bytes of ${mic.mimeType || 'audio'} from ${from}, ${level}`;
     });
     await check('a demo video plays', () => {
       const v = page.video as { ok: boolean; error?: string; canPlay?: string; currentTime?: number };
@@ -263,7 +301,7 @@ try {
       expect(entry()?.pid === server!.pid, 'another server took the home');
     });
     await check('quitting the app leaves that Obeya running', async () => {
-      app!.kill();
+      quit(app);
       await exited(app!, 10_000);
       expect(await answers(`${e.url}/api/canvases`, ownerHeaders(home)), 'it does not answer');
     });
@@ -271,7 +309,7 @@ try {
     await exited(server, 30_000);
   } else console.log('- the app beside an Obeya from a terminal: not checked (the AppImage keeps its server inside)');
 } finally {
-  app?.kill();
+  quit(app);
   server?.kill();
   harness.stop(true);
   if (args.keep) console.log(`kept ${dir}`);

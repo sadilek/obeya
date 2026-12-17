@@ -16,9 +16,14 @@ export DISPLAY=:99
 Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &
 eval "$(dbus-launch --sh-syntax)"
 pulseaudio --start --exit-idle-time=-1
-# a sink's monitor will not do: WebKitGTK lists no monitors among the microphones
-pactl load-module module-sine-source source_name=mic frequency=440 >/dev/null
+# WebKitGTK lists no sink's monitor among the microphones: a source remapped from one it lists. A
+# tone played into that sink is what it hears. (module-sine-source heard only silence there, with
+# the tone in bursts: its fixed latency of 2 s hands the page 200 ms or more at once, where a
+# microphone hands 10 ms.)
+pactl load-module module-null-sink sink_name=tone >/dev/null
+pactl load-module module-remap-source source_name=mic master=tone.monitor >/dev/null
 pactl set-default-source mic
+ffmpeg -v error -re -f lavfi -i sine=frequency=440:sample_rate=44100 -f pulse -device tone tone >/dev/null 2>&1 &
 sleep 1
 
 apt-get install -y "$(ls /out/*.deb)" >/dev/null 2>&1 || dpkg -i /out/*.deb
