@@ -371,19 +371,31 @@ the undo window starts with the confirmation.
 ### Conversation mode
 
 The owner talks without a key and Obeya answers by voice, about the whole canvas, while the agents
-go on working. "Conversation mode" beside the microphone turns it on, in that browser tab, until it
-is turned off there; it goes on after a reload and on another canvas. Only the desktop page has it,
-and one page at a time: turned on in a second window, it ends in the first. It runs on this
-machine's speech recognition (Parakeet or Whisper, also where the owner chose a cloud service for
-dictating), a voice on this machine, and a session on the Claude login, so it costs nothing beyond
-the subscription.
+go on working. A short click on the microphone button (under 250 ms, primary mouse button) turns it
+on and off in that browser tab, while holding the microphone stays push-to-talk (the orange
+recording look waits 200 ms so a short click never flashes, and a click discards the recording
+silently and lets go of the push-to-talk microphone handle at once); it goes on after a reload and
+on another canvas. After a reload where the browser requires a click before playing sound, clicking
+the microphone wakes audio instead of turning the mode off. Until the owner has started the
+conversation mode once, the line under the microphone hints at clicking it, and the controls legend
+lists it as well. Only the desktop page has it, and one page at a time: turned on in a second
+window, it ends in the first. It runs on this machine's speech recognition (Parakeet or Whisper,
+also where the owner chose a cloud service for dictating), a voice on this machine, and a session on
+the Claude login, so it costs nothing beyond the subscription.
 
-A panel in the corner shows that the microphone is open, with a red dot that moves with the
-loudness, and the last exchange: the owner's words, where they went ("Agent: …", "Obeya"), and
-Obeya's, the sentence being spoken in bold. All of it is kept in writing, in the Coordinator's sheet
-or, where the words went to a card's agent, in that card's conversation. While the owner dictates
-(by key or button), or a demo video or a walkthrough plays, the conversation neither listens nor
-speaks, and says so.
+While the mode is active, the microphone button itself shows it: filled red with a sound-wave icon
+and its ring moving with the loudness (stronger while the owner speaks), switching to orange for an
+open yes/no question, and muted while loading, asleep, or paused for a video or dictation; holding
+push-to-talk takes over in orange as usual. The line under the microphone shows the live status
+(highlighted in orange while waiting for a yes or no). Above the microphone, in the same stack
+below any confirmations so open cards keep their full height, a compact strip appears only while an
+exchange is underway — plus a few seconds after Obeya finishes speaking so the last sentence and
+where the words went ("Agent: …", "Obeya") can still be read, the sentence being spoken in bold —
+while a yes/no question waits for an answer, or when an error ended the mode (with its actions to
+set up voice input, try again, or close). When idle, the space above the microphone stays clear. All
+of it is kept in writing, in the Coordinator's sheet or, where the words went to a card's agent, in
+that card's conversation. While the owner dictates (by key or button), or a demo video or a
+walkthrough plays, the conversation neither listens nor speaks, and says so.
 
 #### Hearing
 
@@ -636,3 +648,12 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   (about 1 GB with PyTorch).
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.
+- **Conversation mode lives on the microphone button, with a transient strip above it** (owner,
+  2026-12-17): a short click (< 250 ms) on the microphone turns conversation mode on and off while
+  holding stays push-to-talk, the live state shows on the microphone and the line beneath it, and
+  the transcript appears above the microphone only during an exchange, a yes/no question or an
+  error. This avoids two competing microphone controls on the canvas, keeps the canvas clear when
+  idle, and leaves open cards their full height. Rejected: a separate "Conversation mode" button
+  beside the microphone and a corner panel; a split push-to-talk/conversation pill or a small badge
+  on the microphone (narrower or wider targets); dragging up to lock (poorly discoverable for
+  desktop Space users and clumsier with a mouse).

@@ -45,8 +45,8 @@ import { PlanDirNote, useHiddenEmptyNotes } from './planDirs';
 import { pastedShots, pastedText } from './pasteHint';
 import { filesTo, imageFiles, textAsFile } from './shots';
 import { cardDraft, drafted, fieldOn, focusedDraft, insertPasted, keepDrafts, fieldOrMic, OBEYA_DRAFT, takesImages, withPasted } from './draft';
-import { Conversation, ConversationSwitch, wasConversing } from './converse';
-import { HoldToTalk, PushToTalk, SPACE_SHOWS_MS, TAP_MS, ToldList, usePushToTalk, useTold } from './voice';
+import { CONVERSE_KNOWN, ConversationStrip, useConversation, wasConversing } from './converse';
+import { CLICK_MS, HoldToTalk, PushToTalk, SPACE_SHOWS_MS, TAP_MS, ToldList, usePushToTalk, useTold } from './voice';
 import { videoOf } from './spot';
 import { CardView, shownState, Edges, Minimap, TalkIcon } from './parts';
 import { DepLinks, Links } from './links';
@@ -399,6 +399,10 @@ function Canvas({
   const [phoneOn, setPhoneOn] = useState(false);
   /** The conversation mode is on, in this tab. */
   const [conversing, setConversing] = useState(wasConversing);
+  const [converseKnown, knowConverse] = useKnown(CONVERSE_KNOWN);
+  useEffect(() => {
+    if (conversing) knowConverse();
+  }, [conversing]);
   const wishOn = useWish().open;
   // the bar's `?` button stays until the owner opened the legend with the key; the legend's foot says so
   const [helpKnown, knowHelp] = useKnown(HELP_KEY_KNOWN);
@@ -930,35 +934,70 @@ function Canvas({
   const fieldFor = (target: Where) => fieldOrMic(draftFor(target));
   const ptt = usePushToTalk(where, fieldFor, tellAbout, (h) => showAck(h.confirm), placeNow);
   const pttRef = useLatest(ptt);
+  const cvRingRef = useRef<HTMLSpanElement>(null);
+  const converse = useConversation({
+    on: conversing,
+    canvas: snapshot.canvas.id,
+    where,
+    dictating: ptt.phase === 'listening',
+    onLevel: (n) => cvRingRef.current?.style.setProperty('--cv-lvl', n.toFixed(3)),
+    onOff: () => setConversing(false),
+  });
+  const converseRef = useLatest(converse);
+  const conversingRef = useLatest(conversing);
+  const toggleConverse = () => {
+    if (!conversingRef.current) {
+      knowConverse();
+      setConversing(true);
+    } else if (converseRef.current.view?.over) {
+      converseRef.current.retry();
+    } else {
+      converseRef.current.off();
+    }
+  };
   // a text field's microphone, and Space held in it
   /** The open card's demo video while the owner holds Space or the microphone: whether it played, and since when. */
-  const pressing = useRef<{ video: HTMLVideoElement | null; playing: boolean; at: number; space: boolean; dictating: boolean } | null>(null);
+  const pressing = useRef<{ video: HTMLVideoElement | null; playing: boolean; at: number; source: 'space' | 'field' | 'mic'; dictating: boolean; wasAsleep: boolean } | null>(null);
   /** Space or the microphone held: the demo video pauses, so its narration stays out of the recording. */
-  const press = (space: boolean) => {
+  const press = (source: 'space' | 'field' | 'mic', event?: Event) => {
+    if (pressing.current) return;
     const f = focusRef.current;
     const video = f?.type === 'card' ? (videoOf(f.id) ?? panelRef.current?.querySelector('video') ?? null) : null;
-    pressing.current = { video, playing: !!video && !video.paused, at: performance.now(), space, dictating: !!focusedDraft() };
+    const cv = converseRef.current;
+    const wasAsleep = source === 'mic' && conversingRef.current && (cv.view?.phase === 'asleep' || (!!event && cv.wokeBy(event)));
+    pressing.current = { video, playing: !!video && !video.paused, at: performance.now(), source, dictating: !!focusedDraft(), wasAsleep };
     video?.pause();
-    // a tap on Space plays or pauses the video: with one open, the microphone shows it listens only once Space stays down
-    pttRef.current.start(space && video ? SPACE_SHOWS_MS : 0);
+    // a tap on Space plays or pauses the video, and a short click on `#mic` toggles conversation mode:
+    // wait SPACE_SHOWS_MS before turning `#mic` orange so neither flashes
+    pttRef.current.start(source === 'mic' || (source === 'space' && video) ? SPACE_SHOWS_MS : 0);
   };
   /**
-   * Let go: a tap on Space plays or pauses the video; after speaking, a video that played plays on,
-   * unless the words went into a field, where the owner goes on writing about the place it stands at.
+   * Let go: a short click on `#mic` toggles conversation mode (or wakes audio from `asleep`), a tap
+   * on Space plays or pauses the video; after speaking, a video that played plays on, unless the
+   * words went into a field, where the owner goes on writing about the place it stands at.
    */
-  const letGo = () => {
+  const letGo = (cancelled = false) => {
     const p = pressing.current;
     pressing.current = null;
-    pttRef.current.stop();
-    if (!p?.video) return;
-    const tap = p.space && performance.now() - p.at < TAP_MS;
-    if (tap ? !p.playing : p.playing && !p.dictating) p.video.play().catch(() => {});
+    if (!p) return;
+    const heldMs = performance.now() - p.at;
+    const micClick = p.source === 'mic' && (cancelled || heldMs < CLICK_MS);
+    if (micClick) {
+      pttRef.current.cancel();
+      if (!cancelled && !p.wasAsleep) toggleConverse();
+    } else {
+      pttRef.current.stop();
+    }
+    if (!p.video) return;
+    const tap = p.source === 'space' && heldMs < TAP_MS;
+    if (tap ? !p.playing : p.playing && (micClick || !p.dictating)) p.video.play().catch(() => {});
   };
   const letGoRef = useLatest(letGo);
-  const holdToTalk = useStable(() => press(false));
+  const holdToTalk = useStable(() => press('field'));
   useEffect(() => {
-    const up = (e: KeyboardEvent) => e.code === 'Space' && letGoRef.current();
-    const release = () => letGoRef.current();
+    const up = (e: KeyboardEvent) => e.code === 'Space' && pressing.current?.source !== 'mic' && letGoRef.current(false);
+    const release = () => pressing.current?.source !== 'space' && letGoRef.current(false);
+    const cancelPointer = () => pressing.current?.source !== 'space' && letGoRef.current(true);
     // a screenshot, a file copied in the file manager (by its path) or text pasted (⌘V) anywhere but
     // in a text field goes to the field in view, or beside the mic
     const paste = (e: ClipboardEvent) => {
@@ -982,10 +1021,12 @@ function Canvas({
     };
     addEventListener('keyup', up, true);
     addEventListener('pointerup', release);
+    addEventListener('pointercancel', cancelPointer);
     addEventListener('paste', paste);
     return () => {
       removeEventListener('keyup', up, true);
       removeEventListener('pointerup', release);
+      removeEventListener('pointercancel', cancelPointer);
       removeEventListener('paste', paste);
     };
   }, []);
@@ -1377,7 +1418,7 @@ function Canvas({
     // hold Space anywhere but in a text field to speak; the demo pauses while the owner talks, and a tap plays or pauses it
     if (e.code === 'Space' && !typing) {
       e.preventDefault();
-      if (!e.repeat) press(true);
+      if (!e.repeat) press('space');
       return;
     }
     if (e.key === 'Escape' && dep.cancel()) return;
@@ -1762,21 +1803,9 @@ function Canvas({
           flat={ptt.flat}
           target={target}
           field={draftFor(where())}
-          onDown={() => press(false)}
-          left={!conversing && <ConversationSwitch onTurnOn={() => setConversing(true)} />}
+          onDown={(e) => press('mic', e.nativeEvent)}
+          converse={{ view: converse.view, hint: !converseKnown, ringRef: cvRingRef, onToggle: toggleConverse }}
         />
-        {conversing && (
-          <Conversation
-            key={`converse ${snapshot.canvas.id}`}
-            onOff={() => setConversing(false)}
-            where={where}
-            dictating={ptt.phase === 'listening'}
-            onSetUp={() => {
-              showVoiceSection();
-              setCOn(true);
-            }}
-          />
-        )}
         <Sheet
           project={sheetProject}
           kids={sheetKids}
@@ -1811,6 +1840,15 @@ function Canvas({
         <div id="acks">
           <ToldList told={told.told} open={focus?.type === 'card' ? focus.id : undefined} onUndo={told.undo} />
           {ackLine}
+          <ConversationStrip
+            view={converse.view}
+            onRetry={converse.retry}
+            onOff={converse.off}
+            onSetUp={() => {
+              showVoiceSection();
+              setCOn(true);
+            }}
+          />
         </div>
       </div>
     </HoldToTalk.Provider>

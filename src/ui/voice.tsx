@@ -8,10 +8,12 @@
 // free again at once: each spoken command has its own line above it while it is read, which becomes
 // its confirmation; a typed one gets its line with the confirmation.
 
-import { createContext, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createContext, type PointerEvent, type RefObject, useEffect, useRef, useState } from 'react';
 import type { Place } from '../core/layout';
 import { MAX_IMAGES } from '../core/types';
 import { ApiError, api, type Heard, holdRestart, type Where, failText } from './api';
+import { converseStatus, isConfirmStatus, isDimmedConverse, TalkWaves } from './converse';
+import type { View as ConverseView } from './conversing';
 import { confirmShownMs, undoShownMs } from './tell';
 import { beginDictation, dictate, draftOf, focusedDraft, insertFiles, insertPasted, MIC_DRAFT, moveFiles, moveImages, pastedIn, putBack, sendsWithEnter, takesImages, toObeya, updateDraft, useDraft, useFieldOn, uploaded, useFocusedDraft, withoutPasted, withoutWords, wordsOf } from './draft';
 import { Aside } from './aside';
@@ -31,6 +33,9 @@ type Phase = 'idle' | 'listening';
 
 /** Space let go sooner is a tap, which plays or pauses the demo video: push-to-talk takes no shorter recording. */
 export const TAP_MS = 350;
+
+/** A `#mic` press let go sooner on desktop toggles conversation mode instead of push-to-talk. */
+export const CLICK_MS = 250;
 
 /** Below this peak a working microphone delivers nothing, not even room noise (the sidecar's threshold too). */
 const QUIET_DBFS = -60;
@@ -169,6 +174,8 @@ export function usePushToTalk(
   const frame = useRef(0);
   /** Unmounted: a press still opening the microphone is over. */
   const gone = useRef(false);
+  /** Press discarded silently (a short click on `#mic` toggling conversation mode). */
+  const dropped = useRef<number | null>(null);
   /** Lets the microphone go after a while, unless a press holds it. */
   const release = () => held.current === null && !rec.current && mic.release();
 
@@ -177,6 +184,7 @@ export function usePushToTalk(
     if (held.current !== null || rec.current) return;
     const pressed = performance.now();
     held.current = pressed;
+    dropped.current = null;
     const target = where();
     // the cursor in a field: the words go into it
     const into = focusedDraft();
@@ -184,8 +192,8 @@ export function usePushToTalk(
     const spot = !into && target && 'card' in target ? take(target.card) : null;
     api.warmVoice();
     const failed = (confirm: string) => {
-      // let go meanwhile and pressed anew: the newer press holds the microphone and tells for itself
-      if (gone.current || (held.current !== null && held.current !== pressed)) return;
+      // let go meanwhile and pressed anew, or discarded by a short click on `#mic`
+      if (gone.current || dropped.current === pressed || (held.current !== null && held.current !== pressed)) return;
       mic.drop();
       held.current = null;
       onHeard({ confirm });
@@ -204,6 +212,7 @@ export function usePushToTalk(
       return failed(t.voice.noMic);
     }
     if (held.current !== pressed) {
+      if (dropped.current === pressed) return;
       // let go before the microphone was open: nothing was recorded, and a recording started now would run on unheld
       if (held.current === null && !gone.current && performance.now() - pressed >= TAP_MS) onHeard({ confirm: t.voice.notReady });
       release();
@@ -307,6 +316,25 @@ export function usePushToTalk(
     if (note) setTimeout(() => draftOf(key).note === note && updateDraft(key, { note: '' }), NOTE_MS);
   }
 
+  /** Discards a started press silently (without "not ready") and drops the microphone handle at once. */
+  function cancel() {
+    if (held.current !== null) dropped.current = held.current;
+    held.current = null;
+    clearTimeout(showing.current);
+    const r = rec.current;
+    if (r) {
+      rec.current = null;
+      cancelAnimationFrame(frame.current);
+      setShown(false);
+      setLevel(0);
+      setFlat(false);
+      setPhase('idle');
+      if (r.into) updateDraft(r.into, { dictation: '' });
+      void r.recording.stop().catch(() => {});
+    }
+    mic.drop();
+  }
+
   // a press still opening the microphone records nothing then, and opens nothing anew
   useEffect(() => {
     gone.current = false;
@@ -322,7 +350,7 @@ export function usePushToTalk(
     holdRestart('voice', phase === 'idle' && !writing ? null : 'voice');
     return () => holdRestart('voice', null);
   }, [phase, writing]);
-  return { phase: shown ? phase : 'idle', level, flat, start, stop };
+  return { phase: shown ? phase : 'idle', level, flat, start, stop, cancel };
 }
 
 /** A command on its way: while it is transcribed or the Coordinator reads it, then its confirmation. */
@@ -466,7 +494,35 @@ export const IntoField = ({ draft }: { draft: string }) => (
  * names while they wait there. Those for Obeya stay in view: they go into Obeya's field when it
  * opens, and back beside the microphone when it closes, the paths that still stand in its words too.
  */
-export function PushToTalk({ phase, level, flat, target, field, onDown, left }: { phase: Phase; level: number; flat: boolean; target: string | null; field: string | null; onDown: () => void; /** On its other side than the screenshots. */ left?: ReactNode }) {
+/** Conversation mode state wired onto `#mic` and `#target` on desktop (omitted on the phone). */
+export interface MicConverse {
+  /** Active conversation view (null while off). */
+  view: ConverseView | null;
+  /** First-time discoverability hint under `#mic` while idle. */
+  hint: boolean;
+  /** Ring element whose `--cv-lvl` tracks live conversation loudness without re-rendering. */
+  ringRef: RefObject<HTMLSpanElement | null>;
+  /** Keyboard activation (Enter on focused `#mic`) toggles conversation mode. */
+  onToggle: () => void;
+}
+
+export function PushToTalk({
+  phase,
+  level,
+  flat,
+  target,
+  field,
+  onDown,
+  converse,
+}: {
+  phase: Phase;
+  level: number;
+  flat: boolean;
+  target: string | null;
+  field: string | null;
+  onDown: (e: PointerEvent<HTMLButtonElement>) => void;
+  converse?: MicConverse;
+}) {
   const on = useFieldOn(field);
   const key = on ? field! : MIC_DRAFT;
   const shots = useShotInput({ draft: key, off: !takesImages(key) });
@@ -503,24 +559,43 @@ export function PushToTalk({ phase, level, flat, target, field, onDown, left }: 
   const n = shots.images.length;
   const mic = useHeldByTouch<HTMLButtonElement>();
   const parts = [...(text.trim() ? [t.voice.withText] : []), ...(pasted.length ? [t.voice.withPasted] : []), ...(n ? [t.voice.withShots(n)] : []), ...(on && quote ? [t.voice.withQuote] : [])];
+  const cv = converse?.view && !converse.view.over ? converse.view : null;
+  const cvShown = !!cv && phase !== 'listening';
+  const cvDim = !!cv && isDimmedConverse(cv);
+  const pttClass = [
+    phase,
+    shots.dropping && 'dropping',
+    cvShown && 'cv-on',
+    cvShown && cvDim && 'cv-dim',
+    cvShown && cv.phase === 'loading' && 'cv-loading',
+    cvShown && !cvDim && cv.question && 'cv-confirm',
+    cvShown && !cvDim && cv.phase === 'hearing' && 'cv-hearing',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const micTitle = !converse ? t.voice.hold : cv ? (cv.phase === 'asleep' ? t.converse.asleep : t.converse.turnOff) : t.voice.holdOrConverse;
   return (
-    <div id="ptt" className={`${phase}${shots.dropping ? ' dropping' : ''}`} {...shots.drop}>
+    <div id="ptt" className={pttClass} {...shots.drop}>
       <div className="ptt-row">
         <button
           id="mic"
           {...mic}
-          title={t.voice.hold}
+          title={micTitle}
+          aria-pressed={converse ? !!cv : undefined}
           style={{ ['--lvl' as string]: 1 + level * 0.45 }}
           onPointerDown={(e) => {
+            if (e.button !== 0) return;
             // the cursor stays where it is: in a field, what is said is written into it
             e.preventDefault();
-            onDown();
+            onDown(e);
+          }}
+          onClick={(e) => {
+            if (e.detail === 0) converse?.onToggle();
           }}
         >
-          <span className="ring" />
-          <MicIcon />
+          <span className="ring" ref={converse?.ringRef} />
+          {cvShown ? <TalkWaves /> : <MicIcon />}
         </button>
-        {left && <div className="ptt-left">{left}</div>}
         {key === MIC_DRAFT && (
           <div className="ptt-shots">
             <AttachButton shots={shots} title={t.voice.attach} />
@@ -534,15 +609,25 @@ export function PushToTalk({ phase, level, flat, target, field, onDown, left }: 
         <div id="target" className="flat">
           {t.voice.flat}
         </div>
-      ) : into ? (
+      ) : into && (!cv || phase === 'listening') ? (
         <div id="target" className="into">
           <IntoField draft={into} />
+        </div>
+      ) : cv ? (
+        <div id="target" className={isConfirmStatus(cv) ? 'cv-confirm' : cvDim ? 'cv-dim' : 'cv'} role="status">
+          {converseStatus(cv)}
         </div>
       ) : (
         target !== null && (
           <div id="target">
             → <b>{target}</b>
-            {parts.length > 0 ? <span className="with"> {t.voice.with(parts)}</span> : pasteHint && <span className="hint"> · {t.voice.pasteText(pasteKeys().paste)}</span>}
+            {parts.length > 0 ? (
+              <span className="with"> {t.voice.with(parts)}</span>
+            ) : converse?.hint ? (
+              <span className="hint"> · {t.converse.hint}</span>
+            ) : (
+              pasteHint && <span className="hint"> · {t.voice.pasteText(pasteKeys().paste)}</span>
+            )}
           </div>
         )
       )}

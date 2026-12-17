@@ -150,6 +150,7 @@ const de = {
           { keys: [['C']], text: 'Obeya ein und aus' },
           { keys: [['A']], text: 'Archiv ein und aus' },
           { keys: [['Leertaste halten']], text: 'Sprechen; mit dem Cursor in einem Feld ins Feld diktieren' },
+          { keys: [['Mikrofon klicken']], text: 'Gesprächsmodus ein und aus' },
           { keys: [['⌘ / Strg', 'V']], text: 'Text, Screenshot oder kopierte Datei außerhalb eines Felds: geht mit dem nächsten Gesagten mit' },
           { keys: [['?']], text: 'Diese Übersicht' },
         ],
@@ -965,7 +966,8 @@ const de = {
   quote: MESSAGES.de.quote,
   converse: {
     name: 'Gesprächsmodus',
-    turnOn: 'Gesprächsmodus einschalten: ohne Taste sprechen, Obeya antwortet per Stimme',
+    /** Under the microphone until the owner has started conversation mode once. */
+    hint: 'Klick für Gesprächsmodus',
     turnOff: 'Gesprächsmodus ausschalten',
     loading: 'Stimme wird geladen …',
     /** The voice is fetched the first time. */
@@ -995,6 +997,7 @@ const de = {
   },
   voice: {
     hold: 'Halten zum Sprechen (Leertaste)',
+    holdOrConverse: 'Halten zum Sprechen (Leertaste) · Klick für Gesprächsmodus',
     coordinator: 'Obeya',
     card: (title: string) => `Obeya · Aufgabe: ${title}`,
     /** A card an agent works on: what the owner says goes straight to it, and it passes requests to Obeya on. */
@@ -2845,6 +2848,7 @@ const en: Strings = {
           { keys: [['C']], text: 'Obeya on and off' },
           { keys: [['A']], text: 'Archive on and off' },
           { keys: [['Hold space']], text: 'Speak; with the cursor in a field, dictate into it' },
+          { keys: [['Click microphone']], text: 'Conversation mode on and off' },
           { keys: [['⌘ / Ctrl', 'V']], text: 'Text, a screenshot or a copied file outside a field: goes with what you say next' },
           { keys: [['?']], text: 'This overview' },
         ],
@@ -3566,7 +3570,7 @@ const en: Strings = {
   quote: MESSAGES.en.quote,
   converse: {
     name: 'Conversation mode',
-    turnOn: 'Turn on conversation mode: speak without a key, Obeya answers by voice',
+    hint: 'Click for conversation mode',
     turnOff: 'Turn off conversation mode',
     loading: 'Loading the voice …',
     installing: (mb: number) => `Fetching the voice, just this once, about ${mb} MB …`,
@@ -3595,6 +3599,7 @@ const en: Strings = {
   },
   voice: {
     hold: 'Hold to speak (space)',
+    holdOrConverse: 'Hold to speak (space) · Click for conversation mode',
     coordinator: 'Obeya',
     card: (title: string) => `Obeya · Task: ${title}`,
     agent: (title: string) => `Agent · Task: ${title}`,

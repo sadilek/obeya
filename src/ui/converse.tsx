@@ -1,10 +1,11 @@
-// The conversation mode's switch beside the microphone, and while it is on the panel in the corner:
-// that the microphone is open, and what is being said. The conversation itself is conversing.ts's;
-// all of it stands in Obeya's sheet and on the cards.
+// The conversation mode on desktop: driven by a short click on `#mic`, with its live status on
+// `#mic` and `#target`, and a compact transcript/confirmation/error strip directly above `#mic` in
+// `#acks` only when needed. The conversation itself is conversing.ts's; all of it stands in Obeya's
+// sheet and on the cards.
 
 import { useEffect, useRef, useState } from 'react';
 import type { Where } from './api';
-import { Conversing, FRESH, type View } from './conversing';
+import { Conversing, FRESH, type Line, type View } from './conversing';
 import { useLatest } from './latest';
 import { read, session, write } from './stored';
 import { t } from './strings';
@@ -12,133 +13,267 @@ import { t } from './strings';
 /** On in this tab: it goes on after a reload (Obeya started again, say) and on another canvas. */
 const ON_KEY = 'obeya-converse';
 
+/** Set once the owner has started conversation mode: the hint under `#mic` goes. */
+export const CONVERSE_KNOWN = 'obeya-converse-known';
+
+/** How long the transcript strip stays after Obeya finishes speaking, so the owner can still read it. */
+export const STRIP_LINGER_MS = 5500;
+
 export const wasConversing = () => read(session, ON_KEY) === '1';
 
-/** Beside the microphone while the mode is off. */
-export const ConversationSwitch = ({ onTurnOn }: { onTurnOn: () => void }) => (
-  <button id="converse-on" title={t.converse.turnOn} onClick={onTurnOn}>
-    <TalkWaves />
-    <span>{t.converse.name}</span>
-  </button>
-);
+/** The live status line shown under `#mic` while conversation mode is active. */
+export function converseStatus(view: View): string {
+  const { phase, held, question } = view;
+  return phase === 'loading'
+    ? view.installing
+      ? t.converse.installing(view.installing)
+      : t.converse.loading
+    : phase === 'asleep'
+      ? t.converse.asleep
+      : held
+        ? t.converse.held[held]
+        : phase === 'hearing'
+          ? t.converse.hearing
+          : question && phase !== 'speaking'
+            ? t.converse.confirm
+            : phase === 'thinking'
+              ? t.converse.thinking
+              : phase === 'speaking'
+                ? t.converse.openSpeaking
+                : t.converse.open;
+}
 
-/** The mode turned on. `dictating`: the owner holds Space or the microphone; `onSetUp`: opens the settings of the voice input. */
-export function Conversation({ where, dictating, onSetUp, onOff }: { where: () => Where; dictating: boolean; onSetUp: () => void; onOff: () => void }) {
+/** Whether `#target` should highlight as waiting for a yes/no confirmation. */
+export const isConfirmStatus = (view: View) =>
+  !view.over && !view.held && view.phase !== 'loading' && view.phase !== 'asleep' && view.phase !== 'hearing' && view.phase !== 'speaking' && !!view.question;
+
+/** Whether `#mic` should stay dimmed/neutral in conversation mode (loading, asleep, or paused). */
+export const isDimmedConverse = (view: View) => view.phase === 'loading' || view.phase === 'asleep' || !!view.held;
+
+/**
+ * Decides whether the compact transcript strip shows `view.lines`: on while an exchange is underway
+ * (`thinking`, `speaking`, or `lines` just updated), and for `lingerMs` once the mode returns to
+ * `open`, so the owner can still read the last sentence and where the words went. Stays off when
+ * idle or when the owner begins speaking again after the linger has passed, until new words arrive.
+ */
+export function stripLinger(onChange: (shown: boolean) => void, lingerMs = STRIP_LINGER_MS) {
+  let shown = false;
+  let lastLines: Line[] | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const set = (next: boolean) => {
+    if (shown === next) return;
+    shown = next;
+    onChange(next);
+  };
+  return {
+    update(view: View | null) {
+      if (!view || view.over || view.lines.length === 0) {
+        lastLines = view?.lines ?? null;
+        clear();
+        return set(false);
+      }
+      const fresh = view.lines !== lastLines;
+      lastLines = view.lines;
+      if (view.phase === 'thinking' || view.phase === 'speaking') {
+        clear();
+        return set(true);
+      }
+      // while the owner speaks: keep showing only if an exchange was already on screen (cut-in or fresh lines)
+      if (view.phase === 'hearing') {
+        if (fresh) {
+          clear();
+          return set(true);
+        }
+        if (shown) clear();
+        return;
+      }
+      // open (or asleep / loading / held): linger for `lingerMs` after fresh lines or an active exchange
+      if (fresh || shown) {
+        set(true);
+        if (fresh) clear();
+        if (timer === undefined) {
+          timer = setTimeout(() => {
+            timer = undefined;
+            set(false);
+          }, lingerMs);
+        }
+      }
+    },
+    reset() {
+      lastLines = null;
+      clear();
+      set(false);
+    },
+  };
+}
+
+/** Manages a live `Conversing` session while `on`, forwarding audio levels to `#mic` without re-rendering. */
+export function useConversation({
+  on,
+  canvas,
+  where,
+  dictating,
+  onLevel,
+  onOff,
+}: {
+  on: boolean;
+  canvas: string;
+  where: () => Where;
+  dictating: boolean;
+  onLevel: (n: number) => void;
+  onOff: () => void;
+}) {
   const [view, setView] = useState<View>(FRESH);
   // counts the owner's "Try again"
   const [take, setTake] = useState(0);
   const whereNow = useLatest(where);
+  const levelNow = useLatest(onLevel);
   const conversing = useRef<Conversing | null>(null);
-  const dot = useRef<HTMLSpanElement>(null);
   const { over } = view;
 
   useEffect(() => {
+    if (!on) {
+      setView(FRESH);
+      levelNow.current(0);
+      return;
+    }
     setView(FRESH);
     const c = new Conversing(
       () => whereNow.current(),
       setView,
-      (n) => dot.current?.style.setProperty('--lvl', n.toFixed(2)),
+      (n) => levelNow.current(n),
     );
     conversing.current = c;
     return () => {
       conversing.current = null;
       c.close();
+      levelNow.current(0);
     };
-  }, [take]);
+  }, [on, canvas, take]);
+
   // one that ended does not begin again by itself with the next reload
-  useEffect(() => void write(session, ON_KEY, over ? null : '1'), [over]);
-  useEffect(() => conversing.current?.dictate(dictating), [dictating, take]);
+  useEffect(() => {
+    if (!on) return;
+    write(session, ON_KEY, over ? null : '1');
+  }, [on, over]);
+
+  useEffect(() => {
+    if (on) conversing.current?.dictate(dictating);
+  }, [on, dictating, canvas, take]);
+
   const off = () => {
     write(session, ON_KEY, null);
     onOff();
   };
+  const retry = () => setTake((n) => n + 1);
+  const wokeBy = (e: Event) => conversing.current?.wokeBy(e) ?? false;
 
-  const { phase, held, lines, question } = view;
-  const status =
-    phase === 'loading'
-      ? view.installing
-        ? t.converse.installing(view.installing)
-        : t.converse.loading
-      : phase === 'asleep'
-        ? t.converse.asleep
-        : held
-          ? t.converse.held[held]
-          : phase === 'hearing'
-            ? t.converse.hearing
-            : question && phase !== 'speaking'
-              ? t.converse.confirm
-              : phase === 'thinking'
-                ? t.converse.thinking
-                : phase === 'speaking'
-                  ? t.converse.openSpeaking
-                  : t.converse.open;
-  return (
-    <section id="converse" className={[phase, ...(question ? ['confirm'] : []), ...(held ? ['held'] : [])].join(' ')} aria-label={t.converse.name}>
-      {lines.length > 0 && !over && (
-        <div className="cv-lines">
-          {lines.map((l) => (
-            <div key={`${l.turn}${l.who}`} className={`cv-line ${l.who}`}>
-              <div className="cv-who">
-                {l.who === 'you' ? t.converse.you : l.at !== undefined && phase === 'speaking' ? t.converse.speaks : t.converse.obeya}
-                {l.to !== undefined && <span> → {l.to === null ? t.converse.toObeya : t.converse.toAgent(l.to)}</span>}
-              </div>
-              <p>
-                {l.text.map((s, i) => (
-                  <span key={i} className={l.at === i ? 'now' : undefined}>
-                    {s}{' '}
-                  </span>
-                ))}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-      {over ? (
-        <div role="alert">
+  return { view: on ? view : null, off, retry, wokeBy };
+}
+
+/**
+ * Compact strip stacked directly above `#mic` in `#acks`. Hidden when idle; shows only during an
+ * active exchange (plus a short linger afterwards), while a yes/no confirmation is open, or on error.
+ */
+export function ConversationStrip({
+  view,
+  onSetUp,
+  onRetry,
+  onOff,
+}: {
+  view: View | null;
+  onSetUp: () => void;
+  onRetry: () => void;
+  onOff: () => void;
+}) {
+  const [linesShown, setLinesShown] = useState(false);
+  const [linger] = useState(() => stripLinger(setLinesShown));
+  const linesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    linger.update(view);
+  }, [view]);
+  useEffect(() => () => linger.reset(), []);
+  useEffect(() => {
+    const el = linesRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [view?.lines]);
+
+  if (!view) return null;
+  const { over, question, lines, phase } = view;
+
+  if (over) {
+    return (
+      <div id="converse-strip" className="cv-strip over" aria-label={t.converse.name}>
+        <div role="alert" className="cv-alert">
           {t.converse.over[over.why]}
           {over.detail && ` ${over.detail}`}
         </div>
-      ) : (
-        <div className="cv-mic" role="status">
-          <span className="cv-dot" ref={dot} />
-          <span>{status}</span>
-        </div>
-      )}
-      <div className="cv-foot">
-        {over ? (
-          <>
-            {over.why === 'noUv' ? (
-              <button
-                className="cv-do"
-                onClick={() => {
-                  off();
-                  onSetUp();
-                }}
-              >
-                {t.converse.setUp}
+        <div className="cv-foot">
+          {over.why === 'noUv' ? (
+            <button
+              className="cv-do"
+              onClick={() => {
+                onOff();
+                onSetUp();
+              }}
+            >
+              {t.converse.setUp}
+            </button>
+          ) : (
+            over.why !== 'limit' && (
+              <button className="cv-do" onClick={onRetry}>
+                {t.converse.again}
               </button>
-            ) : (
-              over.why !== 'limit' && (
-                <button className="cv-do" onClick={() => setTake(take + 1)}>
-                  {t.converse.again}
-                </button>
-              )
-            )}
-            <button onClick={off}>{t.converse.close}</button>
-          </>
-        ) : (
-          <button className="cv-switch" role="switch" aria-checked="true" title={t.converse.turnOff} onClick={off}>
-            {t.converse.name}
-            <i />
-          </button>
-        )}
+            )
+          )}
+          <button onClick={onOff}>{t.converse.close}</button>
+        </div>
       </div>
-    </section>
+    );
+  }
+
+  if (question) {
+    return (
+      <div id="converse-strip" className="cv-strip confirm" aria-label={t.converse.name} aria-live="polite">
+        <p className="cv-question">{question}</p>
+      </div>
+    );
+  }
+
+  if (!linesShown || lines.length === 0) return null;
+
+  return (
+    <div id="converse-strip" className="cv-strip" aria-label={t.converse.name} aria-live="polite">
+      <div className="cv-lines" ref={linesRef}>
+        {lines.map((l) => (
+          <div key={`${l.turn}${l.who}`} className={`cv-line ${l.who}`}>
+            <div className="cv-who">
+              {l.who === 'you' ? t.converse.you : l.at !== undefined && phase === 'speaking' ? t.converse.speaks : t.converse.obeya}
+              {l.to !== undefined && <span> → {l.to === null ? t.converse.toObeya : t.converse.toAgent(l.to)}</span>}
+            </div>
+            <p>
+              {l.text.map((s, i) => (
+                <span key={i} className={l.at === i ? 'now' : undefined}>
+                  {s}{' '}
+                </span>
+              ))}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
-const TalkWaves = () => (
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-    <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />
-  </svg>
-);
+export function TalkWaves({ size }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />
+    </svg>
+  );
+}

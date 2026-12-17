@@ -2072,21 +2072,32 @@ button.link:hover { text-decoration: underline; }
 /* ---------- push to talk (from the mock) ---------- */
 /* in the middle of the canvas, left of a sheet docked on the right */
 #ptt { position: fixed; left: calc(50% + (var(--left, 0px) - var(--side, 0px)) / 2); transition: left .45s cubic-bezier(.3,.9,.3,1); bottom: 22px; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-#mic { width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--card); box-shadow: var(--lift); cursor: pointer; display: grid; place-items: center; position: relative; touch-action: none; }
+#mic { width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--card); box-shadow: var(--lift); cursor: pointer; display: grid; place-items: center; position: relative; touch-action: none; transition: background .15s, color .15s; }
 #mic svg { width: 24px; height: 24px; }
-#mic .ring { position: absolute; inset: -6px; border-radius: 50%; border: 3px solid var(--waiting); opacity: 0; transform: scale(var(--lvl, 1)); transition: transform .08s linear, opacity .2s; }
+#mic .ring { position: absolute; inset: -6px; border-radius: 50%; border: 3px solid var(--waiting); opacity: 0; transform: scale(var(--lvl, 1)); transition: transform .08s linear, opacity .2s; pointer-events: none; }
 #ptt.listening #mic { background: var(--waiting); color: var(--on-ink); }
 #ptt.listening #mic .ring { opacity: .8; }
+#ptt.cv-on #mic { background: var(--error); color: var(--on-ink); }
+#ptt.cv-on #mic .ring { border-color: var(--error); opacity: .4; transform: scale(calc(1 + var(--cv-lvl, 0) * .35)); }
+#ptt.cv-on.cv-hearing #mic .ring { opacity: .85; transform: scale(calc(1 + var(--cv-lvl, 0) * .55)); }
+#ptt.cv-on.cv-confirm #mic { background: var(--waiting); color: var(--on-ink); }
+#ptt.cv-on.cv-confirm #mic .ring { border-color: var(--waiting); opacity: .5; transform: scale(calc(1 + var(--cv-lvl, 0) * .35)); }
+#ptt.cv-on.cv-confirm.cv-hearing #mic .ring { opacity: .85; transform: scale(calc(1 + var(--cv-lvl, 0) * .55)); }
+#ptt.cv-on.cv-dim #mic { background: var(--card); color: var(--muted); }
+#ptt.cv-on.cv-dim #mic .ring { opacity: 0; }
+#ptt.cv-on.cv-loading #mic .ring { border-color: color-mix(in srgb, var(--ink) 14%, transparent); border-top-color: var(--muted); opacity: 1; transform: none; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #target { font-size: 12px; color: var(--muted); background: var(--card); box-shadow: var(--shadow); border-radius: 3px; padding: 4px 12px; white-space: nowrap; max-width: calc((100vw - var(--left, 0px) - var(--side, 0px)) * .6); overflow: hidden; text-overflow: ellipsis; }
 #target b { color: var(--ink); font-weight: 600; }
 #target.flat { color: var(--on-ink); background: var(--error); font-weight: 600; }
 #target.into, #target.into b { color: var(--working); }
+#target.cv { color: var(--ink); }
+#target.cv-dim { color: var(--muted); }
+#target.cv-confirm { color: var(--warn); background: color-mix(in srgb, var(--waiting) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--waiting) 40%, transparent); padding: 3px 11px; font-weight: 600; }
 #target .with { color: var(--warn); }
 #target .hint { color: var(--muted); }
 /* screenshots for the next recording: a small button and thumbnails to the right of the mic, which stays centred */
 .ptt-row { position: relative; }
-.ptt-left { position: absolute; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); }
 .ptt-shots { position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 10px; }
 #ptt .c-attach { position: static; width: 34px; height: 34px; border-radius: 3px; display: grid; place-items: center; padding: 0; background: var(--card); box-shadow: var(--shadow); }
 #ptt .c-attach:hover { color: var(--ink); box-shadow: var(--lift); }
@@ -2765,26 +2776,17 @@ button.link:hover { text-decoration: underline; }
 .finding .f-comment textarea { display: block; box-sizing: border-box; width: 100%; resize: none; font: inherit; line-height: 1.4; padding: 5px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--card); color: var(--ink); min-height: 32px; max-height: 40vh; }
 .finding .f-comment textarea:focus { outline: none; border-color: var(--waiting); }
 
-/* The conversation mode: its switch left of the microphone, its panel in the corner. */
-#converse-on { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; border-radius: 3px; background: var(--card); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; font-size: 13px; white-space: nowrap; }
-#converse-on:hover { color: var(--ink); box-shadow: var(--lift); }
-#converse { position: fixed; z-index: 55; bottom: 22px; right: calc(var(--side, 0px) + 14px); width: min(384px, calc((100vw - var(--left, 0px) - var(--side, 0px)) / 2 - 208px)); box-sizing: border-box; background: var(--card); border-radius: 4px; box-shadow: var(--lift); padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.4; }
-/* the notices above the microphone stay clear of the panel */
-#converse ~ #acks .ack { max-width: max(364px, min(560px, calc(100vw - var(--left, 0px) - var(--side, 0px) - 820px))); }
-#converse .cv-lines { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow-y: auto; }
-#converse .cv-who { font-size: 12px; color: var(--muted); }
-#converse .cv-line p { margin: 1px 0 0; }
-#converse .cv-line.you p { color: var(--muted); }
-#converse .cv-line .now { font-weight: 600; }
-#converse .cv-mic { display: flex; align-items: center; gap: 10px; border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); border-radius: 18px; min-height: 34px; padding: 0 14px; box-sizing: border-box; }
-#converse .cv-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--error); transform: scale(calc(1 + var(--lvl, 0) * .6)); transition: transform .08s linear; }
-#converse.loading .cv-dot, #converse.asleep .cv-dot, #converse.held .cv-dot { background: var(--muted); }
-#converse.confirm .cv-mic { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 10%, transparent); }
-#converse.hearing .cv-mic { border-color: var(--error); }
-#converse .cv-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; font-size: 13px; }
-#converse .cv-foot button { border: 0; background: none; padding: 0; color: var(--muted); cursor: pointer; font-size: 13px; white-space: nowrap; }
-#converse .cv-foot button:hover { color: var(--ink); }
-#converse .cv-foot .cv-do { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-#converse .cv-switch { display: flex; align-items: center; gap: 8px; }
-#converse .cv-switch i { width: 30px; height: 17px; border-radius: 9px; background: var(--approved); position: relative; }
-#converse .cv-switch i::after { content: ""; position: absolute; right: 2px; top: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--card); }
+/* The conversation mode: compact transcript, confirmation or error strip stacked directly above `#mic` in `#acks`. */
+.cv-strip { pointer-events: auto; width: max-content; max-width: min(440px, calc(100vw - var(--left, 0px) - var(--side, 0px) - 32px)); box-sizing: border-box; background: var(--card); color: var(--ink); border-radius: 4px; box-shadow: var(--lift); padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.4; animation: ack-in .2s; }
+.cv-strip.confirm { border: 1px solid var(--waiting); }
+.cv-strip .cv-question { margin: 0; font-weight: 600; }
+.cv-strip .cv-lines { display: flex; flex-direction: column; gap: 6px; max-height: 112px; overflow-y: auto; }
+.cv-strip .cv-who { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+.cv-strip .cv-line p { margin: 1px 0 0; }
+.cv-strip .cv-line.you p { color: var(--muted); }
+.cv-strip .cv-line .now { font-weight: 600; }
+.cv-strip .cv-alert { margin: 0; }
+.cv-strip .cv-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; font-size: 12.5px; }
+.cv-strip .cv-foot button { border: 0; background: none; padding: 0; color: var(--muted); cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+.cv-strip .cv-foot button:hover { color: var(--ink); }
+.cv-strip .cv-foot .cv-do { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

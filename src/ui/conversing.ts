@@ -137,11 +137,22 @@ export class Conversing {
     if (!this.gone) this.show(this.view);
   }
 
+  /** The event that woke the page from `asleep`, so a click on `#mic` wakes instead of turning it off. */
+  private wokeEvent: Event | null = null;
+
+  /** Whether `e` just woke this conversation from `asleep`. */
+  wokeBy(e: Event) {
+    return this.wokeEvent === e;
+  }
+
   /** The page may make sound now that the owner clicked. */
-  private wake = () => {
+  private wake = (e: Event) => {
     void this.ear?.ctx.resume();
     if (!this.held) this.player.resume('held');
-    if (this.view.phase === 'asleep') this.set({ phase: 'open' });
+    if (this.view.phase === 'asleep') {
+      this.wokeEvent = e;
+      this.set({ phase: 'open' });
+    }
   };
 
   private get held() {
@@ -162,6 +173,7 @@ export class Conversing {
     this.utterances.reset();
     if (this.held) {
       // to the server the owner is busy: no news now
+      this.level(0);
       this.player.hush('held');
       this.signal({ type: 'speaking' });
     } else {
@@ -389,6 +401,7 @@ export class Conversing {
   }
 
   private deaf() {
+    this.level(0);
     this.ear?.close();
     this.ear = undefined;
     this.mic?.getTracks().forEach((track) => track.stop());
