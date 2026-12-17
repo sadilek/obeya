@@ -115,6 +115,13 @@ export class Conversing {
     private level: (n: number) => void,
     /** Opens the card the owner asked to see (its id); null closes the open one. */
     private opens: (card: string | null) => void = () => {},
+    /**
+     * The conversation goes on from another canvas: the first greeting stays unsaid, since the owner
+     * heard it already. Greeted once the connection opens anew all the same.
+     */
+    private quiet = false,
+    /** The conversation is ready, and the owner has heard the greeting (or did on the canvas before). */
+    private greeted: () => void = () => {},
   ) {
     this.player = new Player(
       (clip, at) => {
@@ -282,12 +289,17 @@ export class Conversing {
       const [greeting, bridge] = await Promise.all([this.player.decode(e.greeting.wav), this.player.decode(e.bridge.wav)]);
       this.bridge = { text: e.bridge.text, buffer: bridge };
       this.ready = true;
+      this.greeted();
       this.set(after(this.view, e));
       if (this.held) this.signal({ type: 'speaking' });
       // a page opened anew makes no sound before a click, and then hears nothing either
       if (this.player.ctx.state !== 'running' || this.ear!.ctx.state !== 'running') {
         await Promise.race([Promise.all([this.held ? undefined : this.player.ctx.resume(), this.ear!.ctx.resume()]), new Promise((r) => setTimeout(r, 300))]);
         if (this.ear!.ctx.state !== 'running') this.set({ phase: 'asleep' });
+      }
+      if (this.quiet) {
+        this.quiet = false;
+        return;
       }
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }

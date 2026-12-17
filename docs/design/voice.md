@@ -514,7 +514,9 @@ Where every model that may answer is at its usage limit, Obeya says so and the m
 uv it offers the voice settings. Where
 the connection breaks (Obeya starts again, or something the page told did not arrive), the page
 opens the conversation anew, trying for half a minute; what was being said then is lost, and the
-greeting tells the owner that Obeya listens again. A restart waits while something is being said,
+greeting tells the owner that Obeya listens again. On another canvas the conversation begins anew
+without a greeting where the owner heard one already in that tab: switching canvases is no news to
+them. A restart waits while something is being said,
 asked or passed on, but not for a page that has gone quiet for 5 minutes in the middle of it.
 
 ### Voice latency of the conversation mode

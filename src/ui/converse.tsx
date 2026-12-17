@@ -19,6 +19,12 @@ export const CONVERSE_KNOWN = 'obeya-converse-known';
 /** How long the transcript strip stays after Obeya finishes speaking, so the owner can still read it. */
 export const STRIP_LINGER_MS = 5500;
 
+/**
+ * Whether the owner heard the greeting since turning conversation mode on in this page: the page
+ * keeps it across canvases (each canvas's view mounts anew), and a reload greets again.
+ */
+let greeted = false;
+
 export const wasConversing = () => read(session, ON_KEY) === '1';
 
 /** The live status line shown under `#mic` while conversation mode is active. */
@@ -144,6 +150,7 @@ export function useConversation({
 
   useEffect(() => {
     if (!on) {
+      greeted = false;
       setView(FRESH);
       levelNow.current(0);
       return;
@@ -154,6 +161,8 @@ export function useConversation({
       setView,
       (n) => levelNow.current(n),
       (card) => openNow.current(card),
+      greeted,
+      () => (greeted = true),
     );
     conversing.current = c;
     return () => {
@@ -177,7 +186,10 @@ export function useConversation({
     write(session, ON_KEY, null);
     onOff();
   };
-  const retry = () => setTake((n) => n + 1);
+  const retry = () => {
+    greeted = false;
+    setTake((n) => n + 1);
+  };
   const wokeBy = (e: Event) => conversing.current?.wokeBy(e) ?? false;
 
   return { view: on ? view : null, off, retry, wokeBy };
