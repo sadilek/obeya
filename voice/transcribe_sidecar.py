@@ -33,12 +33,14 @@ silence, and gives no such score: its words are never doubtful.
 """
 
 import argparse
+import base64
 import json
 import math
 import os
 import signal
 import subprocess
 import sys
+import wave
 
 import numpy as np
 
@@ -57,6 +59,10 @@ LONGEST, CUT_WITHIN = 60.0, 20.0
 # noise or a breath) peaked at -5 to -45 dBFS, among speech (-8 dBFS at the lowest); the two passes in the
 # server already make them "nothing heard" or "not understood".
 QUIET_DBFS = -60
+# silence at the edges of a conversation utterance (leading BEFORE_MS + trailing DRAFT_MS) is trimmed
+# down to this much padding around samples above TRIM_DBFS, so Parakeet encodes less empty audio
+TRIM_DBFS = -45
+TRIM_PAD = int(0.08 * SAMPLE_RATE)
 # Whisper's own thresholds for a failed decode (its defaults for compression_ratio_threshold and logprob_threshold)
 LOOPING, UNSURE = 2.4, -1.0
 
@@ -218,7 +224,7 @@ def main() -> None:
             continue
         job = json.loads(line)
         try:
-            audio = load_audio(job["path"])
+            audio = decode_pcm(job["pcm"]) if "pcm" in job else load_audio(job["path"])
             peak = np.abs(audio).max(initial=0)
             quiet = peak < 10 ** (QUIET_DBFS / 20)
             level = f"voice: {len(audio) / SAMPLE_RATE:.1f} s, peak {dbfs(peak)}, rms {dbfs(np.sqrt(np.mean(audio ** 2)) if len(audio) else 0)}"
@@ -226,6 +232,8 @@ def main() -> None:
                 print(f"{level}; too quiet to transcribe", file=sys.stderr, flush=True)
                 answer({"id": job["id"], "text": "", "doubtful": False, **({"timed": []} if job.get("timed") else {})})
                 continue
+            if job.get("trim") and not job.get("timed"):
+                audio = trim_silence(audio)
             if isinstance(ear, Parakeet):
                 print(level, file=sys.stderr, flush=True)
                 segments = ear.transcribe(audio, None, timed=bool(job.get("timed")))
@@ -243,8 +251,46 @@ def main() -> None:
             answer({"id": job["id"], "error": str(e)})
 
 
+def decode_pcm(b64: str) -> np.ndarray:
+    """Base64-encoded 16 kHz mono 16-bit signed LE PCM, without a file or ffmpeg."""
+    raw = base64.b64decode(b64)
+    if len(raw) < 2:
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(raw[: len(raw) - (len(raw) % 2)], dtype="<i2").astype(np.float32) / 32768.0
+
+
+def trim_silence(audio: np.ndarray) -> np.ndarray:
+    """Trims leading and trailing silence below TRIM_DBFS, keeping TRIM_PAD on each side."""
+    if len(audio) <= 2 * TRIM_PAD:
+        return audio
+    loud = (np.abs(audio) > 10 ** (TRIM_DBFS / 20)).nonzero()[0]
+    if not len(loud):
+        return audio
+    start = max(0, int(loud[0]) - TRIM_PAD)
+    end = min(len(audio), int(loud[-1]) + TRIM_PAD)
+    return audio[start:end]
+
+
+def load_wav(path: str) -> np.ndarray | None:
+    """Reads a 16 kHz mono 16-bit PCM WAV directly, skipping the ~30 ms ffmpeg subprocess."""
+    try:
+        with wave.open(path, "rb") as w:
+            if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != SAMPLE_RATE or w.getcomptype() != "NONE":
+                return None
+            raw = w.readframes(w.getnframes())
+        if not raw:
+            return np.zeros(0, dtype=np.float32)
+        return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    except Exception:
+        return None
+
+
 def load_audio(path: str) -> np.ndarray:
     """The recording as 16 kHz mono floats; empty for one without a single audio frame (a microphone that never started)."""
+    if path.lower().endswith(".wav"):
+        direct = load_wav(path)
+        if direct is not None:
+            return direct
     pcm = subprocess.run(
         ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
         capture_output=True,

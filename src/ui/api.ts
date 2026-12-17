@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ConverseSignal, Spoken } from '../core/converse';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
-import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
+import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
 import type { Waiting } from '../core/card';
 import type { AgentFallback, AgentRole, AgentSetting, Harness, AgentsView } from '../core/agents';
 import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigChecked, PersonalSiteView, SiteSetupJob, TagProposalJob, RepoTrust, SettingsShared } from '../core/config';
@@ -237,6 +237,9 @@ export const api = {
   /** Tests a cloud service with the check's sentence and hears through it from then on; a key left out keeps the saved one. */
   useCloudVoice: (service: { preset: CloudPreset; baseUrl?: string; model?: string; key?: string }) => call<VoiceSetupView>('PUT', '/api/voice-setup/cloud', service),
   useLocalVoice: () => call<VoiceSetupView>('DELETE', '/api/voice-setup/cloud'),
+  /** Tests a fast cloud model for the conversation mode and uses it from the next conversation on. */
+  useConverseCloud: (service: { preset: ConverseCloudPreset; baseUrl?: string; model?: string; key?: string }) => call<VoiceSetupView>('PUT', '/api/voice-setup/converse', service),
+  useConverseClaude: () => call<VoiceSetupView>('DELETE', '/api/voice-setup/converse'),
   /** The owner's personal demo site on this machine: set up at a host, connected by code, removed; repositories ticked for it (private ones, those that share with the approval). */
   personalSite: () => call<PersonalSiteView>('GET', '/api/personal-site'),
   setUpPersonalSite: (host: 'cloudflare' | 'github', how: SiteHow = {}) => call<PersonalSiteView>('POST', '/api/personal-site/setup', { host, ...how }),

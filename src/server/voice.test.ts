@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
+import { pcm16Mono16k } from './said';
 import { listenBackend, LocalTranscriber, looping, silence, VoiceIn } from './voice';
 import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE } from './voice-cloud';
 import { CHECK_CLIP, VoiceSetup } from './voice-setup';
@@ -242,4 +243,17 @@ test("a scratch Obeya's voice in loads the recognition only once the owner speak
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('pcm16Mono16k slices raw PCM out of a 16 kHz mono 16-bit WAV and rejects other formats', () => {
+  const wav = silentWav(0.05);
+  const pcm = pcm16Mono16k(wav);
+  expect(pcm).not.toBeNull();
+  expect(pcm!.length).toBe(16_000 * 0.05 * 2);
+  // wrong sample rate (24 kHz) is rejected so ffmpeg handles it
+  const rate24 = new Uint8Array(wav);
+  new DataView(rate24.buffer).setUint32(24, 24_000, true);
+  expect(pcm16Mono16k(rate24)).toBeNull();
+  // non-WAV bytes are rejected
+  expect(pcm16Mono16k(new Uint8Array([0, 1, 2, 3]))).toBeNull();
 });

@@ -5,7 +5,7 @@
 
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { CLOUD_PRESETS, CLOUD_VOICES, type CloudPreset, type CloudVoiceView, type VoiceSpeed } from '../core/types';
+import { CLOUD_PRESETS, CLOUD_VOICES, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type CloudVoiceView, type ConverseCloudPreset, type VoiceSpeed } from '../core/types';
 import { BadRequest } from './board';
 import type { Transcript } from './voice';
 
@@ -18,13 +18,23 @@ export interface CloudVoice {
   key: string;
 }
 
+export interface CloudConverse {
+  preset: ConverseCloudPreset;
+  baseUrl: string;
+  model: string;
+  key: string;
+}
+
 /** What `voice.json` holds. */
-interface VoiceFile {
+export interface VoiceFile {
   /** Recordings go to the cloud service rather than to the recognition on this machine. */
   use?: 'cloud' | 'local';
   cloud?: CloudVoice & { tested?: CloudVoiceView['tested'] };
   /** The last measurement of the recognition on this machine. */
   speed?: VoiceSpeed;
+  /** Conversation mode answers through a fast cloud model rather than Claude Haiku. */
+  converseUse?: 'cloud' | 'claude';
+  converse?: CloudConverse & { tested?: CloudConverseView['tested'] };
 }
 
 export function readVoiceFile(home: string): VoiceFile {
@@ -81,6 +91,54 @@ export class CloudError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** The fast cloud answerer in use for conversation mode, if any. */
+export function converseCloudInUse(home: string): CloudConverse | null {
+  const f = readVoiceFile(home);
+  return f.converseUse === 'cloud' && f.converse?.key ? f.converse : null;
+}
+
+/** The fast cloud answerer as the page sees it: without its key. */
+export function converseCloudView(home: string): CloudConverseView | undefined {
+  const f = readVoiceFile(home);
+  if (!f.converse) return undefined;
+  const { preset, baseUrl, model, key, tested } = f.converse;
+  return { preset, baseUrl, model, key: !!key, used: f.converseUse === 'cloud', ...(tested ? { tested } : {}) };
+}
+
+/** The fast cloud answerer a request names; reuses the stored key for the same endpoint (or Groq's voice-in key). */
+export function converseCloudFrom(input: unknown, stored?: CloudConverse, voiceCloud?: CloudVoice): CloudConverse {
+  const o = (input ?? {}) as Partial<Record<keyof CloudConverse, unknown>>;
+  const preset = CONVERSE_PRESETS.find((p) => p === o.preset);
+  if (!preset) throw new BadRequest('invalid', `preset must be one of ${CONVERSE_PRESETS.join(', ')}`);
+  const fixed = CONVERSE_MODELS[preset];
+  const ownUrl = preset === 'openai' && typeof o.baseUrl === 'string' && o.baseUrl.trim() ? o.baseUrl.trim() : fixed.baseUrl;
+  const baseUrl = ownUrl.replace(/\/+$/, '');
+  if (!/^https?:\/\/\S+$/.test(baseUrl)) throw new BadRequest('invalid', 'the base URL must start with http:// or https://');
+  const model = typeof o.model === 'string' && o.model.trim() ? o.model.trim() : fixed.model;
+  const typed = typeof o.key === 'string' ? o.key.trim() : '';
+  // stored key goes only to the same endpoint it was entered for (Groq voice-in shares api.groq.com/openai/v1)
+  const kept =
+    stored?.preset === preset && stored.baseUrl === baseUrl
+      ? stored.key
+      : preset === 'groq' && voiceCloud?.preset === 'groq' && voiceCloud.baseUrl === baseUrl
+        ? voiceCloud.key
+        : '';
+  const key = typed || kept;
+  if (!key) throw new BadRequest('invalid', 'an API key');
+  return { preset, baseUrl, model, key };
+}
+
+/** The fast cloud answerer's name for the owner: the preset's, or the host of an endpoint of their own. */
+export function converseServiceName(c: Pick<CloudConverse, 'preset' | 'baseUrl'>) {
+  const fixed = CONVERSE_MODELS[c.preset];
+  if (c.baseUrl === fixed.baseUrl) return fixed.name;
+  try {
+    return new URL(c.baseUrl).host;
+  } catch {
+    return c.baseUrl;
   }
 }
 

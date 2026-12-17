@@ -10,10 +10,12 @@ export const RATE = 16_000;
 const frames = (ms: number) => Math.round(ms / FRAME_MS);
 
 /** The silence after which Obeya begins on the answer, in case the sentence is over. */
-export const DRAFT_MS = 190;
+export const DRAFT_MS = 128;
+/** The shorter silence after which a clearly complete sentence may be answered at once. */
+export const FAST_PAUSE_MS = 384;
 /**
- * The silence after which a sentence counts as over. It costs nothing: the answer is begun after
- * `DRAFT_MS` already, and takes longer than the rest of this pause.
+ * The silence after which any utterance counts as over, even without clear sentence-ending
+ * punctuation or while the owner pauses to think.
  */
 export const PAUSE_MS = 700;
 /** What is shorter is a cough or a knock. */
@@ -30,6 +32,10 @@ export type Cut =
   | { type: 'misfire' }
   /** A silence of `DRAFT_MS` after speech: what was said so far, which may be all of it. */
   | { type: 'pause'; frames: Float32Array[]; length: number }
+  /** A silence of `FAST_PAUSE_MS`: the server may accept a clearly finished sentence early. */
+  | { type: 'likely' }
+  /** Speech resumed after `likely` before `end`: revoke the early acceptance hint. */
+  | { type: 'resume' }
   /** It was: the silence went on to `PAUSE_MS`. */
   | { type: 'end' };
 
@@ -39,9 +45,17 @@ export class Utterances {
   private speaks = false;
   private voiced = 0;
   private silent = 0;
+  private sentLikely = false;
+  /** Frame index in `kept` where speech resumed after `likely`, so an already-accepted prefix can be trimmed. */
+  private resumedAt: number | null = null;
 
   get on() {
     return this.speaks;
+  }
+
+  /** Still silent since `FAST_PAUSE_MS` (the owner has not started speaking again). */
+  get quiet() {
+    return this.speaks && this.silent >= frames(FAST_PAUSE_MS);
   }
 
   /** Forgets what was begun: the owner dictates meanwhile, say. */
@@ -49,6 +63,16 @@ export class Utterances {
     this.kept = [];
     this.speaks = false;
     this.voiced = this.silent = 0;
+    this.sentLikely = false;
+    this.resumedAt = null;
+  }
+
+  /** Drops audio from before speech resumed after `likely`, keeping only the new thought. */
+  trimToResume() {
+    if (this.resumedAt === null) return;
+    const from = Math.max(0, this.resumedAt - frames(BEFORE_MS));
+    this.kept = this.kept.slice(from);
+    this.resumedAt = null;
   }
 
   /**
@@ -64,9 +88,17 @@ export class Utterances {
       this.speaks = true;
       this.voiced = 1;
       this.silent = 0;
+      this.sentLikely = false;
+      this.resumedAt = null;
       return [{ type: 'start' }];
     }
+    const extra: Cut[] = [];
     if (speech >= 0.5) {
+      if (this.sentLikely) {
+        this.sentLikely = false;
+        this.resumedAt = this.kept.length - 1;
+        extra.push({ type: 'resume' });
+      }
       this.voiced++;
       this.silent = 0;
     } else if (speech < 0.35) this.silent++;
@@ -76,11 +108,18 @@ export class Utterances {
         this.reset();
         return [{ type: 'misfire' }];
       }
-      return speech < 0.35 ? [pause()] : [];
+      return speech < 0.35 ? [...extra, pause()] : extra;
     }
-    if (this.silent < frames(PAUSE_MS) && this.kept.length < frames(LONGEST_MS)) return [];
+    if (this.silent === frames(FAST_PAUSE_MS)) {
+      if (speech < 0.35) {
+        this.sentLikely = true;
+        return [...extra, { type: 'likely' }];
+      }
+      return extra;
+    }
+    if (this.silent < frames(PAUSE_MS) && this.kept.length < frames(LONGEST_MS)) return extra;
     // one cut for its length was not begun on yet
-    const cuts: Cut[] = [...(this.silent < frames(DRAFT_MS) ? [pause()] : []), { type: 'end' }];
+    const cuts: Cut[] = [...extra, ...(this.silent < frames(DRAFT_MS) ? [pause()] : []), { type: 'end' }];
     this.reset();
     return cuts;
   }

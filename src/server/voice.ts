@@ -27,6 +27,11 @@ export interface Transcriber {
    */
   transcribe(audioPath: string, vocabulary: string): Promise<Transcript>;
   /**
+   * Transcribes raw 16 kHz mono 16-bit PCM directly without a temporary file or ffmpeg (conversation
+   * mode's WAV utterances); `trim` drops leading and trailing silence.
+   */
+  transcribePcm?(pcm: Uint8Array, vocabulary: string, trim?: boolean): Promise<Transcript>;
+  /**
    * Gets ready for the next recording: the owner started speaking, or with `ahead` may speak soon
    * (the cursor went into Obeya's field).
    */
@@ -58,13 +63,22 @@ export const silence = (text: string) =>
  * without them. `on`: where it was said, for the log.
  */
 export async function hear(transcriber: Transcriber, file: string, vocabulary: string, on: string): Promise<string | null> {
-  const first = await transcriber.transcribe(file, vocabulary);
+  return hearWith((v) => transcriber.transcribe(file, v), vocabulary, on);
+}
+
+/** Same as `hear`, directly from 16 kHz mono 16-bit PCM without a file or ffmpeg. */
+export async function hearPcm(transcriber: Required<Pick<Transcriber, 'transcribePcm'>>, pcm: Uint8Array, vocabulary: string, on: string, trim = false): Promise<string | null> {
+  return hearWith((v) => transcriber.transcribePcm(pcm, v, trim), vocabulary, on);
+}
+
+async function hearWith(run: (vocabulary: string) => Promise<Transcript>, vocabulary: string, on: string): Promise<string | null> {
+  const first = await run(vocabulary);
   const text = first.text.trim();
   if (silence(text)) return console.log(`voice on ${on}: ${text}`), '';
   if (!looping(text) && !first.doubtful) return text;
   if (first.unprompted) return console.log(`voice ${looping(text) ? 'looped' : 'was unsure'} on ${on}: ${text.slice(0, 80)}`), null;
   console.log(`whisper ${looping(text) ? 'looped' : 'was unsure'} on ${on}: ${text.slice(0, 80)}; once more without the card titles`);
-  const again = await transcriber.transcribe(file, '');
+  const again = await run('');
   const second = again.text.trim();
   if (!looping(second) && !again.doubtful && !silence(second)) return second;
   console.log(`whisper on ${on} without the card titles${again.doubtful ? ', unsure' : ''}: ${second.slice(0, 80)}`);
@@ -221,6 +235,11 @@ export class LocalTranscriber implements Transcriber {
 
   async transcribe(audioPath: string, vocabulary: string): Promise<Transcript> {
     const { text, doubtful } = await this.sidecar.request({ path: audioPath, prompt: vocabulary, languages: LANGUAGES });
+    return { text: typeof text === 'string' ? text : '', doubtful: doubtful === true, ...(this.backend === 'parakeet' || !vocabulary ? { unprompted: true as const } : {}) };
+  }
+
+  async transcribePcm(pcm: Uint8Array, vocabulary: string, trim = false): Promise<Transcript> {
+    const { text, doubtful } = await this.sidecar.request({ pcm: Buffer.from(pcm).toString('base64'), prompt: vocabulary, languages: LANGUAGES, ...(trim ? { trim: true } : {}) });
     return { text: typeof text === 'string' ? text : '', doubtful: doubtful === true, ...(this.backend === 'parakeet' || !vocabulary ? { unprompted: true as const } : {}) };
   }
 

@@ -6,13 +6,13 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { type ConverseEvent, type ConverseSignal, ownVoice, type Route, routeOf, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type ConverseEvent, type ConverseSignal, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import { clip, messageOf, oneLine } from '../core/text';
 import type { Item } from '../core/types';
-import type { Answerer, Unanswered } from './answerer';
+import type { Talker, Unanswered } from './answerer';
 import type { CanvasRuntime, Listener } from './canvas';
 import type { Command, Focus, Heard } from './commands';
 import { NoUv, type Speaker } from './converse-voice';
@@ -134,11 +134,11 @@ const spoken = new WeakMap<Speaker, Map<string, Promise<string>>>();
 export class Conversation implements Listener {
   private readonly language: Language;
   private readonly lines: (typeof MESSAGES)['en']['converse'];
-  private answerer: Answerer;
+  private answerer: Talker;
   /** The one that takes its place, once it knows the cards. */
-  private fresh?: Answerer;
+  private fresh?: Talker;
   /** The one that is just getting to know them. */
-  private warming?: Answerer;
+  private warming?: Talker;
   private controller?: ReadableStreamDefaultController<Uint8Array>;
   private beat?: ReturnType<typeof setInterval>;
   private turns = 0;
@@ -146,7 +146,7 @@ export class Conversation implements Listener {
   private made = new Map<number, Turn>();
   private current: Turn | null = null;
   /** The newest utterance, begun on before it was sure to be over. */
-  private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; stale: boolean; /** The owner was done: it is no longer dropped, only still being written down. */ done?: true } | null = null;
+  private draft: { id: number; turn: Promise<Turn | null>; made?: Turn; route?: Route; likely?: true; stale: boolean; /** The owner was done: it is no longer dropped, only still being written down. */ done?: true } | null = null;
   /** Settles once the utterances the owner was done with are taken in, in their order. */
   private taking: Promise<unknown> = Promise.resolve();
   private ready = false;
@@ -194,7 +194,7 @@ export class Conversation implements Listener {
   ) {
     this.language = c.board.conversation();
     this.lines = MESSAGES[this.language].converse;
-    this.answerer = c.answerer(prompt(this.language));
+    this.answerer = c.answerer(prompt(this.language), () => this.fallbackSeed());
     for (const i of c.board.snapshot().items) this.known.set(i.id, this.newsOf(i).key);
     this.ends.push(
       c.board.onChange(() => this.look()),
@@ -257,7 +257,7 @@ export class Conversation implements Listener {
       const voice = this.o.speaker
         .ready(this.language, (mb) => this.send({ type: 'installing', mb }))
         // nobody waits for the voice any more where the mode was turned off while it was fetched
-        .then(() => (this.closed ? [] : Promise.all([this.lines.greeting, this.lines.bridge, this.lines.toAgent, this.lines.toObeya].map((text) => this.clip(text)))));
+        .then(() => (this.closed ? [] : Promise.all([this.lines.greeting, this.lines.bridge, this.lines.toAgent, this.lines.toObeya, this.lines.agreed, this.lines.left, this.lines.undone].map((text) => this.clip(text)))));
       const [failed, [greeting, bridge]] = await Promise.all([this.warm(this.answerer), voice, this.o.transcriber.prepare?.()]);
       if (this.closed) return;
       if (failed && 'limit' in failed) return this.limited();
@@ -285,9 +285,12 @@ export class Conversation implements Listener {
     this.told = Date.now();
     if (s.type === 'speaking') {
       this.ownerSpeaks = true;
+      // speech resumed before the full pause: revoke any early-accept hint on the open draft
+      if (this.draft && !this.draft.done) this.draft.likely = undefined;
       // perhaps to take it back
       this.pauseUndo();
-    } else if (s.type === 'done') return this.done(s.draft);
+    } else if (s.type === 'likely') return this.likely(s.draft);
+    else if (s.type === 'done') return this.done(s.draft);
     else if (s.type === 'quiet') {
       this.ownerSpeaks = false;
       this.dropDraft();
@@ -297,7 +300,7 @@ export class Conversation implements Listener {
       // the page could not play it
       if (this.confirm && this.played >= this.confirm.clip && this.confirm.due === Infinity) this.lapse();
     }
-    else if (s.type === 'sounded') console.log(`conversation on ${this.c.id}: turn ${s.turn} answered after ${(s.ms / 1000).toFixed(1)} s${this.marksOf(s.turn)}`);
+    else if (s.type === 'sounded') console.log(`conversation on ${this.c.id}: turn ${s.turn} answered after ${(s.ms / 1000).toFixed(2)} s${this.marksOf(s.turn)}`);
     this.pump();
   }
 
@@ -347,7 +350,7 @@ export class Conversation implements Listener {
     const { over } = how;
     const began = ended - how.length;
     const { taking } = this;
-    const said = await transcribe(this.o.transcriber, this.c, audio);
+    const said = await transcribe(this.o.transcriber, this.c, audio, true);
     const heardAt = Date.now();
     // what they said before comes before
     await taking;
@@ -366,7 +369,8 @@ export class Conversation implements Listener {
     t.marks.heard = heardAt;
     if (goesOn) t.before = before;
     // an answer to a question needs no model
-    if (!this.confirm) void this.take(t, note);
+    if (!this.confirm) void this.take(t, note, draft);
+    this.maybeAcceptLikely(draft);
     return t;
   }
 
@@ -378,18 +382,37 @@ export class Conversation implements Listener {
     if (d.made) this.cancel(d.made);
   }
 
+  /** The short silence threshold was reached: accept early if the utterance is clearly complete. */
+  private likely(id: number): void | Promise<void> {
+    const draft = this.draft;
+    if (draft?.id !== id || draft.done || draft.stale) return;
+    draft.likely = true;
+    return this.maybeAcceptLikely(draft);
+  }
+
+  /** Accepts a draft that reached the short silence threshold once we know it is a complete utterance. */
+  private maybeAcceptLikely(draft: NonNullable<Conversation['draft']>): void | Promise<void> {
+    if (this.draft !== draft || !draft.likely || draft.done || draft.stale || !draft.made) return;
+    const t = draft.made;
+    // a positive "yes" to a destructive action always waits for the full pause ("Yes … but later"); "no" and "undo" are safe early
+    const ready = this.confirm
+      ? yesOrNo(t.text, this.confirm.acts) === false
+      : takesBack(t.text) || (sentenceComplete(t.text) && !!draft.route && draft.route.to !== 'wait');
+    if (ready) return this.done(draft.id, true);
+  }
+
   /** The owner was done: what the draft `id` prepared goes ahead. */
-  private done(id: number): Promise<void> {
+  private done(id: number, early = false): Promise<void> {
     this.ownerSpeaks = false;
     const draft = this.draft;
-    if (draft?.id === id) {
+    if (draft?.id === id && !draft.done) {
       draft.done = true;
-      this.taking = this.takeIn(draft);
+      this.taking = this.takeIn(draft, early);
     } else this.pump();
     return this.taking as Promise<void>;
   }
 
-  private async takeIn(draft: NonNullable<Conversation['draft']>) {
+  private async takeIn(draft: NonNullable<Conversation['draft']>, early = false) {
     const t = await draft.turn.catch((e: unknown) => {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
       return undefined;
@@ -413,7 +436,7 @@ export class Conversation implements Listener {
     if (!t) return void this.finish(this.begin(), this.lines.again);
     this.current = t;
     t.counts = true;
-    this.send({ type: 'heard', turn: t.n, text: t.text });
+    this.send({ type: 'heard', turn: t.n, text: t.text, ...(early ? { draft: draft.id } : {}) });
     t.open(true);
     this.settle();
     this.hold();
@@ -429,9 +452,10 @@ export class Conversation implements Listener {
   private marksOf(n: number): string {
     const t = this.made.get(n);
     if (!t) return '';
-    const at = (label: string, when?: number) => (when === undefined ? [] : [`${label} ${((when - t.ended) / 1000).toFixed(1)} s`]);
+    const at = (label: string, when?: number) => (when === undefined ? [] : [`${label} ${((when - t.ended) / 1000).toFixed(2)} s`]);
     const { heard, began, sentence, sent } = t.marks;
-    const parts = [...at('written down', heard), ...at('answer begun', began), ...at('first sentence', sentence), ...at('its sound sent', sent)];
+    const who = this.answerer.label ? [this.answerer.label] : [];
+    const parts = [...who, ...at('written down', heard), ...at('answer begun', began), ...at('first sentence', sentence), ...at('its sound sent', sent)];
     return parts.length ? ` (${parts.join(', ')})` : '';
   }
 
@@ -486,17 +510,27 @@ export class Conversation implements Listener {
     this.pump();
   }
 
-  private async take(t: Turn, note: string) {
+  private async take(t: Turn, note: string, draft?: NonNullable<Conversation['draft']>) {
     t.taken = true;
     // the plainest words need no model either, so that they take effect while there is time
     if (takesBack(t.text)) {
+      if (draft) {
+        draft.route = { to: 'undo' };
+        this.maybeAcceptLikely(draft);
+      }
       if (await t.gate) await this.act(t, { to: 'undo' });
       return;
     }
     await this.answer(
       t,
       () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says: ${t.text}`,
-      async (r) => (await t.gate) && !t.cancelled && this.act(t, r),
+      async (r) => {
+        if (draft) {
+          draft.route = r;
+          this.maybeAcceptLikely(draft);
+        }
+        return (await t.gate) && !t.cancelled && this.act(t, r);
+      },
     );
   }
 
@@ -597,8 +631,8 @@ export class Conversation implements Listener {
       if (!says) return;
       const { done, rest: left } = sentences(rest, whole);
       rest = left;
-      // a long first sentence starts with its first clause
-      const clause = first && !done.length ? /^(.{22,}?[,:;])\s+(?=\S)/.exec(rest) : null;
+      // a long first sentence starts with its first clause, so the voice begins sooner
+      const clause = first && !done.length ? /^(.{12,}?[,:;])\s+(?=\S)/.exec(rest) : null;
       if (clause) {
         done.push(clause[1]!);
         rest = rest.slice(clause[0].length);
@@ -642,7 +676,21 @@ export class Conversation implements Listener {
   /** `text` as a WAV; the fixed sentences are spoken once. */
   private clip(text: string): Promise<string> {
     const { speaker } = this.o;
-    if (![this.lines.greeting, this.lines.bridge, this.lines.toAgent, this.lines.toObeya].includes(text)) return speaker.speak(text, this.language);
+    const fixed = [
+      this.lines.greeting,
+      this.lines.bridge,
+      this.lines.toAgent,
+      this.lines.toObeya,
+      this.lines.agreed,
+      this.lines.left,
+      this.lines.undone,
+      this.lines.nothingToUndo,
+      this.lines.which,
+      this.lines.again,
+      this.lines.failed,
+      this.lines.limit,
+    ];
+    if (!fixed.includes(text)) return speaker.speak(text, this.language);
     let had = spoken.get(speaker);
     if (!had) spoken.set(speaker, (had = new Map()));
     const key = `${this.language} ${text}`;
@@ -899,7 +947,13 @@ export class Conversation implements Listener {
     return `${news}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
   }
 
-  private warm(answerer: Answerer) {
+  private fallbackSeed(): string {
+    const cards = this.c.commander.digest().join('\n');
+    const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
+    return `[The cards now:\n${cards || '(none)'}]\n${recent}`;
+  }
+
+  private warm(answerer: Talker) {
     this.cards = '';
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     return answerer.ask(this, () => `${this.context({})}${recent}[The conversation ${recent ? 'goes on' : 'begins'}. Reply with "@none".]`);
@@ -915,7 +969,7 @@ export class Conversation implements Listener {
       this.cards = '';
     }
     if (this.warming || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
-    const next = (this.warming = this.c.answerer(prompt(this.language)));
+    const next = (this.warming = this.c.answerer(prompt(this.language), () => this.fallbackSeed()));
     void this.warm(next).then((failed) => {
       this.warming = undefined;
       if (failed || this.closed) return next.close();

@@ -5,7 +5,7 @@
 
 import type { ConverseEvent, ConverseSignal } from '../core/converse';
 import { api, type Where } from './api';
-import { DRAFT_MS, type Ear, EchoGate, loudness, openEar, PAUSE_MS, RATE, Utterances } from './ear';
+import { DRAFT_MS, type Ear, EchoGate, FAST_PAUSE_MS, loudness, openEar, PAUSE_MS, RATE, Utterances } from './ear';
 import { Player } from './player';
 import { wav } from './recorder';
 import { sounding } from './sounding';
@@ -99,8 +99,9 @@ export class Conversing {
   private video = false;
   private frames = 0;
   private drafts = 0;
-  /** When the owner last stopped speaking, and by turn for the answers not heard yet. */
+  /** When the owner last stopped speaking (at `likely` or `end`), and by turn for the answers not heard yet. */
   private lastEnd = 0;
+  private likelyEnd = 0;
   private ends = new Map<number, number>();
   private bridge?: { text: string; buffer: AudioBuffer };
   private bridging?: { turn: number; timer: ReturnType<typeof setTimeout> };
@@ -280,6 +281,15 @@ export class Conversing {
       return this.player.add({ turn: e.turn, clip: e.clip, text: e.text, buffer });
     }
     if (e.type === 'heard') {
+      // accepted early on `likely`: close the utterance if the owner stayed quiet, else trim away the accepted prefix and keep listening
+      if (e.draft !== undefined && e.draft === this.drafts && this.utterances.on) {
+        this.lastEnd = this.likelyEnd;
+        if (this.utterances.quiet) this.utterances.reset();
+        else {
+          this.utterances.trimToResume();
+          this.player.hush('speech');
+        }
+      }
       this.player.drop(e.turn);
       if (!this.utterances.on) this.player.resume('speech');
       this.ends = new Map([[e.turn, this.lastEnd]]);
@@ -337,7 +347,13 @@ export class Conversing {
         this.signal({ type: 'speaking' });
       } else if (cut.type === 'misfire') this.heardNothing();
       else if (cut.type === 'pause') this.say(cut.frames, cut.length);
-      else {
+      else if (cut.type === 'likely') {
+        this.likelyEnd = performance.now() - FAST_PAUSE_MS;
+        this.signal({ type: 'likely', draft: this.drafts });
+      } else if (cut.type === 'resume') {
+        // owner resumed speaking before `end`: revoke `likely` so the previous draft is not committed early
+        this.signal({ type: 'speaking' });
+      } else {
         this.lastEnd = performance.now() - PAUSE_MS;
         this.set({ phase: 'thinking' });
         this.signal({ type: 'done', draft: this.drafts });

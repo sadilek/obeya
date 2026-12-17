@@ -19,7 +19,7 @@ import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, 
 import { keep } from './keep';
 import { plain } from './markdown';
 import { FolderPick } from './folderPick';
-import { demoState, GitSetup, lastLine, platformName, RecognitionDetail, SetupList, useFolderWithoutGit, voiceState } from './setup';
+import { ConverseCloudDetail, demoState, GitSetup, lastLine, platformName, RecognitionDetail, SetupList, useFolderWithoutGit, voiceState } from './setup';
 import { useFitHeight } from './fitHeight';
 import { TextDiff } from './textDiff';
 import { useCopy } from './copy';
@@ -1684,6 +1684,8 @@ function VoiceBlock({ on }: { on: boolean }) {
       <button className="btn small" disabled={checking || running} onClick={recheck}>
         {checking ? s.checking : s.recheck}
       </button>
+      <Head sub title={v.converse.title} hint={v.converse.hint} />
+      <ConverseCloudDetail converse={view.converse} groqKey={view.groqKey} changed={recheck} />
     </div>
   );
 }

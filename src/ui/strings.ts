@@ -7,7 +7,7 @@ import { type Language, languageOf } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { OutdatedBy } from '../core/page-changes';
 import type { NotAProject } from '../core/plan-doc';
-import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type EntryKind, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type Awaited, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
+import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type EntryKind, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type ConverseCloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type Awaited, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
 import { stopped } from '../core/card';
 import type { AgentEffort, AgentModel, AgentRole, Harness } from '../core/agents';
 import type { ConfigProblemCode, LeavingClone } from '../core/config';
@@ -2021,6 +2021,21 @@ const de = {
         found: (name: string) => `${name} (Cloud)`,
         used: (name: string, time: string) => `Erkennt über ${name}: ${time} für den Testsatz. Die Aufnahmen gehen an ${name}.`,
         back: 'Wieder auf diesem Rechner erkennen',
+      },
+      converse: {
+        title: 'Gesprächsmodus',
+        hint: 'Für deutlich kürzere Antwortzeiten kann ein schneller Cloud-Dienst die kurzen Antworten übernehmen; bei einem Limit oder Ausfall springt Claude Haiku automatisch ein.',
+        claude: 'Antwortet über Claude Haiku.',
+        offer: 'Schnelles Cloud-Modell nutzen',
+        open: 'Schnelles Cloud-Modell einrichten …',
+        names: { cerebras: 'Cerebras', groq: 'Groq', openai: 'OpenAI oder kompatibel' } satisfies Record<ConverseCloudPreset, string>,
+        about: {
+          cerebras: 'Cerebras: kostenloser Tarif (~1 Mio. Token/Tag, ohne Kreditkarte), sehr schnell mit gpt-oss-120b. Kartentitel und Gesprochenes gehen an Cerebras.',
+          groq: 'Groq: kostenloser Tarif (Anmeldung per E-Mail), schnell mit openai/gpt-oss-120b. Kartentitel und Gesprochenes gehen an Groq.',
+          openai: 'OpenAI oder ein anderer Dienst mit derselben Chat-Schnittstelle, auch ein eigener Server. Kartentitel und Gesprochenes gehen dorthin.',
+        } satisfies Record<ConverseCloudPreset, string>,
+        used: (name: string, model: string, time: string) => `Antwortet über ${name} (${model}): ${time} bis zum ersten Wort. Kartentitel und Gesprochenes gehen an ${name}.`,
+        back: 'Wieder Claude Haiku nutzen',
       },
       failed: (why: string) => `Fehlgeschlagen: ${why}. Mehr dazu im Log von Obeya.`,
       ready: 'Alles da: die Spracheingabe geht.',
@@ -4548,6 +4563,21 @@ const en: Strings = {
         found: (name: string) => `${name} (cloud)`,
         used: (name: string, time: string) => `Recognises through ${name}: ${time} for the test sentence. The recordings go to ${name}.`,
         back: 'Recognise on this machine again',
+      },
+      converse: {
+        title: 'Conversation mode',
+        hint: 'For much lower latency, a fast cloud service can handle the short replies; on a rate limit or error, Claude Haiku takes over automatically.',
+        claude: 'Answers through Claude Haiku.',
+        offer: 'Use a fast cloud model',
+        open: 'Set up a fast cloud model …',
+        names: { cerebras: 'Cerebras', groq: 'Groq', openai: 'OpenAI or compatible' },
+        about: {
+          cerebras: 'Cerebras: free tier (~1M tokens/day, no card), very fast with gpt-oss-120b. Card titles and spoken words go to Cerebras.',
+          groq: 'Groq: free tier (sign up with e-mail), fast with openai/gpt-oss-120b. Card titles and spoken words go to Groq.',
+          openai: 'OpenAI or another service with the same chat interface, a server of your own included. Card titles and spoken words go there.',
+        },
+        used: (name: string, model: string, time: string) => `Answers through ${name} (${model}): ${time} to the first word. Card titles and spoken words go to ${name}.`,
+        back: 'Use Claude Haiku again',
       },
       failed: (why: string) => `Failed: ${why}. More in Obeya’s log.`,
       ready: 'All there: voice input works.',

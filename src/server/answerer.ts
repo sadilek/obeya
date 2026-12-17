@@ -11,13 +11,25 @@ export const ANSWERER_MODEL = 'claude-haiku-5-5';
 /** Why an answer did not come: the usage limit, or what went wrong. */
 export type Unanswered = { limit: true } | { error: string };
 
+/** What answers the owner in the conversation mode: Claude Haiku (`Answerer`) or a fast cloud service (`converse-cloud.ts`). */
+export interface Talker {
+  /** Characters read since start: when large, a fresh instance takes over. */
+  readonly read: number;
+  /** Short name for the latency log ("Haiku", "Cerebras", …). */
+  readonly label?: string;
+  ask(by: object, text: () => string | undefined, delta?: (text: string) => void): Promise<Unanswered | undefined>;
+  interrupt(by: object): void;
+  close(): void;
+}
+
 interface Asked {
   by: object;
   delta: (text: string) => void;
   end: (failed?: Unanswered) => void;
 }
 
-export class Answerer {
+export class Answerer implements Talker {
+  readonly label = 'Haiku';
   private session: AgentSession | undefined;
   private asked: Asked | undefined;
   private failed: Unanswered | undefined;

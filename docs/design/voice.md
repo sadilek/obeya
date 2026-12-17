@@ -388,14 +388,16 @@ speaks, and says so.
 #### Hearing
 
 The page cuts the open microphone into utterances by Silero's voice activity detection (v6, ONNX
-Runtime Web, served by Obeya itself). A sentence counts as over after 0.7 s of silence, and the
-answer begins to be written after 0.19 s: nothing of it is spoken or passed on before the 0.7 s are
-over, and if the owner goes on, it is dropped. Where they go on before anything was said or passed
-on, both halves are read as one, so that nothing is lost while an answer is slow; said about another
-card, the new words stand for themselves, and the earlier ones go out first, to the card they were
-about. To words that break off in the middle of a sentence Obeya says nothing, and what follows
-within 15 s is joined to them; words that were for somebody else are never joined to an instruction,
-since an agent would read them.
+Runtime Web, served by Obeya itself). The answer begins to be written after 0.13 s of silence:
+if the owner goes on, it is dropped. A clearly finished sentence or safe short answer ("No", "Undo")
+counts as over after 0.38 s of silence once the answerer has routed it as complete; an unfinished
+thought, a pause, or a positive "Yes" to a grave action waits for the full 0.7 s, so thoughts are
+not cut off mid-sentence and a qualified "Yes, but later" is never accepted early. Where the
+owner goes on before anything was said or passed on, both halves are read as one, so that nothing
+is lost while an answer is slow; said about another card, the new words stand for themselves, and
+the earlier ones go out first, to the card they were about. To words that break off in the middle
+of a sentence Obeya says nothing, and what follows within 15 s is joined to them; words that were
+for somebody else are never joined to an instruction, since an agent would read them.
 
 The owner can cut in: Obeya falls silent at the first sign of speech, goes on from there after a
 cough or words that were nobody's, and drops the rest after words meant for it. The answerer hears
@@ -411,13 +413,20 @@ voice.
 
 #### Who answers
 
-A session of Claude Haiku answers, held for the whole conversation, with no tools, no settings and
-no thinking. It knows the list of cards as the Coordinator reads it (sent again when it changed),
-which card is open, and what was said. It starts each reply with a tag: its own answer, or where the
-owner's words go. The server acts on the tag, and passes on the words as they were transcribed,
-never a rewording: to the open card's agent where one listens (see Who hears the words), else to the
-Coordinator. That they were passed on is said by the server, once they were. After 120,000
-characters a fresh session takes over, knowing the cards and the last exchanges.
+By default, a session of Claude Haiku answers, held for the whole conversation, with no tools, no
+settings and no thinking. For much lower latency across macOS, Windows and Linux, the owner can
+configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras, Groq, or any
+compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
+directly with low reasoning effort where the model supports it, and falls back seamlessly to Claude
+Haiku (seeded with the current cards and recent exchanges) on a rate limit (429), timeout, or
+error. If the owner already stored a Groq API key for cloud speech recognition, Groq reuses it
+without typing it again. The answerer knows the list of cards as the Coordinator reads it (sent
+again when it changed), which card is open, and what was said. It starts each reply with a tag:
+its own answer, or where the owner's words go. The server acts on the tag, and passes on the words
+as they were transcribed, never a rewording: to the open card's agent where one listens (see Who
+hears the words), else to the Coordinator. That they were passed on is said by the server, once
+they were. After 120,000 characters a fresh session takes over, knowing the cards and the last
+exchanges.
 
 The Coordinator's reply is spoken (three sentences of it; the sheet has the whole) once nobody else
 speaks. A command it makes of the words shows its notice with "Undo" as ever, for as long as the
@@ -465,10 +474,20 @@ asked or passed on, but not for a page that has gone quiet for 5 minutes in the 
 
 ### Voice latency of the conversation mode
 
-From the end of the owner's sentence to the first sound of the answer: 1.4 s in the median of 12
-questions on an M4 Pro with agents at work (1.2 to 1.8 s), about 0.3 s of it the transcript, which
-waits for the first 0.19 s of silence, 0.7 s the model's first words, 0.3 s speaking the first
-sentence. An answer without a model ("Yes" to a question) takes 0.9 to 1 s.
+Utterances are transcribed directly from 16 kHz mono PCM without writing a temporary file or
+spawning `ffmpeg`, with leading and trailing silence trimmed; the first clause of a longer reply
+begins synthesis as soon as 12 characters end at a comma, colon or semicolon; fixed replies
+(confirmations, acknowledgements, undo) are pre-synthesised once; and mono 16-bit PCM clips are
+decoded synchronously into Web Audio buffers.
+
+With a fast cloud answerer (Cerebras or Groq, ~0.21–0.25 s to the first word), measured browser
+latency from the end of the owner's sentence to the first sound drops from 1.7–1.9 s (written down
+0.4 s) to 0.73–0.81 s (written down 0.18 s, first sentence 0.43 s) on an M4 Pro — over 50% lower,
+with the same model latency on macOS, Windows and Linux. With Claude Haiku alone (0.74 s to the
+first word, 0.84 s to the first sentence), the pipeline optimisations bring it to about 1.1–1.3 s.
+Fixed answers without a model play from cache ("No" or "Undo" after the 0.38 s pause in about
+0.4–0.5 s; a positive "Yes" to a grave action after the full 0.7 s pause in about 0.7–0.8 s,
+instead of 0.9–1.0 s).
 
 ### Voice out
 
@@ -586,10 +605,19 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
 - **A fast model answers and passes on, the Coordinator acts**: the Coordinator's turn takes 2 s and
   more, too long for talk; the fast model has no tools, so that it can do no harm, and passes the
   owner's own words on, since its rewordings would lose or invent something.
-- **The answer is begun after 0.19 s of silence, before the sentence is sure to be over.** Measured
-  against beginning it after a pause of 0.5 s: the answer was heard after 1.40 s instead of 1.68 s,
-  and the pause that ends a sentence could grow to 0.7 s at no cost, which cuts off fewer thoughts.
-  The price is an answer thrown away for each pause within a sentence.
+- **The answer is begun after 0.13 s of silence, and clearly finished sentences go ahead after
+  0.38 s; unfinished pauses wait 0.7 s** (2026-12-17). A fixed 0.7 s wait capped every reply above
+  0.7 s even when recognition, model and speech synthesis finished sooner. Accepting early only when
+  both punctuation/grammar and the answerer's tag agree the sentence is complete keeps mid-sentence
+  pauses safe while cutting latency on finished questions and spoken confirmations ("Yes", "Undo").
+- **Optional fast OpenAI-compatible cloud answerer (Cerebras, Groq, or custom) with automatic
+  Claude Haiku fallback** (owner, 2026-12-17): Claude Haiku 5.5 alone takes ~0.74 s to its first
+  word (~0.84 s to its first sentence), making a 50% reduction from 1.4 s impossible without a
+  faster answerer. Rejected: a small local 3B–4B LLM (poor speed on CPU-only Windows/Linux
+  machines, 2–3 GB RAM, and weaker routing accuracy—even local `qwen3:8b` misrouted approvals and
+  confused card states); Claude Haiku 4.5 (hallucinated actions). Cerebras and Groq offer free
+  tiers with strong models (`gpt-oss-120b`), identical speed on macOS, Windows and Linux, and
+  automatic fallback to Claude Haiku on rate limits (429) or errors.
 - **"One moment." only after 2 s** (owner, 2026-12-16). Rejected: at once after each sentence, which
   delayed the answer by 0.15 s, as it waited for the sound to end; a setting for it.
 - **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"

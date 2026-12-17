@@ -16,8 +16,8 @@ export type ConverseEvent =
   | { type: 'ready'; greeting: { text: string; wav: string }; bridge: { text: string; wav: string } }
   /** The conversation ends: the usage limit, another window that took it over, or why it did not start. */
   | { type: 'over'; why: 'limit' | 'elsewhere' | 'noUv' | 'failed'; detail?: string }
-  /** What the owner said counts, as turn `turn`. */
-  | { type: 'heard'; turn: number; text: string }
+  /** What the owner said counts, as turn `turn` (`draft`: when accepted early on a likely end of sentence). */
+  | { type: 'heard'; turn: number; text: string; draft?: number }
   /** It was nothing (a cough), or with `turn` not meant for Obeya. */
   | { type: 'nothing'; turn?: number }
   /** Their words went on: to the agent of the card `title`, or without one to the Coordinator. */
@@ -37,6 +37,8 @@ export type ConverseSignal =
   | { type: 'speaking' }
   /** It was no speech after all. */
   | { type: 'quiet' }
+  /** The silence reached the short threshold: complete sentences may go ahead without waiting for `done`. */
+  | { type: 'likely'; draft: number }
   /** The utterance `draft` was all of it. */
   | { type: 'done'; draft: number }
   /** Nothing plays any more, everything up to clip `clip` being over; `heard`: the last one the owner heard to its end. */
@@ -118,6 +120,25 @@ export function yesOrNo(text: string, acts: readonly string[] = []): boolean | n
 const TAKES_BACK = /^(nein,? |no,? )?(bitte |please )?((nimm|mach) (das|es) (bitte )?(wieder )?(zurück|rückgängig)|rückgängig( machen)?|undo( (that|it))?|take (that|it) back)(,? bitte|,? please)?[.!]?$/i;
 /** Whether `text` takes back what was last passed on, in words that need no model. */
 export const takesBack = (text: string) => TAKES_BACK.test(text.trim());
+
+/** Trailing words that usually mean the owner paused in the middle of a sentence to think. */
+const DANGLING = new Set([
+  'und', 'oder', 'aber', 'denn', 'weil', 'dass', 'ob', 'für', 'mit', 'von', 'zu', 'bei', 'auf', 'in', 'an', 'aus', 'nach', 'über', 'unter', 'um', 'als', 'wie', 'wenn', 'falls', 'also', 'äh', 'ähm', 'hm', 'der', 'die', 'das', 'ein', 'eine', 'einen', 'einem', 'einer', 'dem', 'den', 'des',
+  'and', 'or', 'but', 'because', 'that', 'if', 'for', 'with', 'from', 'to', 'at', 'on', 'of', 'by', 'about', 'as', 'like', 'so', 'um', 'uh', 'the', 'a', 'an',
+]);
+
+/**
+ * Whether a transcribed utterance looks like a finished sentence or short answer, so Obeya may
+ * begin speaking after the short silence threshold instead of waiting the full pause.
+ */
+export function sentenceComplete(text: string): boolean {
+  const s = text.trim();
+  if (!s) return false;
+  if (yesOrNo(s) !== null || takesBack(s)) return true;
+  if (/\.{2,}$|…$/.test(s) || !/[.!?]["“”»)]?$/.test(s)) return false;
+  const last = words(s).at(-1);
+  return !!last && !DANGLING.has(last);
+}
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 

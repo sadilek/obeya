@@ -2271,6 +2271,31 @@ export interface AccessView {
 }
 
 /**
+ * Fast OpenAI-compatible chat services for the conversation mode's answerer
+ * (`src/server/converse-cloud.ts`), with automatic fallback to Claude Haiku on rate limits or
+ * errors. `openai` stands for any compatible endpoint: base URL and model can be changed.
+ */
+export const CONVERSE_MODELS = {
+  cerebras: { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keys: 'https://cloud.cerebras.ai/', reasoningEffort: 'low' as const },
+  groq: { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keys: 'https://console.groq.com/keys', reasoningEffort: 'low' as const },
+  openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keys: 'https://platform.openai.com/api-keys' },
+} as const;
+export type ConverseCloudPreset = keyof typeof CONVERSE_MODELS;
+export const CONVERSE_PRESETS = Object.keys(CONVERSE_MODELS) as ConverseCloudPreset[];
+
+/** A fast cloud answerer as the owner set it up (its key stays on the server; the page only learns there is one). */
+export interface CloudConverseView {
+  preset: ConverseCloudPreset;
+  baseUrl: string;
+  model: string;
+  key: boolean;
+  /** Conversation mode answers through this service rather than Claude Haiku. */
+  used: boolean;
+  /** How long it took to its first word when last tested. */
+  tested?: { seconds: number };
+}
+
+/**
  * The cloud services Obeya's voice in can send recordings to instead, all with the OpenAI-style
  * `/audio/transcriptions` endpoint (`src/server/voice-cloud.ts`). `prompt`: it takes the card
  * titles as vocabulary. `openai` stands for any compatible endpoint: base URL and model can be changed.
@@ -2329,6 +2354,10 @@ export interface VoiceSetupView {
   fetch: { mb: number };
   /** The installation or measurement running or last run. */
   job?: { running: boolean; step: 'fetch' | 'measure'; error?: string };
+  /** Fast cloud answerer for the conversation mode, if configured. */
+  converse?: CloudConverseView;
+  /** Whether a Groq key is already stored for cloud voice in (reusable for Groq conversation answers). */
+  groqKey?: boolean;
 }
 
 /** The setup assistant's list (`src/server/machine.ts`): what Obeya needs on this machine, by what it is for. */

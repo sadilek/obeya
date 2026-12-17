@@ -20,6 +20,36 @@ const LAST_WORD = 1;
 /** After its last word it still comes back out of the room for so long. */
 const TAIL_MS = 800;
 
+/**
+ * Parses an uncompressed mono 16-bit PCM WAV into float samples and its sample rate without going
+ * through Web Audio's asynchronous `decodeAudioData`; null for any other format.
+ */
+export function decodePcmWav(bytes: Uint8Array): { samples: Float32Array; rate: number } | null {
+  if (bytes.length < 44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+  let rate = 0;
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    const id = tag(at);
+    const size = view.getUint32(at + 4, true);
+    const body = at + 8;
+    if (body > bytes.length) break;
+    if (id === 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
+      if (view.getUint16(body, true) !== 1 || view.getUint16(body + 2, true) !== 1 || view.getUint16(body + 14, true) !== 16) return null;
+      rate = view.getUint32(body + 4, true);
+    } else if (id === 'data' && rate > 0) {
+      const n = Math.floor(Math.min(size, bytes.length - body) / 2);
+      const samples = new Float32Array(n);
+      for (let i = 0; i < n; i++) samples[i] = view.getInt16(body + i * 2, true) / 32768;
+      return { samples, rate };
+    }
+    at = body + size + (size % 2);
+  }
+  return null;
+}
+
 export class Player {
   readonly ctx = new AudioContext();
   private meter = this.ctx.createAnalyser();
@@ -44,7 +74,16 @@ export class Player {
   }
 
   decode(b64: string): Promise<AudioBuffer> {
-    return this.ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = decodePcmWav(bytes);
+    if (pcm && pcm.samples.length > 0) {
+      const buf = this.ctx.createBuffer(1, pcm.samples.length, pcm.rate);
+      buf.getChannelData(0).set(pcm.samples);
+      return Promise.resolve(buf);
+    }
+    return this.ctx.decodeAudioData(bytes.buffer);
   }
 
   get busy() {

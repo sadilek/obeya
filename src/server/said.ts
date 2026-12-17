@@ -10,7 +10,7 @@ import type { Item } from '../core/types';
 import { agentListens } from '../core/card';
 import type { CanvasRuntime } from './canvas';
 import type { Focus, Heard, Input } from './commands';
-import { hear, type Transcriber } from './voice';
+import { hear, hearPcm, type Transcriber } from './voice';
 
 /** Nothing the owner said came through: the recognition understood nothing (`null`), or heard nothing. */
 export const unheard = (c: CanvasRuntime, text: string | null) => ({ confirm: text === null ? c.board.t.voice.notUnderstood : c.board.t.voice.nothingHeard, unheard: true });
@@ -43,8 +43,40 @@ export function focusOf(req: Request, c?: CanvasRuntime): Focus {
   return { ...(q.get('card') ? { card: q.get('card')! } : {}), ...(q.get('project') ? { project: q.get('project')! } : {}), ...(place ? { place } : {}) };
 }
 
+/**
+ * Raw 16-bit mono 16 kHz PCM data sliced out of a WAV buffer, or null for any other format.
+ * Lets the local sidecar transcribe conversation utterances without a temp file or ffmpeg.
+ */
+export function pcm16Mono16k(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number) => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+  let fmt = false;
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    const id = tag(at);
+    const size = view.getUint32(at + 4, true);
+    const body = at + 8;
+    if (body > bytes.length) break;
+    if (id === 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
+      if (view.getUint16(body, true) !== 1 || view.getUint16(body + 2, true) !== 1 || view.getUint32(body + 4, true) !== 16_000 || view.getUint16(body + 14, true) !== 16) return null;
+      fmt = true;
+    } else if (id === 'data' && fmt) {
+      return bytes.subarray(body, Math.min(bytes.length, body + size));
+    }
+    at = body + size + (size % 2);
+  }
+  return null;
+}
+
 /** What the owner said in a recording on canvas `c` (`hear`), with the canvas's card titles to recognise. */
-export async function transcribe(transcriber: Transcriber, c: CanvasRuntime, audio: Blob): Promise<string | null> {
+export async function transcribe(transcriber: Transcriber, c: CanvasRuntime, audio: Blob, trim = false): Promise<string | null> {
+  if (transcriber.transcribePcm && (/wav/.test(audio.type) || audio.size >= 44)) {
+    const bytes = new Uint8Array(await audio.arrayBuffer());
+    const pcm = pcm16Mono16k(bytes);
+    if (pcm) return hearPcm(transcriber as Required<Pick<Transcriber, 'transcribePcm'>>, pcm, c.commander.vocabulary(), c.id, trim);
+  }
   const dir = mkdtempSync(join(tmpdir(), 'obeya-voice-'));
   // by what the browser recorded: a cloud service tells the format by the file's name
   const file = join(dir, `speech.${/mp4|m4a|aac/.test(audio.type) ? 'mp4' : /wav/.test(audio.type) ? 'wav' : /ogg/.test(audio.type) ? 'ogg' : 'webm'}`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ownVoice, routeOf, sentences, takesBack, yesOrNo } from './converse';
+import { ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -58,5 +58,19 @@ describe("Obeya's own voice out of the loudspeakers", () => {
     expect(ownVoice('stop the export', saying)).toBe(false);
     expect(ownVoice('', saying)).toBe(false);
     expect(ownVoice('Yes', 'Yes, it runs.')).toBe(false);
+  });
+});
+
+describe('sentenceComplete', () => {
+  test('recognises finished sentences and short explicit replies', () => {
+    for (const s of ['Welche Karten warten auf mich?', 'Gib das Login frei.', 'What is running?', 'Yes', 'Ja.', 'Nein', 'Nimm das zurück', 'Undo that']) {
+      expect(sentenceComplete(s)).toBe(true);
+    }
+  });
+
+  test('waits on unfinished utterances, dangling connectors, and ellipses', () => {
+    for (const s of ['', 'Welche Karten warten', 'Leg eine neue Aufgabe an für.', 'Starte die Karte und.', 'Create a task for.', 'Also...', 'Hmm…']) {
+      expect(sentenceComplete(s)).toBe(false);
+    }
   });
 });

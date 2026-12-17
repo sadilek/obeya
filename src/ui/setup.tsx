@@ -5,7 +5,7 @@
 // later the settings open it over the canvas.
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { CLOUD_PRESETS, CLOUD_VOICES, type CloudPreset, type GitSetupPreview, LARGE_FILE, type Language, type MachineItem, type MachineSection, type MachineView, type SetupItem, type VoiceSetupItem } from '../core/types';
+import { CLOUD_PRESETS, CLOUD_VOICES, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type ConverseCloudPreset, type GitSetupPreview, LARGE_FILE, type Language, type MachineItem, type MachineSection, type MachineView, type SetupItem, type VoiceSetupItem } from '../core/types';
 import { LANGUAGES } from '../core/locale';
 import { HARNESSES } from '../core/agents';
 import { api, reload } from './api';
@@ -184,6 +184,117 @@ export function RecognitionDetail({ item, busy, changed }: { item: VoiceSetupIte
       ) : (
         <button className="link" onClick={() => setOpen(true)}>
           {c.open}
+        </button>
+      )}
+      {status && <span className="p-error">{status}</span>}
+    </div>
+  );
+}
+
+/** Fast cloud answerer for the conversation mode: Cerebras, Groq or any OpenAI-compatible endpoint, with Claude Haiku fallback. */
+export function ConverseCloudDetail({ converse, groqKey, changed }: { converse?: CloudConverseView; groqKey?: boolean; changed: () => unknown }) {
+  const v = t.config.voice;
+  const c = v.cloud;
+  const cv = v.converse;
+  const [open, setOpen] = useState(false);
+  const [preset, setPreset] = useState<ConverseCloudPreset>(converse?.preset ?? 'cerebras');
+  const [baseUrl, setBaseUrl] = useState(converse?.preset === 'openai' ? converse.baseUrl : '');
+  const [model, setModel] = useState(converse && converse.model !== CONVERSE_MODELS[converse.preset].model ? converse.model : '');
+  const [key, setKey] = useState('');
+  const [testing, setTesting] = useState(false);
+  const { status, act: run } = useAct({ detail: ['voiceCloud', 'invalid'] });
+  const act = (call: () => Promise<unknown>) =>
+    run(async () => {
+      await call();
+      changed();
+    });
+  const test = async () => {
+    setTesting(true);
+    await act(() =>
+      api.useConverseCloud({
+        preset,
+        ...(preset === 'openai' && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
+        ...(model.trim() ? { model: model.trim() } : {}),
+        ...(key.trim() ? { key: key.trim() } : {}),
+      }),
+    );
+    setKey('');
+    setTesting(false);
+  };
+  if (converse?.used) {
+    const fixed = CONVERSE_MODELS[converse.preset];
+    let name: string = fixed.name;
+    if (converse.baseUrl !== fixed.baseUrl) {
+      try {
+        name = new URL(converse.baseUrl).host;
+      } catch {
+        name = converse.baseUrl;
+      }
+    }
+    return (
+      <div className="c-voice">
+        <span className="hint">{cv.used(name, converse.model, v.seconds(converse.tested?.seconds ?? 0))}</span>
+        <button className="link" onClick={() => act(api.useConverseClaude)}>
+          {cv.back}
+        </button>
+        {status && <span className="p-error">{status}</span>}
+      </div>
+    );
+  }
+  const kept = (converse?.key && converse.preset === preset) || (preset === 'groq' && !!groqKey);
+  return (
+    <div className="c-voice">
+      <span className="hint">{cv.claude}</span>
+      {open || converse ? (
+        <div className="c-cloud">
+          <b>{cv.offer}</b>
+          <span className="c-row">
+            <select
+              aria-label={c.service}
+              value={preset}
+              onChange={(e) => {
+                const next = e.target.value as ConverseCloudPreset;
+                setPreset(next);
+                setKey('');
+                setModel(converse?.preset === next && converse.model !== CONVERSE_MODELS[next].model ? converse.model : '');
+              }}
+            >
+              {CONVERSE_PRESETS.map((p) => (
+                <option key={p} value={p}>
+                  {cv.names[p]}
+                </option>
+              ))}
+            </select>
+          </span>
+          <span className="hint">{cv.about[preset]}</span>
+          <span className="c-row">
+            {preset === 'openai' && (
+              <input
+                aria-label={c.baseUrl}
+                spellCheck={false}
+                placeholder={CONVERSE_MODELS.openai.baseUrl}
+                value={baseUrl}
+                onChange={(e) => {
+                  setBaseUrl(e.target.value);
+                  setKey('');
+                }}
+              />
+            )}
+            <input aria-label={c.model} spellCheck={false} placeholder={CONVERSE_MODELS[preset].model} value={model} onChange={(e) => setModel(e.target.value)} />
+          </span>
+          <input type="password" autoComplete="off" spellCheck={false} placeholder={kept ? c.keyKept : c.key} value={key} onChange={(e) => setKey(e.target.value)} />
+          <span className="c-row c-cloud-go">
+            <a href={CONVERSE_MODELS[preset].keys} target="_blank" rel="noreferrer">
+              {c.getKey}
+            </a>
+            <button className="btn small" disabled={testing || (!key.trim() && !kept)} onClick={test}>
+              {testing ? c.testing : c.test}
+            </button>
+          </span>
+        </div>
+      ) : (
+        <button className="link" onClick={() => setOpen(true)}>
+          {cv.open}
         </button>
       )}
       {status && <span className="p-error">{status}</span>}

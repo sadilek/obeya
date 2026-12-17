@@ -536,6 +536,11 @@ function setupRoutes(x: Routing) {
       PUT: needs(setup, async (s, req) => s.useCloud(await req.json())),
       DELETE: needs(setup, (s) => s.useLocal()),
     },
+    // a fast cloud model for the conversation mode: tested and used (PUT), or back to Claude Haiku (DELETE)
+    '/api/voice-setup/converse': {
+      PUT: needs(setup, async (s, req) => s.useConverseCloud(await req.json())),
+      DELETE: needs(setup, (s) => s.useConverseClaude()),
+    },
     // the setup assistant: what Obeya needs on this machine, installed, logged in; then the first canvas
     '/api/setup': { GET: needs(machine, (m) => m.view()) },
     '/api/setup/install': { POST: needs(machine, async (m, req) => m.install(await req.json())) },

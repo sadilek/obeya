@@ -8,14 +8,15 @@
 // the sheet offers a cloud service instead (voice-cloud.ts), tested with the same sentence. With a
 // cloud service in use nothing of the above is needed.
 
-import type { CloudVoiceView, ListenBackend, VoiceSetupItem, VoiceSetupView, VoiceSpeed } from '../core/types';
+import type { CloudConverseView, CloudVoiceView, ListenBackend, VoiceSetupItem, VoiceSetupView, VoiceSpeed } from '../core/types';
 import { installHint, linuxFamily, output } from '../../plugin/skills/demo/lib/setup.ts';
 import { hfModelPresent } from '../../plugin/skills/demo/lib/voices.ts';
 import { BadRequest } from './board';
+import { testConverseCloud } from './converse-cloud';
 import { freshPath } from './path';
 import { resource } from './resources';
 import { listenKit, type Transcript } from './voice';
-import { CloudError, cloudFrom, cloudInUse, cloudView, readVoiceFile, serviceName, transcribeInCloud, writeVoiceFile } from './voice-cloud';
+import { CloudError, cloudFrom, cloudInUse, cloudView, converseCloudFrom, converseCloudInUse, converseCloudView, converseServiceName, readVoiceFile, serviceName, transcribeInCloud, writeVoiceFile } from './voice-cloud';
 
 /** The sentence the check transcribes („Starte die Karte Export für Vermieter und sag mir Bescheid, wenn sie fertig ist.“), and how long it lasts. */
 export const CHECK_CLIP = { file: 'check-de.ogg', seconds: 4.1 };
@@ -35,6 +36,8 @@ export interface VoiceSetupOptions {
 export class VoiceSetup {
   private job?: VoiceSetupView['job'];
   private done: Promise<void> = Promise.resolve();
+  /** Monotonic generation counter so an older slow `useConverseCloud` test cannot overwrite a newer save/reset. */
+  private converseGen = 0;
 
   constructor(private o: VoiceSetupOptions) {}
 
@@ -47,10 +50,13 @@ export class VoiceSetup {
     const { platform, arch } = process;
     const listen = this.o.local.backend;
     const cloud = cloudView(this.o.home);
+    const converse = converseCloudView(this.o.home);
+    const groqKey = readVoiceFile(this.o.home).cloud?.preset === 'groq' && !!readVoiceFile(this.o.home).cloud?.key;
+    const extra = { ...(converse ? { converse } : {}), ...(groqKey ? { groqKey: true } : {}) };
     const job = this.job ? { job: { ...this.job } } : {};
     // through the cloud nothing on this machine is needed
     if (cloud?.used && cloud.key)
-      return { platform, arch, listen, items: [{ id: 'recognition', state: 'ok', found: serviceName(cloud), cloud }], fetch: { mb: 0 }, ...job };
+      return { platform, arch, listen, items: [{ id: 'recognition', state: 'ok', found: serviceName(cloud), cloud }], fetch: { mb: 0 }, ...job, ...extra };
     await freshPath(env, platform);
     const family = platform === 'linux' ? linuxFamily() : null;
     const hint = (id: 'ffmpeg' | 'uv') => installHint(id, platform, arch, family);
@@ -83,7 +89,7 @@ export class VoiceSetup {
     }
     const ffmpeg = ffmpegOut?.match(/ffmpeg version (\S+)/)?.[1];
     items.push(ffmpeg ? { id: 'ffmpeg', state: 'ok', found: ffmpeg } : { id: 'ffmpeg', state: 'missing', install: hint('ffmpeg') });
-    return { platform, arch, listen, items, fetch: { mb }, ...job };
+    return { platform, arch, listen, items, fetch: { mb }, ...job, ...extra };
   }
 
   /** The measurement of this machine's recognition: running, or the last one of the backend in use. */
@@ -172,6 +178,39 @@ export class VoiceSetup {
     if (cloudInUse(this.o.home)) {
       writeVoiceFile(this.o.home, { ...readVoiceFile(this.o.home), use: 'local' });
       console.log('Obeya: voice in on this machine again');
+    }
+    return this.view();
+  }
+
+  /**
+   * Tests a fast cloud answerer for the conversation mode and, once it answered, uses it from the
+   * next conversation on (falling back to Claude Haiku automatically on rate limits or errors).
+   */
+  async useConverseCloud(input: unknown): Promise<VoiceSetupView> {
+    const gen = ++this.converseGen;
+    const file = readVoiceFile(this.o.home);
+    const service = converseCloudFrom(input, file.converse, file.cloud);
+    let tested: CloudConverseView['tested'];
+    try {
+      const r = await testConverseCloud(service, this.o.fetcher);
+      tested = { seconds: r.seconds };
+    } catch (e) {
+      if (e instanceof CloudError) throw new BadRequest('voiceCloud', e.message);
+      throw e;
+    }
+    if (gen === this.converseGen) {
+      writeVoiceFile(this.o.home, { ...readVoiceFile(this.o.home), converseUse: 'cloud', converse: { ...service, tested } });
+      console.log(`Obeya: conversation mode answers through ${converseServiceName(service)} (${service.model}), first word in ${tested.seconds} s`);
+    }
+    return this.view();
+  }
+
+  /** Back to Claude Haiku for the conversation mode; the cloud service stays saved for later. */
+  useConverseClaude(): Promise<VoiceSetupView> {
+    this.converseGen++;
+    if (converseCloudInUse(this.o.home)) {
+      writeVoiceFile(this.o.home, { ...readVoiceFile(this.o.home), converseUse: 'claude' });
+      console.log('Obeya: conversation mode back to Claude Haiku');
     }
     return this.view();
   }

@@ -856,3 +856,56 @@ test('a restart waits while something is being said', async () => {
   await until(() => page.of('end').length);
   await until(() => held.at(-1) === false);
 });
+
+describe('adaptive end-of-sentence pause', () => {
+  test('accepts a clearly complete sentence on likely without waiting for done', async () => {
+    const page = await converse();
+    page.draft('What is running?');
+    await asked(2);
+    write('@say Two cards are running.');
+    await page.talk!.signal({ type: 'likely', draft: 1 });
+    await page.says('Two cards are running.');
+    expect(page.of('heard').at(-1)).toMatchObject({ text: 'What is running?', draft: 1 });
+    // redundant done arriving later is a clean no-op
+    await page.talk!.signal({ type: 'done', draft: 1 });
+    expect(page.of('heard')).toHaveLength(1);
+  });
+
+  test('does not accept an incomplete utterance or @wait early on likely', async () => {
+    const page = await converse();
+    page.draft('Create a task for');
+    await asked(2);
+    write('@wait');
+    await page.talk!.signal({ type: 'likely', draft: 1 });
+    await settle();
+    expect(page.of('heard')).toHaveLength(0);
+    // owner continues speaking before done: draft is replaced cleanly
+    page.draft('Create a task for the export.');
+    await asked(3);
+    write('@obeya');
+    await page.talk!.signal({ type: 'likely', draft: 2 });
+    await until(() => page.of('heard').length === 1);
+    expect(page.of('heard')[0]).toMatchObject({ text: 'Create a task for the export.', draft: 2 });
+  });
+
+  test('keeps a positive yes behind the full pause, while accepting a no early on likely', async () => {
+    const card = await handed();
+    const page = await converse();
+    await page.say('Approve the export.');
+    await asked(2);
+    write(`@approve K${card.number}`);
+    await until(() => page.of('confirm').some((c) => c.question));
+    // "Yes" must NOT approve on likely: the owner may still say "... but later"
+    page.draft('Yes');
+    await page.talk!.signal({ type: 'likely', draft: 2 });
+    await settle();
+    expect(canvas.board.item(card.id)!.state).toBe('waiting');
+    // owner continues speaking and revokes likely before done
+    await page.talk!.signal({ type: 'speaking' });
+    page.draft('No');
+    await page.talk!.signal({ type: 'likely', draft: 3 });
+    await page.says('All right, I’ll leave it.');
+    expect(canvas.board.item(card.id)!.state).toBe('waiting');
+    expect(page.of('heard').at(-1)).toMatchObject({ text: 'No', draft: 3 });
+  });
+});

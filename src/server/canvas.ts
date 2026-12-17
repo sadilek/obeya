@@ -73,7 +73,9 @@ import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf, oneLine } from '../core/text';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
-import { Answerer } from './answerer';
+import { Answerer, type Talker } from './answerer';
+import { CloudAnswerer, FallbackAnswerer } from './converse-cloud';
+import { converseCloudInUse } from './voice-cloud';
 
 export type { CanvasConfig, RepoConfig };
 
@@ -1850,9 +1852,11 @@ export class CanvasRuntime {
     if (before.includes(cardId) !== aloud) this.board.setSetting(SAID_ALOUD, JSON.stringify(aloud ? [...before, cardId] : before.filter((c) => c !== cardId)));
   }
 
-  /** A small model on the Claude login that answers in the conversation mode, as `system` tells it. */
-  answerer(system: string): Answerer {
-    return new Answerer(this.deps.runtime, system);
+  /** The conversation mode's answerer: a configured fast cloud model with Claude Haiku fallback, else Claude Haiku alone. */
+  answerer(system: string, seed?: () => string): Talker {
+    const claude = () => new Answerer(this.deps.runtime, system);
+    const cloud = converseCloudInUse(this.deps.home);
+    return cloud ? new FallbackAnswerer(new CloudAnswerer(cloud, system), claude, seed) : claude();
   }
 
   /** A conversation begins on the canvas; what it returns ends it. */
