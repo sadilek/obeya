@@ -188,7 +188,8 @@ it knows which, and in which field, also for words dictated into a field and sen
 actions: new card, new idea, a review card for a pull request, start, what a card runs on, out of the queue, note,
 answer, feedback, approve, accept, dismiss or keep (a proposal its agent withdrew or replaced),
 revise, pause, resume, stop, snooze, wake, remember, work retrospective, grouping and ungrouping
-cards, renaming a group, merging and deleting planned tasks, `configure` (see The Configuration
+cards, renaming a group, merging and deleting planned tasks, archiving cards (those the archive
+takes, see Archive in Card lifecycle), `configure` (see The Configuration
 dialog), `wish` (see Wishes for Obeya's makers), `wait_for` and its end (see A step once a card gets
 somewhere); on ideas discuss, build, split off a settled part, plan doc (also for a planned task
 nobody has worked on), prototype, park, drop; on prototypes build on it, discard. Actions are

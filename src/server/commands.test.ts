@@ -215,16 +215,34 @@ describe('the Coordinator remembers', () => {
     expect(second.brief).not.toContain('You have not talked');
   });
 
-  test('a finished card marked to check by hand stands among the cards with its note; other finished ones do not', async () => {
+  test('a finished card marked to check by hand stands among the cards with its note; other finished ones stand short after them', async () => {
     const a = board.create({ title: 'Server move', x: 0, y: 0 });
     const b = board.create({ title: 'Footer links', x: 0, y: 0 });
     for (const c of [a, b]) board.patch(c.id, { state: 'live' });
     board.patch(a.id, { check: 'the old webhooks are quiet' });
+    board.work(b.id, { status_line: 'Landed on main' });
     const k = commander();
     const said = await say(k, 'which cards are left to check?', 'reply', { confirm: 'Server move.' });
     const cards = said.brief.split('Cards on the canvas now:')[1]!.split('\n\n')[0]!;
     expect(cards).toContain(`${tag(a)} [live] "Server move" — marked by the owner to check by hand: the old webhooks are quiet`);
-    expect(cards).not.toContain('"Footer links"');
+    const [, finishedOnes] = cards.split('Finished, still on the canvas until the owner archives them');
+    expect(finishedOnes).toContain(`\n${tag(b)} [live] "Footer links"`);
+    expect(finishedOnes).not.toContain('Server move');
+    expect(finishedOnes).not.toContain('Landed on main');
+  });
+
+  test('the conversation mode reads the finished cards on the canvas too, those landed today among them', () => {
+    const a = board.create({ title: 'Export', x: 0, y: 0 });
+    const b = board.create({ title: 'Footer links', x: 0, y: 0 });
+    const c = board.create({ title: 'Old analysis', x: 0, y: 0 });
+    board.patch(b.id, { state: 'live' });
+    board.patch(c.id, { state: 'done' });
+    board.archive([c.id]);
+    const lines = commander().digest();
+    expect(lines[0]).toStartWith(`${tag(a)} [planned] "Export"`);
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toStartWith('Finished, still on the canvas');
+    expect(lines[2]).toBe(`${tag(b)} [live] "Footer links"`);
   });
 
   test('what happens in the millisecond of a command, or after the clock went back, comes with the next one', async () => {
@@ -1384,6 +1402,36 @@ describe('merging and deleting planned tasks by voice', () => {
       { do: 'delete', card: c.id },
       { do: 'delete', card: checked.id },
     ]);
+  });
+});
+
+describe('archiving by voice', () => {
+  test('the Coordinator archives the finished cards it names; one the archive does not take is refused with the reason', async () => {
+    const a = board.create({ title: 'Footer links', x: 0, y: 0 });
+    const b = board.create({ title: 'Old analysis', x: 400, y: 0 });
+    const marked = board.create({ title: 'Server move', x: 800, y: 0 });
+    const working = board.create({ title: 'Export', x: 1200, y: 0 });
+    board.patch(a.id, { state: 'live' });
+    board.patch(b.id, { state: 'done' });
+    board.patch(marked.id, { state: 'live' });
+    board.patch(marked.id, { check: '' });
+    board.work(working.id, { state: 'working' });
+    const k = commander();
+    const heard = k.hear('archiviere alle fertigen Karten', {});
+    await delivered();
+    const s = runtime.last;
+    expect(s.spec.tools.find((t) => t.name === 'act')!.description).toContain('- archive:');
+    expect(s.inbox[0]).toContain(`${tag(a)} [live] "Footer links"`);
+    expect(s.inbox[0]).toContain(`${tag(b)} [done] "Old analysis"`);
+    const act = (actions: Record<string, unknown>[]) => s.call('act', { actions, confirm: '…' });
+    expect(act([{ do: 'archive' }])).toContain('name the cards');
+    expect(act([{ do: 'archive', cards: [tag(a), tag(working)] }])).toContain(`${tag(working)} does not go into the archive: only a finished or stopped card`);
+    expect(act([{ do: 'archive', cards: [tag(marked)] }])).toContain('marked to check by hand');
+    s.call('act', { actions: [{ do: 'archive', cards: [tag(a), tag(b)] }], confirm: 'Zwei Karten sind im Archiv.' });
+    s.emit({ type: 'idle' });
+    k.arm((await heard).token!);
+    await ran(k);
+    expect(executed).toEqual([{ do: 'archive', cards: [a.id, b.id] }]);
   });
 });
 

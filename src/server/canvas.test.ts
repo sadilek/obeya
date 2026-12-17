@@ -1824,6 +1824,20 @@ describe('groups by voice', () => {
   });
 });
 
+describe('archiving by voice', () => {
+  beforeEach(produktInFolders);
+
+  test('a command takes finished cards into the archive, as the button does', async () => {
+    const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
+    const b = canvas.board.create({ title: 'B', x: 400, y: 0 });
+    canvas.board.patch(a.id, { state: 'live' });
+    canvas.board.patch(b.id, { state: 'done' });
+    await canvas.run({ do: 'archive', cards: [a.id, b.id] });
+    expect(canvas.board.snapshot().items.map((i) => i.id)).not.toContain(a.id);
+    expect([canvas.board.row(a.id).archived_at, canvas.board.row(b.id).archived_at].every(Boolean)).toBe(true);
+  });
+});
+
 describe('merging and deleting planned tasks by voice', () => {
   beforeEach(produktInFolders);
 

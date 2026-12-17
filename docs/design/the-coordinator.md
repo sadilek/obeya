@@ -596,7 +596,9 @@ knows each card by its number (see Card numbers in The canvas), in its actions t
 owner's words name by number that is not on the canvas (finished, archived, on another canvas,
 deleted) comes with the command, so it can say what became of it, though it acts only on cards of
 its canvas that are not archived. Its memory of exchanges from before cards had numbers says that a
-K-number said then was a tag of that session and names another card now. Each command brings the cards as they are and what
+K-number said then was a tag of that session and names another card now. Each command brings the
+cards on the canvas as they are, a finished one in a short line (number, state, title, its project
+and group) unless its agent still works, it is a Question card or it is marked to check by hand, and what
 happened since the previous one (state changes, questions, answers, hand-overs, notes, errors, new
 cards; not the workers' steps), including a command the owner took back. Every exchange is stored.
 
@@ -838,6 +840,11 @@ passed the words on through `to_obeya` hears that the owner finds the link under
   client against the canvas's live cards by timestamp proximity, which breaks on renames, can open
   the wrong same-named card (even on a taken-back reply), misses pull-request reviews and cards on
   other canvases, and cannot tell when an open card's confirmation should stay out of "History".
+- **The Coordinator sees every card on the canvas, finished ones in a short line** (2026-12-17).
+  Leaving out the finished ones kept its message short, but the owner sees them on the canvas and
+  asks about them ("archive the done ones"), and the Coordinator, the conversation mode's answerer
+  with it, answered that there were none. Rejected: their full lines (status line, handover), which
+  says nothing they need about work that is over and grows with every finished card.
 - **The Coordinator's memory lives in the store, not the session**: a session is never resumed, and
   a new one starts from the stored conversation and the cards' history. That keeps the context short
   over weeks and makes restart and renewal one path; the history is in it because the owner asks

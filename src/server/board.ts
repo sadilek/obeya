@@ -68,7 +68,7 @@ const SETUP_CARD_SETTING = 'setup_card:';
 const THEME_CARD_SETTING = 'theme_card:';
 
 /** What the server says where the archive does not take a card (`archiveRefusal`). */
-const ARCHIVE_REFUSED: Record<ArchiveRefusal, string> = {
+export const ARCHIVE_REFUSED: Record<ArchiveRefusal, string> = {
   notDone: 'only a finished or stopped card, a parked or dropped idea or a project whose work is done goes into the archive',
   holdsWork: 'its workspace holds work that has not landed',
   prototypeRunning: 'a prototype for this idea is still on the canvas',

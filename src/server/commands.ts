@@ -4,7 +4,7 @@
 import { modelAnswer, modelEvent, ModelStop } from './agent-lines';
 import { z } from 'zod';
 import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
-import { agentListens, answering, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
+import { agentListens, answering, archiveRefusal, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
 import { AGENT_EFFORTS, agentDefault, agentName, type AgentSetting, type Harness, type HarnessView } from '../core/agents';
 import { poolHost, roomOn, unreachable } from '../core/pool';
 import { hostOf, machineOf, type PoolHost, type RepoMachine, type RepoRef } from '../core/types';
@@ -15,7 +15,7 @@ import { proposedPr } from '../core/entries';
 import { holdsNotes, notStarted, startable } from '../core/queue';
 import { answerTag, fromAnswerTag } from './answers';
 import { cardNumbersIn, cardTag, NUMBERS_SINCE, numberOfTag } from '../core/card-number';
-import { BadRequest, type Board, excerpt, replyNote, TITLE_MAX } from './board';
+import { ARCHIVE_REFUSED, BadRequest, type Board, excerpt, replyNote, TITLE_MAX } from './board';
 import type { Place } from '../core/layout';
 import { changesShape, type Config, configShape } from './config';
 import { type CanvasChange, configSummary } from './config-changes';
@@ -89,6 +89,8 @@ export type Command = (
   | { do: 'merge'; card: string; others: string[]; title: string }
   /** A planned task nobody has worked on, deleted. */
   | { do: 'delete'; card: string }
+  /** Taken off the canvas into its archive, as the archive takes cards (`archiveRefusal`). */
+  | { do: 'archive'; cards: string[] }
 ) & {
   /** Screenshots that came with the command (image ids), on the actions that take them (`TAKES_IMAGES`). */
   images?: string[];
@@ -302,7 +304,7 @@ type More = { wish?: string; cannot?: boolean };
 type Decision = { commands: Command[]; confirm: string; lookUp?: LookUp } & More;
 
 /** The actions `act` takes, as the Coordinator names them. */
-const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'run_on', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'wait_for', 'stop_waiting', 'wish'] as const;
+const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'run_on', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'archive', 'wait_for', 'stop_waiting', 'wish'] as const;
 
 /** What `act` gets for one action. */
 const ACTION = z.object({
@@ -334,7 +336,7 @@ const ACTION = z.object({
 });
 type ActionArgs = z.infer<typeof ACTION>;
 /** An action on a card the owner names (`card`), as `Commander.cardCommand` takes it. */
-type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'run_on' | 'wait_for' | 'stop_waiting' | 'remember' | 'work_retro' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'review_pr' | 'new_idea' | 'new_card'> };
+type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'run_on' | 'wait_for' | 'stop_waiting' | 'remember' | 'work_retro' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'archive' | 'review_pr' | 'new_idea' | 'new_card'> };
 
 /** Actions in one command, at most: "start all queued cards" may name many. */
 const MAX_ACTIONS = 20;
@@ -810,12 +812,14 @@ export class Commander {
       return n ? cardTag(n) : this.o.board.tagOf(id);
     };
     const line: LineContext = { items, groups: new Map(groupList.map((g) => [g.id, g.name])), tag, repos: this.o.board.canvas.repos };
-    return items
-      .filter((i) => i.kind !== 'project' && (!finished(i.state) || i.finishing || i.kind === 'question'))
-      .map((i) => {
+    const listed = items.filter(inFull);
+    return [
+      ...listed.map((i) => {
         const summary = i.state === 'waiting' ? this.o.board.summary(i.id)?.trim() : undefined;
         return `${cardLine(i, line)}${summary ? ` — its handover: ${clip(oneLine(summary), 700)}` : ''}`;
-      });
+      }),
+      ...finishedLines(items, line, listed),
+    ];
   }
 
   /** The commands that still wait for "Undo", for a page that opens (a reload) to offer it again. */
@@ -1089,6 +1093,7 @@ export class Commander {
             "- plan_doc also on a planned task of the owner's that nobody has worked on yet (not with Obeya, no branch): an agent starts at once on a plan doc with workstreams from the task, and the project then takes the task's place („plane das als Projekt“).",
             `- group: put cards into a group, shown on the canvas as a coloured territory behind them. cards: their numbers; text: the group's name (group is only for rename_group), one the canvas has (see the list) or a new one, which is then created. A card is in one group at most, so this takes it out of its group. A workstream stands for its project: the whole project goes into the group. ungroup: take cards (cards) out of their group. rename_group: group the group's current name, text its new name. A group no card belongs to any more goes. confirm e.g. ${say.group}`,
             `- merge: planned tasks that are one task (dictated twice, say, or follow-ups that belong together) become one. cards: their numbers, the one that stays first (it keeps its place and group); title: a new title for the merged task, short and precise, that covers what all of them are about. Their texts go into it unchanged, each under its title, and the others go. delete: a planned task the owner no longer wants (card). Both only on planned tasks nobody has worked on yet (no branch; queued only while waiting behind other cards, and for delete also while Obeya still checks it), merge only within one repository; a merged task waits for what any of them waited for; a proposal is dismissed instead, an idea dropped. confirm e.g. ${say.merge}`,
+            "- archive: take cards off the canvas into its archive, where the owner finds them and can bring them back („archiviere die fertigen Karten“, „räum die erledigten weg“). cards: their numbers. It takes finished cards (live, done) whose agent is done, a project whose work is done (with its workstreams), a parked or dropped idea without a prototype on the canvas, and a stopped task whose workspace holds no work; not a card marked to check by hand, nor a workstream on its own. For all finished cards, name every one in the list of finished cards that the archive takes.",
             '- On a prototype (a card marked prototype of an idea): build (the idea is built on this prototype\'s branch; its other prototypes are thrown away; not once the idea becomes a project: then the workstream its plan doc builds on the prototype gets its branch once the project stands, and the other prototypes are thrown away), drop (the prototype is thrown away into the archive). approve on a prototype also throws it away.',
             `- wish (no card): the owner wants Obeya's makers told something about Obeya itself: a wish, something missing, a bug („Obeya, Feedback: …“, „Sag den Entwicklern …“, „Wunsch an Obeya: …“). text: what they want the makers to know, in their words. It opens a draft for the owner to check and send on GitHub themselves; nothing goes out. Feedback on a card's work is feedback, and the developers of the repository's own app are the agents (a new card), not this. confirm e.g. ${say.wish}`,
             "Texts for a card's agent (note, answer, feedback) and for revise in the owner's own words, not rephrased: all they said, or with several actions in one sentence the part for that action. Other texts (a new card's body, a rule, talk to an idea) as the owner meant them (fix obvious recognition errors).",
@@ -1358,6 +1363,8 @@ export class Commander {
       case 'merge':
       case 'delete':
         return this.mergeCommand(a);
+      case 'archive':
+        return this.archiveCommand(a);
       case 'review_pr':
         return this.reviewPrCommand(a);
       case 'new_idea':
@@ -1557,6 +1564,17 @@ export class Commander {
     return badGroupName(name, "the group's name is missing (text)") ?? { do: 'group', cards: ids, name };
   }
 
+  /** Cards taken into the archive, or why one of them is not. */
+  private archiveCommand(a: ActionArgs): Command | string {
+    const cards = this.cardsOf([...(a.cards ?? []), ...(a.card ? [a.card] : [])], (card, t) => {
+      const refusal = archiveRefusal(card);
+      return refusal && `${t} does not go into the archive: ${ARCHIVE_REFUSED[refusal]} (${stateNow(card)})`;
+    });
+    if (typeof cards === 'string') return cards;
+    if (!cards.length) return 'name the cards with cards (their numbers)';
+    return { do: 'archive', cards: cards.map((c) => c.id) };
+  }
+
   /** The group named (`group`) under a new name (`text`). */
   private renameGroupCommand(a: ActionArgs): Command | string {
     const groups = this.o.board.snapshot().groups;
@@ -1727,7 +1745,7 @@ export class Commander {
     const { items, groups: groupList } = this.o.board.snapshot();
     const groups = new Map(groupList.map((g) => [g.id, g.name]));
     // a finished card the owner marked to check by hand among them, so they can ask which are left to check
-    const relevant = items.filter((i) => i.kind !== 'project' && (!finished(i.state) || i.finishing || i.kind === 'question' || i.check !== undefined || i.id === focus.card));
+    const relevant = items.filter((i) => inFull(i) || (i.kind !== 'project' && i.id === focus.card));
     const numbers = new Map(items.map((i) => [i.id, i.number]));
     const tag = (id: string) => {
       const n = numbers.get(id);
@@ -1883,7 +1901,7 @@ export class Commander {
           ]
         : []),
       focused && (input.after || input.answered) ? `They said it with this card open: ${describe(focused)}` : focused ? `The owner has this card open, so "it", "this" and a bare answer refer to it: ${describe(focused)}${this.report(focused)}` : project ? `The owner is looking at the project ${tag(project.id)} "${project.title}".` : `No card is open: the owner speaks to you, in your conversation in Obeya's sheet, which shows only what was said with no card open.${input.after || input.answered ? '' : lastInSheet(this.o.board.sheet.lastShown(), items)}`,
-      `Cards on the canvas now:\n${relevant.map(describe).join('\n') || '(none)'}`,
+      `Cards on the canvas now:\n${[...relevant.map(describe), ...finishedLines(items, line, relevant)].join('\n') || '(none)'}`,
       ...(named.length
         ? [`Cards the owner's words name by number that the list leaves out (an action takes only a card on this canvas, not archived):\n${named.join('\n')}`]
         : []),
@@ -1930,6 +1948,36 @@ function machinesLine(machines: RepoMachine[] | undefined, pool?: PoolHost[]): s
     return `${m.name}${says && ` (${says})`}`;
   });
   return `; its agents work on the first with room of ${of.join(', ')}`;
+}
+
+/**
+ * The cards whose line in the Coordinator's message says all it knows of them: those under way or
+ * waiting, and of the finished ones those whose agent still works, a Question card, and one marked
+ * to check by hand. Other finished cards get a short line (`finishedLines`).
+ */
+const inFull = (i: Item) => i.kind !== 'project' && (!finished(i.state) || !!i.finishing || i.kind === 'question' || i.check !== undefined);
+
+/**
+ * The finished cards still on the canvas that `listed` leaves out, a short line each after a heading:
+ * the owner sees them and may ask about them or archive them, and there is little else to say of them.
+ */
+function finishedLines(items: Item[], c: LineContext, listed: Item[]): string[] {
+  const shown = new Set(listed.map((i) => i.id));
+  const rest = items.filter((i) => !shown.has(i.id) && finished(i.state));
+  if (!rest.length) return [];
+  return [
+    'Finished, still on the canvas until the owner archives them (live: its work landed on main; done: it closed without a change to the code, or a project whose work is done):',
+    ...rest.map((i) => {
+      const project = i.parent ? items.find((p) => p.id === i.parent) : undefined;
+      const group = i.group ? c.groups.get(i.group) : undefined;
+      return [
+        `${c.tag(i.id)} [${i.state}] ${i.kind === 'project' ? 'project ' : ''}"${i.title}"`,
+        c.repos.length > 1 ? ` in ${i.repo}` : '',
+        project ? ` (workstream of the project ${c.tag(project.id)} "${project.title}")` : '',
+        group ? ` (group "${group}")` : '',
+      ].join('');
+    }),
+  ];
 }
 
 /** A card's line in the Coordinator's message: its tag, state, title, and what else it needs to know of it. */

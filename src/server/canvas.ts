@@ -2471,6 +2471,8 @@ export class CanvasRuntime {
       case 'delete':
         this.untouched(c.card, deletable);
         return void this.remove(c.card);
+      case 'archive':
+        return void this.board.archive(c.cards);
     }
   }
 
