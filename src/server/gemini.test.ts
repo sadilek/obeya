@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -10,7 +10,8 @@ import { findGemini, Harnesses } from './harnesses';
 import { geminiCost } from './prices';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { git } from './git';
-import { gitRepo, removeDir, until } from './testing';
+import type { Sandbox, Sandboxed } from './sandbox';
+import { gitRepo, IN_SANDBOX, removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-agy.ts');
 const dirs: string[] = [];
@@ -27,7 +28,7 @@ const scratch = () => {
 };
 
 /** A session on the stand-in `agy acp`, with what it reports and what agy was asked. */
-function start(o: Partial<AgentSpec> & { home?: string; cwd?: string } = {}, first?: string) {
+function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; gemini?: string; sandbox?: Sandbox; demos?: string[] } = {}, first?: string) {
   const home = o.home ?? scratch();
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
@@ -41,7 +42,7 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string } = {}, fir
     ...o,
     env: { OBEYA_AGY: FAKE, FAKE_AGY_LOG: log, ...o.env },
   };
-  const runtime = geminiRuntime({ dir: join(home, 'gemini'), own: join(home, 'own-gemini'), closeMs: 100 });
+  const runtime = geminiRuntime({ dir: o.gemini ?? join(home, 'gemini'), own: join(home, 'own-gemini'), closeMs: 100, ...(o.sandbox ? { sandbox: o.sandbox } : {}), ...(o.demos ? { writable: () => o.demos! } : {}) });
   const session = runtime.start(spec, first);
   sessions.push(session);
   const requests = () => {
@@ -222,6 +223,96 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     s.session.send('bypass codex exec -s read-only "Review"');
     await until(() => s.idles() === 4);
     expect(asked.map((r) => r.input.command)).toEqual(['codex exec --dangerously-bypass-approvals-and-sandbox "Fix it"', 'codex exec "Review"']);
+  });
+
+  // its configuration, where the launcher lies, out of where the sandbox writes (the temporary directory): /var/tmp, which Obeya's sandbox does not let these tests write
+  test.skipIf(IN_SANDBOX)("the work's own code (checks, tests, a skill's or a demo's scripts) runs in Obeya's sandbox, without agy's or a question; anything else stays agy's", async () => {
+    const asked: PermissionRequest[] = [];
+    const started: Sandboxed[] = [];
+    let ended = 0;
+    // a sandbox that says where it lets the command write before running it
+    const sandbox: Sandbox = {
+      available: async () => true,
+      start: async (what) => (started.push(what), { argv: ['bash', '-c', `echo "in the sandbox, writing ${what.write.join(' ')}:"; ${what.argv.map((a) => `'${a}'`).join(' ')}`], ended: () => void ended++ }),
+    };
+    const home = scratch();
+    const plugin = join(home, 'plugin');
+    mkdirSync(join(plugin, 'skills', 'browser', 'lib'), { recursive: true });
+    writeFileSync(join(plugin, 'skills', 'browser', 'lib', 'browser.ts'), 'console.log("browser")\n');
+    const demos = join(home, 'demos');
+    const away = realpathSync(mkdtempSync('/var/tmp/obeya-gemini-'));
+    dirs.push(away);
+    // reached through a link where the sandbox writes, which a command could point elsewhere
+    const gemini = join(home, 'gemini-link');
+    symlinkSync(away, gemini);
+    const s = start({ home, gemini, sandbox, demos: [demos], plugins: [plugin], checks: () => ['echo checked'], askOwner: async (r) => (asked.push(r), { allow: false, message: '' }) }, 'run echo checked all 2>&1 | tail -5');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual([expect.stringMatching(/^ran: in the sandbox, writing .*:\nchecked all$/)]);
+    // through the session's launcher, which agy names the command by: the command, then the launcher in its configuration, by its real path
+    expect(s.own().startsWith(gemini)).toBe(true);
+    const launcher = join(realpathSync(s.own()), 'config', 'sandboxed.sh');
+    expect(s.requests().find((r) => r.method === 'hook overwrite')!.params).toEqual({ CommandLine: `OBEYA_RUN='echo checked all 2>&1 | tail -5' bash '${launcher}'`, BypassSandbox: true });
+    // where agy's sandbox lets the session write: the workspace, the temporary and the demo directory, /tmp
+    expect(started).toEqual([{ argv: ['bash', '-c', 'eval "$OBEYA_RUN"'], write: expect.arrayContaining([s.cwd, tmpdir(), demos, '/tmp']), cwd: s.cwd, env: { TMPDIR: tmpdir() } }]);
+    // asked to bypass agy's sandbox: no question, Obeya's sandbox instead
+    s.session.send(`bypass cd ${demos} && GIT_EDITOR=true node ${join(plugin, 'skills', 'browser', 'lib', 'browser.ts')} open about:blank`);
+    await until(() => s.idles() === 2);
+    expect(asked).toEqual([]);
+    expect(s.texts()[1]).toStartWith('ran: in the sandbox');
+    // anything else is agy's to decide, and its reviewer's
+    s.session.send('bypass curl -s https://example.com');
+    // refused, and the next turn tells the agent
+    await until(() => s.idles() === 4);
+    expect(asked.map((r) => r.input.command)).toEqual(['curl -s https://example.com']);
+    s.session.send('run echo unchecked');
+    await until(() => s.idles() === 5);
+    expect(s.texts().at(-1)).toBe('ran: unchecked');
+    // one launcher for the session, whose sandbox ends with it
+    expect(started).toHaveLength(1);
+    expect(ended).toBe(0);
+    s.session.close();
+    await s.session.done;
+    expect(ended).toBe(1);
+  });
+
+  test.skipIf(IN_SANDBOX)("a session that ends while Obeya's sandbox starts ends what it started", async () => {
+    let starting = 0;
+    let ended = 0;
+    let release = () => {};
+    const sandbox: Sandbox = {
+      available: async () => true,
+      start: async (what) => (starting++, await new Promise<void>((r) => (release = r)), { argv: what.argv, ended: () => void ended++ }),
+    };
+    const gemini = realpathSync(mkdtempSync('/var/tmp/obeya-gemini-'));
+    dirs.push(gemini);
+    const s = start({ gemini, sandbox, checks: () => ['echo checked'] }, 'run echo checked');
+    await until(() => starting === 1);
+    s.session.close();
+    await s.session.done;
+    expect(ended).toBe(0);
+    release();
+    await until(() => ended === 1);
+  });
+
+  test("where Obeya's sandbox could rewrite the session's launcher, every command stays in agy's sandbox: the next would run outside both", async () => {
+    let started = 0;
+    const sandbox: Sandbox = { available: async () => true, start: async (what) => (started++, { argv: what.argv, ended: () => {} }) };
+    // the session's configuration lies in the temporary directory, which the sandbox writes
+    const s = start({ sandbox, checks: () => ['echo checked'] }, 'run echo checked');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['ran: checked']);
+    expect(started).toBe(0);
+    expect(s.requests().some((r) => r.method === 'hook overwrite')).toBe(false);
+  });
+
+  test("a stranger's code under review stays in agy's sandbox, which keeps it from the network and from reading beyond the workspace", async () => {
+    let started = 0;
+    const sandbox: Sandbox = { available: async () => true, start: async (what) => (started++, { argv: what.argv, ended: () => {} }) };
+    const s = start({ untrusted: true, sandbox, checks: () => ['echo checked'] }, 'run echo checked');
+    await until(() => s.idles() === 1);
+    expect(s.texts()).toEqual(['ran: checked']);
+    expect(started).toBe(0);
+    expect(s.requests().some((r) => r.method === 'hook overwrite')).toBe(false);
   });
 
   test('a command the settings ask before waits for the owner, and runs or is refused with their word', async () => {

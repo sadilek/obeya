@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Awake, type Held, platformHold } from './awake';
-import { PATIENCE, until } from './testing';
+import { IN_SANDBOX, PATIENCE, until } from './testing';
 
 /** A fake assertion and a clock: what was taken, what was let go. */
 function fake() {
@@ -79,7 +79,7 @@ describe('Awake', () => {
   });
 });
 
-describe.if(process.platform === 'darwin')('on macOS', () => {
+describe.if(process.platform === 'darwin' && !IN_SANDBOX)('on macOS', () => {
   const assertions = () => Bun.spawnSync(['pmset', '-g', 'assertions']).stdout.toString();
 
   test('pmset shows the assertion while it holds, and not after', async () => {

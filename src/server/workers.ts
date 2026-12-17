@@ -2923,6 +2923,7 @@ export class Workers {
       ownersWords: () => this.wordsNow(cardId, live),
       askOwner: (request, signal) => this.askOwner(cardId, live, request, signal),
       askBefore: () => this.o.adapter.askBefore,
+      checks: () => this.o.adapter.checks,
       ...(this.folder ? { watch: this.folder.watch(cardId) } : {}),
       ...(resume ? { resume } : {}),
       ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),

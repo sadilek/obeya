@@ -208,6 +208,8 @@ export interface AgentSpec {
    * each command (`ownersWord`).
    */
   askBefore?: () => string[];
+  /** The repository's checks (`bun run test`), read at each command: they run the work's own code, which Gemini's agents run in Obeya's sandbox (`localRun`). */
+  checks?: () => string[];
   /**
    * The agent waits for the account's usage limit instead of failing on it (`withLimitWait`): a turn
    * the limit stops is neither an error nor over, and this hears when the agent goes on by itself,

@@ -15,6 +15,7 @@ import { HostError, hostName, onHost, portThere, registerHost, remote, sessionFi
 import { runAppCommand } from './app-command';
 import { codexRuntime } from './codex';
 import { geminiOn, geminiRuntime } from './gemini';
+import type { Sandbox } from './sandbox';
 import { z } from 'zod';
 import { claudeModels } from './harnesses';
 import { sdkRuntime } from './claude';
@@ -881,11 +882,11 @@ describe('a Gemini session on a host', () => {
     mkdirSync(join(dir, 'plugin', 'skills'), { recursive: true });
     requests = join(dir, 'requests.jsonl');
   });
-  const start = (first: string, o: { tools?: boolean; env?: Record<string, string> } = {}) => {
+  const start = (first: string, o: { tools?: boolean; env?: Record<string, string>; checks?: string[]; sandbox?: Sandbox } = {}) => {
     const events: AgentEvent[] = [];
-    const runtime = geminiRuntime({ dir: join(dir, 'home', 'gemini'), closeMs: 50 });
+    const runtime = geminiRuntime({ dir: join(dir, 'home', 'gemini'), closeMs: 50, ...(o.sandbox ? { hostSandbox: () => o.sandbox! } : {}) });
     const tools = o.tools ? [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }] : [];
-    const session = runtime.start({ cwd: onHost(name, join(dir, 'ws')), system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], model: 'gemini-#-neon', env: { FAKE_AGY_LOG: requests, ...o.env }, onEvent: (e) => events.push(e) }, first);
+    const session = runtime.start({ cwd: onHost(name, join(dir, 'ws')), system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], model: 'gemini-#-neon', ...(o.checks ? { checks: () => o.checks! } : {}), env: { FAKE_AGY_LOG: requests, ...o.env }, onEvent: (e) => events.push(e) }, first);
     const idles = () => events.filter((e) => e.type === 'idle').length;
     return { session, events, idles };
   };
@@ -934,6 +935,18 @@ describe('a Gemini session on a host', () => {
     // its grants there go as it ends
     await until(() => !existsSync(own), 15_000);
   }, 120_000);
+
+  overSsh("where the host's sandbox could rewrite the session's launcher there (Obeya's directory there lies in its temporary directory), the work's own code stays in agy's sandbox", async () => {
+    let started = 0;
+    const sandbox: Sandbox = { available: async () => true, start: async (what) => (started++, { argv: what.argv, ended: () => {} }) };
+    const s = start('run echo checked', { checks: ['echo checked'], sandbox });
+    await until(() => s.idles() === 1, 30_000);
+    expect(s.events).toContainEqual({ type: 'text', text: 'ran: checked' });
+    expect(started).toBe(0);
+    expect(asked().some((r) => r.method === 'hook overwrite')).toBe(false);
+    s.session.close();
+    await s.session.done;
+  }, 60_000);
 
   overSsh("a turn that fails for the quota waits for the reset of the host's own quota; one without the login says so for the host", async () => {
     const s = start('quota');

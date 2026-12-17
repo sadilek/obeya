@@ -14,7 +14,7 @@ import { onHost, registerHost, type SshHost } from './hosts';
 import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
 import type { AgentEvent, AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
-import { executable, fakeSsh, gitRepo, removeDir, smallPlaywright, until } from './testing';
+import { executable, fakeSsh, gitRepo, IN_SANDBOX, removeDir, smallPlaywright, until } from './testing';
 import { git } from './git';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
@@ -138,7 +138,7 @@ describe('an OpenCode session on a host', () => {
     await until(() => !existsSync(instructions!), 10_000);
   }, 120_000);
 
-  overSsh('writes inside the workspace and the places there agents write to; the file tool outside them is refused, a link there included', async () => {
+  (IN_SANDBOX ? test.skip : overSsh)('writes inside the workspace and the places there agents write to; the file tool outside them is refused, a link there included', async () => {
     // outside the temporary directory and /tmp, which agents write to as they do to the workspace
     const away = realpathSync(mkdtempSync('/var/tmp/obeya-opencode-hosts-'));
     afterThis(away);

@@ -110,6 +110,14 @@ export class FakeRuntime implements AgentRuntime {
 /** How much longer a test may take on this machine: `patience.ts`. */
 export { PATIENCE };
 
+/**
+ * Whether the tests run in a sandbox of the system's (Obeya's own, where a Gemini agent runs them:
+ * the sandbox runtime sets `SANDBOX_RUNTIME`): a test of what only the machine outside one can do
+ * (start a sandbox of its own, which does not nest; write outside the places it lets through; see
+ * other processes' power assertions; start WebKit) cannot pass there, and is skipped.
+ */
+export const IN_SANDBOX = !!process.env.SANDBOX_RUNTIME;
+
 const templates = new Map<string, string>();
 let templateDir: string | undefined;
 /** The repositories `gitRepo` and `gitClone` copied, each with the template it is a copy of. */

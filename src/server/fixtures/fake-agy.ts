@@ -15,7 +15,9 @@
 // - `run <cmd>`: runs a shell command, the hooks around it, and says what came of it.
 // - `write <path> <text>`: writes a file with agy's file tool, the hooks around it.
 // - `bypass <cmd>`: asks for the permission to run a command outside the sandbox; allowed, it says
-//   `ran`; refused, the turn ends without a word, as agy's does.
+//   `ran`; refused, the turn ends without a word, as agy's does. A hook that allows it runs it without
+//   asking, and says `ran: <output>`.
+// A hook's `overwrite` replaces the call's arguments it names before the call runs, as agy's does.
 // - `quota`: the turn fails as for a used-up quota.
 // - `unauthorized`: the turn fails for a missing login.
 // - `costly`: says `done` and reports the turn's tokens.
@@ -105,7 +107,7 @@ let sessions = 0;
 let waiting: ((text: string) => void) | undefined;
 
 /** Runs the hooks of `event` for a tool call: the decision of the first that answers anything, `run` where none does. */
-function hook(event: 'PreToolUse' | 'PostToolUse', name: string, toolArgs: Record<string, unknown>): { decision: string; reason?: string } {
+function hook(event: 'PreToolUse' | 'PostToolUse', name: string, toolArgs: Record<string, unknown>): { decision: string; reason?: string; overwrite?: Record<string, unknown> } {
   const file = join(geminiDir, 'config', 'hooks.json');
   if (!existsSync(file)) return { decision: 'run' };
   const hooks = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, { matcher: string; hooks: { command: string }[] }[]>>;
@@ -117,10 +119,11 @@ function hook(event: 'PreToolUse' | 'PostToolUse', name: string, toolArgs: Recor
         if (r.status !== 0) return { decision: 'deny', reason: `hook failed: exit status ${r.status}` };
         const out = r.stdout.trim();
         if (event === 'PostToolUse' || !out) continue;
-        const answer = JSON.parse(out) as { decision?: string; reason?: string };
+        const answer = JSON.parse(out) as { decision?: string; reason?: string; overwrite?: Record<string, unknown> };
         // agy refuses a call whose hook answers without a decision it knows
         if (answer.decision !== 'allow' && answer.decision !== 'ask') return { decision: 'deny', reason: answer.reason ?? '' };
-        return { decision: answer.decision, ...(answer.reason ? { reason: answer.reason } : {}) };
+        if (answer.overwrite) log({ method: 'hook overwrite', params: answer.overwrite });
+        return { decision: answer.decision, ...(answer.reason ? { reason: answer.reason } : {}), ...(answer.overwrite ? { overwrite: answer.overwrite } : {}) };
       }
     }
   }
@@ -187,7 +190,8 @@ async function turn(id: number, sessionId: string, text: string) {
         return end();
       }
       let output = '';
-      if (what === 'run') output = spawnSync('sh', ['-c', arg], { encoding: 'utf8' }).stdout.trim();
+      const ran = { ...toolArgs, ...decision.overwrite };
+      if (what === 'run') output = spawnSync('sh', ['-c', String(ran.CommandLine)], { encoding: 'utf8' }).stdout.trim();
       else await Bun.write(path!, words.join(' '));
       hook('PostToolUse', name, toolArgs);
       say(sessionId, what === 'run' ? `ran: ${output}` : `wrote ${path}`);
@@ -198,6 +202,13 @@ async function turn(id: number, sessionId: string, text: string) {
       update(sessionId, { sessionUpdate: 'tool_call', ...toolCall });
       const hooked = hook('PreToolUse', 'run_command', { CommandLine: arg, BypassSandbox: true });
       if (hooked.decision === 'deny') return say(sessionId, `denied: ${hooked.reason}`), end();
+      if (hooked.decision === 'allow') {
+        const ran = { CommandLine: arg, ...hooked.overwrite };
+        const output = spawnSync('sh', ['-c', String(ran.CommandLine)], { encoding: 'utf8' }).stdout.trim();
+        hook('PostToolUse', 'run_command', ran);
+        say(sessionId, `ran: ${output}`);
+        return end();
+      }
       const answer = await ask('session/request_permission', { sessionId, toolCall, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
       if (answer.outcome?.optionId === 'allow') say(sessionId, 'ran');
       return end();

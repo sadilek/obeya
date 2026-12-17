@@ -10,7 +10,7 @@ import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
-import { gitRepo, PATIENCE, removeDir, until } from './testing';
+import { gitRepo, IN_SANDBOX, PATIENCE, removeDir, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
 /** Whether this machine's sandbox starts here: not within another (an agent's, running these tests). */
@@ -216,7 +216,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.requests().some((r) => r.method === 'session/prompt')).toBe(false);
   });
 
-  test('writing inside the workspace runs; outside it, or through a link that leads there, the file tool is refused and the agent reads why', async () => {
+  test.skipIf(IN_SANDBOX)('writing inside the workspace runs; outside it, or through a link that leads there, the file tool is refused and the agent reads why', async () => {
     const s = start({}, 'write notes.txt one');
     await s.idle(1);
     expect(readFileSync(join(s.cwd, 'notes.txt'), 'utf8')).toBe('one');

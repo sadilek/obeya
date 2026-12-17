@@ -176,7 +176,41 @@ nest, and it writes its sessions under `~/.codex`), so agents bypass agy's for i
 left Codex reviews, which repositories ask for as a second opinion, to the owner each time
 (2026-12-17). In Codex's own sandbox it writes at most into its workspace and the temporary
 directory, as in agy's; it reads beyond the workspace, as a Codex worker does. Rejected: declaring `codex` one of agy's trusted CLIs (a
-mechanism agy keeps behind a rollout flag), and allowing every bypass of agy's sandbox. agy ends a turn without a word to the
+mechanism agy keeps behind a rollout flag), and allowing every bypass of agy's sandbox.
+
+The work's own code runs in Obeya's sandbox instead of agy's: agy's closes the network to every
+address, the loopback included, and no grant opens it (measured 2026-12-17: a connection to
+`127.0.0.1` refused; grants for URLs only route HTTP through agy's proxy, which refuses local
+addresses), so tests that start a server and connect to it, the browser skill (which drives its
+browser over a local port) and demo scripts cannot run there; 34 of Obeya's 217 test files failed in it.
+Agents then bypassed agy's sandbox for them (197 of 636 commands in a week's transcripts), and agy's
+reviewer left some of those to the owner. A command line that runs nothing but the repository's
+checks (followed by arguments of their own), its tests through its package manager (`bun test …`,
+`npm test`, a `test:…` script), a script of a skill of the session's plugins (by the plugin's path,
+also as a copy of the plugin has it, the workspace's own in Obeya's repository) or a script in a demo
+directory, beside what only sets the scene for them (`cd`, `export`, `unset`, `env`, variables set
+for one command) and programs that only filter their output, read to its end as for Codex's runs
+above, runs in the sandbox OpenCode's agents run in (see OpenCode), whether or not the agent asked
+to bypass agy's: Obeya's hook rewrites the call to run outside agy's sandbox inside Obeya's and allows
+it, so agy's reviewer has nothing to decide. It writes only where agy's sandbox lets the session
+write (the workspace, the git directory a worktree commits into, the temporary and the demo
+directory, `/tmp` and the user's caches), reads beyond the workspace and reaches the network, as an
+OpenCode agent's commands do; Obeya's tests that need more (a file under `/var/tmp`, WebKit, power
+management) skip themselves there. Obeya's sandbox is the boundary, not the reading of the command
+line: the agent writes the tests it runs, so whatever such a command runs could have been put into
+a test. The rewritten call names the command and a launcher, written once per session into the
+session's agy configuration, which starts it in Obeya's sandbox (the sandbox's whole command line in
+each call would be what agy shows the agent as a background task's name); since the launcher itself
+runs outside both sandboxes, a session whose configuration lies where Obeya's sandbox writes (an
+Obeya home under `/tmp`, as a scratch Obeya's) gets none, and all its commands stay agy's.
+Not in a session that reviews a stranger's code, which stays in agy's sandbox (a contributor's test
+could otherwise read the owner's files and send them out), nor on a machine without a sandbox
+(Windows). Everything else stays agy's and its reviewer's. Rejected: allowing every bypass of the
+work's own code without a sandbox (what the reviewer allowed until then); granting agy's sandbox the
+loopback (it has no such grant); a list of the commands agents ran (the commands are the
+repository's own, which its settings name).
+
+agy ends a turn without a word to the
 agent when a request is refused: the refusal, with the owner's message, reaches it as the next turn,
 which starts by itself. Read-only agents are refused by the hook every tool that does more than read.
 

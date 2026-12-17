@@ -20,7 +20,9 @@
 // Agents run in agy's auto mode: commands run in its terminal sandbox, and what would leave it agy's
 // own reviewer allows or refuses; what the reviewer leaves to a person becomes the question the card
 // waits on (`AgentSpec.askOwner`), except a run of Codex its own sandbox confines (`confinedCodex`),
-// which cannot run in agy's and which Obeya allows. Read-only agents run in agy's default mode, and the hook refuses
+// which cannot run in agy's and which Obeya allows. The work's own code (its checks and tests, a
+// skill's scripts, a demo's: `localRun`) needs the loopback, which agy's sandbox closes: the hook
+// moves it into Obeya's own sandbox, OpenCode's (sandbox.ts). Read-only agents run in agy's default mode, and the hook refuses
 // them every tool that does more than read. Obeya's tools reach the session as an MCP server over
 // HTTP, given anew with each start and resume. A message during a turn steers it.
 //
@@ -41,9 +43,11 @@ import { nearestEffort, startArgv, spawnOptions } from './codex';
 import { codexConfiguration, confinedCodex } from './codex-confined';
 import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { localRun } from './local-runs';
 import { which } from './path';
 import { geminiCost, type GeminiTokens } from './prices';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalSaid, stepWords, lostEvent, stderrTail, withStderr } from './runtime';
+import { hostSandbox, osSandbox, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, spawnOutput } from './spawn';
 import type { PlanLimits, UsageSource } from './usage';
@@ -731,6 +735,21 @@ interface HookCall {
 }
 
 /**
+ * What agy's terminal sandbox lets every command write, beside the workspace and the session's
+ * grants: `/tmp` and the user's caches (`~`, the home; measured 2026-12-17). Obeya's sandbox lets the
+ * work's own code write them too (`localRun`): the port claims of a scratch app lie in `/tmp`, the
+ * models a demo's voice runs on in uv's cache.
+ */
+const SHARED = ['/tmp', '~/.cache', '~/Library/Caches'];
+
+/** `SHARED` on this machine, those that are there, each also by its real path (`/private/tmp`). */
+async function sharedDirs(home: string): Promise<string[]> {
+  const dirs = SHARED.map((d) => d.replace(/^~/, home));
+  const real = await Promise.all(dirs.map((d) => realpath(d).catch(() => undefined)));
+  return [...new Set(dirs.flatMap((d, i) => (real[i] ? [d, real[i]!] : [])))];
+}
+
+/**
  * Where a session's hook posts (`hooksFile`): a server on the loopback that only this session's token
  * opens, answering as agy reads a hook's output. An empty answer leaves the call to agy.
  */
@@ -802,10 +821,20 @@ export function geminiTranscripts(session: string): string[] {
  * demo directory, where their demos and artifacts go), asked at each start; on a host, demos go
  * into its `~/demos`. `closeMs`, how long agy has to close a session before it is ended, is for tests.
  */
-export function geminiRuntime(o: { dir: string; own?: string; writable?: () => string[]; closeMs?: number }): AgentRuntime {
+export function geminiRuntime(o: GeminiOptions): AgentRuntime {
   runtimeDirs.add(o.dir);
   const dir = new GeminiDir(o.dir, o.own);
-  return { start: (spec, firstMessage, images) => new GeminiSession(spec, dir, firstMessage, images, o.writable, o.closeMs) };
+  return { start: (spec, firstMessage, images) => new GeminiSession(spec, dir, firstMessage, images, o) };
+}
+
+/** How the Gemini runtime runs (`geminiRuntime`); the sandboxes Obeya runs the work's own code in (`localRun`) are for tests. */
+interface GeminiOptions {
+  dir: string;
+  own?: string;
+  writable?: () => string[];
+  closeMs?: number;
+  sandbox?: Sandbox;
+  hostSandbox?: (host: SshHost) => Sandbox;
 }
 
 /** What a session on a host without agy fails with. */
@@ -843,8 +872,21 @@ class GeminiSession implements AgentSession {
   private refusals: string[] = [];
   /** The commands the owner allowed as the settings asked (`ownersWord`), until agy asks about them too. */
   private allowed = new Set<string>();
-  /** Where a Codex the agent runs works and may write (`confinedCodex`); `here`: on this machine, whose Codex configuration Obeya reads (on a host it reads none, and allows no run). */
-  private codexPlace: { cwd: string; writable: string[]; here: boolean } | undefined;
+  /**
+   * Where the agent's commands run and may write: what a Codex it runs may write (`confinedCodex`),
+   * and what Obeya's sandbox lets the work's own code write (`localRun`), with the demo directories
+   * there and what agy's sandbox lets every command write (`shared`); `here`: on this machine, whose Codex configuration Obeya reads (on a host it reads none,
+   * and allows no run).
+   */
+  private place: { cwd: string; writable: string[]; demos: string[]; shared: string[]; here: boolean } | undefined;
+  /** The session's own Gemini directory (here or there), once prepared. */
+  private own: string | undefined;
+  /** The script that runs a command (`OBEYA_RUN`) in Obeya's sandbox, once a command needed it; undefined where none starts. */
+  private launcher: Promise<string | undefined> | undefined;
+  /** What ends what the launcher's sandbox holds, once the session has. */
+  private launched: (() => void) | undefined;
+  /** The session has ended, closed or not. */
+  private over = false;
   /** A folder's watch hears of calls one after the other. */
   private watching: Promise<void> = Promise.resolve();
   /** The prompts sent, one after the other. */
@@ -869,8 +911,7 @@ class GeminiSession implements AgentSession {
     private dir: GeminiDir,
     firstMessage: string | undefined,
     images: string[] | undefined,
-    private writable: () => string[] = () => [],
-    private closeMs = 1500,
+    private o: Omit<GeminiOptions, 'dir' | 'own'> = {},
   ) {
     this.effort = spec.effort;
     this.carrying = new Promise((r) => (this.carryable = r));
@@ -893,6 +934,8 @@ class GeminiSession implements AgentSession {
         this.carryable();
         this.hooks?.close();
         this.tools?.close();
+        this.over = true;
+        this.launched?.();
         this.hostDir?.release(this);
         // its grants go with it: the session is over once they are
         await this.dir.release(this);
@@ -928,7 +971,7 @@ class GeminiSession implements AgentSession {
     const acp = this.acp;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
-    setTimeout(() => acp?.close(), this.closeMs).unref?.();
+    setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref?.();
   }
 
   private emit(e: AgentEvent) {
@@ -952,13 +995,14 @@ class GeminiSession implements AgentSession {
     const own = spec.untrusted ? await runsOwn(spec.cwd) : undefined;
     if (own) throw ownConfig(own);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
+    const demos = this.o.writable?.() ?? [];
     const grants: Grants = await withRealPaths({
       read: await gitConfigFiles(spec.cwd),
-      write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...this.writable()],
+      write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...demos],
     });
     if (this.closed) return undefined;
-    this.codexPlace = { cwd: spec.cwd, writable: grants.write, here: true };
-    const session = await this.dir.prepare(this, grants, spec.plugins ?? []);
+    this.place = { cwd: spec.cwd, writable: grants.write, demos, shared: await sharedDirs(homedir()), here: true };
+    const session = (this.own = await this.dir.prepare(this, grants, spec.plugins ?? []));
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
@@ -991,8 +1035,8 @@ class GeminiSession implements AgentSession {
     let gemini = hostDirs.get(host);
     if (!gemini) hostDirs.set(host, (gemini = new HostGeminiDir(host, `${dir}/gemini`)));
     this.hostDir = gemini;
-    this.codexPlace = { cwd, writable: grants.write, here: false };
-    const session = await gemini.prepare(this, grants, found.skills);
+    this.place = { cwd, writable: grants.write, demos: [`${found.home}/demos`], shared: SHARED.map((d) => d.replace(/^~/, found.home)), here: false };
+    const session = (this.own = await gemini.prepare(this, grants, found.skills));
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
@@ -1205,7 +1249,81 @@ class GeminiSession implements AgentSession {
     if (word && !word.allow) return { decision: 'deny', reason: refusalSaid(word, (t) => this.send(t)) };
     if (word) this.allowed.add(command);
     if (this.spec.watch) await this.watch((w) => w.before(call));
-    return undefined;
+    const confined = command ? await this.confine(command, h.toolCall?.args ?? {}) : undefined;
+    // out of agy's sandbox, which closes the loopback, into Obeya's: agy's reviewer has nothing to decide
+    return confined ? { decision: 'allow', overwrite: { CommandLine: confined, BypassSandbox: true } } : undefined;
+  }
+
+  /**
+   * The command line that runs `command` in Obeya's sandbox, where it runs the work's own code
+   * (`localRun`) in a session whose code is the owner's: through the session's launcher, which starts
+   * it in the sandbox of the machine it runs on, writing where agy's lets the session write. Undefined
+   * for any other command, a session that reviews a stranger's code (agy's sandbox keeps it from
+   * reading beyond the workspace and from the network), and a machine without a sandbox (Windows).
+   */
+  private async confine(command: string, args: Record<string, unknown>): Promise<string | undefined> {
+    const place = this.place;
+    if (!place || this.spec.readOnly || this.spec.untrusted) return undefined;
+    // the directory agy runs it in, where the agent names one
+    const named = Object.entries(args).find(([k, v]) => /^cwd$/i.test(k) && typeof v === 'string' && v)?.[1] as string | undefined;
+    const cwd = named ? (isAbsolute(named) ? named : join(place.cwd, named)) : place.cwd;
+    if (!(await localRun(command, { cwd, checks: this.spec.checks?.() ?? [], plugins: this.spec.plugins ?? [], demos: place.demos }))) return undefined;
+    const launcher = await (this.launcher ??= this.launch(place));
+    return launcher && `OBEYA_RUN=${sh(command)} bash ${sh(launcher)}`;
+  }
+
+  /**
+   * Writes the session's launcher: a script for bash that runs the command in `OBEYA_RUN` in Obeya's
+   * sandbox, in the session's configuration, which agy's sandbox lets no command write. A line, not
+   * the sandbox's whole profile in each command, which agy shows the agent as a background task's name.
+   */
+  private async launch(place: NonNullable<GeminiSession['place']>): Promise<string | undefined> {
+    const there = this.there;
+    const sandbox = there ? (this.o.hostSandbox ?? hostSandbox)(there.host) : (this.o.sandbox ?? osSandbox);
+    try {
+      if (!this.own || !(await sandbox.available())) return undefined;
+      const write = [...new Set([place.cwd, ...place.writable, ...place.shared])];
+      // by its real path, which no link the sandbox could replace leads to
+      const config = await this.unwritable(`${this.own}/config`, write);
+      // a launcher the sandbox could rewrite would run the next command outside of it (an Obeya home under /tmp, say)
+      if (!config) {
+        console.error(`Obeya: a Gemini agent's commands stay in agy's sandbox: Obeya's would let them write to ${this.own}/config.`);
+        return undefined;
+      }
+      const started = await sandbox.start({ argv: ['bash', '-c', 'eval "$OBEYA_RUN"'], write, cwd: place.cwd, env: there ? {} : { TMPDIR: tmpdir() } });
+      // ended while it started: what it started goes with it
+      if (this.over) return void started.ended();
+      this.launched = started.ended;
+      const [shell, flag, line] = started.argv;
+      // this machine's sandbox starts as a line for bash
+      const script = `${started.argv.length === 3 && shell === 'bash' && flag === '-c' ? line : started.argv.map(sh).join(' ')}\n`;
+      const file = `${config}/sandboxed.sh`;
+      if (!there) await writeFile(file, script, { mode: 0o600 });
+      else {
+        const r = await there.host.run(`umask 077 && printf %s ${sh(script)} > ${sh(file)}`);
+        if (r.code !== 0) throw new Error(failureText(r));
+      }
+      return file;
+    } catch (e) {
+      // agy's sandbox and its reviewer, as before
+      console.error(`Obeya: Obeya's sandbox for a Gemini agent's commands did not start: ${messageOf(e)}`);
+      return undefined;
+    }
+  }
+
+  /** `dir` by its real path on the session's machine, unless that lies in one of the places in `write`. */
+  private async unwritable(dir: string, write: string[]): Promise<string | undefined> {
+    const paths = [dir, ...write];
+    let real: string[];
+    if (!this.there) real = await Promise.all(paths.map((p) => realpath(p).catch(() => resolve(p))));
+    else {
+      const r = await this.there.host.run(`for p in ${paths.map(sh).join(' ')}; do (cd -- "$p" 2>/dev/null && pwd -P) || printf '%s\\n' "$p"; done`);
+      if (r.code !== 0) throw new Error(failureText(r));
+      real = r.stdout.split('\n').slice(0, paths.length);
+      if (real.length < paths.length) throw new Error(`the places the sandbox writes to on ${this.there.host.name} were not resolved`);
+    }
+    const [d = dir, ...roots] = real.map((p) => p.replace(/\/+$/, '') || '/');
+    return roots.some((r) => d === r || d.startsWith(r === '/' ? r : `${r}/`)) ? undefined : d;
   }
 
   /** Tells the folder's watch of a step, after those before it; settles once it is done. */
@@ -1217,10 +1335,10 @@ class GeminiSession implements AgentSession {
 
   /** Whether a command runs nothing but a Codex confined by its own sandbox (`confinedCodex`), as the session's workspace and grants place it. */
   private async codexConfined(command: string): Promise<boolean> {
-    const place = this.codexPlace;
+    const place = this.place;
     if (!place || this.spec.readOnly || !/\bcodex\b/.test(command)) return false;
     const configured = place.here ? await codexConfiguration(place.cwd, this.spec.env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), '.codex')) : false;
-    return confinedCodex(command, { ...place, configured });
+    return await confinedCodex(command, { ...place, configured });
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {

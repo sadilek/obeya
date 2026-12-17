@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import type { Browser } from 'playwright-core';
-import { silentWav, until } from '../../src/server/testing';
+import { IN_SANDBOX, silentWav, until } from '../../src/server/testing';
 import { chromium, webkit } from './playwright.mjs';
 
 const open: Browser[] = [];
@@ -9,7 +9,7 @@ afterAll(() => Promise.all(open.map((b) => b.close())), 30_000);
 
 // WebKit has no switch that mutes it: its pages' media play muted, which WebKit's `:muted` shows
 // whatever the page reads back from `muted`.
-describe.skipIf(!existsSync(webkit.executablePath()))('WebKit through the plugin’s Playwright', () => {
+describe.skipIf(!existsSync(webkit.executablePath()) || IN_SANDBOX)('WebKit through the plugin’s Playwright', () => {
   test('every way a page plays sound plays it muted, while the page reads back what it set', async () => {
     const browser = await webkit.launch();
     open.push(browser);
