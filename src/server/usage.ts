@@ -62,6 +62,8 @@ export class UsageMeter extends Watched<PlanLimits> {
   private leaving = new Set<ReturnType<typeof setTimeout>>();
   private readonly everyMs: number;
   private readonly lingerMs: number;
+  /** The limits fetched once while the bar did not show them, and when they came. */
+  private once: { limits: Promise<PlanLimits | null>; at?: number } | undefined;
 
   constructor(
     private open: () => UsageSource,
@@ -118,6 +120,25 @@ export class UsageMeter extends Watched<PlanLimits> {
     } finally {
       this.fetching = false;
     }
+  }
+
+  /**
+   * The limits now, also while the bar does not show them (asked for in the conversation mode): as
+   * last fetched, else fetched once, which stands for a round. Throws where they could not be.
+   */
+  async now(): Promise<PlanLimits | null> {
+    const last = this.current();
+    if (last) return last;
+    const once = this.once;
+    if (once && (once.at === undefined || Date.now() - once.at < this.everyMs)) return once.limits;
+    const source = this.open();
+    const fetched: NonNullable<UsageMeter['once']> = { limits: withTimeout(source.fetch(), FETCH_TIMEOUT_MS).finally(() => source.close()) };
+    this.once = fetched;
+    fetched.limits.then(
+      () => (fetched.at = Date.now()),
+      () => this.once === fetched && (this.once = undefined),
+    );
+    return fetched.limits;
   }
 
   /** Stops fetching for good: the server stops. */
@@ -196,6 +217,19 @@ export class UsageMeters extends Listeners {
       return limits ? [{ harness, ...limits, limits: inOrder(limits.limits) }] : [];
     });
     return plans.length ? { plans } : null;
+  }
+
+  /** Each plan's limits now, of each harness with a login, also while the bar does not show them; a plan that could not be asked is left out. */
+  async now(): Promise<Usage | null> {
+    const plans = await Promise.all(
+      this.meters
+        .filter(({ harness }) => this.o.ready(harness))
+        .map(async ({ harness, meter }) => {
+          const limits = await meter.now().catch((e: unknown) => (console.warn(`Obeya: the usage limits of ${harness} could not be fetched: ${messageOf(e)}`), null));
+          return limits ? [{ harness, ...limits, limits: inOrder(limits.limits) }] : [];
+        }),
+    );
+    return plans.flat().length ? { plans: plans.flat() } : null;
   }
 
   /** What the bar shows changed without new numbers: a harness's login. */

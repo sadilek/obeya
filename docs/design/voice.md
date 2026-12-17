@@ -433,12 +433,21 @@ directly with low reasoning effort where the model supports it, and falls back s
 Haiku (seeded with the current cards and recent exchanges) on a rate limit (429), timeout, or
 error. If the owner already stored a Groq API key for cloud speech recognition, Groq reuses it
 without typing it again. The answerer knows the list of cards as the Coordinator reads it (sent
-again when it changed), which card is open, and what was said. It starts each reply with a tag:
+again when it changed), which card is open, with that card's task and the last three messages of its
+conversation (sent again when the open card or these changed), and what was said. It starts each reply with a tag:
 its own answer, or where the owner's words go. The server acts on the tag, and passes on the words
 as they were transcribed, never a rewording: to the open card's agent where one listens (see Who
 hears the words), else to the Coordinator. That they were passed on is said by the server, once
 they were. After 120,000 characters a fresh session takes over, knowing the cards and the last
 exchanges.
+
+The answerer also opens the card the owner asks to see ("open the returns page"), in place of the
+one open, and closes the open card; what it says with that is spoken. What it does not know it asks
+the server for with a tag, and answers once that came: another card's text (its task and the last
+eight messages of its conversation, a handover among them), or the usage of the subscriptions (each
+harness with a login: how much of each limit is used and when it starts anew, as the bar shows it,
+fetched once where the bar does not show it). These look-ups change nothing, so they begin before
+the owner is done, like the answer; one answer takes at most three.
 
 The Coordinator's reply is spoken (three sentences of it; the sheet has the whole) once nobody else
 speaks. A command it makes of the words shows its notice with "Undo" as ever, for as long as the
@@ -500,6 +509,10 @@ first word, 0.84 s to the first sentence), the pipeline optimisations bring it t
 Fixed answers without a model play from cache ("No" or "Undo" after the 0.38 s pause in about
 0.4–0.5 s; a positive "Yes" to a grave action after the full 0.7 s pause in about 0.7–0.8 s,
 instead of 0.9–1.0 s).
+
+The open card's text (about 1,200 characters) leaves Claude Haiku's first words as they were (0.71 s
+against 0.72 s without it, the mean of six questions); a look-up costs a second message, about 0.7 s
+more.
 
 ### Voice out
 
@@ -630,6 +643,10 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   confused card states); Claude Haiku 4.5 (hallucinated actions). Cerebras and Groq offer free
   tiers with strong models (`gpt-oss-120b`), identical speed on macOS, Windows and Linux, and
   automatic fallback to Claude Haiku on rate limits (429) or errors.
+- **The open card's text comes with the messages, another card's and the usage only when asked**
+  (2026-12-17): most questions are about the card in view, and its text sent once added no
+  measurable time; every card's text with the list would make each message long, and the usage,
+  which changes by the minute, would be sent anew with nearly every one.
 - **"One moment." only after 2 s** (owner, 2026-12-16). Rejected: at once after each sentence, which
   delayed the answer by 0.15 s, as it waited for the sound to end; a setting for it.
 - **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"

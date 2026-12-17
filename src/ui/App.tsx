@@ -615,6 +615,20 @@ function Canvas({
     await open(i);
   }
 
+  /**
+   * Opens the card the owner asked to see in the conversation mode, in place of the open one (a
+   * workstream of a collapsed project in its project's sheet); null closes the open card.
+   */
+  async function openAsked(card: string | null) {
+    const f = focusRef.current;
+    if (card === null) return closeCard({ keepUntitled: true });
+    const i = byId(card);
+    if (!i || (f?.type === 'card' && f.id === card)) return;
+    if (f?.type === 'card') await closeCard({ keepUntitled: true, onward: true });
+    const p = i.parent ? byId(i.parent) : undefined;
+    await open(p?.collapsed ? p : i);
+  }
+
   /** Opens the proposal of an entry picked from its note's list, once the canvas has it. */
   async function openBrought(card: string) {
     setListed(null);
@@ -941,6 +955,7 @@ function Canvas({
     where,
     dictating: ptt.phase === 'listening',
     onLevel: (n) => cvRingRef.current?.style.setProperty('--cv-lvl', n.toFixed(3)),
+    onOpen: (card) => void openAsked(card).catch(console.error),
     onOff: () => setConversing(false),
   });
   const converseRef = useLatest(converse);

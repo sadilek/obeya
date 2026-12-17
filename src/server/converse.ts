@@ -11,7 +11,10 @@ import { agentListens, deletable, handedOver } from '../core/card';
 import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import { clip, messageOf, oneLine } from '../core/text';
-import type { Item } from '../core/types';
+import type { CardEvent, Item, Usage, UsageLimit } from '../core/types';
+import { HARNESS_NAMES } from '../core/agents';
+import { cardTag } from '../core/card-number';
+import { withTimeout } from '../core/late';
 import type { Talker, Unanswered } from './answerer';
 import type { CanvasRuntime, Listener } from './canvas';
 import type { Command, Focus, Heard } from './commands';
@@ -42,14 +45,29 @@ const RENEW_AT = 120_000;
 const RECENT = 12;
 /** The sentences of the Coordinator's reply that are spoken; the whole of it stands in writing. */
 const SPOKEN_SENTENCES = 3;
+/** How many look-ups (a card's text, the usage) one answer may take. */
+const LOOK_UPS = 3;
+/** How long the usage limits may take to fetch while the owner waits for the answer. */
+const USAGE_MS = 10_000;
+/** How much of a card the answerer reads: the open card's with the messages, any card's on request (`@read`). */
+const GLANCE = { task: 800, messages: 3, message: 300 };
+const READ = { task: 4000, messages: 8, message: 1200 };
+/** The tags after which what the answerer writes is spoken. */
+const SPOKEN: Route['to'][] = ['say', 'open', 'close'];
+/** What of a card's conversation it reads: what was said on it (its handover too), not what its agent did. */
+const SAID: CardEvent['kind'][] = ['say', 'question', 'answer', 'review', 'report', 'talk'];
 
 const SPEAKS: Record<Language, string> = { de: 'German, with "du"', en: 'English' };
 
 const prompt = (language: Language) => `You are the voice of Obeya, the control room in which the owner directs a team of coding agents. Each card on the canvas is a task; its agent works on it. The owner talks with you by voice: their words come through speech recognition and may be misheard; your words are spoken aloud.
 
-You are fast, not powerful: you know only the list of cards that comes with the messages (the newest list holds; "waiting: demo" and "waiting: review" mean that the agent handed its finished work over and the owner is to approve it, "waiting: question" that it asks the owner something), and you can do nothing yourself. What the owner wants done, the server passes on in their own words. You choose where by the tag that starts every reply:
+You are fast, not powerful: you know only the list of cards that comes with the messages (the newest list holds; "waiting: demo" and "waiting: review" mean that the agent handed its finished work over and the owner is to approve it, "waiting: question" that it asks the owner something), and of the open card its task and the last of its conversation; you can do nothing yourself. What the owner wants done, the server passes on in their own words. You choose where by the tag that starts every reply:
 
-@say — you answer yourself, from the cards: questions, small talk, or a question back when you did not understand.
+@say — you answer yourself, from what you know: questions, small talk, or a question back when you did not understand.
+@read K4 — the owner asks about what a card says (its task, what its agent did or said last) and you do not know it: the card is not the open one, or more of the open one is needed. Write the tag with the card's number and nothing else: the server sends you the card's text, and you answer then.
+@usage — the owner asks how much of their subscription's usage is used or left, or when it starts anew. The tag and nothing else: the server sends you the numbers, and you answer then.
+@open K4 — the owner wants to see a card: the page opens it. After the tag, one short sentence, as with @say.
+@close — the owner wants the open card closed. After the tag, a few words, as with @say.
 @agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question only that agent can answer. Write the tag and nothing else: the server passes them on word for word and says so.
 @obeya — the owner wants something of Obeya: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember, or an answer that takes looking up. Write the tag and nothing else: Obeya reads their words, and its confirmation is spoken.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm. With no card that fits, use @say and ask which one.
@@ -124,6 +142,8 @@ export interface ConverseDeps {
   speaker: Speaker;
   /** While something is being said or done, a restart waits. */
   hold?: (what: string, busy: boolean) => void;
+  /** The usage limits of the subscriptions, now; null where there are none. */
+  usage?: () => Promise<Usage | null>;
   confirmMs?: number;
 }
 
@@ -171,8 +191,9 @@ export class Conversation implements Listener {
    * heard them): it also hears which orders the owner took back, in words or with a click.
    */
   private ordered = new Map<number, string>();
-  /** The cards as it last heard of them. */
+  /** The cards as it last heard of them, and the open card's text. */
   private cards = '';
+  private glanced = '';
   /** What was said last, for a new answerer. */
   private recent: string[] = [];
   /** When the page last told something. */
@@ -524,14 +545,35 @@ export class Conversation implements Listener {
     await this.answer(
       t,
       () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says: ${t.text}`,
-      async (r) => {
+      (r) => {
         if (draft) {
           draft.route = r;
           this.maybeAcceptLikely(draft);
         }
-        return (await t.gate) && !t.cancelled && this.act(t, r);
+        return this.route(t, r);
       },
     );
+  }
+
+  /** Acts on the answerer's tag once the owner is done; a look-up it makes at once, as it changes nothing. */
+  private async route(t: Turn, r: Route, looked = 0): Promise<boolean> {
+    if ((r.to === 'read' || r.to === 'usage') && looked < LOOK_UPS) {
+      await this.lookUp(t, r, looked + 1);
+      return false;
+    }
+    if (!(await t.gate) || t.cancelled) return false;
+    if (r.to === 'read' || r.to === 'usage') {
+      await this.finish(t, this.lines.again);
+      return false;
+    }
+    return this.act(t, r);
+  }
+
+  /** The answerer asked for a card's text or the usage: it is sent, and the answer to it is the turn's. */
+  private async lookUp(t: Turn, r: Route, looked: number) {
+    const found = r.to === 'usage' ? await this.usage() : this.reading(r.card);
+    if (t.cancelled || this.closed) return;
+    await this.answer(t, () => `${this.takeNote()}${found}\n[Answer what the owner said with it.]`, (next) => this.route(t, next, looked));
   }
 
   /** Does what the answerer's tag says with the owner's words; whether what it wrote after the tag is spoken. */
@@ -554,7 +596,18 @@ export class Conversation implements Listener {
       this.last = undefined;
       await this.finish(t, undone ? this.lines.undone : this.lines.nothingToUndo);
     } else if (r.to === 'approve' || r.to === 'stop' || r.to === 'delete') await this.askFirst(t, r.to, r.card!);
-    else {
+    else if (r.to === 'open') {
+      const card = this.c.board.snapshot().items.find((i) => i.number === r.card);
+      if (!card) {
+        await this.finish(t, this.lines.which);
+        return false;
+      }
+      this.send({ type: 'open', card: card.id });
+      return true;
+    } else if (r.to === 'close') {
+      this.send({ type: 'open', card: null });
+      return true;
+    } else {
       t.out = true;
       t.written = false;
       if (r.to === 'agent' && open && agentListens(open)) this.tellAgent(t, open);
@@ -620,7 +673,7 @@ export class Conversation implements Listener {
         const tag = routeOf(text, whole);
         if (!tag) return;
         rest = tag.rest;
-        says = tag.route.to === 'say';
+        says = SPOKEN.includes(tag.route.to);
         spoken = route(tag.route).catch((e: unknown) => {
           console.error(`conversation on ${this.c.id}:`, messageOf(e));
           void this.say(t, this.lines.failed);
@@ -937,14 +990,51 @@ export class Conversation implements Listener {
     return n;
   }
 
-  /** The cards, where they changed since the answerer last heard of them, and the card in view. */
+  /** The cards, where they changed since the answerer last heard of them, and the card in view, with its text where that changed. */
   private context(focus: Focus): string {
     const cards = this.c.commander.digest().join('\n');
     const open = focus.card ? this.c.board.item(focus.card) : undefined;
     const now = new Date().toLocaleTimeString(this.language, { hour: '2-digit', minute: '2-digit' });
     const news = cards === this.cards ? '' : `[The cards now:\n${cards || '(none)'}]\n`;
     this.cards = cards;
-    return `${news}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
+    // read once a card is open, and again once it changed: not with every message, which would make each answer slower
+    const text = open ? `[The open card, ${cardTag(open.number)} “${open.title}”:\n${this.textOf(open, GLANCE)}]\n` : '';
+    const glance = text === this.glanced ? '' : text;
+    if (text) this.glanced = text;
+    return `${news}${glance}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
+  }
+
+  /** What a card says: its task, and the last of its conversation, each clipped to `size`. */
+  private textOf(i: Item, size: typeof GLANCE): string {
+    const task = i.body.trim();
+    const said = this.c.board
+      .events(i.id)
+      .filter((e) => SAID.includes(e.kind) && e.text.trim())
+      .slice(-size.messages)
+      .map((e) => `- ${e.author === 'owner' ? 'The owner' : e.author === 'coordinator' || e.author === 'obeya' ? 'Obeya' : 'Its agent'}: ${clip(oneLine(e.text), size.message)}`);
+    return [
+      `Its task: ${task ? clip(task, size.task) : '(no text)'}`,
+      said.length ? `The last of its conversation:\n${said.join('\n')}` : 'Nothing was said on it yet.',
+    ].join('\n');
+  }
+
+  /** A card's text, which the answerer asked for by its number. */
+  private reading(number: number | undefined): string {
+    const i = this.c.board.snapshot().items.find((x) => x.number === number);
+    if (!i) return `[There is no card ${number === undefined ? '' : cardTag(number)} on this canvas: ask the owner which one they mean]`;
+    return `[Card ${cardTag(i.number)} “${i.title}”, as you asked:\n${this.textOf(i, READ)}]`;
+  }
+
+  /** The usage limits of the subscriptions, as the answerer reads them. */
+  private async usage(): Promise<string> {
+    const fetch = this.o.usage;
+    const usage = fetch ? await withTimeout(fetch(), USAGE_MS).catch((e: unknown) => (console.error(`conversation on ${this.c.id}: the usage:`, messageOf(e)), undefined)) : null;
+    if (!usage) return `[The usage of the subscription is not known: ${usage === null ? 'Obeya has no numbers for it (a login without usage limits)' : 'it could not be fetched just now'}]`;
+    const time = (iso: string) => new Date(iso).toLocaleString(this.language, { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+    const limit = (l: UsageLimit) =>
+      `- ${l.group === 'session' ? 'the five-hour session' : l.scope ? `the week, for ${l.scope} alone` : l.group === 'weekly' ? 'the week' : l.kind}: ${Math.round(l.percent)} % used${l.resetsAt ? `, starts anew ${time(l.resetsAt)}` : ''}`;
+    const plans = usage.plans.map((p) => `The subscription ${HARNESS_NAMES[p.harness]} is logged in with:\n${p.limits.map(limit).join('\n')}`);
+    return `[The usage of the subscriptions, now ${time(new Date().toISOString())}:\n${plans.join('\n')}]`;
   }
 
   private fallbackSeed(): string {
@@ -954,7 +1044,7 @@ export class Conversation implements Listener {
   }
 
   private warm(answerer: Talker) {
-    this.cards = '';
+    this.cards = this.glanced = '';
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     return answerer.ask(this, () => `${this.context({})}${recent}[The conversation ${recent ? 'goes on' : 'begins'}. Reply with "@none".]`);
   }
@@ -966,7 +1056,7 @@ export class Conversation implements Listener {
       this.answerer = this.fresh;
       this.fresh = undefined;
       // the old one may have heard of cards since
-      this.cards = '';
+      this.cards = this.glanced = '';
     }
     if (this.warming || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
     const next = (this.warming = this.c.answerer(prompt(this.language), () => this.fallbackSeed()));

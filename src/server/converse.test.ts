@@ -449,6 +449,119 @@ describe('what the owner says', () => {
   });
 });
 
+describe('what the owner wants to see', () => {
+  test('opens the card they name, and closes it', async () => {
+    const c = await working();
+    const page = await converse();
+    await page.say('Show me the export');
+    await asked(2);
+    write(`@open K${c.number} Here it is.`);
+    await page.says('Here it is.');
+    expect(page.of('open')).toEqual([{ type: 'open', card: c.id }]);
+    await page.say('Close it', { card: c.id });
+    await asked(3);
+    write('@close Closed.');
+    await page.says('Closed.');
+    expect(page.of('open').at(-1)).toEqual({ type: 'open', card: null });
+    // a number that is no card's
+    await page.say('Open the other one');
+    await asked(4);
+    write('@open K999');
+    await page.says('Which card do you mean?');
+    expect(page.of('open')).toHaveLength(2);
+  });
+
+  test('is a card’s task and the last of its conversation: the open card’s with the words, once', async () => {
+    const c = canvas.board.create({ title: 'Returns page', body: 'Customers can send back what they ordered within 30 days.', x: 0, y: 0 });
+    canvas.board.log(c.id, 'say', 'worker', 'The form is done; the label printing is next.');
+    const page = await converse();
+    await page.say('How far is it?', { card: c.id });
+    const first = await asked(2);
+    expect(first).toContain(`[The open card, K${c.number} “Returns page”:\nIts task: Customers can send back what they ordered within 30 days.\nThe last of its conversation:\n- Its agent: The form is done; the label printing is next.]`);
+    write('@say The form is done.');
+    await page.says('The form is done.');
+    await page.say('And then?', { card: c.id });
+    expect(await asked(3)).not.toContain('Its task');
+    write('@say Label printing.');
+    await page.says('Label printing.');
+    // once it changed, it is read again
+    canvas.board.log(c.id, 'say', 'worker', 'Labels print now.');
+    await page.say('And now?', { card: c.id });
+    expect(await asked(4)).toContain('- Its agent: Labels print now.');
+  });
+
+  test('is read from another card on request, as soon as the answerer asks, before they are done', async () => {
+    const c = canvas.board.create({ title: 'Returns page', body: 'Customers can send back what they ordered within 30 days.', x: 0, y: 0 });
+    canvas.board.log(c.id, 'say', 'owner', 'Make it 60 days.');
+    const page = await converse();
+    page.draft('What does the returns card say?');
+    expect(await asked(2)).not.toContain('Customers can send back');
+    write(`@read K${c.number}`);
+    const read = await asked(3);
+    expect(read).toContain(`[Card K${c.number} “Returns page”, as you asked:\nIts task: Customers can send back what they ordered within 30 days.\nThe last of its conversation:\n- The owner: Make it 60 days.]`);
+    expect(read).toContain('[Answer what the owner said with it.]');
+    write('@say Returns within thirty days, and you asked for sixty.');
+    await settle();
+    // nothing is said before they are done
+    expect(page.said()).toEqual([]);
+    await page.talk!.signal({ type: 'done', draft: 1 });
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Returns within thirty days,', 'and you asked for sixty.']);
+    expect(canvas.board.snapshot().talk.at(-1)).toMatchObject({ said: 'What does the returns card say?', reply: 'Returns within thirty days, and you asked for sixty.' });
+  });
+
+  test('is read no more than a few times for one answer', async () => {
+    const page = await converse();
+    await page.say('What do all cards say?');
+    for (const n of [2, 3, 4, 5]) {
+      await asked(n);
+      write('@read K1');
+    }
+    await page.says('That did not work just now, please say it again.');
+    expect(answerers()[0]!.inbox).toHaveLength(5);
+    expect(answerers()[0]!.inbox[2]).toContain('There is no card K1 on this canvas');
+  });
+
+  test('is how much of the subscription is used, when they ask', async () => {
+    const at = new Date().toISOString();
+    let fetched = 0;
+    const page = await converse({
+      usage: async () => (
+        fetched++,
+        {
+          plans: [
+            {
+              harness: 'claude',
+              at,
+              limits: [
+                { kind: 'session', group: 'session', percent: 42.4, resetsAt: '2026-12-17T18:00:00Z', severity: 'normal' },
+                { kind: 'weekly_scoped', group: 'weekly', scope: 'Fable', percent: 7, severity: 'normal' },
+              ],
+            },
+          ],
+        }
+      ),
+    });
+    await page.say('How much is left?');
+    expect(await asked(2)).not.toContain('42 %');
+    expect(fetched).toBe(0);
+    write('@usage');
+    const numbers = await asked(3);
+    expect(numbers).toContain('The subscription Claude Code is logged in with:\n- the five-hour session: 42 % used, starts anew ');
+    expect(numbers).toContain('- the week, for Fable alone: 7 % used');
+    write('@say More than half of it.');
+    await page.says('More than half of it.');
+  });
+
+  test('is said to be unknown where there are no numbers', async () => {
+    const page = await converse({ usage: async () => null });
+    await page.say('How much is left?');
+    await asked(2);
+    write('@usage');
+    expect(await asked(3)).toContain('[The usage of the subscription is not known: Obeya has no numbers for it');
+  });
+});
+
 describe('an order to the Coordinator', () => {
   const card = { do: 'new_card', title: 'Excel', body: 'Export as Excel.' };
 

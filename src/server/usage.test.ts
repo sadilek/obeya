@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import type { SDKControlGetUsageResponse } from '@anthropic-ai/claude-agent-sdk';
 import { type PlanLimits, UsageMeter, UsageMeters, type UsageSource, usageOf } from './usage';
 import { pass } from './testing';
@@ -216,6 +216,42 @@ test("each plan shows its session above its weeks, whichever its harness reports
   const unwatch = meters.watch();
   await pass(0);
   expect(meters.current()?.plans[0]!.limits.map((l) => l.kind)).toEqual(['session', 'weekly_all', 'weekly_scoped']);
+  unwatch();
+  meters.stop();
+});
+
+test('asked for while the bar does not show them, they are fetched once, and that answer stands for a round', async () => {
+  const claude = fakeSource();
+  claude.answers.push(usage(30), usage(35));
+  const codex = fakeSource();
+  codex.answers.push(new Error('too old'));
+  const gemini = fakeSource();
+  const meters = new UsageMeters(
+    [
+      { harness: 'claude', meter: new UsageMeter(claude.open, { everyMs: 60_000, lingerMs: 0 }) },
+      { harness: 'codex', meter: new UsageMeter(codex.open, { everyMs: 60_000, lingerMs: 0 }) },
+      { harness: 'gemini', meter: new UsageMeter(gemini.open, { everyMs: 60_000, lingerMs: 0 }) },
+    ],
+    { on: false, ready: (h) => h !== 'gemini' },
+  );
+  spyOn(console, 'warn').mockImplementation(() => {});
+  // a plan that could not be asked, or has no login, is left out
+  const [first, second] = await Promise.all([meters.now(), meters.now()]);
+  expect(first?.plans.map((p) => [p.harness, p.limits[0]!.percent])).toEqual([['claude', 30]]);
+  expect(second).toEqual(first);
+  expect([claude.counts.opened, claude.counts.closed, gemini.counts.opened]).toEqual([1, 1, 0]);
+  // the bar stays as it was
+  expect(meters.current()).toBeNull();
+  await pass(30_000);
+  expect((await meters.now())?.plans[0]!.limits[0]!.percent).toBe(30);
+  await pass(31_000);
+  expect((await meters.now())?.plans[0]!.limits[0]!.percent).toBe(35);
+  // with the bar showing them, its numbers
+  meters.setOn(true);
+  const unwatch = meters.watch();
+  await pass(0);
+  expect(meters.current()).not.toBeNull();
+  expect((await meters.now())?.plans[0]!.limits[0]!.percent).toBe(meters.current()!.plans[0]!.limits[0]!.percent);
   unwatch();
   meters.stop();
 });

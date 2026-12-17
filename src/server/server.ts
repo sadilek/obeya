@@ -993,7 +993,14 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
   const { transcriber, restarter, on } = x;
-  const conversations = x.converse && new Conversations({ ...x.converse, hold: (what, busy) => restarter?.hold(what, busy ? ['voice'] : []) });
+  const { usage } = x;
+  const conversations =
+    x.converse &&
+    new Conversations({
+      ...x.converse,
+      hold: (what, busy) => restarter?.hold(what, busy ? ['voice'] : []),
+      ...(usage ? { usage: () => usage.now() } : {}),
+    });
   /** The one a page speaks in; gone, the page begins a new one. */
   const conversation = (id: string) => {
     const running = conversations?.of(id);

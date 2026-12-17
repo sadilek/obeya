@@ -111,13 +111,17 @@ export function stripLinger(onChange: (shown: boolean) => void, lingerMs = STRIP
   };
 }
 
-/** Manages a live `Conversing` session while `on`, forwarding audio levels to `#mic` without re-rendering. */
+/**
+ * Manages a live `Conversing` session while `on`, forwarding audio levels to `#mic` without
+ * re-rendering. `onOpen`: opens the card the owner asked to see, or with null closes the open one.
+ */
 export function useConversation({
   on,
   canvas,
   where,
   dictating,
   onLevel,
+  onOpen,
   onOff,
 }: {
   on: boolean;
@@ -125,6 +129,7 @@ export function useConversation({
   where: () => Where;
   dictating: boolean;
   onLevel: (n: number) => void;
+  onOpen: (card: string | null) => void;
   onOff: () => void;
 }) {
   const [view, setView] = useState<View>(FRESH);
@@ -132,6 +137,7 @@ export function useConversation({
   const [take, setTake] = useState(0);
   const whereNow = useLatest(where);
   const levelNow = useLatest(onLevel);
+  const openNow = useLatest(onOpen);
   const conversing = useRef<Conversing | null>(null);
   const { over } = view;
 
@@ -146,6 +152,7 @@ export function useConversation({
       () => whereNow.current(),
       setView,
       (n) => levelNow.current(n),
+      (card) => openNow.current(card),
     );
     conversing.current = c;
     return () => {

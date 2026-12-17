@@ -11,6 +11,11 @@ test('a reply says with its tag where the words go, once enough of it is there',
   expect(routeOf('@approve K1', false)).toBeNull();
   expect(routeOf('@approve K12\n', false)).toEqual({ route: { to: 'approve', card: 12 }, rest: '' });
   expect(routeOf('@stop 4', true)).toEqual({ route: { to: 'stop', card: 4 }, rest: '' });
+  // what follows a card that opens is spoken; a look-up is answered only once its result is there
+  expect(routeOf('@open K7 — Here it is.', false)).toEqual({ route: { to: 'open', card: 7 }, rest: 'Here it is.' });
+  expect(routeOf('@read K7 and', true)).toEqual({ route: { to: 'read', card: 7 }, rest: '' });
+  expect(routeOf('@usage', true)).toEqual({ route: { to: 'usage' }, rest: '' });
+  expect(routeOf('@close Done.', false)).toEqual({ route: { to: 'close' }, rest: 'Done.' });
   // without one, or with one that does not exist, it is an answer
   expect(routeOf('Two cards', false)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });
   expect(routeOf('@unknown Two cards', true)).toEqual({ route: { to: 'say' }, rest: 'Two cards' });

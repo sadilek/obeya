@@ -28,6 +28,8 @@ export type ConverseEvent =
   | { type: 'audio'; turn: number; clip: number; text: string; wav?: string }
   /** Obeya has said all it says in this turn. */
   | { type: 'end'; turn: number }
+  /** The owner asked to see the card `card` (its id): the page opens it; null closes the open one. */
+  | { type: 'open'; card: string | null }
   /** Keeps the connection alive. */
   | { type: 'beat' };
 
@@ -57,8 +59,8 @@ export interface Spoken {
 
 /** Where the owner's words go, as the answerer says with the tag its reply starts with. */
 export interface Route {
-  to: 'say' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'undo' | 'wait' | 'none';
-  /** The number of the card to approve, stop or delete. */
+  to: 'say' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'open' | 'close' | 'read' | 'usage' | 'undo' | 'wait' | 'none';
+  /** The number of the card to approve, stop, delete, open or read. */
   card?: number;
 }
 
@@ -68,9 +70,13 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
   if (!s) return null;
   // a reply that forgot its tag is an answer
   if (!s.startsWith('@')) return { route: { to: 'say' }, rest: s };
-  const grave = /^@(approve|stop|delete)\s+K?\s?(\d+)(?=\D|$)/i.exec(s);
-  if (grave && (whole || s.length > grave[0].length)) return { route: { to: grave[1]!.toLowerCase() as Route['to'], card: Number(grave[2]) }, rest: '' };
-  const m = /^@(say|agent|obeya|undo|wait|none)\b[\s:—-]*/i.exec(s);
+  const numbered = /^@(approve|stop|delete|open|read)\s+K?\s?(\d+)(?=\D|$)/i.exec(s);
+  if (numbered && (whole || s.length > numbered[0].length)) {
+    const to = numbered[1]!.toLowerCase() as Route['to'];
+    // only what follows a card that opens is spoken
+    return { route: { to, card: Number(numbered[2]) }, rest: to === 'open' ? s.slice(numbered[0].length).replace(/^[\s:—-]+/, '') : '' };
+  }
+  const m = /^@(say|agent|obeya|close|usage|undo|wait|none)\b[\s:—-]*/i.exec(s);
   if (m && (whole || s.length > m[0].length)) return { route: { to: m[1]!.toLowerCase() as Route['to'] }, rest: s.slice(m[0].length) };
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;
 }

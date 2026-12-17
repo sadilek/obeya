@@ -111,6 +111,8 @@ export class Conversing {
     private show: (v: View) => void,
     /** How loud the microphone is, from 0 to 1. */
     private level: (n: number) => void,
+    /** Opens the card the owner asked to see (its id); null closes the open one. */
+    private opens: (card: string | null) => void = () => {},
   ) {
     this.player = new Player(
       (clip, at) => {
@@ -287,6 +289,7 @@ export class Conversing {
       }
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }
+    if (e.type === 'open') return this.opens(e.card);
     if (e.type === 'audio') {
       const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
       this.set(after(this.view, e));
