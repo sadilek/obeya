@@ -117,6 +117,8 @@ export interface PermissionRequest {
   reason?: string;
   /** It is asked because the repository's settings ask before this command (`AgentSpec.askBefore`). */
   before?: string;
+  /** The harness whose own review leaves the call to a person, where it gives no reason (`Antigravity`). */
+  asker?: string;
 }
 
 /** `words`: what the owner wrote with the refusal, as the agent reads it (`ownersWords`). */

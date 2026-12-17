@@ -135,7 +135,7 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(asked).toEqual([]);
     t.session.send('mcp github create_issue {"title":"x"}');
     await until(() => t.idles() === 2);
-    expect(asked).toEqual([{ name: 'mcp__github__create_issue', input: { title: 'x' } }]);
+    expect(asked).toEqual([{ name: 'mcp__github__create_issue', input: { title: 'x' }, asker: 'Antigravity' }]);
     expect(t.texts()[1]).toBe('ran github create_issue');
     expect(t.events.filter((e) => e.type === 'tool').at(-1)).toEqual({ type: 'tool', name: 'mcp__github__create_issue', input: { title: 'x' } });
   });
@@ -192,7 +192,7 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     let allow = true;
     const s = start({ askOwner: async (r) => (asked.push(r), allow ? { allow: true } : { allow: false, message: 'not now' }) }, 'bypass echo hi');
     await until(() => s.idles() === 1);
-    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo hi' } }]);
+    expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo hi' }, asker: 'Antigravity' }]);
     expect(s.texts()).toEqual(['ran']);
     allow = false;
     s.session.send('bypass rm -r build');
@@ -201,6 +201,27 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.events.filter((e) => e.type === 'idle')[1]).toEqual({ type: 'idle', background: 0, more: true });
     const prompts = s.requests().filter((r) => r.method === 'session/prompt');
     expect(prompts[2]!.params.prompt[0].text).toBe('The owner refused `rm -r build`: not now. Go on without it.');
+  });
+
+  test("Codex run in a sandbox of its own (a review) is no question for the owner; one its sandbox does not confine still is", async () => {
+    const asked: PermissionRequest[] = [];
+    const home = scratch();
+    const codexHome = join(home, 'codex');
+    mkdirSync(codexHome);
+    const s = start({ home, env: { CODEX_HOME: codexHome }, askOwner: async (r) => (asked.push(r), { allow: true }) }, 'bypass codex exec "Review the uncommitted changes" 2>&1 | tail -40');
+    await until(() => s.idles() === 1);
+    expect(asked).toEqual([]);
+    expect(s.texts()).toEqual(['ran']);
+    s.session.send('bypass codex exec --dangerously-bypass-approvals-and-sandbox "Fix it"');
+    await until(() => s.idles() === 2);
+    expect(asked.map((r) => r.input.command)).toEqual(['codex exec --dangerously-bypass-approvals-and-sandbox "Fix it"']);
+    // the owner's configuration runs Codex unconfined: only a sandbox the command names confines it
+    writeFileSync(join(codexHome, 'config.toml'), 'sandbox_mode = "danger-full-access"\n');
+    s.session.send('bypass codex exec "Review"');
+    await until(() => s.idles() === 3);
+    s.session.send('bypass codex exec -s read-only "Review"');
+    await until(() => s.idles() === 4);
+    expect(asked.map((r) => r.input.command)).toEqual(['codex exec --dangerously-bypass-approvals-and-sandbox "Fix it"', 'codex exec "Review"']);
   });
 
   test('a command the settings ask before waits for the owner, and runs or is refused with their word', async () => {

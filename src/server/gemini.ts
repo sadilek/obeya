@@ -19,7 +19,8 @@
 //
 // Agents run in agy's auto mode: commands run in its terminal sandbox, and what would leave it agy's
 // own reviewer allows or refuses; what the reviewer leaves to a person becomes the question the card
-// waits on (`AgentSpec.askOwner`). Read-only agents run in agy's default mode, and the hook refuses
+// waits on (`AgentSpec.askOwner`), except a run of Codex its own sandbox confines (`confinedCodex`),
+// which cannot run in agy's and which Obeya allows. Read-only agents run in agy's default mode, and the hook refuses
 // them every tool that does more than read. Obeya's tools reach the session as an MCP server over
 // HTTP, given anew with each start and resume. A message during a turn steers it.
 //
@@ -37,6 +38,7 @@ import type { UsageLimit } from '../core/types';
 import { AGENT_EFFORTS, type AgentEffort, GEMINI_MODEL, GEMINI_PRESET, type HarnessModel, familyName, modelFamily, newestOfFamilies } from '../core/agents';
 import { AcpConnection, AcpError, type AcpModel, type AcpProcess, type AcpPermissionOption, type AcpSessionOpened, type AcpToolCall, type AcpUsage, McpToolServer, pickPermission, promptOf } from './acp';
 import { nearestEffort, startArgv, spawnOptions } from './codex';
+import { codexConfiguration, confinedCodex } from './codex-confined';
 import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
@@ -841,6 +843,8 @@ class GeminiSession implements AgentSession {
   private refusals: string[] = [];
   /** The commands the owner allowed as the settings asked (`ownersWord`), until agy asks about them too. */
   private allowed = new Set<string>();
+  /** Where a Codex the agent runs works and may write (`confinedCodex`); `here`: on this machine, whose Codex configuration Obeya reads (on a host it reads none, and allows no run). */
+  private codexPlace: { cwd: string; writable: string[]; here: boolean } | undefined;
   /** A folder's watch hears of calls one after the other. */
   private watching: Promise<void> = Promise.resolve();
   /** The prompts sent, one after the other. */
@@ -953,6 +957,7 @@ class GeminiSession implements AgentSession {
       write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...this.writable()],
     });
     if (this.closed) return undefined;
+    this.codexPlace = { cwd: spec.cwd, writable: grants.write, here: true };
     const session = await this.dir.prepare(this, grants, spec.plugins ?? []);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
@@ -986,6 +991,7 @@ class GeminiSession implements AgentSession {
     let gemini = hostDirs.get(host);
     if (!gemini) hostDirs.set(host, (gemini = new HostGeminiDir(host, `${dir}/gemini`)));
     this.hostDir = gemini;
+    this.codexPlace = { cwd, writable: grants.write, here: false };
     const session = await gemini.prepare(this, grants, found.skills);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
@@ -1209,6 +1215,14 @@ class GeminiSession implements AgentSession {
     return this.watching;
   }
 
+  /** Whether a command runs nothing but a Codex confined by its own sandbox (`confinedCodex`), as the session's workspace and grants place it. */
+  private async codexConfined(command: string): Promise<boolean> {
+    const place = this.codexPlace;
+    if (!place || this.spec.readOnly || !/\bcodex\b/.test(command)) return false;
+    const configured = place.here ? await codexConfiguration(place.cwd, this.spec.env?.CODEX_HOME || process.env.CODEX_HOME || join(homedir(), '.codex')) : false;
+    return confinedCodex(command, { ...place, configured });
+  }
+
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {
     if (method !== 'session/request_permission') throw new AcpError(`${method} is not handled`, -32601);
     const options = (p.options ?? []) as AcpPermissionOption[];
@@ -1221,9 +1235,11 @@ class GeminiSession implements AgentSession {
     const input = call.name === 'Bash' ? { command: call.input.command } : call.input;
     // the owner allowed it just before it ran
     if (call.name === 'Bash' && this.allowed.delete(String(input.command))) return pickPermission(options, 'allow_once');
+    // Codex in a sandbox of its own (a review): it cannot run in agy's, and is no less confined in its own
+    if (call.name === 'Bash' && !Object.keys(args).some((k) => /cwd|dir/i.test(k)) && (await this.codexConfined(String(input.command)))) return pickPermission(options, 'allow_once');
     let answer: PermissionAnswer | { allow: false; message?: undefined };
     if (this.spec.askOwner && !this.closed) {
-      answer = await this.spec.askOwner({ name: call.name, input }, endSignal(this.done));
+      answer = await this.spec.askOwner({ name: call.name, input, asker: 'Antigravity' }, endSignal(this.done));
     } else {
       this.emit({ type: 'denied', name: call.name, input, by: 'mode' });
       answer = { allow: false };

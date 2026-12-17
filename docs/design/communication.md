@@ -373,8 +373,9 @@ a hook, the foreground-wait refusal) stands in the card's conversation as a line
 (a rule in the settings): $ …"), with the SDK's reason when it gives one.
 
 A tool call the settings want confirmed (an `ask` rule, say for database writes) becomes, through the
-SDK's `canUseTool`, the question the card waits on: the whole command, Claude Code's reason, options
-"Allow" and "Deny". The call waits within the worker's turn; meanwhile the worker counts as
+SDK's `canUseTool`, the question the card waits on: the whole command, who asks and why (Claude
+Code's reason, the repository's settings, or a harness's own reviewer that leaves the call to a
+person), options "Allow" and "Deny"; it says "the settings" only where they ask. The call waits within the worker's turn; meanwhile the worker counts as
 waiting for the owner, so a restart need not wait for it. "Allow" runs it (words with it reach the
 worker next); "Deny", words alone or a note refuse it, the owner's words following as their message.
 Concurrent calls are asked one after another. A card that moves on without the answer (its PR merged,

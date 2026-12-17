@@ -67,12 +67,14 @@ export function withoutHeredocs(command: string): string {
 }
 
 /** A token of a command line: a word, a separator between commands, or a redirection with its target. */
-type Token = { word: string } | { op: string } | { redirect: string; to: string };
+type Token = { word: string; expands?: boolean } | { op: string } | { redirect: string; to: string; expands?: boolean };
 
 /** Where output may go without writing a file. */
 const NO_FILE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/;
 /** What `>&` may duplicate or close: a file descriptor, not a file. */
 const DESCRIPTOR = /^(?:\d+-?|-)$/;
+/** What follows a `$` that the shell expands: a variable's name, `{`, `(` (arithmetic, or a substitution that looks like it), a special parameter. */
+const VARIABLE = /[\w{(@*#?$!-]/;
 /** A substitution, whose commands run: `$(…)` (not arithmetic `$((…))`) or backticks. */
 const SUBSTITUTION = /\$\((?!\()|`/;
 
@@ -84,9 +86,12 @@ const SUBSTITUTION = /\$\((?!\()|`/;
 function tokens(line: string): Token[] | null {
   const out: Token[] = [];
   let word: string | null = null;
+  // the word has a part the shell still expands (a variable, a pattern, `~`): what it stands for is not read here
+  let expands = false;
   const end = () => {
-    if (word !== null) out.push({ word });
+    if (word !== null) out.push(expands ? { word, expands } : { word });
     word = null;
+    expands = false;
   };
   for (let i = 0; i < line.length; ) {
     const c = line[i]!;
@@ -103,7 +108,9 @@ function tokens(line: string): Token[] | null {
       let s = '';
       for (; j < line.length && line[j] !== '"'; j++) {
         if (line[j] === '`' || (line.startsWith('$(', j) && !line.startsWith('$((', j))) return null;
-        if (line[j] === '\\') j++;
+        // in double quotes a backslash escapes only these; before anything else it stays
+        if (line[j] === '\\' && /[$`"\\\n]/.test(line[j + 1] ?? '')) j++;
+        else if (line[j] === '$' && VARIABLE.test(line[j + 1] ?? '')) expands = true;
         s += line[j] ?? '';
       }
       word = (word ?? '') + s;
@@ -117,6 +124,7 @@ function tokens(line: string): Token[] | null {
       const text = line.slice(i, close < 0 ? line.length : close + 2);
       if (SUBSTITUTION.test(text.slice(3))) return null;
       word = (word ?? '') + text;
+      expands = true;
       i = close < 0 ? line.length : close + 2;
     } else if (rest.startsWith('$(') || c === '`' || rest.startsWith('<(')) {
       end();
@@ -136,7 +144,8 @@ function tokens(line: string): Token[] | null {
         // a target that runs a command (`< \`…\``) is not read here
         if (!target || target.some((t) => !('word' in t))) return null;
         i += text.length;
-        out.push({ redirect: op.replace(/^\d+/, ''), to: target.map((t) => ('word' in t ? t.word : '')).join('') });
+        const to = target.map((t) => ('word' in t ? t.word : '')).join('');
+        out.push(target.some((t) => 'word' in t && t.expands) ? { redirect: op.replace(/^\d+/, ''), to, expands: true } : { redirect: op.replace(/^\d+/, ''), to });
       } else if (/^(?:&&|\|\||\|&)/.test(rest)) {
         end();
         out.push({ op: rest.slice(0, 2) });
@@ -149,6 +158,7 @@ function tokens(line: string): Token[] | null {
         end();
         i++;
       } else {
+        if (/[*?[{~]/.test(c) || (c === '$' && /['"]/.test(line[i + 1] ?? '')) || (c === '$' && VARIABLE.test(line[i + 1] ?? ''))) expands = true;
         word = (word ?? '') + c;
         i++;
       }
@@ -256,6 +266,53 @@ export function writesNothing(command: string): boolean {
   }
   return done();
 }
+
+/** A command of a line as `plainCommands` reads it: its words, quotes taken off, and its redirections. */
+export interface PlainCommand {
+  words: string[];
+  /** Whether the shell still expands the word at the same index (a variable, a pattern, `~`). */
+  expands: boolean[];
+  redirects: { op: string; to: string }[];
+}
+
+/**
+ * The commands of a line that runs them one after the other or in a pipe (`;`, `&&`, `||`, `|`, line
+ * breaks), each with its redirections; null where the line runs more than it shows or is not read to
+ * its end here: a substitution, a heredoc (where its text ends depends on quoting this reading does
+ * not follow to the letter), a subshell, a command sent to the background.
+ */
+export function plainCommands(command: string): PlainCommand[] | null {
+  // a carriage return, which this reading takes for a space, is part of a word to the shell
+  if (withoutHeredocs(command) !== command || command.includes('\r')) return null;
+  // a substitution outside quotes becomes a separator `(`, one in double quotes makes the line unread
+  const list = tokens(command);
+  if (!list) return null;
+  const out: PlainCommand[] = [];
+  const fresh = (): PlainCommand => ({ words: [], expands: [], redirects: [] });
+  let current = fresh();
+  for (const t of list) {
+    if ('word' in t) current.words.push(t.word), current.expands.push(!!t.expands);
+    else if ('redirect' in t) {
+      // where it reads from or writes to is not known here
+      if (t.expands) return null;
+      current.redirects.push({ op: t.redirect, to: t.to });
+    }
+    else if (!/^(?:;|&&|\|\||\||\|&|\n)$/.test(t.op)) return null;
+    else if (current.words.length || current.redirects.length) {
+      out.push(current);
+      current = fresh();
+    }
+  }
+  if (current.words.length || current.redirects.length) out.push(current);
+  return out;
+}
+
+/** Whether a command (its words) only reads, prints or waits, as `writesNothing` tells; a program by its path may be anything. */
+export const readsOnly = (words: string[]) => !!words[0] && !words[0].includes('/') && readOnly(words[0], words.slice(1));
+
+/** Whether a redirection writes no file: it reads one, or writes to a device or another descriptor. */
+export const writesNoFile = (r: { op: string; to: string }) =>
+  !/^(?:>|>>|>\||&>|&>>|<>|>&)$/.test(r.op) || NO_FILE.test(r.to) || (r.op === '>&' && DESCRIPTOR.test(r.to));
 
 /** Where a substitution that opened before `i` (`$(`, `<(`, `>(`) closes in `line`: the index of its `)`, or the line's end. */
 function closing(line: string, i: number): number {

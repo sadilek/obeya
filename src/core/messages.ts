@@ -404,10 +404,12 @@ const de = {
       workspace: 'Obeya: außerhalb des Workspace',
       other: 'ohne Angabe',
     },
-    /** A tool call the settings want the owner to confirm, as the question the card waits on. */
-    permission: (what: string, reason?: string) => `Der Agent möchte das tun, und die Einstellungen verlangen dafür deine Bestätigung:\n\n${what}${reason ? `\n\nGrund der Rückfrage: ${reason}` : ''}`,
+    /** A tool call the owner is to confirm (the repository's settings ask, or the agent's harness leaves it to them), as the question the card waits on; `reason` says which. */
+    permission: (what: string, reason?: string) => `Der Agent möchte das tun und braucht dafür deine Bestätigung:\n\n${what}${reason ? `\n\nGrund der Rückfrage: ${reason}` : ''}`,
     /** Why it is asked: the repository's settings ask before commands that start so. */
     askedBefore: (prefix: string) => `Die Einstellungen des Repositorys verlangen eine Rückfrage vor \`${prefix}\`.`,
+    /** Why it is asked: the harness's own review (`harness`: Antigravity) does not allow the call by itself. */
+    harnessAsks: (harness: string) => `${harness} lässt das nicht von selbst zu und überlässt es dir.`,
     allow: 'Erlauben',
     /** The safeguards of the agent's model stopped it, as the question the card waits on; `to`: the model its harness offers instead, where it does. */
     flagged: (from: string, to?: string) =>
@@ -1083,8 +1085,9 @@ const en: Messages = {
       workspace: 'Obeya: outside the workspace',
       other: 'no reason given',
     },
-    permission: (what: string, reason?: string) => `The agent wants to do this, and the settings ask for your confirmation:\n\n${what}${reason ? `\n\nWhy it asks: ${reason}` : ''}`,
+    permission: (what: string, reason?: string) => `The agent wants to do this and needs your confirmation:\n\n${what}${reason ? `\n\nWhy it asks: ${reason}` : ''}`,
     askedBefore: (prefix: string) => `the repository’s settings ask before \`${prefix}\`.`,
+    harnessAsks: (harness: string) => `${harness} does not allow this on its own and leaves it to you.`,
     allow: 'Allow',
     flagged: (from: string, to?: string) =>
       `${from}'s safeguards stopped the agent's work. This also happens with harmless tasks.\n\n${

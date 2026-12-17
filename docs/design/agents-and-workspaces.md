@@ -158,8 +158,25 @@ nothing into `/private/tmp/x`, which it is on macOS; measured 2026-11-21). agy r
 at every command, so a session's directory goes as the session ends, and its grants with it;
 directories an Obeya left behind (a crash) go before this one's first session. Commands run in that sandbox; what would
 leave it (a command run outside it, a file written outside the workspace) agy's own reviewer in auto
-mode allows or refuses, and what it leaves to a person becomes the question the card waits on.
-Obeya approves nothing of agy's on its own, but its own tools. agy ends a turn without a word to the
+mode allows or refuses, and what it leaves to a person becomes the question the card waits on,
+which names agy as the one asking (it gives no reason of its own). Obeya approves nothing of agy's
+on its own, but its own tools and a run of Codex confined by Codex's own sandbox: a command line that
+runs nothing but `codex exec`, `codex exec review|resume` or `codex review`, beside programs that only
+filter its output (`2>&1 | tail -40`), with no heredoc, substitution, background job or redirection
+into a file, no word the shell would still expand (a variable, a pattern, `~`), no option Obeya does
+not know (so none that adds a directory, changes the one Codex works in, picks a profile or runs it
+elsewhere), a sandbox that is `read-only` or `workspace-write`, named in the command or else set at
+the top of the owner's Codex configuration (none set counts as Codex's default), and its last message
+(`-o`) written only into the workspace or a directory the session's grants make writable, by the real
+path of the directory it goes into (no `..`, no link at the file itself). A `.codex` directory in the workspace or above it (a project's own Codex configuration, whose
+MCP servers and hooks would run outside Codex's sandbox) allows no run, nor does a session on a
+host, where Obeya reads neither configuration; a user configuration Obeya cannot read leaves only a
+sandbox named in the command. Codex cannot run in agy's sandbox (its own needs the system's sandbox, which does not
+nest, and it writes its sessions under `~/.codex`), so agents bypass agy's for it, and agy's reviewer
+left Codex reviews, which repositories ask for as a second opinion, to the owner each time
+(2026-12-17). In Codex's own sandbox it writes at most into its workspace and the temporary
+directory, as in agy's; it reads beyond the workspace, as a Codex worker does. Rejected: declaring `codex` one of agy's trusted CLIs (a
+mechanism agy keeps behind a rollout flag), and allowing every bypass of agy's sandbox. agy ends a turn without a word to the
 agent when a request is refused: the refusal, with the owner's message, reaches it as the next turn,
 which starts by itself. Read-only agents are refused by the hook every tool that does more than read.
 
