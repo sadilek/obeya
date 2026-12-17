@@ -124,7 +124,9 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   typing, dragging a lasso, animating); re-record it until it does.
 - When a demo video shows a feature that speaks itself (the narrated walkthrough, say), that
   feature speaks in a different voice than the video's narration (Kokoro for the walkthrough), so
-  viewers can tell the demo's narrator from the presentation inside it.
+  viewers can tell the demo's narrator from the presentation inside it. The two never play over
+  each other: the narration waits while the app speaks, and the text the video highlights is what
+  is being spoken at that moment.
 - Videos on the site (the hero video, anything for obeya.si) are narrated in the owner's ElevenLabs
   voice clone (voice ID `IErGHDQU4vPqicCi8dwR`), not the voice of the demo settings; demo videos
   published elsewhere (in a PR or issue comment, say) keep the voice of the demo settings. Its API
