@@ -69,7 +69,12 @@ list is open; for a window nothing has been used of yet, that it starts with the
 Console budget, how many dollars of it are spent, named by the models it covers, and one per model
 for a budget each model has to itself), and where the numbers come from and as of when; a line under it says what the tick
 means, for whoever sees it the first time, until they put it away with "Got it" (kept in the
-browser). "Usage limits in the bar" under Configuration → General turns them off and on (on until then). The phone view shows
+browser). Where the bar is short of room (see below), it first drops the plans' names, keeping every
+meter in the same order with the thin line between plans, and where even that does not fit, shows
+each plan as one small upright column, about as wide as an icon button: its limit closest to running
+out (critical before warning, then one whose usage runs ahead of its tick, then the fullest), filled
+and coloured as that limit's meter, the tick across it. The click lists every limit as before.
+"Usage limits in the bar" under Configuration → General turns them off and on (on until then). The phone view shows
 the same at the right of its bar; its list hangs from the bar as wide as the screen.
 The numbers come from the data behind Claude Code's `/usage`: one idle Claude Code session, which
 sends no prompt and so uses none of the limits, is asked a little over every minute (it keeps an
@@ -90,8 +95,9 @@ the key: the legend says so, and once the key has been used the button is gone f
 browser).
 
 The buttons always fit: when the contents outgrow the bar (a wide sheet, a narrow window), it gives
-up in steps the wordmark and branch, then labels a few at a time, then the workspace pool, the usage limits, the costs and `?`,
-then all but the sheets' buttons and the navigation's, which keeps its count and loses the canvas's name. The step is measured from the actual contents, since the same
+up in steps the wordmark and branch, then labels a few at a time, then the workspace pool, the costs, `?` and the
+usage limits' names, then the usage limits' meters for a column per plan, then all but the sheets' buttons and the
+navigation's, which keeps its count and loses the canvas's name; the usage limits stay to the last. The step is measured from the actual contents, since the same
 width may hold a short or a long branch, one clone or three.
 
 The logo (three cards in the inks of working, waiting and approved, "obeya" in Newsreader) opens
@@ -740,6 +746,12 @@ code, a generic one otherwise.
   it, and a ring per plan, which fit as well but merge the limits into one value. The list has no "Hide":
   the phone has no configuration to show the limits again, and the setting is where turning them off
   belongs.
+- **A narrow bar shrinks the usage limits instead of dropping them** (owner, 2026-12-17): they
+  vanished with the workspace pool at about 950 px of window, while the middle of the bar stood
+  empty. First the meters without the plans' names, then a column per plan, which stays where the
+  bar is at its narrowest. Rejected: only the tightest limit with its plan's name and percentage
+  (hides the other plans until the click), and the meters without names as the last stage (still
+  about 190 px with four plans).
 - **The usage limits outlast the last page by half a minute** (2026-10-29). Rejected: closing the
   session and forgetting the numbers with the last page, which left the bar without them for the
   seconds a new session takes after every switch of canvas.

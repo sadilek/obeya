@@ -5,6 +5,9 @@
 // click (a tap on the phone) lists every limit of every plan with how much of it is used, when it
 // starts anew and how long until then (or that it starts with the first use), for a budget how many
 // dollars of it are spent, and where the numbers come from; under it, until the owner confirms it once, a line that explains the tick.
+// Where the top bar runs short of room, it drops the plans' names first and then shows each plan as
+// one upright column, its tightest limit's (src/ui/barFit.ts, styles.css): both faces are drawn, the
+// bar's step picks one.
 
 import { useEffect, useRef, useState } from 'react';
 import type { PlanUsage, Usage, UsageLimit } from '../core/types';
@@ -39,6 +42,31 @@ export function limitName(l: UsageLimit): string {
   if (l.kind === 'budget') return t.usage.budget(l.scope);
   if (l.scope) return t.usage.scoped(l.scope);
   return t.usage.kinds[l.kind] ?? t.usage.groups[l.group] ?? l.kind;
+}
+
+const GRADES: Record<string, number> = { warning: 1, critical: 2 };
+
+/** How close a limit is to running out: critical before warning, then one whose use runs ahead of its tick, then the fullest. */
+function pressure(l: UsageLimit, now: number): number {
+  const gone = elapsed(l, now);
+  return (GRADES[l.severity] ?? 0) * 1000 + (gone !== undefined && l.percent > gone ? 500 : 0) + Math.min(100, Math.max(0, l.percent));
+}
+
+/** The limit of a plan closest to running out, which its column in a narrow bar shows. */
+export function tightest(limits: UsageLimit[], now: number): UsageLimit {
+  return limits.reduce((a, b) => (pressure(b, now) > pressure(a, now) ? b : a));
+}
+
+/** A plan as one upright column, for a bar too narrow for its meters: its tightest limit, the tick across it. */
+function Column({ limits, now }: { limits: UsageLimit[]; now: number }) {
+  const limit = tightest(limits, now);
+  const gone = elapsed(limit, now);
+  return (
+    <span className={`col ${limit.severity}`} aria-hidden>
+      <i style={{ height: `${Math.min(100, Math.max(0, limit.percent))}%` }} />
+      {gone !== undefined && <b className={`pace ${limit.percent > gone ? 'ahead' : 'behind'}`} style={{ bottom: `${gone}%` }} />}
+    </span>
+  );
 }
 
 const percent = (n: number) => `${Math.round(n)} %`;
@@ -77,6 +105,11 @@ export function UsagePill({ usage }: { usage: Usage }) {
             </span>
           </span>
         ))}
+        <span className="cols">
+          {plans.map((p) => (
+            <Column key={p.harness} limits={p.limits} now={now} />
+          ))}
+        </span>
       </button>
       <div className="tip" role="tooltip">
         {plans.map((p) => (

@@ -475,6 +475,14 @@ button.nav-fold:hover { color: var(--ink); background: color-mix(in srgb, var(--
 .pill.usage .meter .pace { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--approved); }
 .pill.usage .meter .pace.ahead { background: var(--error); }
 .pill.usage .stack .meter .pace { top: -1px; bottom: -1px; }
+/* a bar too narrow for the meters shows each plan as one upright column, its tightest limit (src/ui/barFit.ts) */
+.pill.usage .cols { display: none; gap: 5px; height: 18px; }
+.pill.usage .col { position: relative; width: 6px; border-radius: 2px; background: var(--chip); box-shadow: inset 0 0 0 1px var(--line); }
+.pill.usage .col i { position: absolute; left: 0; right: 0; bottom: 0; max-height: 100%; background: var(--muted); border-radius: inherit; }
+.pill.usage .col.warning i { background: var(--waiting); }
+.pill.usage .col.critical i { background: var(--error); }
+.pill.usage .col .pace { position: absolute; left: -2px; right: -2px; height: 2px; margin-bottom: -1px; border-radius: 1px; background: var(--approved); }
+.pill.usage .col .pace.ahead { background: var(--error); }
 /* the line that explains the tick, and its quiet button that puts it away */
 .pill.usage .pace-key button.link { color: var(--muted); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .pill.usage .pace-key button.link:hover { color: var(--ink); }
@@ -516,8 +524,9 @@ button.nav-fold:hover { color: var(--ink); background: color-mix(in srgb, var(--
 .kpill .n { background: var(--planned); color: var(--on-ink); border-radius: 3px; padding: 0 7px; font-weight: 700; font-size: 12px; }
 .kpill.on { background: var(--ink); color: var(--bg); }
 /* the bar's buttons always fit (src/ui/barFit.ts): narrower than its contents, the bar gives up in steps the
-   wordmark for the sign and the branch, then the labels for icons a few at a time, then the pool and the help,
-   then all but the sheets' buttons and the restart's text */
+   wordmark for the sign and the branch, then the labels for icons a few at a time, then the pool, the costs, the
+   help and the usage limits' names, then the usage limits' meters for a column per plan, then all but the
+   sheets' buttons and the restart's text */
 #bar > *, #bar .right > * { flex: none; }
 .bar-sign, .bar-icon { display: none; }
 #bar[data-fit~="1"] > svg, #bar[data-fit~="1"] .nav-pill .lbl, #bar[data-fit~="1"] .pill.restart .hint { display: none; }
@@ -526,8 +535,13 @@ button.nav-fold:hover { color: var(--ink); background: color-mix(in srgb, var(--
   #bar[data-fit~="4"] .queue .lbl { display: none; }
 #bar[data-fit~="2"] .config .bar-icon, #bar[data-fit~="3"] .archive .bar-icon, #bar[data-fit~="4"] .queue .bar-icon { display: block; }
 #bar[data-fit~="2"] .config, #bar[data-fit~="3"] :is(.archive .kpill, .new-card), #bar[data-fit~="4"] .queue .kpill { padding-inline: 10px; }
-#bar[data-fit~="3"] .search-hint, #bar[data-fit~="5"] :is(#workspaces, #usage, .pill.costs), #bar[data-fit~="5"] .help { display: none; }
-#bar[data-fit~="6"] .nav-pill .switch b, #bar[data-fit~="6"] .bar-canvas, #bar[data-fit~="6"] .new-card, #bar[data-fit~="6"] .pill.restart .say { display: none; }
+#bar[data-fit~="3"] .search-hint, #bar[data-fit~="5"] :is(#workspaces, #usage .harness, .pill.costs), #bar[data-fit~="5"] .help { display: none; }
+#bar[data-fit~="5"] #usage .face { gap: 8px; padding-inline: 10px; }
+#bar[data-fit~="5"] #usage .plan { align-self: stretch; }
+#bar[data-fit~="5"] #usage .plan + .plan { padding-left: 8px; }
+#bar[data-fit~="6"] #usage .plan { display: none; }
+#bar[data-fit~="6"] #usage .cols { display: flex; }
+#bar[data-fit~="7"] .nav-pill .switch b, #bar[data-fit~="7"] .bar-canvas, #bar[data-fit~="7"] .new-card, #bar[data-fit~="7"] .pill.restart .say { display: none; }
 /* the bar's buttons are one height, whatever they hold: text, an icon, a count */
 #bar .pill, .pill.talk-pill { height: 34px; box-sizing: border-box; padding-block: 0; }
 #bar button.pill.help { width: 34px; height: 34px; }
