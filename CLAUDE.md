@@ -52,6 +52,9 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   `OBEYA_WHISPER_BACKEND=mlx OBEYA_WHISPER_PYTHON=/Users/sadilek/dev/stimmzwilling/.venv/bin/python`
   (has `mlx_whisper`; the model is cached). That Python alone, without the backend, fails: it has no
   `onnx_asr` for Parakeet.
+- A card that fixes how the conversation mode behaves starts by analyzing the owner's conversations
+  with Obeya so far (the exchanges with `aloud` set in the `talk` table of `~/.obeya/obeya.db`,
+  opened read-only) and checks the fix against what actually happened in them.
 - The Obeya instance for this repo runs on port 4417 with `~/.obeya`. It restarts itself once
   `main` moves to commits that change code, a commit of yours included (workers resume, the page
   reloads); docs-only commits leave it running. Keep tests off it.
