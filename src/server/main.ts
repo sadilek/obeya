@@ -62,7 +62,7 @@ import { fileForge } from './file-forge';
 import { NarrationHost } from './narration';
 import { claudeExecutable, sdkRuntime } from './claude';
 import { geminiRuntime, geminiUsage } from './gemini';
-import { opencodeRuntime } from './opencode';
+import { opencodeRuntime, opencodeUsage } from './opencode';
 import { type AgentRuntime, byHarness, endAgentsHere, limitedRuntime, withRest } from './runtime';
 import type { Harness } from '../core/agents';
 import { claim, release, restarting, running, takenOver } from './instance';
@@ -414,6 +414,7 @@ const usage = new UsageMeters(
     { harness: 'claude', meter: new UsageMeter(() => claudeUsage(home)) },
     { harness: 'codex', meter: new UsageMeter(() => codexUsage(home)) },
     { harness: 'gemini', meter: new UsageMeter(() => geminiUsage()) },
+    { harness: 'opencode', meter: new UsageMeter(() => opencodeUsage()) },
   ],
   { on: switchView(home, 'usageMeter').on, ready: (h) => harnesses.ready(h) },
 );

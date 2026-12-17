@@ -7,7 +7,7 @@ import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/ag
 import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
-import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
+import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
 import { gitRepo, PATIENCE, removeDir, until } from './testing';
@@ -492,4 +492,50 @@ test("Obeya's plugin refuses a permission where Obeya cannot be asked, and leave
     if (before === undefined) delete process.env.OBEYA_OPENCODE_HOOK;
     else process.env.OBEYA_OPENCODE_HOOK = before;
   }
+});
+
+describe('OpenCode usage limits', () => {
+  const now = new Date('2026-12-17T12:00:00Z');
+  const ms = (iso: string) => Date.parse(iso);
+  const go = {
+    rolling: { percent: 42, limited: false, resetsAt: ms('2026-12-17T14:00:00Z') },
+    weekly: { percent: 85, limited: false, resetsAt: ms('2026-12-21T00:00:00Z') },
+    monthly: { percent: 100, limited: true, resetsAt: ms('2027-01-05T00:00:00Z') },
+  };
+  const budget = { limit: 100, spent: 25, scope: 'combined', per: 'set', coverage: 'all', models: [], vendors: [], picked: false, shared: true, resetsAt: ms('2027-01-01T00:00:00Z') };
+
+  test("OpenCode Go's five hours, week and month, and the Console's budgets", () => {
+    const usage = opencodeUsageOf({ go, budgets: [budget] }, now)!;
+    expect(usage.at).toBe(now.toISOString());
+    expect(usage.limits).toEqual([
+      { kind: 'session', group: 'session', percent: 42, resetsAt: '2026-12-17T14:00:00.000Z', windowMinutes: 300, severity: 'normal' },
+      { kind: 'weekly_all', group: 'weekly', percent: 85, resetsAt: '2026-12-21T00:00:00.000Z', windowMinutes: 10_080, severity: 'warning' },
+      // the month from December 5th: 31 days; held back, so used up
+      { kind: 'monthly', group: 'monthly', percent: 100, resetsAt: '2027-01-05T00:00:00.000Z', windowMinutes: 31 * 1440, severity: 'critical' },
+      { kind: 'budget', group: 'budget', percent: 25, resetsAt: '2027-01-01T00:00:00.000Z', dollars: { spent: 25, limit: 100 }, severity: 'normal' },
+    ]);
+  });
+
+  test('a budget for some models names them; one each model has to itself shows per model that spent of it', () => {
+    const some = { ...budget, coverage: 'models', vendors: ['Anthropic'], spent: 90 };
+    const each = { ...budget, per: 'model', limit: 10, models: [{ name: 'GPT-5', spent: 5 }, { name: 'Kimi K2' }] };
+    const limits = opencodeUsageOf({ budgets: [some, each] }, now)!.limits;
+    expect(limits.map((l) => [l.scope, l.percent, l.severity])).toEqual([
+      ['Anthropic', 90, 'warning'],
+      ['GPT-5', 50, 'normal'],
+    ]);
+  });
+
+  test('a login without Go or budgets, or no Console login, has no limits', () => {
+    expect(opencodeUsageOf(null, now)).toBeNull();
+    expect(opencodeUsageOf({ budgets: [] }, now)).toBeNull();
+  });
+
+  test.skipIf(process.platform === 'win32')("asked of OpenCode's own server", async () => {
+    const env = { ...process.env, OBEYA_OPENCODE: FAKE };
+    const usage = await opencodeUsage({ ...env, FAKE_OPENCODE_USAGE: JSON.stringify({ workspace: { id: 'wrk_1', usageURL: 'https://example.com' }, go, budgets: [] }) }).fetch();
+    expect(usage!.limits.map((l) => l.kind)).toEqual(['session', 'weekly_all', 'monthly']);
+    expect(await opencodeUsage(env).fetch()).toBeNull();
+    await expect(opencodeUsage({ ...env, FAKE_OPENCODE_USAGE: 'fail' }).fetch()).rejects.toThrow('usage limits timed out');
+  });
 });

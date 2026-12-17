@@ -2419,7 +2419,7 @@ const de = {
   harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
   usage: {
     /** The two groups of limits by name, for a limit of a kind the list does not know. */
-    groups: { session: 'Sitzung', weekly: 'Woche' } as Record<string, string>,
+    groups: { session: 'Sitzung', weekly: 'Woche', monthly: 'Monat', budget: 'Budget' } as Record<string, string>,
     title: 'Nutzungslimits deiner Abos',
     /** Beside a plan's meters in the bar, once there are two plans. */
     short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
@@ -2427,9 +2427,13 @@ const de = {
     plans: { claude: 'Claude-Abo', codex: 'ChatGPT-Abo (Codex)', gemini: 'Google-AI-Abo (Gemini)', opencode: 'OpenCode' } satisfies Record<Harness, string>,
     /** Beside a plan no group of agents runs on, which the bar leaves out. */
     /** A limit by its kind, in the list under the bar's button. */
-    kinds: { session: 'Sitzung (5 Stunden)', weekly_all: 'Woche, alle Modelle' } as Record<string, string>,
+    kinds: { session: 'Sitzung (5 Stunden)', weekly_all: 'Woche, alle Modelle', monthly: 'Monat' } as Record<string, string>,
     /** A limit for one model or surface only. */
     scoped: (scope: string) => `Woche, nur ${scope}`,
+    /** A spending limit of OpenCode's Console, for the models it covers (all where none are named). */
+    budget: (models?: string) => (models ? `Budget, ${models}` : 'Budget, alle Modelle'),
+    /** How much of a budget is spent, before when it starts anew. */
+    spent: (spent: string, limit: string) => `${spent} von ${limit}`,
     resets: (when: string) => `neu ab ${when}`,
     /** In place of that, for a window nothing has been used of yet: it begins with the first use. */
     unstarted: 'beginnt mit der ersten Nutzung',
@@ -2445,7 +2449,7 @@ const de = {
     setting: {
       title: 'Nutzungslimits in der Menüzeile',
       label: 'Anzeigen',
-      hint: 'Wie viel vom Sitzungs- und vom Wochenlimit der Abos verbraucht ist, mit denen Claude Code, Codex und Gemini auf diesem Rechner angemeldet sind: jede Minute neu, solange eine Seite von Obeya offen ist. Die Leiste zeigt die Abos, auf denen Agenten laufen. Mit einem API-Schlüssel gibt es keine Limits zu zeigen.',
+      hint: 'Wie viel von den Limits der Abos verbraucht ist, mit denen Claude Code, Codex, Gemini und OpenCode auf diesem Rechner angemeldet sind (bei OpenCode: OpenCode Go und die Budgets seiner Console): jede Minute neu, solange eine Seite von Obeya offen ist. Mit einem API-Schlüssel von Anthropic, OpenAI oder Google gibt es keine Limits zu zeigen.',
     },
   },
   /** What the agents cost (src/ui/costs.tsx), and the setting that shows it. */
@@ -4953,12 +4957,14 @@ const en: Strings = {
   },
   harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' },
   usage: {
-    groups: { session: 'Session', weekly: 'Week' },
+    groups: { session: 'Session', weekly: 'Week', monthly: 'Month', budget: 'Budget' },
     title: 'Usage limits of your plans',
     short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' },
     plans: { claude: 'Claude plan', codex: 'ChatGPT plan (Codex)', gemini: 'Google AI plan (Gemini)', opencode: 'OpenCode' },
-    kinds: { session: 'Session (5 hours)', weekly_all: 'Week, all models' },
+    kinds: { session: 'Session (5 hours)', weekly_all: 'Week, all models', monthly: 'Month' },
     scoped: (scope: string) => `Week, ${scope} only`,
+    budget: (models?: string) => (models ? `Budget, ${models}` : 'Budget, all models'),
+    spent: (spent: string, limit: string) => `${spent} of ${limit}`,
     resets: (when: string) => `resets ${when}`,
     unstarted: 'starts with the first use',
     left: (span: string) => `in ${span}`,
@@ -4970,7 +4976,7 @@ const en: Strings = {
     setting: {
       title: 'Usage limits in the bar',
       label: 'Show',
-      hint: 'How much of the session and the weekly limit is used of the plans that Claude Code, Codex and Gemini on this machine are logged in with: every minute, while a page of Obeya is open. The bar shows the plans agents run on. With an API key there are no limits to show.',
+      hint: "How much of the limits is used of the plans that Claude Code, Codex, Gemini and OpenCode on this machine are logged in with (for OpenCode: OpenCode Go and its Console's budgets): every minute, while a page of Obeya is open. With an API key of Anthropic, OpenAI or Google there are no limits to show.",
     },
   },
   costs: {

@@ -4,8 +4,10 @@
 // from the data behind its `/usage`, which asks the plan's usage endpoint: one idle Claude Code
 // session is asked about every minute and sends no prompt, so it uses none of what it reports. The
 // session keeps an answer for a minute, so the rounds are a little longer apart and each gets a fresh
-// one. Codex's come from an idle app server's `account/rateLimits/read` (codex.ts). A login without
-// plan limits (an API key, a cloud provider) and a harness too old to answer show nothing.
+// one. Codex's come from an idle app server's `account/rateLimits/read` (codex.ts), Gemini's from
+// agy's `/quota` (gemini.ts), OpenCode's (OpenCode Go's windows, its Console's budgets) from OpenCode's
+// own server (opencode.ts). A login without plan limits (an API key, a cloud provider) and a harness
+// too old to answer show nothing.
 
 import type { SDKControlGetUsageResponse } from '@anthropic-ai/claude-agent-sdk';
 import type { Usage, UsageLimit } from '../core/types';
@@ -170,7 +172,7 @@ export class UsageMeter extends Watched<PlanLimits> {
   }
 }
 
-/** A plan's limits as the bar shows them: the session above the weeks, whichever its harness reports first (agy the week). */
+/** A plan's limits as the bar shows them: the session above the weeks (and OpenCode's month and budgets), whichever its harness reports first (agy the week). */
 function inOrder(limits: UsageLimit[]): UsageLimit[] {
   const rank = (l: UsageLimit) => (l.group === 'session' ? 0 : 1);
   return limits.toSorted((a, b) => rank(a) - rank(b));

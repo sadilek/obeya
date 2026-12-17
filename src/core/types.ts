@@ -2133,11 +2133,11 @@ export interface ThemeView {
  * starts anew. Codex's windows take the same kinds and groups by their length.
  */
 export interface UsageLimit {
-  /** The endpoint's kind of meter: `session` (five hours), `weekly_all`, `weekly_scoped` (one model's), or one Obeya does not know yet. */
+  /** The endpoint's kind of meter: `session` (five hours), `weekly_all`, `weekly_scoped` (one model's), `monthly` (OpenCode Go's month), `budget` (a spending limit of OpenCode's Console), or one Obeya does not know yet. */
   kind: string;
-  /** The endpoint's group of the meter: `session` or `weekly`. */
+  /** The endpoint's group of the meter: `session`, `weekly`, `monthly` or `budget`. */
   group: string;
-  /** What a scoped meter is for, as the endpoint names it: a model (`Fable`) or a surface. */
+  /** What a scoped meter is for, as the endpoint names it: a model (`Fable`) or a surface; for a budget, the models it covers. */
   scope?: string;
   /** Share of the window used, 0–100. */
   percent: number;
@@ -2147,6 +2147,8 @@ export interface UsageLimit {
   windowMinutes?: number;
   /** The endpoint's grade of the meter: `normal`, `warning` or `critical`. */
   severity: string;
+  /** For a budget: how many dollars of how many are spent. */
+  dollars?: { spent: number; limit: number };
 }
 
 /** One subscription's usage limits as last fetched: the plan a harness is logged in with. */

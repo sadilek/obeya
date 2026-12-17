@@ -48,21 +48,26 @@ from its row, and the list stays under the dim to fold back into, as in the arch
 keeps its words between openings. The archive and the search drop down one at a time. The phone
 view has no search.
 
-Right, before the workspace pool: the usage limits of the plans Claude Code, Codex and Gemini on
-this machine are logged in with, every limit of a plan as a thin meter, one above the other in the
-order of the list below, without labels or numbers (the session's, five hours, above the week's for
-all models and the week's for a single model), coloured in the grade the plan's usage endpoint gives
-it (warning, critical; for Codex and Gemini, which give none, from 80 % and at 100 %). A tick on each meter
+Right, before the workspace pool: the usage limits of the plans Claude Code, Codex, Gemini and
+OpenCode on this machine are logged in with, every limit of a plan as a thin meter, one above the
+other in the order of the list below, without labels or numbers (the session's, five hours, above
+the week's for all models and the week's for a single model; for OpenCode, the five hours, the week
+and the month of OpenCode Go and each spending limit set in OpenCode's Console), coloured in the grade
+the plan's usage endpoint gives it (warning, critical; for Codex, Gemini and OpenCode, which give
+none, from 80 % and at 100 %, or once OpenCode Go holds turns back). A tick on each meter
 marks how much of its window has gone by (Claude's session five hours, its week seven days, a Codex
-window as long as Codex says it is, Gemini's five hours and week, counted back from when it starts
-anew; no tick where the length or the reset is unknown): green while the usage is at or under it, red once the usage runs ahead of
+window as long as Codex says it is, Gemini's and OpenCode Go's five hours and week, OpenCode Go's
+month a calendar month, counted back from when it starts anew; no tick where the length or the
+reset is unknown, as for a Console budget): green while the usage is at or under it, red once the usage runs ahead of
 the time, so a glance tells whether the limit lasts until it starts anew. The bar shows
 every plan with a login, whether agents run on it or not, each beside its name ("Claude", "Codex",
-"Gemini") when it shows more than one, without one when it shows one. A click lists every limit of
+"Gemini", "OpenCode") when it shows more than one, without one when it shows one. A click lists every limit of
 every plan (the session, the week for all models, the week for a single model; the session always
 first, whichever order the harness reports: agy gives the week first) with its meter and
 percentage, when it starts anew and how long until then ("in 3 h 12 min", counting down while the
-list is open; for a window nothing has been used of yet, that it starts with the first use), and where the numbers come from and as of when; a line under it says what the tick
+list is open; for a window nothing has been used of yet, that it starts with the first use; for a
+Console budget, how many dollars of it are spent, named by the models it covers, and one per model
+for a budget each model has to itself), and where the numbers come from and as of when; a line under it says what the tick
 means, for whoever sees it the first time, until they put it away with "Got it" (kept in the
 browser). "Usage limits in the bar" under Configuration → General turns them off and on (on until then). The phone view shows
 the same at the right of its bar; its list hangs from the bar as wide as the screen.
@@ -713,6 +718,16 @@ code, a generic one otherwise.
   window's length, which moves with every look (or the epoch), so Obeya takes no reset from it and
   the list says the window starts with the first use (2026-11-21). Rejected: agy's time as it
   reports it, which read "in 5 h" and "in 7 days" at every look.
+- **OpenCode's limits come from OpenCode's own server** (2026-12-17): `opencode api
+  experimental.usage.limits` asks the background service OpenCode keeps for itself (and starts, where
+  it does not run yet), which asks OpenCode's Console with OpenCode's own login, in under half a
+  second and without a turn; a login without a Console account, Go or budgets (a local model alone)
+  shows nothing. The Console's budgets count as limits beside Go's windows, as in OpenCode's own
+  usage list: a pay-as-you-go login has no other. Rejected: a Console API key entered in Obeya's
+  settings, a second login beside OpenCode's; calling the Console's endpoints with the credentials
+  read from OpenCode's data directory, which ties Obeya to how OpenCode keeps its logins; a private
+  server per look (`--standalone`), four seconds a minute. The route is marked experimental: when it
+  changes, the bar shows nothing for OpenCode until Obeya follows.
 - **The bar shows every plan with a login** (owner, 2026-11-04): what is left of a plan is what the
   owner decides on before starting an agent on it, a card on Codex say, so it shows while no agent
   runs there yet. Rejected: only the plans agents run on, which hid Codex's limits until a Codex

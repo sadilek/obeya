@@ -3,13 +3,13 @@
 // numbers, beside the harness's name once the bar shows two. A tick on each meter marks how much of
 // its window has gone by: green while the usage stays at or under it, red once it runs ahead. A
 // click (a tap on the phone) lists every limit of every plan with how much of it is used, when it
-// starts anew and how long until then (or that it starts with the first use), and where the numbers
-// come from; under it, until the owner confirms it once, a line that explains the tick.
+// starts anew and how long until then (or that it starts with the first use), for a budget how many
+// dollars of it are spent, and where the numbers come from; under it, until the owner confirms it once, a line that explains the tick.
 
 import { useEffect, useRef, useState } from 'react';
 import type { PlanUsage, Usage, UsageLimit } from '../core/types';
 import { useKnown } from './stored';
-import { clock, countdown, snoozeWhen, t } from './strings';
+import { clock, countdown, money, snoozeWhen, t } from './strings';
 import { useMenuClose } from './menu';
 
 /** Set once the owner confirmed the line that explains the tick: it shows no more. */
@@ -36,6 +36,7 @@ function useNow() {
 
 /** A limit as the list names it. */
 export function limitName(l: UsageLimit): string {
+  if (l.kind === 'budget') return t.usage.budget(l.scope);
   if (l.scope) return t.usage.scoped(l.scope);
   return t.usage.kinds[l.kind] ?? t.usage.groups[l.group] ?? l.kind;
 }
@@ -112,12 +113,14 @@ function PlanList({ plan, now }: { plan: PlanUsage; now: number }) {
             <b>{percent(l.percent)}</b>
             {l.resetsAt ? (
               <span className="hint when">
+                {l.dollars && `${t.usage.spent(money(l.dollars.spent), money(l.dollars.limit))} · `}
                 {t.usage.resets(snoozeWhen(l.resetsAt))}
                 {Date.parse(l.resetsAt) > now && ` · ${t.usage.left(countdown(Date.parse(l.resetsAt) - now))}`}
               </span>
             ) : (
               // a window nothing has been used of has no reset yet: it begins with the first use
-              l.percent === 0 && <span className="hint when">{t.usage.unstarted}</span>
+              (l.dollars && <span className="hint when">{t.usage.spent(money(l.dollars.spent), money(l.dollars.limit))}</span>) ||
+              (l.percent === 0 && <span className="hint when">{t.usage.unstarted}</span>)
             )}
           </li>
         ))}

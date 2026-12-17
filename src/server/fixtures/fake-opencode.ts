@@ -19,6 +19,7 @@
 // - anything else: says `echo: <text>`.
 //
 // As the CLI: `--version` says `opencode v2.4.4`; `models --standalone` lists the models below;
+// `api experimental.usage.limits` answers with the limits `FAKE_OPENCODE_USAGE` holds (`fail`: fails);
 // `serve --stdio` serves them with their names, providers and variants until its stdin closes, on
 // the port `--port` names (0: one of its own).
 // `FAKE_OPENCODE_NO_STEERING` makes `initialize` offer no steering; `FAKE_OPENCODE_LATE_STEER` makes
@@ -57,6 +58,15 @@ if (args[0] === '--version') {
 }
 const late = Number(process.env.FAKE_OPENCODE_LOCAL_LATE ?? 0);
 const local = (providerID: string) => providerID === 'ollama';
+if (args[0] === 'api' && args[1] === 'experimental.usage.limits') {
+  // what OpenCode's server answers: the Console login's limits (`FAKE_OPENCODE_USAGE`, JSON; none without), or its error
+  if (process.env.FAKE_OPENCODE_USAGE === 'fail') {
+    console.error('Error: OpenCode Console usage limits timed out');
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ location: { directory: process.cwd() }, data: JSON.parse(process.env.FAKE_OPENCODE_USAGE ?? 'null') }));
+  process.exit(0);
+}
 if (args[0] === 'models') {
   for (const id of ids) if (!late || !local(id.slice(0, id.indexOf('/')))) console.log(id);
   process.exit(0);

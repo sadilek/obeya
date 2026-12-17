@@ -33,6 +33,7 @@ import { mkdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
+import type { UsageLimit } from '../core/types';
 import { within } from '../core/late';
 import { messageOf } from '../core/text';
 import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpProcess, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
@@ -40,6 +41,7 @@ import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
 import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
+import type { PlanLimits, UsageSource } from './usage';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalSaid, stepWords, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
@@ -264,6 +266,101 @@ export function withHostModels(here: HarnessModel[], hosts: HarnessModel[][]): H
       }
     }
   return out;
+}
+
+/** One window of OpenCode Go as OpenCode reports it: the share used, whether it holds turns back, when it starts anew (ms). */
+interface GoMeter {
+  percent: number;
+  limited?: boolean;
+  resetsAt?: number;
+}
+
+/** A spending limit set in OpenCode's Console, as OpenCode reports it (dollars). */
+interface ConsoleBudget {
+  limit: number;
+  spent: number;
+  /** One limit for the models it covers together (`set`), or one for each of them (`model`). */
+  per?: string;
+  /** Every model (`all`), or those of `vendors`, `models` or above `inputPriceAtLeast`. */
+  coverage?: string;
+  models?: { name?: string; spent?: number }[];
+  vendors?: string[];
+  inputPriceAtLeast?: number;
+  resetsAt?: number;
+}
+
+/** OpenCode's usage limits of its Console login (`experimental.usage.limits`): OpenCode Go's windows, the Console's budgets. */
+export interface OpencodeLimits {
+  go?: { rolling?: GoMeter; weekly?: GoMeter; monthly?: GoMeter };
+  budgets?: ConsoleBudget[];
+}
+
+/** The grade of a limit, which OpenCode does not give: used up (or holding turns back), close to it, or normal. */
+const opencodeSeverity = (percent: number, limited = false) => (limited || percent >= 100 ? 'critical' : percent >= 80 ? 'warning' : 'normal');
+
+/** How long the month before `resetsAt` lasts, in minutes: Go's month starts anew on the same day of the next one. */
+function monthBefore(resetsAt: number): number {
+  const start = new Date(resetsAt);
+  start.setUTCMonth(start.getUTCMonth() - 1);
+  return Math.round((resetsAt - start.getTime()) / 60_000);
+}
+
+/** What a budget covers, in its own words: none for all models. */
+function coverageOf(b: ConsoleBudget): string | undefined {
+  if (b.coverage !== 'models' && b.coverage !== undefined) return undefined;
+  if (b.vendors?.length) return b.vendors.join(', ');
+  const names = (b.models ?? []).flatMap((m) => (m.name ? [m.name] : []));
+  if (names.length) return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ');
+  return b.inputPriceAtLeast !== undefined ? `> $${b.inputPriceAtLeast}/1M` : undefined;
+}
+
+/**
+ * The limits of OpenCode's answer: OpenCode Go's five hours, week and month, and each budget of the
+ * Console (one per model for a budget each model has to itself, for those that spent of it). Null
+ * where its login has none (no Console login, or one without Go or budgets).
+ */
+export function opencodeUsageOf(r: OpencodeLimits | null | undefined, now = new Date()): PlanLimits | null {
+  if (!r) return null;
+  const at = (ms: number | undefined) => (typeof ms === 'number' && ms > 0 ? { resetsAt: new Date(ms).toISOString() } : {});
+  const go = (m: GoMeter | undefined, kind: string, group: string, minutes: (resets: number) => number): UsageLimit[] =>
+    m && typeof m.percent === 'number'
+      ? [{ kind, group, percent: m.percent, ...at(m.resetsAt), ...(m.resetsAt ? { windowMinutes: minutes(m.resetsAt) } : {}), severity: opencodeSeverity(m.percent, m.limited) }]
+      : [];
+  const budget = (b: ConsoleBudget, spent: number, scope: string | undefined): UsageLimit => {
+    const percent = b.limit > 0 ? Math.round((spent / b.limit) * 1000) / 10 : 100;
+    return { kind: 'budget', group: 'budget', ...(scope ? { scope } : {}), percent, ...at(b.resetsAt), dollars: { spent, limit: b.limit }, severity: opencodeSeverity(percent) };
+  };
+  const limits = [
+    ...go(r.go?.rolling, 'session', 'session', () => 300),
+    ...go(r.go?.weekly, 'weekly_all', 'weekly', () => 10_080),
+    ...go(r.go?.monthly, 'monthly', 'monthly', monthBefore),
+    ...(r.budgets ?? []).flatMap((b): UsageLimit[] => {
+      if (typeof b.limit !== 'number' || typeof b.spent !== 'number') return [];
+      if (b.per !== 'model') return [budget(b, b.spent, coverageOf(b))];
+      return (b.models ?? []).flatMap((m) => (typeof m.spent === 'number' && m.name ? [budget(b, m.spent, m.name)] : []));
+    }),
+  ];
+  return limits.length ? { limits, at: now.toISOString() } : null;
+}
+
+/**
+ * The usage limits of OpenCode's Console login on this machine, for the bar: OpenCode asked through
+ * its own server (`opencode api experimental.usage.limits`, the background service OpenCode keeps
+ * for itself, started by it where it does not run yet), which asks the Console. No turn, no tokens.
+ */
+export function opencodeUsage(env: Env = process.env): UsageSource {
+  return {
+    fetch: async () => {
+      const bin = opencodeExecutable(env);
+      if (!bin) throw new Error(NOT_INSTALLED);
+      const r = await runOpencode(bin, ['api', 'experimental.usage.limits'], cleanEnv(env), 25_000);
+      if (!r) throw new Error('OpenCode did not answer');
+      const out = r.stdout.trim();
+      if (r.code !== 0 || !out.startsWith('{')) throw new Error(`${r.stderr}\n${r.stdout}`.trim().slice(-500) || `OpenCode exited with code ${r.code}`);
+      return opencodeUsageOf((JSON.parse(out) as { data?: OpencodeLimits | null }).data);
+    },
+    close: () => {},
+  };
 }
 
 /** How long OpenCode's server lists the same models before Obeya takes them as all it finds. */
