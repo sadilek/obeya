@@ -4,8 +4,7 @@
 // writes its sessions under ~/.codex), so agents run it outside theirs, which their harness then asks
 // the owner about. A run that Codex confines itself needs no such question.
 
-import { lstatSync, realpathSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { plainCommands, readsOnly, writesNoFile } from './shell';
 
@@ -43,14 +42,14 @@ export interface CodexPlace {
  * option it does not know, a word the shell still expands, a substitution, a heredoc, a redirection
  * into a file) is not.
  */
-export function confinedCodex(command: string, place: CodexPlace): boolean {
+export async function confinedCodex(command: string, place: CodexPlace): Promise<boolean> {
   const commands = plainCommands(command);
   if (!commands?.length) return false;
   let codex = false;
   for (const c of commands) {
     if (!c.redirects.every(writesNoFile)) return false;
     if (c.words[0] === 'codex') {
-      if (c.expands.some(Boolean) || !confinedRun(c.words.slice(1), place)) return false;
+      if (c.expands.some(Boolean) || !(await confinedRun(c.words.slice(1), place))) return false;
       codex = true;
     } else if (!FILTERS.has(c.words[0] ?? '') || c.expands.some(Boolean) || !readsOnly(c.words)) return false;
   }
@@ -58,7 +57,7 @@ export function confinedCodex(command: string, place: CodexPlace): boolean {
 }
 
 /** Whether Codex's arguments (after `codex`) run it non-interactively in a confined sandbox. */
-function confinedRun(args: string[], place: CodexPlace): boolean {
+async function confinedRun(args: string[], place: CodexPlace): Promise<boolean> {
   // every sandbox the arguments name, which all have to confine Codex, whichever of them it takes
   const sandboxes: string[] = [];
   let userConfig = true;
@@ -100,31 +99,33 @@ function confinedRun(args: string[], place: CodexPlace): boolean {
     if (configured === null || (configured !== undefined && !CONFINED.has(configured))) return false;
   }
   if (outputs.length && !place.here) return false;
-  const dirs = [place.cwd, ...place.writable].flatMap((d) => [d, real(d) ?? d]);
-  return outputs.every((o) => {
+  if (!outputs.length) return true;
+  const dirs = (await Promise.all([place.cwd, ...place.writable].map(async (d) => [d, (await real(d)) ?? d]))).flat();
+  for (const o of outputs) {
     // the file itself, by the real path of the directory it goes into: no `..` (it would pass over a
     // link the path resolves before the system does), no link at the file itself (one that leads nowhere yet too)
     if (o.split(/[\\/]/).includes('..')) return false;
     const path = resolve(place.cwd, o);
-    const dir = real(dirname(path));
-    if (!dir || isLink(path)) return false;
-    return dirs.some((d) => within(d, join(dir, basename(path))));
-  });
+    const dir = await real(dirname(path));
+    if (!dir || (await isLink(path))) return false;
+    if (!dirs.some((d) => within(d, join(dir, basename(path))))) return false;
+  }
+  return true;
 }
 
 /** The real path of what exists at `path`, with every link in it resolved; undefined where nothing does. */
-function real(path: string): string | undefined {
+async function real(path: string): Promise<string | undefined> {
   try {
-    return realpathSync(path);
+    return await realpath(path);
   } catch {
     return undefined;
   }
 }
 
 /** Whether `path` is a link, also one to nothing. */
-function isLink(path: string): boolean {
+async function isLink(path: string): Promise<boolean> {
   try {
-    return lstatSync(path).isSymbolicLink();
+    return (await lstat(path)).isSymbolicLink();
   } catch {
     return false;
   }

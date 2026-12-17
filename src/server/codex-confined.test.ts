@@ -17,7 +17,7 @@ const scratch = () => {
 };
 
 describe('confinedCodex', () => {
-  test("Codex runs non-interactively in a sandbox of its own that writes at most into its workspace", () => {
+  test("Codex runs non-interactively in a sandbox of its own that writes at most into its workspace", async () => {
     for (const c of [
       'codex exec "Review the current uncommitted changes (git diff and untracked src/server/converse-cloud.ts) for bugs. Be concise."',
       "codex exec --sandbox read-only --skip-git-repo-check -o /tmp/codex-out.md 'Review `src/a.ts`' </dev/null",
@@ -31,10 +31,10 @@ describe('confinedCodex', () => {
       'codex exec "Review" 2>/dev/null | head -80',
       'codex exec -o review.md "Review"',
     ])
-      expect([c, confinedCodex(c, place)]).toEqual([c, true]);
+      expect([c, await confinedCodex(c, place)]).toEqual([c, true]);
   });
 
-  test('what may run outside such a sandbox, or is not read here, is not', () => {
+  test('what may run outside such a sandbox, or is not read here, is not', async () => {
     for (const c of [
       'codex exec --dangerously-bypass-approvals-and-sandbox "Review"',
       'codex exec -s danger-full-access "Review"',
@@ -82,33 +82,33 @@ describe('confinedCodex', () => {
       'codex exec -s danger-full-access -c sandbox_mode=read-only Review',
       'codex exec Review >/dev/null\r',
     ])
-      expect([c, confinedCodex(c, place)]).toEqual([c, false]);
+      expect([c, await confinedCodex(c, place)]).toEqual([c, false]);
   });
 
-  test("without a sandbox named in the command, the owner's configuration decides", () => {
+  test("without a sandbox named in the command, the owner's configuration decides", async () => {
     const c = 'codex exec "Review"';
-    expect(confinedCodex(c, { ...place, configured: 'workspace-write' })).toBe(true);
-    expect(confinedCodex(c, { ...place, configured: 'danger-full-access' })).toBe(false);
-    expect(confinedCodex(c, { ...place, configured: null })).toBe(false);
-    expect(confinedCodex('codex exec -s read-only "Review"', { ...place, configured: 'danger-full-access' })).toBe(true);
-    expect(confinedCodex('codex exec --ignore-user-config "Review"', { ...place, configured: null })).toBe(true);
+    expect(await confinedCodex(c, { ...place, configured: 'workspace-write' })).toBe(true);
+    expect(await confinedCodex(c, { ...place, configured: 'danger-full-access' })).toBe(false);
+    expect(await confinedCodex(c, { ...place, configured: null })).toBe(false);
+    expect(await confinedCodex('codex exec -s read-only "Review"', { ...place, configured: 'danger-full-access' })).toBe(true);
+    expect(await confinedCodex('codex exec --ignore-user-config "Review"', { ...place, configured: null })).toBe(true);
   });
 
-  test('its last message goes only where the session may write, by the real path, and on a host nowhere', () => {
+  test('its last message goes only where the session may write, by the real path, and on a host nowhere', async () => {
     const work = scratch();
     const outside = scratch();
     symlinkSync(outside, join(work, 'link'));
     const here: CodexPlace = { ...place, cwd: work, writable: [] };
-    expect(confinedCodex('codex exec -o review.md "Review"', here)).toBe(true);
-    expect(confinedCodex('codex exec -o link/review.md "Review"', here)).toBe(false);
-    expect(confinedCodex('codex exec -o review.md "Review"', { ...here, here: false })).toBe(false);
+    expect(await confinedCodex('codex exec -o review.md "Review"', here)).toBe(true);
+    expect(await confinedCodex('codex exec -o link/review.md "Review"', here)).toBe(false);
+    expect(await confinedCodex('codex exec -o review.md "Review"', { ...here, here: false })).toBe(false);
     // a link that `..` would pass over, and one at the file itself that leads nowhere yet
     mkdirSync(join(outside, 'sub'));
     symlinkSync(join(outside, 'sub'), join(work, 'deep'));
-    expect(confinedCodex('codex exec -o deep/../review.md "Review"', here)).toBe(false);
+    expect(await confinedCodex('codex exec -o deep/../review.md "Review"', here)).toBe(false);
     symlinkSync(join(outside, 'later.md'), join(work, 'later.md'));
-    expect(confinedCodex('codex exec -o later.md "Review"', here)).toBe(false);
-    expect(confinedCodex('codex exec -o missing/review.md "Review"', here)).toBe(false);
+    expect(await confinedCodex('codex exec -o later.md "Review"', here)).toBe(false);
+    expect(await confinedCodex('codex exec -o missing/review.md "Review"', here)).toBe(false);
   });
 
   test("the configuration: the user's, unless the workspace or a directory above it has a Codex configuration of its own", async () => {
@@ -123,7 +123,7 @@ describe('confinedCodex', () => {
     mkdirSync(join(work, '.codex'));
     expect(await codexConfiguration(work, codexHome)).toBe(false);
     // not even a sandbox named in the command holds what the project's configuration may start
-    expect(confinedCodex('codex exec -s read-only "Review"', { ...place, configured: false })).toBe(false);
+    expect(await confinedCodex('codex exec -s read-only "Review"', { ...place, configured: false })).toBe(false);
   });
 });
 
