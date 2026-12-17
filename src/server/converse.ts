@@ -54,8 +54,8 @@ const GLANCE = { task: 800, messages: 3, message: 300 };
 const READ = { task: 4000, messages: 8, message: 1200 };
 /** The tags after which what the answerer writes is spoken. */
 const SPOKEN: Route['to'][] = ['say', 'open', 'close'];
-/** What of a card's conversation it reads: what was said on it (its handover too), not what its agent did. */
-const SAID: CardEvent['kind'][] = ['say', 'question', 'answer', 'review', 'report', 'talk'];
+/** What of a card's conversation it reads: what was said on it (its handover too), not what its agent did, nor its status lines, which the list of cards has. */
+const SAID: CardEvent['kind'][] = ['say', 'question', 'answer', 'review', 'talk'];
 
 const SPEAKS: Record<Language, string> = { de: 'German, with "du"', en: 'English' };
 
