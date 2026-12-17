@@ -176,6 +176,8 @@ export class Conversing {
 
   /** Ends the conversation that runs, for one on the canvas now shown: greeted only where the owner was not yet. */
   private begin() {
+    // none was begun yet: the first opens on the canvas shown
+    if (!this.id) return;
     this.quiet = this.greeted;
     this.moving = true;
     this.stream.abort();
