@@ -463,6 +463,15 @@ button.nav-fold:hover { color: var(--ink); background: color-mix(in srgb, var(--
 .ph-home .pill.usage { position: static; }
 .ph-home .pill.usage .face { padding: 6px 10px; gap: 10px; font-size: 13px; }
 .ph-home .pill.usage .tip { top: calc(100% + 4px); left: 8px; right: 8px; width: auto; }
+/* where the phone's bar runs short of room (src/ui/barFit.ts), its usage limits shrink as the desktop's do:
+   first the plans' names go, then each plan becomes one column */
+.ph-home > * { flex: none; }
+.ph-home[data-fit~="1"] #usage .harness { display: none; }
+.ph-home[data-fit~="1"] #usage .face { gap: 8px; }
+.ph-home[data-fit~="1"] #usage .plan { align-self: stretch; }
+.ph-home[data-fit~="1"] #usage .plan + .plan { padding-left: 8px; }
+.ph-home[data-fit~="2"] #usage .plan { display: none; }
+.ph-home[data-fit~="2"] #usage .cols { display: flex; }
 .pill.usage .plan { display: flex; align-items: center; gap: 6px; }
 .pill.usage .plan + .plan { padding-left: 12px; border-left: 1px solid var(--line); }
 .pill.usage .harness { font-weight: 600; }

@@ -33,6 +33,7 @@ import { videoOf } from './spot';
 import { flag, local, read, session, setFlag, write } from './stored';
 import { forTouch, t, when } from './strings';
 import { UsagePill } from './usage';
+import { PHONE_STEPS, useBarFit } from './barFit';
 import { agentWorks, atWorkNow, obeyaWorks, onHold, opensWithTalk, runs } from './cardState';
 import { cardTalk, coordinatorReads, unseen } from './talk';
 import { seenOf } from './seen';
@@ -781,6 +782,9 @@ function PhoneHome({
   useEffect(() => {
     if (homeRef.current) homeRef.current.scrollTop = scroll.current;
   }, []);
+  // the usage limits shrink where the bar runs short of room, as on the desktop's bar
+  const barRef = useRef<HTMLElement>(null);
+  useBarFit(barRef, ':scope > #usage', PHONE_STEPS);
   // the canvases folded within the lists, where the nudge looks for a card in sight
   const folded = useFolded(CANVASES_FOLDED);
   const ordered = canvases.filter((c) => snaps[c.id]);
@@ -826,7 +830,7 @@ function PhoneHome({
   return (
     <>
       <div id="ph-home" className="ph-view" ref={homeRef} onScroll={(e) => void (scroll.current = e.currentTarget.scrollTop)}>
-        <header className="ph-bar ph-home">
+        <header className="ph-bar ph-home" ref={barRef}>
           <Sign size={26} />
           <span className="ph-word">Obeya</span>
           {usage && <UsagePill usage={usage} />}

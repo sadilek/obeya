@@ -75,7 +75,8 @@ each plan as one small upright column, about as wide as an icon button: its limi
 out (critical before warning, then one whose usage runs ahead of its tick, then the fullest), filled
 and coloured as that limit's meter, the tick across it. The click lists every limit as before.
 "Usage limits in the bar" under Configuration → General turns them off and on (on until then). The phone view shows
-the same at the right of its bar; its list hangs from the bar as wide as the screen.
+the same at the right of its bar, shrinking in the same two steps where the screen is too narrow for
+it (no names, then a column per plan); its list hangs from the bar as wide as the screen.
 The numbers come from the data behind Claude Code's `/usage`: one idle Claude Code session, which
 sends no prompt and so uses none of the limits, is asked a little over every minute (it keeps an
 answer for a minute) while the setting is on and a page of Obeya is open, and closed once neither
