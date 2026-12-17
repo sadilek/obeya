@@ -358,9 +358,13 @@ under a line of Obeya's that says what they are. What the agent reads in files, 
 output stays a tool's result, Obeya's news stays context, and reviewers' comments on a pull request
 come as a message of Obeya's that names their authors.
 
-Codex and OpenCode take both as a message that steers the running turn after a command, and with
-the result of Obeya's own tools; Gemini takes both with the result of Obeya's own tools. Their
-results carry no images, so screenshots come as file paths there.
+Codex, Gemini and OpenCode take the owner's words the same way: as a message, screenshots as images
+in it, that steers the running turn right after the step, after any of Obeya's own tools as well.
+They take it once the step is over, so the agent may read it a step later than with Claude Code. Obeya's news
+goes with the result of Obeya's own tools there; after a command, Codex and OpenCode get it in a
+message too, after the owner's words, Gemini only with the next result of Obeya's tools. A turn that
+ends while such a message is still on its way (copied to another machine, or steered in without an
+answer yet) ends with more to come, so the message starts the next turn instead of getting lost.
 
 ### Refused and confirmed tool calls
 
@@ -446,7 +450,11 @@ as a learned preference does. Older answers agents gave in the owner's name stay
   for any text that claims to be one); interrupting the turn and starting one with the words (the
   running command is lost); passing Obeya's news the same way (it would count as the owner's word);
   marking the message as typed by a person (auto mode let the change through without it as well, and
-  Obeya's and agents' words in it would pass for the owner's).
+  Obeya's and agents' words in it would pass for the owner's). Codex, Gemini and OpenCode take the
+  words the same way (2026-12-17), for one behaviour on every harness: none of them refused the change
+  (Gemini in none of 4 runs the old way), but Gemini heard the words only when the agent called one
+  of Obeya's tools, often not before its turn ended, and Codex and OpenCode read them in the result
+  where that step was one of Obeya's tools; the new way carried the change out in 14 of 14 runs.
 - **Words that reach a worker with the result of its turn-ending call leave it the turn**
   (2026-10-22). "End your turn now without further work" beside the owner's note had the worker end
   it in silence; the note looked unheard until the answer to its question came. Rejected: holding

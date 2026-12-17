@@ -26,7 +26,7 @@ import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, family
 import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, type SshHost } from './hosts';
 import { which } from './path';
-import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, refusalText, stepNews, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
+import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, refusalSaid, stepWords, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
 import { codexCost, type CodexTokens } from './prices';
 import { OWN_GROUP, spawnOutput, startProcess } from './spawn';
@@ -483,6 +483,8 @@ class CodexSession implements AgentSession {
   /** For a session on another machine: the images and files a message names, copied there, in the order the messages came. */
   private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
   private carrying: Promise<void>;
+  /** Messages still being copied to the session's machine: a turn that ends meanwhile has more to come. */
+  private copying = 0;
   /** Lets messages to a host be carried, once the host is ready (or the session failed). */
   private carryable: () => void = () => {};
   private limits: RateSnapshot | undefined;
@@ -537,11 +539,16 @@ class CodexSession implements AgentSession {
       return;
     }
     // copied there first, keeping the order: the session takes a message once its files are there
+    this.copying++;
     this.carrying = this.carrying.then(async () => {
-      const c = this.carry ? await this.carry(text, images ?? []) : { text, images: images ?? [] };
-      if (this.closed) return;
-      this.queue.push(c);
-      this.pump();
+      try {
+        const c = this.carry ? await this.carry(text, images ?? []) : { text, images: images ?? [] };
+        if (this.closed) return;
+        this.queue.push(c);
+        this.pump();
+      } finally {
+        this.copying--;
+      }
     });
   }
 
@@ -687,7 +694,7 @@ class CodexSession implements AgentSession {
         return refused;
       }
       const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
-      if (word && !word.allow) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusalText(word) } };
+      if (word && !word.allow) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusalSaid(word, (t) => this.send(t)) } };
       if (word) this.allowed.add(command);
       if (!this.spec.watch) return {};
       this.hooked.add(h.tool_use_id ?? '');
@@ -774,10 +781,11 @@ class CodexSession implements AgentSession {
         if ((item.type === 'commandExecution' || item.type === 'fileChange') && this.spec.watch && !this.hooked.delete(item.id)) {
           for (const call of itemCalls(item)) void this.watch((w) => w.after(call));
         }
-        // what changed meanwhile goes with the step, as Claude Code's agent reads it with a tool's result
+        // what changed meanwhile steers the turn after the step: the owner's words as a message of
+        // their own, Obeya's news after them, since no step's result is left to carry it
         if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall' || item.type === 'webSearch') {
-          const update = stepNews(this.spec);
-          if (update) this.send(update);
+          const news = stepWords(this.spec, (t, i) => this.send(t, i));
+          if (news) this.send(news);
         }
         return;
       }
@@ -808,7 +816,7 @@ class CodexSession implements AgentSession {
             const message = codexLoginFailed(failed.info, failed.message) ? notLoggedIn(this.there?.host.name ?? null, failed.message) : failed.message;
             this.emit({ type: 'error', message, ...(limited ? { limit: resetsAt ? { resetsAt } : {} } : {}) });
           }
-          this.emit({ type: 'idle', background: 0, ...(this.queue.length ? { more: true } : {}) });
+          this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.copying ? { more: true } : {}) });
           this.pump();
         });
         return;
@@ -837,7 +845,8 @@ class CodexSession implements AgentSession {
           text = messageOf(e);
           success = false;
         }
-        const update = stepNews(spec);
+        // Obeya's news goes with the result, the owner's words steer the turn as a message of theirs
+        const update = stepWords(spec, (t, i) => this.send(t, i));
         return { contentItems: [{ type: 'inputText', text: update ? `${text}\n\n${update}` : text }], success };
       }
       case 'item/commandExecution/requestApproval': {
@@ -873,6 +882,8 @@ class CodexSession implements AgentSession {
       return false;
     }
     const answer = await this.spec.askOwner({ name, input, ...(why ? { reason: why } : {}) }, endSignal(this.done));
+    // a refusal Codex takes without a reason: what the owner wrote with it steers the turn
+    if (!answer.allow) refusalSaid(answer, (t) => this.send(t));
     return answer.allow;
   }
 }

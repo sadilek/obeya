@@ -8,7 +8,7 @@ import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, parseJsonc, PLUGIN, WAIT_REFUSED } from './opencode';
-import type { AgentEvent, AgentSession, AgentSpec, PermissionRequest } from './runtime';
+import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { osSandbox, type Sandbox } from './sandbox';
 import { gitRepo, PATIENCE, removeDir, until } from './testing';
 
@@ -164,6 +164,24 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()).toEqual(['tool said: shown: half done\n\nThe owner wrote meanwhile.']);
   });
 
+  test("the owner's words come to OpenCode as a message of theirs after the step, apart from Obeya's news", async () => {
+    let news: string | undefined = 'A decision was recorded.';
+    let words: { text: string; images: string[] } | undefined = { text: '30 days, not 14.', images: [] };
+    const s = start({ contextUpdate: () => [news, (news = undefined)][0], ownersWords: () => [words, (words = undefined)][0] }, 'tool report {"status":"half done"}');
+    await s.idle(2);
+    // sent to steer the turn the tool ran in; the fake has no turn to take it there, so the next turn has them
+    expect(s.requests().find((r) => r.method === '_session/steering')?.params.prompt).toEqual([{ type: 'text', text: '30 days, not 14.' }]);
+    expect(s.texts()).toEqual(['tool said: shown: half done\n\nA decision was recorded.', 'echo: 30 days, not 14.']);
+    // after a command, the news follows the words as a message of its own
+    words = { text: 'Use 30.', images: [] };
+    news = 'Another decision.';
+    s.session.send('run echo hi');
+    await until(() => s.texts().join('\n').includes('Another decision.'));
+    const after = s.texts().slice(2).join('\n');
+    expect(after).toStartWith('ran: hi\necho: Use 30.');
+    expect(after.indexOf('Use 30.')).toBeLessThan(after.indexOf('Another decision.'));
+  });
+
   test('a resumed session goes on by its id, with its mode set again, moved to the workspace it resumes in', async () => {
     const s = start({ resume: 'opencode:ses_7' }, 'hello');
     await s.idle(1);
@@ -280,7 +298,7 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
 
   test('a command the settings ask before waits for the owner’s word, asked for once', async () => {
     const asked: PermissionRequest[] = [];
-    let word: (a: { allow: true } | { allow: false; message: string }) => void = () => {};
+    let word: (a: PermissionAnswer) => void = () => {};
     const s = start({ askBefore: () => ['git push'], askOwner: (r) => (asked.push(r), new Promise((done) => (word = done))) }, 'run echo a && echo git push; true git push || git push --dry-run');
     await until(() => asked.length === 1);
     expect(asked).toEqual([{ name: 'Bash', input: { command: 'echo a && echo git push; true git push || git push --dry-run' }, before: 'git push' }]);
@@ -290,11 +308,12 @@ describe.skipIf(process.platform === 'win32')('an OpenCode session through openc
     expect(s.texts()[0]).toStartWith('ran: a');
     s.session.send('run git push');
     await until(() => asked.length === 2);
-    word({ allow: false, message: 'Not run: the owner did not allow it.' });
-    await s.idle(2);
-    expect(s.texts()[1]).toBe('denied: Not run: the owner did not allow it.');
-    s.session.send('run git status');
+    // what the owner wrote with the refusal is a message of theirs, sent once, not part of the refusal's reason
+    word({ allow: false, message: 'Not run: the owner did not allow it.', words: 'Push it tomorrow.' });
     await s.idle(3);
+    expect(s.texts().slice(1)).toEqual(['denied: Not run: the owner did not allow it.', 'echo: Push it tomorrow.']);
+    s.session.send('run git status');
+    await s.idle(4);
     expect(asked.length).toBe(2);
   });
 

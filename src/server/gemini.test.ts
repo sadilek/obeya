@@ -103,6 +103,24 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.texts()[1]).toStartWith('tool said: Invalid arguments for report');
   });
 
+  test("the owner's words come to agy as a message of theirs after any step, apart from Obeya's news, which goes with Obeya's tools' results", async () => {
+    let news: string | undefined = 'A decision was recorded.';
+    let words: { text: string; images: string[] } | undefined = { text: '30 days, not 14.', images: [] };
+    const s = start({ contextUpdate: () => [news, (news = undefined)][0], ownersWords: () => [words, (words = undefined)][0] }, 'tool report {"status":"half done"}');
+    await until(() => s.texts().join().includes('echo: 30 days'));
+    expect(s.texts().join()).toContain('tool said: shown: half done\n\nA decision was recorded.');
+    expect(s.texts().join()).not.toContain('recorded.\n\n---');
+    await until(() => s.idles() === 1);
+    // after a command, which carries no news of Obeya's
+    words = { text: 'Use 30.', images: [] };
+    news = 'Still there.';
+    s.session.send('run echo hi');
+    await until(() => s.idles() === 2);
+    expect(s.texts().at(-1)).toContain('ran: hi');
+    expect(s.texts().at(-1)).toContain('echo: Use 30.');
+    expect(news).toBe('Still there.');
+  });
+
   test("Obeya's tools called through agy's call_mcp_tool run without asking the owner, named as on every harness; another MCP server's is still the owner's question", async () => {
     const asked: PermissionRequest[] = [];
     const askOwner = async (r: PermissionRequest): Promise<PermissionAnswer> => (asked.push(r), { allow: true });
@@ -197,9 +215,13 @@ describe.skipIf(process.platform === 'win32')('a Gemini session through agy acp'
     expect(s.texts()[0]).toStartWith('ran: a');
     s.session.send('run echo publish');
     await until(() => asked.length === 2);
-    word({ allow: false, message: 'Not run: the owner did not allow it.' });
+    // what the owner wrote with the refusal is a message of theirs, not part of the refusal's reason
+    word({ allow: false, message: 'Not run: the owner did not allow it.', words: 'Publish it tomorrow.' });
     await until(() => s.idles() === 2);
-    expect(s.texts().at(-1)).toBe('denied: Not run: the owner did not allow it.');
+    // the message steers the turn the refusal is in, which says both
+    expect(s.texts().at(-1)).toContain('denied: Not run: the owner did not allow it.');
+    expect(s.texts().at(-1)).toContain('echo: Publish it tomorrow.');
+    expect(s.texts().at(-1)).not.toContain('allow it.\n\nPublish');
     // agy does not ask again about one the owner allowed as the settings asked
     s.session.send('bypass echo publish');
     await until(() => asked.length === 3);

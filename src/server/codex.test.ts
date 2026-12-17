@@ -83,6 +83,17 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     expect(s.texts()).toEqual(['tool said: shown: Half done\n\nThe owner wrote meanwhile: go on.']);
   });
 
+  test("the owner's words come to Codex as a message of theirs after the step, apart from Obeya's news, which goes with the tool's result", async () => {
+    let news: string | undefined = 'A decision was recorded.';
+    let words: { text: string; images: string[] } | undefined = { text: '30 days, not 14.', images: [] };
+    const s = start({ contextUpdate: () => [news, (news = undefined)][0], ownersWords: () => [words, (words = undefined)][0] }, 'tool report {"status":"Half done"}');
+    await until(() => s.idles() === 2);
+    // sent to steer the turn the tool ran in; the fake takes no steer there, so the next turn has them
+    const steer = s.requests().find((r) => r.method === 'turn/steer');
+    expect(steer?.params).toMatchObject({ expectedTurnId: expect.any(String), input: [{ type: 'text', text: '30 days, not 14.' }] });
+    expect(s.texts()).toEqual(['tool said: shown: Half done\n\nA decision was recorded.', 'echo: 30 days, not 14.']);
+  });
+
   test("what the thread's tokens cost at the model's list price, at the end of the turn", async () => {
     const s = start({}, 'costly');
     await until(() => s.idles() === 1);
@@ -234,9 +245,10 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
     expect(s.texts().at(-1)).toStartWith('ran: a');
     s.session.send('run git push --force');
     await until(() => asked.length === 2);
-    word({ allow: false, message: 'Not run: the owner did not allow it.' });
-    await until(() => s.idles() === 2);
-    expect(s.texts().at(-1)).toBe('blocked: Not run: the owner did not allow it.');
+    // what the owner wrote with the refusal is a message of theirs, not part of the refusal's reason
+    word({ allow: false, message: 'Not run: the owner did not allow it.', words: 'Push it tomorrow.' });
+    await until(() => s.idles() === 3);
+    expect(s.texts().slice(-2)).toEqual(['blocked: Not run: the owner did not allow it.', 'echo: Push it tomorrow.']);
     const alone = start({ askBefore: () => ['git push'] }, 'run git push');
     await until(() => alone.idles() === 1);
     expect(alone.texts()[0]).toStartWith('blocked: Not run: the repository');

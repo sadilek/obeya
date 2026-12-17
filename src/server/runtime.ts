@@ -120,8 +120,6 @@ export interface PermissionRequest {
 /** `words`: what the owner wrote with the refusal, as the agent reads it (`ownersWords`). */
 export type PermissionAnswer = { allow: true } | { allow: false; message: string; words?: string };
 
-/** A refusal as one text, for a harness that takes no message of the owner's in the middle of a turn. */
-export const refusalText = (a: Extract<PermissionAnswer, { allow: false }>) => [a.message, a.words].filter(Boolean).join('\n\n');
 
 /** What the owner wrote to an agent at work, as it reads it. */
 export interface OwnersWords {
@@ -211,14 +209,33 @@ export interface AgentSpec {
 }
 
 /**
- * What a step brings the agent (`contextUpdate`, `ownersWords`) as one text, for a harness that
- * hands both over with the step's result. A result carries no images: the agent opens their files.
+ * What a step brings the agent (`contextUpdate`, `ownersWords`) as one text, for a session that
+ * read both with the step's result (a recording of one, the fake runtime of the tests).
  */
 export function stepNews(spec: Pick<AgentSpec, 'contextUpdate' | 'ownersWords'>): string | undefined {
   const news = spec.contextUpdate?.();
   const words = spec.ownersWords?.();
   const files = words?.images.length ? `The screenshots cannot come with a tool result: read their files to see them (${words.images.join(', ')}).` : undefined;
   return [news, words?.text, files].filter(Boolean).join('\n\n---\n\n') || undefined;
+}
+
+/**
+ * What a step brings the agent on a harness that takes a message in the middle of a turn (Codex,
+ * Gemini, OpenCode): the owner's words go to the session at once by `send`, as a message of theirs
+ * (`ownersWords`); Obeya's news is returned, for the step's result where the harness has one to
+ * carry it.
+ */
+export function stepWords(spec: Pick<AgentSpec, 'contextUpdate' | 'ownersWords'>, send: AgentSession['send']): string | undefined {
+  const news = spec.contextUpdate?.();
+  const words = spec.ownersWords?.();
+  if (words) send(words.text, words.images);
+  return news;
+}
+
+/** A refusal's reason, as the refused call's result tells it; what the owner wrote with it goes to the session by `send`, as a message of theirs. */
+export function refusalSaid(a: Extract<PermissionAnswer, { allow: false }>, send: AgentSession['send']): string {
+  if (a.words) send(a.words);
+  return a.message;
 }
 
 export interface AgentSession {

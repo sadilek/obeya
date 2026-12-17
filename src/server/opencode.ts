@@ -40,12 +40,15 @@ import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
 import type { ToolCall } from './folder';
 import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalText, stepNews, type PermissionAnswer, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalSaid, stepWords, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, OWN_GROUP, spawnOutput, startProcess } from './spawn';
 
 type Env = Record<string, string | undefined>;
+
+/** A message waiting for the session, in the order it came. */
+type Queued = { text: string; images?: string[]; at: number };
 
 /** What a start fails with where OpenCode is not on this machine. */
 const NOT_INSTALLED = 'OpenCode is not installed on this machine';
@@ -1081,7 +1084,7 @@ class OpencodeSession implements AgentSession {
   /** OpenCode takes a message during a turn into it (its `_session/steering`); without, the turn is cancelled for it. */
   private steers = false;
   /** What waits to go to the agent, each with its place in the order it came in. */
-  private queue: { text: string; images?: string[]; at: number }[] = [];
+  private queue: Queued[] = [];
   private arrived = 0;
   /** A turn is under way (its `session/prompt` unanswered). */
   private turn = false;
@@ -1131,6 +1134,8 @@ class OpencodeSession implements AgentSession {
   /** For a session on a host: the files a message names, copied there, in the order the messages came. */
   private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
   private carrying: Promise<void>;
+  /** Messages still being copied to the session's machine or steered in without an answer yet: a turn that ends meanwhile has more to come. */
+  private underway = 0;
   /** Lets messages to a host be carried, once the host is ready (or the session failed). */
   private carryable: () => void = () => {};
   /** Where paths lead on the machine the session runs on (`realPath`, here or there). */
@@ -1180,11 +1185,16 @@ class OpencodeSession implements AgentSession {
       return;
     }
     // the files it names copied there first, keeping the order; its images go inline, read here
+    this.underway++;
     this.carrying = this.carrying.then(async () => {
-      const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
-      if (this.closed) return;
-      this.queue.push({ ...message, text: carried, at: ++this.arrived });
-      this.pump();
+      try {
+        const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
+        if (this.closed) return;
+        this.queue.push({ ...message, text: carried, at: ++this.arrived });
+        this.pump();
+      } finally {
+        this.underway--;
+      }
     });
   }
 
@@ -1241,7 +1251,7 @@ class OpencodeSession implements AgentSession {
     const instructions = (this.instructions = join(this.o.dir, 'instructions', `${randomBytes(9).toString('hex')}.md`));
     await mkdir(dirname(instructions), { recursive: true });
     await writeFile(instructions, spec.system);
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     const own = opencodeEnv(this.o.dir, { ...process.env, ...spec.env });
     const { env, start: started } = await this.box(own);
     const start = await started(startArgv(bin, ['acp']), spec.cwd);
@@ -1306,7 +1316,7 @@ class OpencodeSession implements AgentSession {
     if (w.code !== 0) throw new Error(`${host.name}: ${failureText(w)}`);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     // a port of its own there for each, so two forwards of one session never clash (which would end it as a lost connection)
     const hookPort = portThere();
     const tools = this.tools ? new URL(this.tools.url) : undefined;
@@ -1449,31 +1459,8 @@ class OpencodeSession implements AgentSession {
         return;
       }
       const waiting = this.queue.splice(0);
-      this.sending = this.sending.then(async () => {
-        if (this.closed) return;
-        const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
-        if (this.closed) return;
-        // as OpenCode answers: where the turn's answer came first, it ended before the message went in,
-        // and OpenCode keeps it for the next turn; else what the agent does after, it does with it
-        let late = false;
-        const r = await acp
-          .request<{ outcome?: string }>('_session/steering', { sessionId: id, prompt }, (answer) => {
-            if ((answer as { outcome?: string } | undefined)?.outcome !== 'injected') return;
-            // marked as it is read, before the turn's own answer after it settles the turn
-            if (this.answered) late = true;
-            else this.steeredAt = this.activity;
-          })
-          .catch(() => ({ outcome: 'failed' }));
-        if (this.closed) return;
-        if (r.outcome !== 'injected') {
-          // no turn running there: what came goes as the next one, or once the turn under way here has
-          // its prompt there (a moment after it was sent)
-          this.queue.push(...waiting);
-          this.queue.sort((a, b) => a.at - b.at);
-          if (this.turn) setTimeout(() => this.turn && this.pump(), STEER_AGAIN_MS);
-          else this.pump();
-        } else if (late) this.steeredLate();
-      });
+      this.underway++;
+      this.sending = this.sending.then(() => this.steer(id, waiting));
       return;
     }
     const waiting = this.queue.splice(0);
@@ -1505,6 +1492,51 @@ class OpencodeSession implements AgentSession {
   }
 
   /**
+   * Steers the turn under way with what waited. Until OpenCode's answer is read, it counts as under
+   * way (a turn that ends meanwhile has more to come); what OpenCode does not take waits again, for
+   * the next turn or a moment later.
+   */
+  private async steer(id: string | undefined, waiting: Queued[]) {
+    let open = true;
+    const answered = (taken: boolean) => {
+      if (!open) return;
+      open = false;
+      this.underway--;
+      if (taken || this.closed) return;
+      this.queue.push(...waiting);
+      this.queue.sort((a, b) => a.at - b.at);
+    };
+    try {
+      const acp = this.acp;
+      if (this.closed || !acp) return;
+      const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
+      if (this.closed) return;
+      // as OpenCode answers: where the turn's answer came first, it ended before the message went in,
+      // and OpenCode keeps it for the next turn; else what the agent does after, it does with it
+      let late = false;
+      const r = await acp
+        .request<{ outcome?: string }>('_session/steering', { sessionId: id, prompt }, (answer) => {
+          const injected = (answer as { outcome?: string } | undefined)?.outcome === 'injected';
+          // marked as it is read, before the turn's own answer after it settles the turn
+          if (injected && this.answered) late = true;
+          else if (injected) this.steeredAt = this.activity;
+          answered(injected);
+        })
+        .catch(() => ({ outcome: 'failed' }));
+      answered(r.outcome === 'injected');
+      if (this.closed) return;
+      // no turn running there: what came goes as the next one, or once the turn under way here has
+      // its prompt there (a moment after it was sent)
+      if (r.outcome !== 'injected') {
+        if (this.turn) setTimeout(() => this.turn && this.pump(), STEER_AGAIN_MS);
+        else this.pump();
+      } else if (late) this.steeredLate();
+    } finally {
+      answered(true);
+    }
+  }
+
+  /**
    * A message steered into the turn just as it ended: OpenCode keeps it for the session's next turn
    * rather than starting one, so a turn starts for it.
    */
@@ -1532,7 +1564,7 @@ class OpencodeSession implements AgentSession {
     // a message steered in that the agent showed no sign of: OpenCode keeps it for the next turn
     if (this.steeredAt !== undefined && this.activity === this.steeredAt) this.queue.push({ text: STEERED_LATE, at: ++this.arrived });
     this.steeredAt = undefined;
-    this.emit({ type: 'idle', background: 0, ...(this.queue.length ? { more: true } : {}) });
+    this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.underway ? { more: true } : {}) });
     this.pump();
   }
 
@@ -1548,7 +1580,7 @@ class OpencodeSession implements AgentSession {
       if (this.turn || this.closed || this.running.size) return;
       this.flush();
       if (this.cost > 0) this.emit({ type: 'spend', session: `${OPENCODE_SESSION}${this.id}`, usd: this.cost });
-      this.emit({ type: 'idle', background: 0, ...(this.queue.length ? { more: true } : {}) });
+      this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.underway ? { more: true } : {}) });
     }, QUIET_MS);
   }
 
@@ -1641,11 +1673,11 @@ class OpencodeSession implements AgentSession {
         this.emit({ type: 'tool', name: call.name, input: call.input });
       }
       if (this.spec.watch) await this.watch((w) => (h.event === 'before' ? w.before(call) : w.after(call)));
-      // what changed meanwhile (the owner's note) steers the turn after the step, as for Codex;
-      // Obeya's own tools carry it with their result already
+      // what changed meanwhile steers the turn after the step, as for Codex: the owner's words as a
+      // message of their own, Obeya's news after them; Obeya's own tools took both already
       if (h.event === 'after' && !OBEYA_TOOL.test(h.tool ?? '')) {
-        const update = stepNews(this.spec);
-        if (update) this.send(update);
+        const news = stepWords(this.spec, (t, i) => this.send(t, i));
+        if (news) this.send(news);
       }
       return {};
     }
@@ -1674,7 +1706,7 @@ class OpencodeSession implements AgentSession {
     }
     if (call.name === 'Bash' || SHELL_ACTION.test(h.action ?? '')) {
       const word = await this.ownersWord(h.id ?? '', String(call.input.command ?? ''), SHELL_ACTION.test(h.action ?? '') ? resources : []);
-      if (word && !word.allow) return { effect: 'deny', message: refusalText(word) };
+      if (word && !word.allow) return { effect: 'deny', message: word.message };
     }
     const writes = WRITES.test(tool) || h.action === 'edit';
     const outside = writes && (h.action === 'external_directory' || h.action === 'edit') ? await this.refused(resources) : [];
@@ -1689,7 +1721,8 @@ class OpencodeSession implements AgentSession {
   private async ownersWord(id: string, command: string, parts: string[]): Promise<PermissionAnswer | undefined> {
     const given = id && this.words.get(id);
     if (given) return given;
-    const word = ownersWord(this.spec, command, this.done, parts);
+    // what the owner wrote with a refusal goes to the session once, however often the call is refused
+    const word = ownersWord(this.spec, command, this.done, parts).then((w) => (w && !w.allow && refusalSaid(w, (t) => this.send(t)), w));
     this.words.set(id, word);
     // where the settings ask nothing, another permission of the call may name more of it
     if (!(await word)) this.words.delete(id);

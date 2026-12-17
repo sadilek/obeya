@@ -41,7 +41,7 @@ import type { ToolCall } from './folder';
 import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
 import { which } from './path';
 import { geminiCost, type GeminiTokens } from './prices';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalText, stepNews, lostEvent, stderrTail, withStderr } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalSaid, stepWords, lostEvent, stderrTail, withStderr } from './runtime';
 import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
 import { failureText, spawnOutput } from './spawn';
 import type { PlanLimits, UsageSource } from './usage';
@@ -855,6 +855,8 @@ class GeminiSession implements AgentSession {
   /** For a session on a host: the files a message names, copied there, in the order the messages came. */
   private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
   private carrying: Promise<void>;
+  /** Messages still being copied to the session's machine: a turn that ends meanwhile has more to come. */
+  private copying = 0;
   /** Lets messages to a host be carried, once the host is ready (or the session failed). */
   private carryable: () => void = () => {};
 
@@ -902,11 +904,16 @@ class GeminiSession implements AgentSession {
       return;
     }
     // the files it names copied there first, keeping the order; its images go inline, read here
+    this.copying++;
     this.carrying = this.carrying.then(async () => {
-      const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
-      if (this.closed) return;
-      this.queue.push({ ...message, text: carried });
-      this.pump();
+      try {
+        const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
+        if (this.closed) return;
+        this.queue.push({ ...message, text: carried });
+        this.pump();
+      } finally {
+        this.copying--;
+      }
     });
   }
 
@@ -949,7 +956,7 @@ class GeminiSession implements AgentSession {
     const session = await this.dir.prepare(this, grants, spec.plugins ?? []);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     const acp = new AcpConnection({ bin, args: acpArgs(session, sep), cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env, OBEYA_GEMINI_HOOK: hooks.url() } });
     const notes = spec.untrusted ? undefined : await claudeNotes(spec.cwd);
     return { acp, cwd: spec.cwd, ...(notes ? { notes } : {}), ...(this.tools ? { tools: this.tools.url } : {}) };
@@ -982,7 +989,7 @@ class GeminiSession implements AgentSession {
     const session = await gemini.prepare(this, grants, found.skills);
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
-    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepNews(spec) }) : undefined;
+    this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     const hookPort = portThere();
     // two forwards of one session on one port would end it as a lost connection
     const toolPort = portThere([`127.0.0.1:${hookPort}`]);
@@ -1130,7 +1137,7 @@ class GeminiSession implements AgentSession {
     const failure = this.failure;
     this.failure = undefined;
     if (failure) this.emit({ type: 'error', ...failure });
-    this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.refusals.length ? { more: true } : {}) });
+    this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.refusals.length || this.copying ? { more: true } : {}) });
     if (!this.queue.length && this.refusals.length) this.queue.push({ text: 'Go on with your work.' });
     this.pump();
   }
@@ -1171,6 +1178,10 @@ class GeminiSession implements AgentSession {
     const call = geminiCall(h.toolCall?.id ?? '', name, h.toolCall?.args ?? {});
     if (h.hookEventName === 'PostToolUse') {
       if (this.spec.watch) await this.watch((w) => w.after(call));
+      // the owner's words steer the turn after any step, as a message of theirs; Obeya's news waits
+      // for the result of one of Obeya's tools, which carries it
+      const words = this.spec.ownersWords?.();
+      if (words) this.send(words.text, words.images);
       return {};
     }
     if (h.hookEventName !== 'PreToolUse') return undefined;
@@ -1185,7 +1196,7 @@ class GeminiSession implements AgentSession {
       return { decision: 'deny', reason: WAIT_REFUSED };
     }
     const word = command ? await ownersWord(this.spec, command, this.done) : undefined;
-    if (word && !word.allow) return { decision: 'deny', reason: refusalText(word) };
+    if (word && !word.allow) return { decision: 'deny', reason: refusalSaid(word, (t) => this.send(t)) };
     if (word) this.allowed.add(command);
     if (this.spec.watch) await this.watch((w) => w.before(call));
     return undefined;
@@ -1220,7 +1231,9 @@ class GeminiSession implements AgentSession {
     if (answer.allow) return pickPermission(options, 'allow_once');
     // agy ends the turn on a refusal without telling the agent: the next turn does
     const what = call.name === 'Bash' ? `\`${String(input.command ?? '')}\`` : `${tool.title ?? call.name}`;
-    const why = answer.message === undefined ? undefined : refusalText(answer).trim();
+    const why = answer.message?.trim();
+    // what the owner wrote with it goes as a message of theirs, apart from Obeya's account of the refusal
+    if (!answer.allow && answer.message !== undefined) refusalSaid(answer, (t) => this.send(t));
     this.refusals.push(`${this.spec.askOwner ? 'The owner refused' : 'Nobody could allow'} ${what}${why ? `: ${why}${/[.!?]$/.test(why) ? '' : '.'}` : '.'} Go on without it.`);
     return pickPermission(options, 'reject_once');
   }
