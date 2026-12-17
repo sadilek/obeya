@@ -4,7 +4,8 @@ How a version of the app goes out, and the owner's steps it depends on. The buil
 in [`docs/design/distribution.md`](design/distribution.md) (Builds, App updates).
 
 The Mac apps are signed with a Developer ID and notarised. The Windows installer carries no
-signature Windows itself checks (the SignPath Foundation, applied for). Each Windows and Linux package
+signature Windows itself checks (the SignPath Foundation declined for now; a new application is due
+in mid-February 2027). Each Windows and Linux package
 has a signature with Obeya's own key beside it, and `SHA256SUMS` lists the SHA-256 of every file.
 
 ## A release
@@ -226,16 +227,14 @@ the README say.
 
 The Windows certificate is to come from the SignPath Foundation: free for open-source projects,
 issued in the Foundation's name, the key in SignPath's HSM, each release signed from a GitHub
-Actions build after an approver has approved its signing request. Applied for after v0.5.0
-(2026-10-19). Its conditions (<https://signpath.org/terms>) as they bear on Obeya:
+Actions build after an approver has approved its signing request. Its conditions (<https://signpath.org/terms>) as they bear on Obeya:
 
 - **Every component under an OSI licence, nothing proprietary.** The server (`obeya.exe` in the
   installer) has Anthropic's Claude Agent SDK compiled into it, whose licence is "© Anthropic PBC.
   All rights reserved"; Claude Code itself is not shipped. The application says so up front. If
   SignPath declines because of it, Obeya takes a certificate of its own (below); dropping the SDK
   to qualify was rejected (`docs/design/distribution.md`, Decisions).
-- **Reputation** for downloadable programs: SignPath's judgement, without a threshold. At the
-  application: the repository two weeks old, 7 stars, a handful of downloads per release.
+- **Reputation** for downloadable programs: SignPath's judgement, without a threshold (below).
 - **A code signing policy** on the home page and the download and release pages, under that
   name: `site/code-signing/index.html` (obeya.si/code-signing/), linked from the site's download
   section and footer, the README's download section and the notes of every release
@@ -246,6 +245,25 @@ Actions build after an approver has approved its signing request. Applied for af
 - **Multi-factor authentication** for every team member, on GitHub and on SignPath.
 - **Signed are only our own builds**, made from the repository by GitHub Actions; product name and
   version are set on every signed file and enforced by SignPath's artifact configuration.
+
+The state (2026-12-17): applied for after v0.5.0 (2026-10-19), when the repository was two weeks
+old with 7 stars; declined on 2026-11-16 for too little public visibility. Asked on 2026-12-15
+(at 78 stars, 10 forks, merged pull requests from six outside contributors, listed in AppImage's
+and AM's catalogues and in awesome-ai-tools) whether the SDK rules Obeya out and what is still
+missing, SignPath answered on 2026-12-16 without addressing the SDK: a decline "does not mean the
+project is unsuitable in general". What it weighs, with "particular emphasis on independent
+recognition outside the project's own promotional channels":
+
+- community adoption: stars, forks, downloads, active contributors, user engagement;
+- third-party references: independent articles, reviews, blog posts, YouTube videos;
+- community discussions: Reddit, Stack Overflow, relevant forums;
+- institutional backing: documented use or support by organisations or universities;
+- sustained development: regular releases, maintenance, community contributions.
+
+There is no waiting period; it suggests reapplying "in a few weeks or months". Next attempt: in
+mid-February 2027 (the owner's choice), with those signals gathered as links and the SDK disclosed
+again. Its paid subscription, which SignPath offers instead, costs from $500 a year for 20 release
+signings (2026).
 
 After an acceptance: SignPath creates an account for the applicant (turn on MFA there), then the
 build workflow submits the unsigned installer and the programs in it through SignPath's GitHub
