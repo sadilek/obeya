@@ -37,12 +37,26 @@ export interface VoiceFile {
   converse?: CloudConverse & { tested?: CloudConverseView['tested'] };
 }
 
+/**
+ * Models a preset named by default before, kept in the file since the setting stores the model even
+ * where the owner left it blank: Cerebras's gpt-oss-120b, whose free tier allows 5 requests a minute.
+ */
+const FORMER_DEFAULTS: Partial<Record<ConverseCloudPreset, string>> = { cerebras: 'gpt-oss-120b' };
+
 export function readVoiceFile(home: string): VoiceFile {
+  let f: VoiceFile;
   try {
-    return JSON.parse(readFileSync(join(home, VOICE_FILE), 'utf8')) as VoiceFile;
+    f = JSON.parse(readFileSync(join(home, VOICE_FILE), 'utf8')) as VoiceFile;
   } catch {
     return {};
   }
+  const c = f.converse;
+  // the time measured was the former model's
+  if (c && c.baseUrl === CONVERSE_MODELS[c.preset]?.baseUrl && c.model === FORMER_DEFAULTS[c.preset]) {
+    const { tested: _, ...rest } = c;
+    f.converse = { ...rest, model: CONVERSE_MODELS[c.preset].model };
+  }
+  return f;
 }
 
 /** Writes the file, readable by the owner alone: it holds an API key. */

@@ -397,7 +397,7 @@ push-to-talk takes over in orange as usual. The line under the microphone shows 
 below any confirmations so open cards keep their full height, a compact strip appears only while an
 exchange is underway — plus a few seconds after Obeya finishes speaking so the last sentence and
 where the words went ("Agent: …", "Obeya") can still be read, the sentence being spoken in bold,
-and beside Obeya's answer the model that wrote it ("gpt-oss-120b on Cerebras", "Claude Haiku 5.5");
+and beside Obeya's answer the model that wrote it ("qwen-3.8-27b on Cerebras", "Claude Haiku 5.5");
 where it stands in for the model set up to answer first, why, in orange ("Cerebras at its rate
 limit, back in 40 s") —
 while a yes/no question waits for an answer, or when an error ended the mode (with its actions to
@@ -446,12 +446,17 @@ By default, a session of Claude Haiku answers, held for the whole conversation, 
 settings and no thinking. For much lower latency across macOS, Windows and Linux, the owner can
 configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras, Groq, or any
 compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
-directly with low reasoning effort where the model supports it. If the owner already stored a Groq
-API key for cloud speech recognition, Groq reuses it without typing it again. The free tiers limit
-requests tightly, and by model: on Cerebras, gpt-oss-120b allows 5 a minute and 150 an hour (which
-the Voice settings say where they offer it), qwen-3.8-27b 450 a minute; Groq's gpt-oss-120b allows 10 a minute, 100 a day and 8,000 tokens a
-minute (less than a longer conversation sends with one message). A talk where the owner says
-something every 12 s on average reaches five a minute with no draft at all (see Hearing).
+directly, the reasoning models among them thinking as little as they can: Qwen not at all, gpt-oss
+with low effort (it cannot think none). Cerebras answers through qwen-3.8-27b unless the owner names
+another model; a setting saved with gpt-oss-120b, Cerebras's model before, answers through
+qwen-3.8-27b too, since the setting stored the model even where the owner left it blank. If the
+owner already stored a Groq API key for cloud speech recognition, Groq reuses it without typing it
+again. The free tiers limit requests tightly, and by model: on Cerebras, qwen-3.8-27b allows 450 a
+minute, 27,000 an hour and 150,000 tokens a minute, gpt-oss-120b only 5 a minute and 150 an hour
+(the Voice settings name the requests a minute where they offer Cerebras); Groq's gpt-oss-120b
+allows 10 a minute, 100 a day and 8,000 tokens a minute (less than a longer conversation sends with
+one message). A talk where the owner says something every 12 s on average reaches five a minute
+with no draft at all (see Hearing).
 
 Where the one that answers cannot, the next answers the same words, so the owner hears an answer,
 not the failure: the cloud service (where one is set up), then Claude Haiku, then a small model of
@@ -578,7 +583,7 @@ begins synthesis as soon as 12 characters end at a comma, colon or semicolon; fi
 (confirmations, acknowledgements, undo) are pre-synthesised once; and mono 16-bit PCM clips are
 decoded synchronously into Web Audio buffers.
 
-With a fast cloud answerer (Cerebras or Groq, ~0.21–0.25 s to the first word), measured browser
+With a fast cloud answerer (Cerebras or Groq, ~0.21–0.26 s to the first word), measured browser
 latency from the end of the owner's sentence to the first sound drops from 1.7–1.9 s (written down
 0.4 s) to 0.73–0.81 s (written down 0.18 s, first sentence 0.43 s) on an M4 Pro — over 50% lower,
 with the same model latency on macOS, Windows and Linux. With Claude Haiku alone (0.74 s to the
@@ -593,8 +598,9 @@ against 2.9–9.3 s measured where Claude Haiku stood in after a refusal. Replay
 the owner's talk (2026-12-17, 15 utterances that counted, 41 pauses that began an answer, 42
 requests with the warm-up; four refusals in ten minutes), a limit of five a minute then refuses none
 and slows 12 of the 15 answers by those 0.57 s. With qwen-3.8-27b on Cerebras (450 a minute),
-nothing is held back: 0.30–0.34 s to the first word (median), all 50 cases of the routing eval
-routed right.
+nothing is held back: 0.26 s to the first word (median of the routing eval, 2026-12-18, 100 of 100
+routed right), where thinking with low effort took 0.30 s, and gpt-oss-120b 0.26 s with 1 of 17
+questions routed wrong.
 
 The open card's text (about 1,200 characters) leaves Claude Haiku's first words as they were (0.71 s
 against 0.72 s without it, the mean of six questions); a look-up costs a second message, about 0.7 s
@@ -764,8 +770,13 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   faster answerer. Rejected: a small local 3B–4B LLM (poor speed on CPU-only Windows/Linux
   machines, 2–3 GB RAM, and weaker routing accuracy—even local `qwen3:8b` misrouted approvals and
   confused card states); Claude Haiku 4.5 (hallucinated actions). Cerebras and Groq offer free
-  tiers with strong models (`gpt-oss-120b`), identical speed on macOS, Windows and Linux, and
-  automatic fallback to Claude Haiku on rate limits (429) or errors.
+  tiers with strong models, identical speed on macOS, Windows and Linux, and automatic fallback to
+  Claude Haiku on rate limits (429) or errors. On Cerebras the model is qwen-3.8-27b (2026-12-18):
+  gpt-oss-120b, the model before, allows 5 requests a minute and 150 an hour on the free tier,
+  which no hour of talk at about three utterances a minute stays under, so Claude Haiku answered
+  most of a longer conversation; qwen-3.8-27b allows 450 a minute, routed all of the eval right
+  and answers as fast. Rejected: leaving a setting saved with gpt-oss-120b as it was (the setting
+  stored the default model, so nearly every owner on Cerebras had it without choosing it).
 - **Drafts yield to the cloud service's rate limit** (2026-12-17). Every pause of the owner began an
   answer, and so a request: a five-minute talk sent 42 requests to Cerebras for 15 utterances that
   counted, gpt-oss-120b's free tier refused one of every few, and Claude Haiku answered in its place

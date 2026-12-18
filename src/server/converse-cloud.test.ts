@@ -45,6 +45,15 @@ test('CloudAnswerer streams delta.content, ignores reasoning deltas, keeps histo
   out = '';
   await ans.ask({}, () => 'Und sonst?', (d) => (out += d));
   expect((bodies[1]!.messages as { role: string }[]).map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+
+  // Qwen does not think at all (low still thinks before its first word); on Groq nothing is left to separate
+  await new CloudAnswerer({ preset: 'cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'qwen-3.8-27b', key: 'sk-test' }, 'Sys', fetcher).ask({}, () => 'Hi');
+  expect(bodies[2]).toMatchObject({ model: 'qwen-3.8-27b', reasoning_effort: 'none' });
+  await new CloudAnswerer({ preset: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'qwen/qwen3-32b', key: 'gsk-test' }, 'Sys', fetcher).ask({}, () => 'Hi');
+  expect(bodies[3]).toMatchObject({ reasoning_effort: 'none' });
+  expect(bodies[3]!.reasoning_format).toBeUndefined();
+  await new CloudAnswerer({ preset: 'groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', key: 'gsk-test' }, 'Sys', fetcher).ask({}, () => 'Hi');
+  expect(bodies[4]).toMatchObject({ reasoning_effort: 'low', reasoning_format: 'parsed' });
 });
 
 test('CloudAnswerer omits reasoning_effort for arbitrary OpenAI-compatible endpoints and aborts cleanly on interrupt', async () => {
@@ -386,7 +395,7 @@ test('VoiceSetup tests, saves, reuses Groq key, and switches back from a fast cl
     // Cerebras requires its own key (never sends Groq key to Cerebras)
     expect(() => converseCloudFrom({ preset: 'cerebras' }, readVoiceFile(home).converse, readVoiceFile(home).cloud)).toThrow('API key');
     const afterCerebras = await setup.useConverseCloud({ preset: 'cerebras', key: 'csk-123' });
-    expect(afterCerebras.converse).toMatchObject({ preset: 'cerebras', model: 'gpt-oss-120b', key: true, used: true });
+    expect(afterCerebras.converse).toMatchObject({ preset: 'cerebras', model: 'qwen-3.8-27b', key: true, used: true });
     // never exposes the raw key in the view
     expect(JSON.stringify(afterCerebras)).not.toContain('csk-123');
     expect(converseCloudView(home)?.used).toBe(true);
@@ -402,6 +411,25 @@ test('VoiceSetup tests, saves, reuses Groq key, and switches back from a fast cl
     // redirects are refused so Bearer keys cannot be forwarded elsewhere
     const redirFetch = (async () => new Response(null, { status: 302, headers: { location: 'https://evil.test' } })) as unknown as typeof fetch;
     await expect(testConverseCloud({ preset: 'cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', key: 'secret-xyz' }, redirFetch)).rejects.toThrow('302: redirects are not followed');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('A Cerebras setting saved with the former default gpt-oss-120b answers through qwen-3.8-27b; a model the owner named stays', () => {
+  const home = mkdtempSync(join(tmpdir(), 'obeya-converse-default-'));
+  try {
+    const cerebras = { preset: 'cerebras' as const, baseUrl: 'https://api.cerebras.ai/v1', key: 'csk-1' };
+    writeVoiceFile(home, { converseUse: 'cloud', converse: { ...cerebras, model: 'gpt-oss-120b', tested: { seconds: 0.37 } } });
+    expect(converseCloudInUse(home)).toEqual({ ...cerebras, model: 'qwen-3.8-27b' });
+    // the time measured was gpt-oss-120b's, not the model that answers now
+    expect(converseCloudView(home)?.tested).toBeUndefined();
+
+    writeVoiceFile(home, { converseUse: 'cloud', converse: { ...cerebras, model: 'llama-4-scout' } });
+    expect(converseCloudInUse(home)?.model).toBe('llama-4-scout');
+    // the same model on Groq or an endpoint of the owner's own is theirs, too
+    writeVoiceFile(home, { converseUse: 'cloud', converse: { preset: 'openai', baseUrl: 'https://example.test/v1', key: 'k', model: 'gpt-oss-120b' } });
+    expect(converseCloudInUse(home)?.model).toBe('gpt-oss-120b');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

@@ -206,7 +206,18 @@ const MAX_TOKENS = 256;
 /** What the next message adds, about: the owner's words and what came with them. */
 const NEXT_MESSAGE = 1500;
 
-/** Builds the `/chat/completions` request body; disables deep thinking on known reasoning models. */
+/**
+ * How long a reasoning model thinks before it answers, where the service takes `reasoning_effort`:
+ * Qwen not at all (`low` still thought ~40 tokens before its first word, and a short test reply
+ * could run out of tokens before it said anything), gpt-oss as little as it can (it knows no `none`).
+ */
+function effortOf(model: string): 'none' | 'low' | undefined {
+  if (/qwen/i.test(model)) return 'none';
+  if (/gpt-oss/i.test(model)) return 'low';
+  return undefined;
+}
+
+/** Builds the `/chat/completions` request body; keeps known reasoning models from thinking long. */
 function payload(c: CloudConverse, messages: ChatMessage[], maxTokens = MAX_TOKENS): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: c.model,
@@ -215,10 +226,11 @@ function payload(c: CloudConverse, messages: ChatMessage[], maxTokens = MAX_TOKE
     temperature: 0.2,
     max_tokens: maxTokens,
   };
-  const preset = CONVERSE_MODELS[c.preset];
-  if ('reasoningEffort' in preset && /gpt-oss|qwen/i.test(c.model)) {
-    body.reasoning_effort = preset.reasoningEffort;
-    if (c.preset === 'groq') body.reasoning_format = 'parsed';
+  const effort = 'reasoning' in CONVERSE_MODELS[c.preset] ? effortOf(c.model) : undefined;
+  if (effort) {
+    body.reasoning_effort = effort;
+    // Groq separates what the model thought from what it says; thinking none, there is nothing to separate
+    if (c.preset === 'groq' && effort !== 'none') body.reasoning_format = 'parsed';
   }
   return body;
 }

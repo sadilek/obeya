@@ -233,7 +233,7 @@ export function ConverseCloudDetail({ converse, groqKey, changed }: { converse?:
     }
     return (
       <div className="c-voice">
-        <span className="hint">{cv.used(name, converse.model, v.seconds(converse.tested?.seconds ?? 0))}</span>
+        <span className="hint">{cv.used(name, converse.model, converse.tested ? v.seconds(converse.tested.seconds) : undefined)}</span>
         <button className="link" onClick={() => act(api.useConverseClaude)}>
           {cv.back}
         </button>

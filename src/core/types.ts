@@ -2276,10 +2276,11 @@ export interface AccessView {
  * Fast OpenAI-compatible chat services for the conversation mode's answerer
  * (`src/server/converse-cloud.ts`), with automatic fallback to Claude Haiku on rate limits or
  * errors. `openai` stands for any compatible endpoint: base URL and model can be changed.
+ * `reasoning`: the service takes `reasoning_effort` for the reasoning models it hosts.
  */
 export const CONVERSE_MODELS = {
-  cerebras: { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keys: 'https://cloud.cerebras.ai/', reasoningEffort: 'low' as const },
-  groq: { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keys: 'https://console.groq.com/keys', reasoningEffort: 'low' as const },
+  cerebras: { name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', model: 'qwen-3.8-27b', keys: 'https://cloud.cerebras.ai/', reasoning: true },
+  groq: { name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keys: 'https://console.groq.com/keys', reasoning: true },
   openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keys: 'https://platform.openai.com/api-keys' },
 } as const;
 export type ConverseCloudPreset = keyof typeof CONVERSE_MODELS;

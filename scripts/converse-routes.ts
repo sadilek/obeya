@@ -56,24 +56,22 @@ interface Backend {
   make: () => Talker;
   /** At most so many cases at once. */
   parallel: number;
-  /** At least so long between two requests (ms): Cerebras's free tier takes five a minute. */
-  paced?: number;
+  /** Its requests wait while the service's rate limit leaves no room (some free tiers take five a minute). */
+  paced?: boolean;
 }
 
-let lastRequest = 0;
-/** `t`, its requests at least `ms` apart; the wait is not counted in the time measured, which begins with the request. */
-function paced(t: Talker, ms: number): Talker {
+/** `t`, each request waiting until its rate limit has room for it; the wait is not counted in the time measured, which begins with the request. */
+function paced(t: Talker): Talker {
   return {
     get read() {
       return t.read;
     },
     label: t.label,
     ask: async (by, text, delta) => {
-      const wait = lastRequest + ms - Date.now();
-      if (wait > 0) await Bun.sleep(wait);
-      lastRequest = Date.now();
+      while ((t.room?.() ?? Infinity) < 1) await Bun.sleep(1000);
       return t.ask(by, text, delta);
     },
+    room: () => t.room?.() ?? Infinity,
     interrupt: (by) => t.interrupt(by),
     close: () => t.close(),
   };
@@ -82,7 +80,7 @@ function paced(t: Talker, ms: number): Talker {
 const backends: Backend[] = [];
 const cloud = converseCloudInUse(home);
 const fast = cloud ? `${cloud.model} on ${converseServiceName(cloud)}` : undefined;
-if (cloud && values.only !== 'haiku') backends.push({ name: fast!, make: () => new CloudAnswerer(cloud, answererPrompt('en', { model: fast!, standIn: ANSWERER_NAME })), parallel: 1, paced: 12_500 });
+if (cloud && values.only !== 'haiku') backends.push({ name: fast!, make: () => new CloudAnswerer(cloud, answererPrompt('en', { model: fast!, standIn: ANSWERER_NAME })), parallel: 1, paced: true });
 if (values.only === 'cloud' && !cloud) fail(`no fast cloud model is set for the conversation mode in ${join(home, 'voice.json')}`);
 if (values.only !== 'cloud') {
   const self: AnswererSelf = fast ? { model: ANSWERER_NAME, standsInFor: fast } : { model: ANSWERER_NAME };
@@ -108,7 +106,7 @@ async function ask(b: Backend, c: RouteCase, tries = 6): Promise<Result> {
 }
 
 async function askOnce(b: Backend, c: RouteCase): Promise<Result> {
-  const talker = b.paced ? paced(b.make(), b.paced) : b.make();
+  const talker = b.paced ? paced(b.make()) : b.make();
   // started and given the cards first, as a conversation does before it listens: what is measured is the answer alone
   const warm = await talker.ask(c, () => WARM);
   if (warm) {
