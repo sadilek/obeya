@@ -111,6 +111,8 @@ const de = {
       waitFor: (t: string, then: string) => `Soll ich wirklich auf „${t}“ warten und dann Folgendes tun: ${then}?`,
       other: 'Soll ich das wirklich tun?',
     },
+    /** Said where it is plain which card the owner approves: it is, unless they take it back. */
+    approving: (t: string) => `Ich gebe „${t}“ frei.`,
     done: { approve: (t: string) => `„${t}“ ist freigegeben.`, stop: (t: string) => `„${t}“ ist gestoppt.`, delete: (t: string) => `„${t}“ ist gelöscht.` },
     refused: {
       approve: (t: string) => `„${t}“ wartet gerade nicht auf deine Freigabe.`,
@@ -846,6 +848,7 @@ const en: Messages = {
       waitFor: (t: string, then: string) => `Shall I really wait for “${t}” and then do this: ${then}?`,
       other: 'Shall I really do that?',
     },
+    approving: (t: string) => `Approving “${t}”.`,
     done: { approve: (t: string) => `“${t}” is approved.`, stop: (t: string) => `“${t}” is stopped.`, delete: (t: string) => `“${t}” is deleted.` },
     refused: {
       approve: (t: string) => `“${t}” is not waiting for your approval right now.`,

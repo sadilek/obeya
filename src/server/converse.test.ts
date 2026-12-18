@@ -337,6 +337,7 @@ describe('starting', () => {
   test("a card's title in another language leaves the voice of the sentence, and a yes is answered in its own language", async () => {
     const voices: string[] = [];
     const c = await handed('Die Anmeldung');
+    await handed('Import');
     const page = await converse({ speaker: voice({ speak: async (text, l) => (voices.push(`${l} ${text}`), clip) }) });
     await page.say('Approve the login card.');
     await asked(2);
@@ -632,8 +633,9 @@ describe('what the owner says', () => {
 
   test('asks for a yes though an answer to what they said next was begun', async () => {
     const [a, b] = [await handed('Export'), await working('Import')];
+    await handed('Report');
     const page = await converse();
-    await page.say('Approve the export', { card: a.id });
+    await page.say('Approve the export');
     await asked(2);
     page.draft('How is the import going', { card: b.id });
     write(`@approve K${a.number}`);
@@ -875,6 +877,7 @@ describe('an order to the Coordinator', () => {
 
   test('to approve waits for a yes, whatever the answerer made of it', async () => {
     const c = await handed();
+    await handed('Import');
     const page = await converse();
     await page.say('Finish the export');
     await asked(2);
@@ -1149,7 +1152,7 @@ describe('the routing eval, through the fake answerer', () => {
         expect(canvas.board.events(ids[c.open!].id).some((e) => e.author === 'owner' && e.text === (c.takes?.text ? `${c.field!.text} ${c.said}` : c.said))).toBe(true)
       ),
     },
-    approve: { reply: (n) => `@approve K${n}`, went: (page) => until(() => page.of('confirm').some((e) => e.question)) },
+    approve: { reply: (n) => `@approve K${n}`, went: (page) => until(() => page.said().includes('Approving “Login fix”.')) },
     open: { reply: (n) => `@open K${n} Here it is.`, went: async (page, c, ids) => (await page.says('Here it is.'), expect(page.of('open')).toEqual([{ type: 'open', card: ids[c.card!].id }])) },
     usage: { reply: () => '@usage', went: async () => expect(await asked(3)).toContain('The usage of the subscription') },
     read: { reply: (n) => `@read K${n}`, went: async () => expect(await asked(3)).toContain('as you asked') },
@@ -1189,6 +1192,7 @@ describe('the routing eval, through the fake answerer', () => {
 
 test('an order to the Coordinator that would approve and do more is asked for by name, and not done when the card changed', async () => {
   const c = await handed();
+  await handed('Import');
   const page = await converse();
   await page.say('Clean up');
   await asked(2);
@@ -1206,7 +1210,79 @@ test('an order to the Coordinator that would approve and do more is asked for by
   expect(canvas.board.item(c.id)!.approvesAfterReply).toBeUndefined();
 });
 
+describe('approving a card that leaves no doubt', () => {
+  test('goes without a question where it is the only one waiting for approval', async () => {
+    const c = await handed();
+    await working('Import');
+    const page = await converse({ undoMs: 20 });
+    await page.say('Approve the card');
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await page.says('Approving “Export”.');
+    await until(() => canvas.board.item(c.id)!.state !== 'waiting');
+    expect(page.of('confirm')).toEqual([]);
+    expect(page.said()).toEqual(['Approving “Export”.']);
+  });
+
+  test('goes without a question for the card open, among others that wait', async () => {
+    const c = await handed();
+    const other = await handed('Import');
+    const page = await converse({ undoMs: 20 });
+    await page.say('Approve it', { card: c.id });
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await until(() => canvas.board.item(c.id)!.state !== 'waiting');
+    expect(page.of('confirm')).toEqual([]);
+    expect(canvas.board.item(other.id)!.state).toBe('waiting');
+  });
+
+  test('is taken back with "Undo" while it waits', async () => {
+    const c = await handed();
+    const page = await converse({ undoMs: 60_000 });
+    await page.say('Approve the card');
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await page.says('Approving “Export”.');
+    await page.say('Undo');
+    await page.says('Taken back.');
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
+  test('does not happen to a card that changed before its time was up', async () => {
+    const c = await handed();
+    const page = await converse({ undoMs: 1500 });
+    await page.say('Approve the card');
+    await asked(2);
+    write(`@approve K${c.number}`);
+    await page.says('Approving “Export”.');
+    await c.worker.call('ready_for_review', { summary: 'It writes XML now.', demo: artifact() });
+    // the answerer is told of the new handover
+    await asked(3);
+    write('@none');
+    await page.says('Something just changed on “Export”, so I did nothing.');
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
+  test('goes without a question where the Coordinator approves the card open', async () => {
+    const c = await handed();
+    await handed('Import');
+    const page = await converse({ undoMs: 20 });
+    await page.say('Finish this one', { card: c.id });
+    await asked(2);
+    write('@obeya');
+    await decides('act', { actions: [{ do: 'approve', card: `K${c.number}` }], confirm: 'I’ll approve “Export”.' });
+    await page.says('I’ll approve “Export”.');
+    await until(() => canvas.board.item(c.id)!.state !== 'waiting');
+    expect(page.of('confirm')).toEqual([]);
+  });
+});
+
 describe('approving, stopping and deleting', () => {
+  // another card waits for approval too: which one the owner approves is left to the question
+  beforeEach(async () => {
+    await handed('Import');
+  });
+
   const asks = async (page: Page, words: string, tag: string) => {
     const n = answerers()[0]!.inbox.length;
     // a question asked before does not count: a new one does
@@ -1261,6 +1337,59 @@ describe('approving, stopping and deleting', () => {
     expect(await asked(6)).toContain('The owner says (in English): Yes');
     write('@none');
     await settle();
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+  });
+
+  /** The owner cuts into the question that is being read out, before its title. */
+  const cutsIn = (page: Page, words: string, focus: Focus = {}) => {
+    const question = page.of('audio').at(-1)!;
+    return page.say(words, focus, { heard: question.clip - 1, over: question.text });
+  };
+
+  test('happens after a yes that cuts into the question, where which card it is leaves no doubt', async () => {
+    const c = await working();
+    const page = await converse();
+    page.listening = true;
+    await asks(page, 'Stop the export', `@stop K${c.number}`);
+    await cutsIn(page, 'Yes');
+    await page.says('“Export” is stopped.');
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+    expect(canvas.board.item(c.id)!.state).not.toBe('working');
+  });
+
+  test('asks again where a yes cut in before the title said which of the cards it is', async () => {
+    const c = await handed();
+    await handed('Import');
+    const page = await converse();
+    page.listening = true;
+    await asks(page, 'Approve it', `@approve K${c.number}`);
+    await cutsIn(page, 'Yes');
+    await until(() => page.said().length === 2);
+    expect(page.said()).toEqual(['Shall I really approve “Export”?', 'Shall I really approve “Export”?']);
+    expect(page.of('confirm').at(-1)).toEqual({ type: 'confirm', question: 'Shall I really approve “Export”?' });
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+    // heard to its end this time
+    void page.talk!.signal({ type: 'idle', clip: 2, heard: 2 });
+    await page.say('Yes');
+    await page.says('“Export” is approved.');
+    expect(canvas.board.item(c.id)!.state).not.toBe('waiting');
+    expect(canvas.board.snapshot().talk.map((t) => [t.said, t.reply])).toEqual([
+      ['Approve it', 'Shall I really approve “Export”?'],
+      ['Yes', 'Shall I really approve “Export”?'],
+      ['Yes', '“Export” is approved.'],
+    ]);
+  });
+
+  test('takes a no that cuts into the question', async () => {
+    const c = await handed();
+    await handed('Import');
+    const page = await converse();
+    page.listening = true;
+    await asks(page, 'Approve it', `@approve K${c.number}`);
+    await cutsIn(page, 'No');
+    await page.says('All right, I’ll leave it.');
+    expect(page.of('confirm').at(-1)).toEqual({ type: 'confirm', question: null });
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
   });
 
@@ -1579,6 +1708,7 @@ describe('adaptive end-of-sentence pause', () => {
 
   test('keeps a positive yes behind the full pause, while accepting a no early on likely', async () => {
     const card = await handed();
+    await handed('Import');
     const page = await converse();
     await page.say('Approve the export.');
     await asked(2);

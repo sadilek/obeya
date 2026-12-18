@@ -158,6 +158,8 @@ export interface Heard {
   talk?: number;
   /** It only says that the answer is being looked up, which follows by itself: no step taken with it. */
   looksUp?: true;
+  /** An agent passed the owner's words on: what it read into them is its reading, not the owner's order. */
+  forwarded?: true;
 }
 
 export interface Focus {
@@ -632,7 +634,7 @@ export class Commander {
     // the words reach the learner as the agent's note when an agent passed them on
     const learn = said && !commands.some((c) => LEARNED.includes(c.do)) ? { said } : {};
     this.waiting.set(token, { commands: rest, ...learn, talk, confirm, ...(card ? { card } : {}), ...(event !== undefined ? { event } : {}) });
-    return { confirm, token, ...drafted };
+    return { confirm, token, ...drafted, ...(input.forwarded ? { forwarded: true as const } : {}) };
   }
 
   /**

@@ -583,9 +583,19 @@ the question, naming every such action and its card, whatever the Coordinator wr
 judges the answer, no model. Nothing but agreement within 45 s of the question's end is a yes: "Yes,
 but later", a no, another of these actions ("Delete it" to the question about approving), other words
 or silence let it lapse. The question's end is when the page has played it, so a question that never
-sounded cannot be agreed to. A yes does not count where more than the last second of the question was
-still unheard when the owner began it, nor for a card that changed meanwhile, its title and text
-included.
+sounded cannot be agreed to. A yes that cuts into the question counts where which card it is about
+leaves no doubt (the card open, or the only one the action fits, such as the only one working for
+"stop"); otherwise, begun while more than the last second of the question was still unheard, it has
+the question asked again, and a yes counts once its title was heard. A no counts however early, and a
+yes said before the question began answers something else. A yes never counts for a card that changed
+meanwhile, its title and text included.
+
+Approving the owner asked for themselves needs no question where which card it is leaves no doubt:
+the card open, or the only one waiting for approval. Obeya says that it approves it ("Approving
+“Export”.") and does so 8 s after that sentence was heard, later while the owner is speaking; "Undo"
+until then takes it back, and a card that changed meanwhile is left as it is, with Obeya saying why.
+Where an agent read an approval into words passed on to it, or several cards wait and none is open,
+the question stays.
 
 This holds whichever way the words take: also where an agent, told something aloud, passes it on to
 Obeya (see Passing a request on to Obeya). Words said aloud are marked as such on the card, over a
@@ -892,8 +902,16 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   question passed on was heard as "Let me check the plan." and, seconds later, the Coordinator's
   "Let me look at the plan.", two sentences that only say an answer is coming. Rejected: keeping the
   Coordinator's instead of the answerer's (it comes seconds later, after a silence).
-- **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"
-  for approving as well (words misheard while the owner looks away would land work).
+- **Approving a card that leaves no doubt goes without a question** (owner, 2026-12-18): told to
+  approve, the owner said "Yes" three times about 1.5 s into "Shall I really approve “…”?", each
+  time too early to count, and was asked again until they let the question end. Where the card is
+  the open one or the only one waiting for approval, the owner knows what they approve, and the
+  question only holds them up; "Undo" stays for a misheard word. A yes that cuts into a question
+  counts on the same terms. Rejected: a yes counting as soon as the question begins, whatever the
+  card (a card the answerer picked wrongly from "approve the card" would land unheard); keeping the
+  question in every case.
+- **No model is trusted with a yes**: the server asks and understands it; where it does not ask,
+  the server, not a model, decides that the card leaves no doubt.
 - **A proportion learned from the echo tells Obeya's voice from the owner's** (2026-12-16).
   Simulated with Obeya's voice fed back at half its loudness, Obeya answered its own words without
   it, and with it was silent within 0.2 s of the owner cutting in. Rejected: only raising the
