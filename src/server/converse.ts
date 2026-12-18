@@ -96,7 +96,8 @@ You answer fast and see little: the list of cards that comes with the messages (
 In doubt between @say and @ask, choose @ask: a right answer a few seconds later is better than a quick one that is wrong.
 
 The owner's field: what they pasted or typed into the field of the open card (or of Obeya's side panel, or beside the microphone) and have not sent comes with the messages as [The owner's field …] (the newest holds): numbered screenshots, each with a description of what it shows, words they typed, a message they quote. With @agent, @obeya and @ask you decide what of it goes along with their words, and name it in brackets right after the tag: the screenshots by their numbers, "text" for the typed words, "quote" for the quoted message ("@agent [1]", "@obeya [2 text]", "@agent [quote]", "@ask [1] Let me look at the screenshot."). Decide for each item by itself, by what the words are about:
-- a screenshot goes along where the words are about what its description shows, or point at something to be seen ("like this", "this error", "look", "on the screenshot") and its description fits them; of several, only those that fit, by their own numbers. One whose description has nothing to do with the words stays, also where something else goes along;
+- a screenshot marked "pasted just now" the owner pasted while talking with you, to speak about it: it goes along with the next words you pass on, named or not;
+- another screenshot goes along where the words are about what its description shows, or point at something to be seen ("like this", "here", "this error", "look", "on the screenshot") and its description fits them; of several, only those that fit, by their own numbers. One whose description has nothing to do with the words stays, also where something else goes along;
 - the typed words go along where the spoken words refer to them ("what I wrote", "as written") or go on from them;
 - the quote goes along where the spoken words answer the quoted message or are about it: a short answer ("Stream them.", "Yes, the first one.") to a question it quotes.
 What stays is still in the field, and you see it again with the next words. With nothing to take, the tag alone. A question about what a screenshot shows ("What do you see there?") you answer with @say from its description, where that answers it; one that needs more than the description ("What is wrong on the screenshot?") is @ask with the screenshot. Where a screenshot goes along, a few words that say so are enough ("Let me look at the screenshot.").
@@ -397,6 +398,8 @@ export class Conversation implements Listener {
   private field: Drafted | null = null;
   private shots = new Map<string, string | null>();
   private describing = new Map<string, Promise<void>>();
+  /** The screenshots pasted during the conversation that no words took yet: the next words passed on take them. */
+  private pasted = new Set<string>();
   private fielded = '';
   /** Waiting for the owner to stop speaking. */
   private waiters: (() => void)[] = [];
@@ -572,6 +575,7 @@ export class Conversation implements Listener {
    */
   private setField(f: unknown) {
     this.field = drafted(f, (id) => !!this.c.images.path(id));
+    for (const id of this.field?.pasted ?? []) this.pasted.add(id);
     for (const id of this.field?.images ?? []) {
       if (this.describing.has(id)) continue;
       const describe = this.o.describe ?? ((x: string) => this.c.describeShot(x));
@@ -997,15 +1001,18 @@ export class Conversation implements Listener {
 
   /**
    * What of the field goes with turn `t`'s words, as the answerer's tag names it (`take`), from the
-   * field as it read it: the page takes it out of the field.
+   * field as it read it, and the screenshots pasted during the conversation, named or not: the page
+   * takes it out of the field.
    */
   private takeFromField(t: Turn, r: Route) {
     const f = t.field;
+    if (!f) return;
     const take = r.take;
-    if (!f || !take) return;
-    const images = take.shots.flatMap((n) => f.images[n - 1] ?? []);
-    const text = take.text && f.text.trim() ? f.text.trim() : undefined;
-    const quote = take.quote ? f.quote : undefined;
+    const named = take?.shots.flatMap((n) => f.images[n - 1] ?? []) ?? [];
+    const images = f.images.filter((id) => named.includes(id) || this.pasted.has(id));
+    for (const id of images) this.pasted.delete(id);
+    const text = take?.text && f.text.trim() ? f.text.trim() : undefined;
+    const quote = take?.quote ? f.quote : undefined;
     if (!images.length && !text && !quote) return;
     t.took = { key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote } : {}) };
     this.send({ type: 'took', turn: t.n, key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote: quote.to } : {}) });
@@ -1633,6 +1640,7 @@ export class Conversation implements Listener {
     return fieldNote({
       where: f.key.startsWith('card:') ? 'card' : f.key === 'mic' ? 'mic' : 'obeya',
       shots: f.images.map((id) => this.shots.get(id) ?? null),
+      pasted: f.images.map((id) => this.pasted.has(id)),
       ...(f.text.trim() ? { text: f.text } : {}),
       ...(f.quote ? { quote: f.quote } : {}),
     });
@@ -1800,7 +1808,8 @@ function drafted(f: unknown, known: (id: string) => boolean): Drafted | null {
   const to = q && (typeof q.to === 'number' || (typeof q.to === 'object' && q.to && typeof (q.to as { talk?: unknown }).talk === 'number')) ? (q.to as NonNullable<Drafted['quote']>['to']) : undefined;
   const quote = q && to !== undefined && typeof q.text === 'string' ? { to, by: typeof q.by === 'string' ? q.by : '', text: q.text } : undefined;
   if (!images.length && !text.trim() && !quote) return null;
-  return { key: x.key, text, images, ...(quote ? { quote } : {}) };
+  const pasted = Array.isArray(x.pasted) ? images.filter((i) => (x.pasted as unknown[]).includes(i)) : [];
+  return { key: x.key, text, images, ...(pasted.length ? { pasted } : {}), ...(quote ? { quote } : {}) };
 }
 
 /** Whether field `f` is the one words said with `focus` go with: the open card's, or with none open Obeya's or the microphone's. */
@@ -1818,6 +1827,8 @@ function withoutTaken(f: Drafted, took: Took): Drafted | null {
 export interface FieldView {
   where: 'card' | 'obeya' | 'mic';
   shots: (string | null)[];
+  /** Which of `shots` the owner pasted during the conversation (`Drafted.pasted`): they go with the next words passed on. */
+  pasted?: boolean[];
   text?: string;
   quote?: { by: string; text: string };
 }
@@ -1827,7 +1838,7 @@ export function fieldNote(f: FieldView): string {
   const where = f.where === 'card' ? 'the field of the open card' : f.where === 'obeya' ? "the field of Obeya's side panel" : 'beside the microphone';
   const by = (b: string) => (b === 'owner' ? 'the owner' : b === 'coordinator' || b === 'obeya' ? 'Obeya' : "the card's agent");
   const lines = [
-    ...f.shots.map((d, i) => `Screenshot ${i + 1}: ${d ? oneLine(d) : UNKNOWN_SHOT}`),
+    ...f.shots.map((d, i) => `Screenshot ${i + 1}${f.pasted?.[i] ? ' (pasted just now)' : ''}: ${d ? oneLine(d) : UNKNOWN_SHOT}`),
     ...(f.text?.trim() ? [`Typed words: “${clip(oneLine(f.text), FIELD_TEXT)}”`] : []),
     ...(f.quote ? [`Quoted message, which they reply to, by ${by(f.quote.by)}: “${clip(oneLine(f.quote.text), FIELD_TEXT)}”`] : []),
   ];

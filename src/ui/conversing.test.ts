@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ConverseEvent } from '../core/converse';
-import { after, FRESH } from './conversing';
+import { after, FRESH, pastedInto } from './conversing';
 
 const through = (...events: ConverseEvent[]) => events.reduce(after, FRESH);
 const heard = (turn: number, text: string): ConverseEvent => ({ type: 'heard', turn, text });
@@ -43,4 +43,15 @@ test('the panel says that the voice is fetched, and what waits for a yes', () =>
   const fetching = after(v, { type: 'installing', mb: 330 });
   expect(fetching).toMatchObject({ installing: 330, phase: 'open' });
   expect(after(fetching, { type: 'installed' }).installing).toBeNull();
+});
+
+test('a screenshot that comes into the field in view was pasted; one in a field just opened, or there from the start, was not', () => {
+  // the conversation began: what stands in the field was there before
+  expect(pastedInto({ key: null }, 'mic', { images: ['a'] })).toEqual([]);
+  expect(pastedInto({ key: 'mic', draft: { images: ['a'] } }, 'mic', { images: ['a', 'b'] })).toEqual(['b']);
+  // into a field that was empty
+  expect(pastedInto({ key: 'obeya' }, 'obeya', { images: ['c'] })).toEqual(['c']);
+  // another card opened, with its own
+  expect(pastedInto({ key: 'mic', draft: { images: [] } }, 'card:x', { images: ['d'] })).toEqual([]);
+  expect(pastedInto({ key: 'card:x', draft: { images: ['d'] } }, 'card:x', undefined)).toEqual([]);
 });

@@ -1068,6 +1068,42 @@ describe('screenshots in the field', () => {
     expect(asking.images[n]).toEqual([canvas.images.path(b)!]);
   });
 
+  test('one pasted during the conversation goes with the next words passed on, named or not', async () => {
+    const [old, a] = [shot(), shot()];
+    shown.set(old, 'A calendar app showing next week.');
+    shown.set(a, 'A conversation panel: the owner spoke German, Obeya answered in English.');
+    const page = await converse({ describe: describe_ });
+    // there when the conversation began: the answerer decides
+    await field(page, { key: 'obeya', images: [old] });
+    await field(page, { key: 'obeya', images: [old, a], pasted: [a] });
+    await page.say('What do you see?');
+    const message = await asked(2);
+    expect(message).toContain('Screenshot 1: A calendar app');
+    expect(message).toContain('Screenshot 2 (pasted just now): A conversation panel');
+    write('@say A conversation panel.');
+    await page.says('A conversation panel.');
+    // words answered here leave it pasted; the next ones passed on take it, though the answerer named none
+    await page.say('I spoke German here all along and got an English answer. Make the language always right.');
+    await asked(3);
+    write('@obeya');
+    await page.says('I’ll see to it, with the screenshot.');
+    expect(page.of('took')).toEqual([{ type: 'took', turn: expect.any(Number), key: 'obeya', images: [a] }]);
+    expect(page.of('sent').at(-1)).toMatchObject({ shots: 1 });
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    expect(coordinator().images[0]).toEqual([canvas.images.path(a)!]);
+    await decides('reply', { confirm: 'New task.' });
+    await page.says('New task.');
+    // the page takes it out of the field; the one left is read again, and goes nowhere unnamed
+    await field(page, { key: 'obeya', images: [old] });
+    await page.say('And make the export faster.');
+    const next = await asked(4);
+    expect(next).toContain('Screenshot 1: A calendar app');
+    expect(next).not.toContain('pasted just now');
+    write('@obeya');
+    await page.says('One moment, I’ll see to it.');
+    expect(page.of('took')).toHaveLength(1);
+  });
+
   test('the field of another card than the one the words were said on goes with none of them', async () => {
     const c = await working('CSV export');
     const other = await working('Login fix');

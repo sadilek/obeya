@@ -53,6 +53,17 @@ export interface View {
   over: Over | null;
 }
 
+/**
+ * The screenshots of field `key` (its draft `draft`) that came into it since the server last heard of
+ * `told`, while it stayed in view: pasted to be spoken about. Not those of a field just opened, nor
+ * those there when the conversation began.
+ */
+export function pastedInto(told: { key: string | null; draft?: { images: string[] } }, key: string | null, draft: { images: string[] } | undefined): string[] {
+  if (!key || key !== told.key || !draft) return [];
+  const before = told.draft?.images ?? [];
+  return draft.images.filter((id) => !before.includes(id));
+}
+
 export const FRESH: View = { phase: 'loading', held: null, installing: null, lines: [], question: null, over: null };
 
 /** The lines kept: from the owner's last words on, or Obeya's last news. */
@@ -264,9 +275,16 @@ export class Conversing {
     const key = this.field();
     const draft = key ? draftOf(key) : undefined;
     if (key === this.fielded.key && draft === this.fielded.draft) return;
+    const pasted = pastedInto(this.fielded, key, draft);
     const field: Drafted | null =
       key && draft && (draft.text.trim() || draft.images.length || draft.reply)
-        ? { key, text: draft.text, images: draft.images, ...(draft.reply ? { quote: { to: draft.reply.to, by: draft.reply.quote.by, text: draft.reply.quote.text } } : {}) }
+        ? {
+            key,
+            text: draft.text,
+            images: draft.images,
+            ...(pasted.length ? { pasted } : {}),
+            ...(draft.reply ? { quote: { to: draft.reply.to, by: draft.reply.quote.by, text: draft.reply.quote.text } } : {}),
+          }
         : null;
     const told = JSON.stringify(field);
     const changed = told !== this.fielded.told;

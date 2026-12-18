@@ -88,7 +88,8 @@ export type ConverseSignal =
 /**
  * The draft of the field the owner's words would go out with by push-to-talk (the open card's,
  * Obeya's sidebar's, or the screenshots beside the microphone), as the page tells it: the answerer
- * decides what of it goes with the words.
+ * decides what of it goes with the words, but for the screenshots pasted while the conversation mode
+ * was on, which go with the next words passed on.
  */
 export interface Drafted {
   /** The draft's name on the page (`card:<id>`, `obeya`, `mic`), to which what was taken is told. */
@@ -96,6 +97,8 @@ export interface Drafted {
   text: string;
   /** The screenshots, by their ids. */
   images: string[];
+  /** Of `images`, those pasted into the field since the page last told it, while it stayed in view (not there when the conversation began, nor in a field just opened). */
+  pasted?: string[];
   /** The message the field quotes, which the words reply to: who wrote it and what. */
   quote?: { to: number | TalkRef; by: string; text: string };
 }

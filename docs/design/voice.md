@@ -567,7 +567,11 @@ The answerer reads the field with the cards, sent again only when it changed: nu
 with their descriptions, the typed words, the quoted message. Where it passes the words on (to the
 agent, to the Coordinator as a command or as a question) it names in brackets after its tag what goes
 along, each screenshot by itself ("@agent [2]", "@obeya [1 text]", "@ask [1 quote]"); a question about
-what a screenshot shows it may answer from the description. The words go on as transcribed, after the
+what a screenshot shows it may answer from the description. A screenshot pasted into the field while
+the mode is on (into the field in view, not one there when the mode began or in a field just opened)
+is not left to it: the owner pasted it to speak about it, so it goes with the next words passed on,
+named or not, also where words answered meanwhile came between; the answerer reads it marked as
+pasted just now. The words go on as transcribed, after the
 typed ones where those go along, the screenshots as images and the quote as what they reply to. What
 went leaves the field, as it does with push-to-talk, and the strip above the microphone shows it
 ("→ Agent: CSV export · with 1 screenshot"); the sentence that says the words were passed on names
@@ -1046,6 +1050,14 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   than given to a model that sees images, so that every answerer can decide, the fast cloud models
   included; a description takes 2.7 to 3.6 s (four screenshots of the canvas, 2026-12-18), mostly
   done before the owner has finished speaking.
+- **A screenshot pasted during the conversation goes with the next words passed on** (owner,
+  2026-12-18): the owner pasted a screenshot of a reply in the wrong language and said "Here I spoke
+  German all along … make the language always right"; Claude Haiku made the task without it. Replayed
+  with the screenshot's real description, as drafts while the owner spoke, it named the screenshot in
+  none of four runs (the field went with the first draft only), in one of four with the field beside
+  every draft, and in three of four as one message. Pasting just before speaking says what the words are
+  about more reliably than any answerer judges it; the answerer still decides for screenshots that
+  lay in the field before (waiting for a typed message, say).
 - **Heavy demo and scratch work runs under `taskpolicy -c utility` on macOS, nice 10 on Linux, and
   below-normal on Windows; workers and Chrome screencasts stay at nice 5** (2026-12-18): on an M4
   Pro, `nice 5` alone still scheduled background `ffmpeg` and scratch-Obeya ONNX threads onto
