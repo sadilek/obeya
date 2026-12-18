@@ -85,6 +85,9 @@ const de = {
     bridge: 'Moment.',
     toAgent: 'Ist weitergegeben.',
     toObeya: 'Moment, ich kümmere mich darum.',
+    /** The same, with `n` screenshots of the field. */
+    toAgentWith: (n: number) => `Ist weitergegeben, mit ${n === 1 ? 'dem Screenshot' : n === 2 ? 'beiden Screenshots' : `den ${n} Screenshots`}.`,
+    toObeyaWith: (n: number) => `Ich kümmere mich darum, mit ${n === 1 ? 'dem Screenshot' : n === 2 ? 'beiden Screenshots' : `den ${n} Screenshots`}.`,
     which: 'Welche Karte meinst du?',
     undone: 'Ist zurückgenommen.',
     nothingToUndo: 'Da gibt es nichts mehr zurückzunehmen.',
@@ -820,6 +823,8 @@ const en: Messages = {
     bridge: 'One moment.',
     toAgent: 'Passed on.',
     toObeya: 'One moment, I’ll see to it.',
+    toAgentWith: (n: number) => `Passed on, with ${n === 1 ? 'the screenshot' : n === 2 ? 'both screenshots' : `the ${n} screenshots`}.`,
+    toObeyaWith: (n: number) => `I’ll see to it, with ${n === 1 ? 'the screenshot' : n === 2 ? 'both screenshots' : `the ${n} screenshots`}.`,
     which: 'Which card do you mean?',
     undone: 'Taken back.',
     nothingToUndo: 'There is nothing left to take back.',

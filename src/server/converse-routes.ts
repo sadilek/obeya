@@ -4,7 +4,7 @@
 // `scripts/converse-routes.ts` asks the real answerers (the fast cloud model and Claude Haiku, which
 // takes over on its rate limit), so that both route them the same way, and measures how fast.
 
-import type { Route } from '../core/converse';
+import type { Route, Take } from '../core/converse';
 
 /** The cards of the canvas the utterances are said on. */
 export const ROUTE_CARDS = [
@@ -38,7 +38,15 @@ export interface RouteCase {
   note?: string;
   /** Why this is the right route, where it is not plain. */
   why?: string;
+  /** What stands in the owner's field as it is said: what its screenshots show, words typed, a message quoted (by its author). */
+  field?: { shots?: string[]; text?: string; quote?: { by: string; text: string } };
+  /** What of the field goes with the words where they go on (`agent`, `obeya`, `ask`): nothing where left out. */
+  takes?: Take;
 }
+
+/** Whether `take` is what case `c` wants taken of its field, where its words go on. */
+export const takesRight = (c: RouteCase, take: Take | undefined) =>
+  [...(take?.shots ?? [])].sort().join() === [...(c.takes?.shots ?? [])].sort().join() && !!take?.text === !!c.takes?.text && !!take?.quote === !!c.takes?.quote;
 
 
 export const ROUTE_CASES: RouteCase[] = [
@@ -81,4 +89,56 @@ export const ROUTE_CASES: RouteCase[] = [
   { said: 'Why did you stream the rows instead of loading them?', routes: ['agent', 'ask'], open: 'export', why: '“you” is the agent' },
   // nobody's
   { said: 'Honey, can you bring the kids’ shoes down?', routes: ['none'] },
+  // what stands in the field goes along where the words are about it
+  {
+    said: 'Make that a semicolon.',
+    routes: ['agent'],
+    open: 'export',
+    field: { shots: ['The CSV export settings dialog of the shop admin. The “Delimiter” dropdown shows “Comma”, with a red circle drawn around it.'] },
+    takes: { shots: [1] },
+  },
+  {
+    said: 'Please also quote fields that contain a comma.',
+    routes: ['agent'],
+    open: 'export',
+    field: { shots: ['A calendar app showing next week, with a dentist appointment on Tuesday at 10:00.'] },
+    why: 'the screenshot has nothing to do with the words: it stays in the field',
+  },
+  {
+    said: 'When I open the file, everything ends up in one column, look.',
+    routes: ['agent'],
+    open: 'export',
+    field: {
+      shots: [
+        'The login page of the shop with the red error “Session expired, please sign in again”.',
+        'A spreadsheet opened from the CSV export: all values stand in column A, separated by commas.',
+      ],
+    },
+    takes: { shots: [2] },
+    why: 'of two screenshots, the one the words are about',
+  },
+  { said: 'What do you see on the screenshot?', routes: ['say'], field: { shots: ['A bar chart titled “Orders per week” with no axis labels.'] }, why: 'its description answers it' },
+  {
+    said: 'What is wrong with the chart on the screenshot?',
+    routes: ['ask'],
+    field: { shots: ['A bar chart titled “Orders per week” with no axis labels.'] },
+    takes: { shots: [1] },
+    why: 'more than the description tells: the Coordinator looks at the screenshot',
+  },
+  { said: 'Create a card for this bug.', routes: ['obeya'], field: { shots: ['An error dialog in the shop’s checkout: “Payment provider timeout (code 504)”.'] }, takes: { shots: [1] } },
+  {
+    said: 'And do what I wrote there too.',
+    routes: ['agent'],
+    open: 'export',
+    field: { text: 'The header row should use the German column names.', shots: ['A calendar app showing next week.'] },
+    takes: { shots: [], text: true },
+  },
+  {
+    said: 'Stream them.',
+    routes: ['agent'],
+    open: 'export',
+    field: { quote: { by: 'worker', text: 'Shall I stream the rows, or load them all at once and sort them first?' } },
+    takes: { shots: [], quote: true },
+    why: 'the answer to the question the field quotes',
+  },
 ];

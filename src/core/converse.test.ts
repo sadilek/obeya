@@ -27,6 +27,18 @@ test('a reply says with its tag where the words go, once enough of it is there',
   expect(routeOf('<', false)).toBeNull();
 });
 
+test('a tag that passes words on names in brackets what of the field goes with them', () => {
+  expect(routeOf('@agent [1]', true)).toEqual({ route: { to: 'agent', take: { shots: [1] } }, rest: '' });
+  // the route is known once the brackets close
+  expect(routeOf('@agent [1', false)).toBeNull();
+  expect(routeOf('@obeya [2 text]', false)).toEqual({ route: { to: 'obeya', take: { shots: [2], text: true } }, rest: '' });
+  expect(routeOf('@ask [screenshot 1, quote] Let me look at it.', false)).toEqual({ route: { to: 'ask', take: { shots: [1], quote: true } }, rest: 'Let me look at it.' });
+  expect(routeOf('@agent (1, 2)', true)).toEqual({ route: { to: 'agent', take: { shots: [1, 2] } }, rest: '' });
+  // nothing in them takes nothing; other tags take nothing
+  expect(routeOf('@agent []', true)).toEqual({ route: { to: 'agent' }, rest: '' });
+  expect(routeOf('@say [1] It shows the login.', true)).toEqual({ route: { to: 'say' }, rest: '[1] It shows the login.' });
+});
+
 test('markup is found where a reply turns into a tool call written as text', () => {
   expect(markupAt('<parameter name="tag">@say</parameter> </invoke> Error: invalid parameters')).toBe(0);
   expect(markupAt('@say Yes. <invoke name="say">')).toBe(10);

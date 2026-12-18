@@ -953,6 +953,7 @@ function Canvas({
     on: conversing,
     canvas: snapshot.canvas.id,
     where,
+    field: () => fieldFor(where()),
     dictating: ptt.phase === 'listening',
     onLevel: (n) => cvRingRef.current?.style.setProperty('--cv-lvl', n.toFixed(3)),
     onOpen: (card) => void openAsked(card).catch(console.error),

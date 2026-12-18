@@ -137,6 +137,7 @@ export function useConversation({
   on,
   canvas,
   where,
+  field,
   dictating,
   onLevel,
   onOpen,
@@ -145,6 +146,8 @@ export function useConversation({
   on: boolean;
   canvas: string;
   where: () => Where;
+  /** The draft whose field the owner's words would go out with: what of it goes with them, the answerer decides. */
+  field: () => string | null;
   dictating: boolean;
   onLevel: (n: number) => void;
   onOpen: (card: string | null) => void;
@@ -154,6 +157,7 @@ export function useConversation({
   // counts the owner's "Try again"
   const [take, setTake] = useState(0);
   const whereNow = useLatest(where);
+  const fieldNow = useLatest(field);
   const levelNow = useLatest(onLevel);
   const openNow = useLatest(onOpen);
   const conversing = useRef<Conversing | null>(null);
@@ -166,14 +170,14 @@ export function useConversation({
       levelNow.current(0);
       return;
     }
-    const views = { where: () => whereNow.current(), show: setView, level: (n: number) => levelNow.current(n), opens: (card: string | null) => openNow.current(card) };
+    const views = { where: () => whereNow.current(), show: setView, level: (n: number) => levelNow.current(n), opens: (card: string | null) => openNow.current(card), field: () => fieldNow.current() };
     let c = unpark();
     if (c) {
       c.bind(views);
       c.moveTo(canvas);
     } else {
       setView(FRESH);
-      c = new Conversing(canvas, views.where, views.show, views.level, views.opens);
+      c = new Conversing(canvas, views.where, views.show, views.level, views.opens, views.field);
     }
     conversing.current = c;
     return () => {
@@ -292,7 +296,13 @@ export function ConversationStrip({
           <div key={`${l.turn}${l.who}`} className={`cv-line ${l.who}`}>
             <div className="cv-who">
               {l.who === 'you' ? t.converse.you : l.at !== undefined && phase === 'speaking' ? t.converse.speaks : t.converse.obeya}
-              {l.to !== undefined && <span> → {l.to === null ? t.converse.toObeya : t.converse.toAgent(l.to)}</span>}
+              {l.to !== undefined && (
+                <span>
+                  {' → '}
+                  {l.to === null ? t.converse.toObeya : t.converse.toAgent(l.to)}
+                  {l.shots && ` · ${t.voice.with([t.voice.withShots(l.shots)])}`}
+                </span>
+              )}
               {l.by && (
                 <span className={`cv-by${l.by.standsIn ? ' stands-in' : ''}`}>
                   {' · '}

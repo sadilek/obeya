@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ConverseEvent } from '../core/converse';
+import type { ConverseEvent, Drafted } from '../core/converse';
 import type { Notice } from '../core/types';
 import { CanvasRuntime } from './canvas';
 import { type ConverseDeps, type Conversation, Conversations } from './converse';
@@ -848,6 +848,131 @@ describe('an order to the Coordinator', () => {
   });
 });
 
+describe('screenshots in the field', () => {
+  /** A screenshot stored on the canvas, as one pasted into a field: its id. */
+  const shot = () => canvas.images.save(new Uint8Array([137, 80, 78, 71, 1, 2, 3]), 'image/png');
+  /** Descriptions as the test gives them; what is not there was not described. */
+  let shown: Map<string, string>;
+  const describe_ = async (id: string) => shown.get(id) ?? null;
+  beforeEach(() => (shown = new Map()));
+  const field = (page: Page, f: Partial<Drafted> | null) => page.talk!.signal({ type: 'field', field: f && { key: 'card:x', text: '', images: [], ...f } });
+
+  test('the answerer reads what a screenshot shows; the one it takes goes to the agent as an image and leaves the field', async () => {
+    const c = await working('CSV export');
+    const [a, b] = [shot(), shot()];
+    shown.set(a, 'The login page with the error “Session expired”.');
+    shown.set(b, 'An Excel sheet with all columns in one cell.');
+    const page = await converse({ describe: describe_ });
+    await field(page, { key: `card:${c.id}`, images: [a, b] });
+    await page.say('The columns all end up in one cell, see the screenshot.', { card: c.id });
+    const message = await asked(2);
+    expect(message).toContain('Screenshot 1: The login page with the error “Session expired”.');
+    expect(message).toContain('Screenshot 2: An Excel sheet with all columns in one cell.');
+    write('@agent [2]');
+    await page.says('Passed on, with the screenshot.');
+    expect(page.of('took')).toEqual([{ type: 'took', turn: expect.any(Number), key: `card:${c.id}`, images: [b] }]);
+    expect(page.of('sent').at(-1)).toMatchObject({ title: 'CSV export', shots: 1 });
+    const said = canvas.board.events(c.id).find((e) => e.author === 'owner')!;
+    expect(said).toMatchObject({ text: 'The columns all end up in one cell, see the screenshot.', images: [b] });
+    // the one left stays, and the answerer reads the field anew without the one taken
+    await page.say('Thanks.', { card: c.id });
+    const next = await asked(3);
+    expect(next).toContain('Screenshot 1: The login page');
+    expect(next).not.toContain('Excel sheet');
+  });
+
+  test('one that the words are not about stays in the field, and the answerer is not told of it again while it stays', async () => {
+    const c = await working('CSV export');
+    const a = shot();
+    shown.set(a, 'A weather app.');
+    const page = await converse({ describe: describe_ });
+    await field(page, { key: `card:${c.id}`, images: [a] });
+    await page.say('Use semicolons instead of commas.', { card: c.id });
+    expect(await asked(2)).toContain('Screenshot 1: A weather app.');
+    write('@agent');
+    await page.says('Passed on.');
+    expect(page.of('took')).toEqual([]);
+    expect(canvas.board.events(c.id).find((e) => e.author === 'owner')!.images).toBeUndefined();
+    await page.say('And quote the fields.', { card: c.id });
+    expect(await asked(3)).not.toContain('Screenshot 1');
+  });
+
+  test('words wait for the description of a screenshot pasted just before; one that does not come is unknown', async () => {
+    const [a, b] = [shot(), shot()];
+    let describe = (_: string | null) => {};
+    const page = await converse({ describe: (id) => (id === a ? new Promise((r) => (describe = r)) : Promise.resolve(null)) });
+    await field(page, { key: 'obeya', images: [a, b] });
+    await page.say('What do you see on the screenshot?');
+    await Bun.sleep(30);
+    expect(answerers()[0]!.inbox).toHaveLength(1);
+    describe('A dialog that asks for a password.');
+    const message = await asked(2);
+    expect(message).toContain("the field of Obeya's side panel");
+    expect(message).toContain('Screenshot 1: A dialog that asks for a password.');
+    expect(message).toContain('Screenshot 2: Screenshot, content unknown.');
+  });
+
+  test('typed words and the quote go to the Coordinator with the screenshot, as an order and as a question', async () => {
+    const a = shot();
+    shown.set(a, 'An error dialog: “Export failed”.');
+    const page = await converse({ describe: describe_ });
+    await field(page, { key: 'obeya', text: 'It happens on Safari only.', images: [a] });
+    await page.say('Make a card for this bug.');
+    const message = await asked(2);
+    expect(message).toContain('Typed words: “It happens on Safari only.”');
+    write('@obeya [1 text]');
+    await page.says('I’ll see to it, with the screenshot.');
+    expect(page.of('took').at(-1)).toMatchObject({ key: 'obeya', images: [a], text: 'It happens on Safari only.' });
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    expect(coordinator().inbox[0]).toContain('It happens on Safari only. Make a card for this bug.');
+    expect(coordinator().images[0]).toEqual([canvas.images.path(a)!]);
+    await decides('reply', { confirm: 'Which card?' });
+    await page.says('Which card?');
+    // the field is empty now
+    await page.say('What is wrong on it?');
+    const b = shot();
+    shown.set(b, 'A chart with no labels.');
+    expect(await asked(3)).toContain("[The owner's field is empty now]");
+    write('@say Nothing.');
+    await page.says('Nothing.');
+    await field(page, { key: 'obeya', images: [b] });
+    await page.say('What is wrong on the screenshot?');
+    expect(await asked(4)).toContain('Screenshot 1: A chart with no labels.');
+    write('@ask [1] Let me look at the screenshot.');
+    await page.says('Let me look at the screenshot.');
+    await until(() => runtime.withTool('act').some((s) => s.inbox.some((m) => m.includes('What is wrong on the screenshot?'))));
+    const asking = runtime.withTool('act').find((s) => s.inbox.some((m) => m.includes('What is wrong on the screenshot?')))!;
+    const n = asking.inbox.findIndex((m) => m.includes('What is wrong on the screenshot?'));
+    expect(asking.inbox[n]).toContain('as a question');
+    expect(asking.images[n]).toEqual([canvas.images.path(b)!]);
+  });
+
+  test('what went to the agent comes back into the field where it was refused, or taken back', async () => {
+    const c = await working('CSV export');
+    const a = shot();
+    const page = await converse({ describe: describe_ });
+    await field(page, { key: `card:${c.id}`, text: 'Like this:', images: [a] });
+    await page.say('Do it.', { card: c.id });
+    await asked(2);
+    write('@agent [1 text]');
+    await page.says('Passed on, with the screenshot.');
+    await page.say('Undo', { card: c.id });
+    await page.says('Taken back.');
+    expect(page.of('back')).toEqual([{ type: 'back', turn: page.of('took')[0]!.turn, text: 'Like this:' }]);
+    // refused: all of the words come back, as spoken words
+    const tell = spyOn(canvas, 'tell').mockImplementation(() => {
+      throw new Error('no');
+    });
+    await field(page, { key: `card:${c.id}`, text: 'Like this:', images: [a] });
+    await page.say('Do it again.', { card: c.id });
+    await asked(3);
+    write('@agent [1 text]');
+    await page.says('That did not work, sorry.');
+    expect(page.of('back').at(-1)).toEqual({ type: 'back', turn: page.of('took').at(-1)!.turn, text: 'Like this: Do it again.', spoken: true });
+    tell.mockRestore();
+  });
+});
+
 describe('a question the answerer cannot answer well', () => {
   test('goes to the Coordinator as a question; the conversation goes on, and its answer is spoken once it comes', async () => {
     const page = await converse();
@@ -963,7 +1088,10 @@ describe('the routing eval, through the fake answerer', () => {
     },
     agent: {
       reply: () => '@agent',
-      went: async (page, c, ids) => (await page.says('Passed on.'), expect(canvas.board.events(ids[c.open!].id).some((e) => e.author === 'owner' && e.text === c.said)).toBe(true)),
+      went: async (page, c, ids) => (
+        await page.says(c.takes?.shots.length ? 'Passed on, with the screenshot.' : 'Passed on.'),
+        expect(canvas.board.events(ids[c.open!].id).some((e) => e.author === 'owner' && e.text === (c.takes?.text ? `${c.field!.text} ${c.said}` : c.said))).toBe(true)
+      ),
     },
     approve: { reply: (n) => `@approve K${n}`, went: (page) => until(() => page.of('confirm').some((e) => e.question)) },
     open: { reply: (n) => `@open K${n} Here it is.`, went: async (page, c, ids) => (await page.says('Here it is.'), expect(page.of('open')).toEqual([{ type: 'open', card: ids[c.card!].id }])) },
@@ -982,11 +1110,24 @@ describe('the routing eval, through the fake answerer', () => {
     } as Record<RouteCardKey, { id: string; number: number; worker?: FakeSession }>;
     const route = routes[c.routes[0]!]!;
     expect(route).toBeDefined();
-    const page = await converse();
+    // the field as the case has it: a screenshot stored for each description
+    const shots = (c.field?.shots ?? []).map((d) => [canvas.images.save(new Uint8Array([137, 80, 78, 71, Math.random() * 255]), 'image/png'), d] as const);
+    const page = await converse({ describe: async (id) => shots.find(([x]) => x === id)?.[1] ?? null });
+    if (c.field) {
+      const quoted = c.field.quote && c.open ? canvas.board.log(ids[c.open].id, 'question', 'worker', c.field.quote.text).id : undefined;
+      const quote = c.field.quote && quoted !== undefined ? { quote: { to: quoted, by: c.field.quote.by, text: c.field.quote.text } } : {};
+      await page.talk!.signal({ type: 'field', field: { key: c.open ? `card:${ids[c.open].id}` : 'obeya', text: c.field.text ?? '', images: shots.map(([id]) => id), ...quote } });
+    }
     await page.say(c.said, c.open ? { card: ids[c.open].id } : {});
-    await asked(2);
-    write(route.reply(ids[c.card ?? 'login'].number));
+    const message = await asked(2);
+    for (const [, d] of shots) expect(message).toContain(d);
+    // what of the field goes along, in brackets after the tag
+    const t = c.takes;
+    const take = t ? ` [${[...t.shots, ...(t.text ? ['text'] : []), ...(t.quote ? ['quote'] : [])].join(' ')}]` : '';
+    write(route.reply(ids[c.card ?? 'login'].number).replace(/^(@\w+)/, `$1${take}`));
     await route.went(page, c, ids);
+    if (t) expect(page.of('took')).toEqual([expect.objectContaining({ images: t.shots.map((n) => shots[n - 1]![0]), ...(t.text ? { text: c.field!.text } : {}), ...(t.quote ? { quote: true } : {}) })]);
+    else expect(page.of('took')).toEqual([]);
   });
 });
 

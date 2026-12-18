@@ -16,7 +16,8 @@ where Enter sends.
 Elsewhere they go out at once, with what stands in the field of the card in view (or of the sidebar
 with no card open): its words before the spoken ones, its screenshots, the message it quotes; the
 field empties, and gets them back when nothing was heard. A click into the field or beside it
-switches.
+switches. In the conversation mode the same field's draft goes along only in part: the answerer
+decides with each utterance what of it the words are about (see The owner's field).
 
 A field's words, once any were dictated into it, go out as spoken when sent, also after the owner
 edited or extended them by hand: the agent and the Coordinator read them as speech recognition that
@@ -506,7 +507,8 @@ one it stands in for), and, when the owner asks how fast it is, asks the server 
 answers (from their last word to the first sound, and how long of that the model took to begin), so
 that it does not make either up; the times do not come with every message, since that question is
 rare. A fixed set of utterances with the routes right for each, among them questions about
-the answerer itself and words that break off, runs through the fake answerer in the tests and live
+the answerer itself, words that break off, and words said with screenshots in the field that fit
+them or not (with what of the field each takes), runs through the fake answerer in the tests and live
 against both the cloud model and Claude Haiku (`scripts/converse-routes.ts`), since a limit
 switches between them in the middle of a conversation.
 
@@ -545,6 +547,31 @@ Coordinator answers follows as ever. Where the Coordinator looks the answer up, 
 and the answer is spoken once it comes, with no notice above the microphone beside the panel that
 shows it (owner, 2026-12-18). A look-up that leads to actions (a task for each open issue)
 is spoken as it names them.
+
+#### The owner's field
+
+What stands in the field push-to-talk would send (the open card's, Obeya's sidebar's with no card
+open, else the screenshots beside the microphone) comes with the owner's words in the conversation
+mode too, but the answerer decides what of it goes along. The page tells the server the field's draft
+whenever it changes (typed words, screenshots, the quoted message). Each screenshot in it is described
+once, as soon as it is there (pasted, or there already when the mode began), by a short request to
+Claude Haiku on the Claude login: two or three sentences on what it shows, with the visible text that
+matters (2.7 to 3.6 s). An utterance said before a description is done waits for it (at most 20 s); one that does
+not come reads "Screenshot, content unknown." None of the answerers sees images (the fast cloud models
+read text alone), so the description is what any of them decides by.
+
+The answerer reads the field with the cards, sent again only when it changed: numbered screenshots
+with their descriptions, the typed words, the quoted message. Where it passes the words on (to the
+agent, to the Coordinator as a command or as a question) it names in brackets after its tag what goes
+along, each screenshot by itself ("@agent [2]", "@obeya [1 text]", "@ask [1 quote]"); a question about
+what a screenshot shows it may answer from the description. The words go on as transcribed, after the
+typed ones where those go along, the screenshots as images and the quote as what they reply to. What
+went leaves the field, as it does with push-to-talk, and the strip above the microphone shows it
+("→ Agent: CSV export · with 1 screenshot"); the sentence that says the words were passed on names
+the screenshots ("Passed on, with the screenshot."). What stays is not mentioned: the owner sees it in
+the field, and the answerer reads it again with the next words. Words refused (the agent could not be
+told, the Coordinator failed) give back what they took, with all their words as spoken; words taken
+back with "Undo" before the agent read them give back what they took and the typed words.
 
 #### A spoken yes
 
@@ -879,3 +906,10 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   beside the microphone and a corner panel; a split push-to-talk/conversation pill or a small badge
   on the microphone (narrower or wider targets); dragging up to lock (poorly discoverable for
   desktop Space users and clumsier with a mouse).
+- **The answerer decides what of the field goes with spoken words** (2026-12-18): words said in the
+  conversation mode are often not about the screenshot that lies in the field (it waits there for a
+  typed message, say). Rejected: sending the field with every utterance, as push-to-talk does, which
+  would hand agents images their words are not about. The screenshot is described as text rather
+  than given to a model that sees images, so that every answerer can decide, the fast cloud models
+  included; a description takes 2.7 to 3.6 s (four screenshots of the canvas, 2026-12-18), mostly
+  done before the owner has finished speaking.

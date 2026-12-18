@@ -5,9 +5,10 @@
 // Each case starts a fresh answerer and gives it the cards first; the time measured is from sending
 // the words to the first of the reply.
 
-import { brokenOff, routeOf } from '../src/core/converse';
+import { brokenOff, routeOf, type Take } from '../src/core/converse';
 import type { Talker } from '../src/server/answerer';
-import { ROUTE_CARDS, type RouteCardKey, type RouteCase, routeCardLines } from '../src/server/converse-routes';
+import { fieldNote } from '../src/server/converse';
+import { ROUTE_CARDS, type RouteCardKey, type RouteCase, routeCardLines, takesRight } from '../src/server/converse-routes';
 
 const numbers = Object.fromEntries(ROUTE_CARDS.map((c, n) => [c.key, 3 + 2 * n])) as Record<RouteCardKey, number>;
 const cards = routeCardLines((k) => numbers[k]);
@@ -21,6 +22,7 @@ function message(c: RouteCase): string {
   return [
     open ? `[The open card, K${numbers[open.key]} “${open.title}”:\nIts task: ${open.title}.\nNothing was said on it yet.]` : '',
     c.before ? `[What was said last:\nThe owner: ${c.before.said} → You: ${c.before.reply}]` : '',
+    c.field ? fieldNote({ where: open ? 'card' : 'obeya', shots: c.field.shots ?? [], ...(c.field.text ? { text: c.field.text } : {}), ...(c.field.quote ? { quote: c.field.quote } : {}) }).trim() : '',
     c.note ?? '',
     `[It is 14:05. ${open ? `Open card: “${open.title}”, its agent listens` : 'No card is open'}]`,
     `The owner says (in English): ${c.said}`,
@@ -41,6 +43,8 @@ export interface Backend {
 export interface Result {
   c: RouteCase;
   route?: string;
+  /** What of the field its tag took. */
+  take?: Take;
   text: string;
   /** Seconds until the first of the reply, and until it was whole. */
   first?: number;
@@ -92,10 +96,10 @@ async function askOnce(b: Backend, c: RouteCase): Promise<Result> {
     });
     const whole = (performance.now() - started) / 1000;
     if (failed) return { c, text, whole, error: 'limit' in failed ? 'usage limit' : failed.error };
-    const tag = routeOf(text, true)?.route.to;
+    const tag = routeOf(text, true)?.route;
     // as the server takes it: words that plainly break off it never asks about
-    const route = brokenOff(c.said) ? 'wait' : tag;
-    return { c, text, whole, ...(first !== undefined ? { first } : {}), ...(route ? { route } : {}) };
+    const route = brokenOff(c.said) ? 'wait' : tag?.to;
+    return { c, text, whole, ...(first !== undefined ? { first } : {}), ...(route ? { route } : {}), ...(tag?.take ? { take: tag.take } : {}) };
   } finally {
     talker.close();
   }
@@ -123,7 +127,11 @@ export const evalRoutes = (b: Backend, cases: RouteCase[]): Promise<Result[]> =>
     b.parallel,
   );
 
-export const right = (r: Result) => !r.error && !!r.route && r.c.routes.includes(r.route as never);
+/** The route is one of the case's, and where the words go on, it takes what the case wants of the field. */
+export const right = (r: Result) => !r.error && !!r.route && r.c.routes.includes(r.route as never) && (!['agent', 'obeya', 'ask'].includes(r.route) || takesRight(r.c, r.take));
+
+/** What a case wants taken of the field, as the tag names it. */
+const takeText = (t: Take | undefined) => (t ? `[${[...t.shots, ...(t.text ? ['text'] : []), ...(t.quote ? ['quote'] : [])].join(' ')}]` : '');
 
 export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -138,7 +146,7 @@ export function printResults(results: Result[], verbose = false) {
   for (const r of results) {
     const ok = right(r);
     const time = r.first !== undefined ? `${r.first.toFixed(2)} s` : '   –  ';
-    const got = r.error ? `failed: ${r.error}` : (r.route ?? '(no tag)');
-    console.log(`${ok ? '  ok ' : 'WRONG'}  ${time}  ${got.padEnd(7)} ${ok ? '' : `(wants ${r.c.routes.join(' or ')}) `}“${r.c.said}”${verbose || !ok ? `\n        → ${r.text.trim().replaceAll('\n', ' ')}` : ''}`);
+    const got = r.error ? `failed: ${r.error}` : `${r.route ?? '(no tag)'}${takeText(r.take)}`;
+    console.log(`${ok ? '  ok ' : 'WRONG'}  ${time}  ${got.padEnd(7)} ${ok ? '' : `(wants ${r.c.routes.join(' or ')}${takeText(r.c.takes)}) `}“${r.c.said}”${verbose || !ok ? `\n        → ${r.text.trim().replaceAll('\n', ' ')}` : ''}`);
   }
 }

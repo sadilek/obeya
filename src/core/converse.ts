@@ -1,6 +1,7 @@
 // The conversation mode, as its server (src/server/converse.ts) and its page (src/ui/converse.tsx)
 // share it: what travels between them, and how Obeya reads words without a model.
 
+import type { TalkRef } from './types';
 import { version as vadVersion } from '@ricky0123/vad-web/package.json';
 // by path: the package does not export it
 import { version as ortVersion } from '../../node_modules/onnxruntime-web/package.json';
@@ -24,8 +25,19 @@ export type ConverseEvent =
   | { type: 'heard'; turn: number; text: string; draft?: number }
   /** It was nothing (a cough), or with `turn` not meant for Obeya. */
   | { type: 'nothing'; turn?: number }
-  /** Their words went on: to the agent of the card `title`, or without one to the Coordinator. */
-  | { type: 'sent'; turn: number; title?: string }
+  /** Their words went on: to the agent of the card `title`, or without one to the Coordinator; `shots`: with so many screenshots of the field. */
+  | { type: 'sent'; turn: number; title?: string; shots?: number }
+  /**
+   * What of the field `key` went on with the words of turn `turn`: the page takes it out of the field
+   * (the screenshots `images`, the typed `text`, the quote), as push-to-talk does.
+   */
+  | { type: 'took'; turn: number; key: string; images: string[]; text?: string; quote?: true }
+  /**
+   * What turn `turn` took from the field goes back into it: the words were refused (`text`: all of
+   * them, spoken, as push-to-talk gives them back), or taken back before anybody read them (`text`:
+   * the typed words alone).
+   */
+  | { type: 'back'; turn: number; text?: string; spoken?: true }
   /** Obeya waits for a yes to `question`; null once it no longer does. */
   | { type: 'confirm'; question: string | null }
   /**
@@ -66,7 +78,31 @@ export type ConverseSignal =
   /** Nothing plays any more, everything up to clip `clip` being over; `heard`: the last one the owner heard to its end. */
   | { type: 'idle'; clip: number; heard: number; /** How long ago (ms), as it waits for what was told before it. */ ago?: number }
   /** The owner heard the first of the answer `ms` after their last word. */
-  | { type: 'sounded'; turn: number; ms: number };
+  | { type: 'sounded'; turn: number; ms: number }
+  /** What stands in the field the conversation mode reads now (`Drafted`), or nothing. */
+  | { type: 'field'; field: Drafted | null };
+
+/**
+ * The draft of the field the owner's words would go out with by push-to-talk (the open card's,
+ * Obeya's sidebar's, or the screenshots beside the microphone), as the page tells it: the answerer
+ * decides what of it goes with the words.
+ */
+export interface Drafted {
+  /** The draft's name on the page (`card:<id>`, `obeya`, `mic`), to which what was taken is told. */
+  key: string;
+  text: string;
+  /** The screenshots, by their ids. */
+  images: string[];
+  /** The message the field quotes, which the words reply to: who wrote it and what. */
+  quote?: { to: number | TalkRef; by: string; text: string };
+}
+
+/** What of the field goes with the owner's words: screenshots by their number (from 1), the typed text, the quote. */
+export interface Take {
+  shots: number[];
+  text?: true;
+  quote?: true;
+}
 
 /** An utterance as the page sends it: how long ago it ended and how long it was (ms), and what Obeya had begun to say when the owner spoke into it. */
 export interface Spoken {
@@ -82,6 +118,19 @@ export interface Route {
   to: 'say' | 'ask' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'open' | 'close' | 'read' | 'usage' | 'speed' | 'undo' | 'wait' | 'none';
   /** The number of the card to approve, stop, delete, open or read. */
   card?: number;
+  /** With `agent`, `obeya` and `ask`: what of the owner's field goes with the words (`[1 2 text quote]` after the tag). */
+  take?: Take;
+}
+
+/** The routes that pass the owner's words on, and with them what of the field they take. */
+const TAKERS: Route['to'][] = ['agent', 'obeya', 'ask'];
+
+/** What the brackets after a tag name: "1 2 text quote", "screenshot 1, typed text". */
+function takeOf(inside: string): Take | undefined {
+  const shots = [...new Set((inside.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
+  const text = /\b(text|typed)\b/i.test(inside);
+  const quote = /\b(quote|quoted|reply)\b/i.test(inside);
+  return shots.length || text || quote ? { shots, ...(text ? { text: true as const } : {}), ...(quote ? { quote: true as const } : {}) } : undefined;
 }
 
 /** The tag a reply starts with, once enough of it is there (`whole`: there is no more); `rest` is what is spoken. */
@@ -99,7 +148,16 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
     return { route: { to, card: Number(numbered[2]) }, rest: to === 'open' ? s.slice(numbered[0].length).replace(/^[\s:—-]+/, '') : '' };
   }
   const m = /^@(say|ask|agent|obeya|close|usage|speed|undo|wait|none)\b[\s:—-]*/i.exec(s);
-  if (m && (whole || s.length > m[0].length)) return { route: { to: m[1]!.toLowerCase() as Route['to'] }, rest: s.slice(m[0].length) };
+  if (m && (whole || s.length > m[0].length)) {
+    const to = m[1]!.toLowerCase() as Route['to'];
+    const after = s.slice(m[0].length);
+    // what of the field goes with the words, in brackets: the route is known once they close
+    const bracket = TAKERS.includes(to) ? /^[[(]([^\])]*)([\])])?/.exec(after) : null;
+    if (!bracket) return { route: { to }, rest: after };
+    if (!bracket[2] && !whole) return null;
+    const take = takeOf(bracket[1]!);
+    return { route: { to, ...(take ? { take } : {}) }, rest: after.slice(bracket[0].length).replace(/^[\s:—-]+/, '') };
+  }
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;
 }
 

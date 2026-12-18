@@ -40,6 +40,7 @@ import { Explorers } from './explorers';
 import { Files } from './files';
 import { IdeaActions } from './idea-actions';
 import { Images } from './images';
+import { describeShot } from './shot-description';
 import { Learner } from './learner';
 import { SettingsReads } from './settings-reads';
 import { accountLogin, type ContributionInfo, type Forge, githubRepo, parsePrUrl, sameRepo, useGithubAccount } from './forge';
@@ -1881,6 +1882,12 @@ export class CanvasRuntime {
       chain.map((b, i) => ({ ...b, make: () => b.make(selfOf(i)) })),
       seed,
     );
+  }
+
+  /** What the stored screenshot `id` shows, in words, for the conversation mode's answerer (`describeShot`); null where that is not known. */
+  describeShot(id: string): Promise<string | null> {
+    const file = this.images.path(id);
+    return file ? describeShot(this.deps.runtime, file) : Promise.resolve(null);
   }
 
   /** OpenCode's own small model (`ownSmallModel`), as last looked at. */

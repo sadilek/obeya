@@ -6,7 +6,7 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -63,6 +63,12 @@ const TIMES = 5;
  * kept all words that counted on it, while fewer let some go to the slower stand-in.
  */
 const SPARE = 3;
+/** How long an utterance waits at most for the descriptions of the screenshots in the field, beyond those that came. */
+const DESCRIBED_MS = 20_000;
+/** How much of the field's typed text and quote the answerer reads. */
+const FIELD_TEXT = 1500;
+/** What the answerer reads for a screenshot whose description did not come. */
+const UNKNOWN_SHOT = 'Screenshot, content unknown.';
 /** What of a card's conversation it reads: what was said on it (its handover too), not what its agent did, nor its status lines, which the list of cards has. */
 const SAID: CardEvent['kind'][] = ['say', 'question', 'answer', 'review', 'talk'];
 
@@ -79,14 +85,20 @@ You answer fast and see little: the list of cards that comes with the messages (
 @speed — the owner asks how fast you are, or how long your answers take. The tag and nothing else: the server sends you the times it measured, and you answer then, never with a guess.
 @open K4 — the owner wants to see a card: the page opens it. After the tag, a few words that say you do it ("Here it is.", "Ich mache sie auf."), as with @say.
 @close — the owner wants the open card closed. After the tag, a few words that say you do it ("Closed.", "Ich mache sie zu."), as with @say.
-@agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question about its work on that card, which only it knows. Write the tag and nothing else: the server passes them on word for word and says so.
-@obeya — the owner wants something done or changed: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else: the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
+@agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question about its work on that card, which only it knows. Write the tag and nothing else (but what of the field goes with them, see below): the server passes them on word for word and says so.
+@obeya — the owner wants something done or changed: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else (but what of the field goes with them, see below): the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm. With no card that fits, use @say and ask which one.
 @undo — the owner takes back what was last passed on. Nothing else after it.
 @wait — the words break off in the middle of a sentence: the owner is thinking, and goes on in a moment. The speech recognition ends what it heard before each pause with a full stop, finished or not: words that cannot stand on their own are @wait, not a question back: a clause with "when", "if", "because", "wenn", "falls", "weil" and no main clause after it ("When the live mode is on.", "Wenn ich den Canvas wechsle."), or a sentence missing its end ("Tell the new task that it shall analyze", "Please create a card for"). The server then joins the rest to them. Nothing else after it.
 @none — the words were clearly not for you (talk with somebody else in the room, a thinking noise). Nothing else after it.
 
 In doubt between @say and @ask, choose @ask: a right answer a few seconds later is better than a quick one that is wrong.
+
+The owner's field: what they pasted or typed into the field of the open card (or of Obeya's side panel, or beside the microphone) and have not sent comes with the messages as [The owner's field …] (the newest holds): numbered screenshots, each with a description of what it shows, words they typed, a message they quote. With @agent, @obeya and @ask you decide what of it goes along with their words, and name it in brackets right after the tag: the screenshots by their numbers, "text" for the typed words, "quote" for the quoted message ("@agent [1]", "@obeya [2 text]", "@agent [quote]", "@ask [1] Let me look at the screenshot."). Decide for each item by itself, by what the words are about:
+- a screenshot goes along where the words are about what its description shows, or point at something to be seen ("like this", "this error", "look", "on the screenshot") and its description fits them; of several, only those that fit, by their own numbers. One whose description has nothing to do with the words stays, also where something else goes along;
+- the typed words go along where the spoken words refer to them ("what I wrote", "as written") or go on from them;
+- the quote goes along where the spoken words answer the quoted message or are about it: a short answer ("Stream them.", "Yes, the first one.") to a question it quotes.
+What stays is still in the field, and you see it again with the next words. With nothing to take, the tag alone. A question about what a screenshot shows ("What do you see there?") you answer with @say from its description, where that answers it; one that needs more than the description ("What is wrong on the screenshot?") is @ask with the screenshot. Where a screenshot goes along, a few words that say so are enough ("Let me look at the screenshot.").
 
 What you are: ${selfOf(self)} Questions about yourself (what you are, what you can hand on) you answer with @say, from this paragraph, how fast you are with @speed. Asked whether you can pass questions on to a bigger model, answer it yourself with @say: yes, to the Coordinator, the same full model that answers in the side panel.
 
@@ -156,6 +168,18 @@ interface Turn {
   sound: Promise<unknown>;
   /** It stands in the Coordinator's sheet as said and answered here; not what stands elsewhere, or was for nobody. */
   written: boolean;
+  /** The field as the answerer read it with these words: the numbers it takes by are those of it. */
+  field?: Drafted | null;
+  /** What of the field went on with the words. */
+  took?: Took;
+}
+
+/** What of the owner's field goes with their words: the screenshots (ids), the typed words, the message quoted. */
+interface Took {
+  key: string;
+  images: string[];
+  text?: string;
+  quote?: Drafted['quote'];
 }
 
 /** What Obeya says by itself once it is quiet: `drop` where the conversation ended before. */
@@ -175,6 +199,8 @@ export interface ConverseDeps {
   /** The usage limits of the subscriptions, now; null where there are none. */
   usage?: () => Promise<Usage | null>;
   confirmMs?: number;
+  /** What the screenshot (its id) shows, in words: the canvas's description where left out (`describeShot`). */
+  describe?: (id: string) => Promise<string | null>;
 }
 
 /** The fixed sentences spoken ahead, by language and text: shared by all conversations. */
@@ -183,12 +209,12 @@ const spoken = new WeakMap<Speaker, Map<string, Promise<string>>>();
 /** The sentences Obeya says without a model in `language`, which are spoken once. */
 const fixedLines = (language: Language) => {
   const l = MESSAGES[language].converse;
-  return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.agreed, l.left, l.undone, l.nothingToUndo, l.which, l.again, l.failed, l.limit];
+  return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.toAgentWith(1), l.toObeyaWith(1), l.agreed, l.left, l.undone, l.nothingToUndo, l.which, l.again, l.failed, l.limit];
 };
 /** Those spoken ahead, as the conversation starts or the owner turns to the language. */
 const aheadLines = (language: Language) => {
   const l = MESSAGES[language].converse;
-  return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.agreed, l.left, l.undone];
+  return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.toAgentWith(1), l.toObeyaWith(1), l.agreed, l.left, l.undone];
 };
 
 /** One owner's conversation on one canvas, as long as the page holds its stream open. */
@@ -266,6 +292,11 @@ export class Conversation implements Listener {
   private known = new Map<string, string>();
   /** The cards whose agents the owner told something aloud, each with the last line of its log then: what they answer is told. */
   private asked = new Map<string, number>();
+  /** The field the page reads now, what its screenshots show (null: not known), and the field as the answerer last read it. */
+  private field: Drafted | null = null;
+  private shots = new Map<string, string | null>();
+  private describing = new Map<string, Promise<void>>();
+  private fielded = '';
   /** Waiting for the owner to stop speaking. */
   private waiters: (() => void)[] = [];
   private ends: (() => void)[] = [];
@@ -420,7 +451,36 @@ export class Conversation implements Listener {
       if (this.confirm && this.played >= this.confirm.clip && this.confirm.due === Infinity) this.lapse();
     }
     else if (s.type === 'sounded') this.sounded(s.turn, s.ms);
+    else if (s.type === 'field') return this.setField(s.field);
     this.pump();
+  }
+
+  /**
+   * What stands in the field now, as the page tells it whenever it changes: its new screenshots are
+   * described at once, so that the owner's words seldom wait for it.
+   */
+  private setField(f: unknown) {
+    this.field = drafted(f, (id) => !!this.c.images.path(id));
+    for (const id of this.field?.images ?? []) {
+      if (this.describing.has(id)) continue;
+      const describe = this.o.describe ?? ((x: string) => this.c.describeShot(x));
+      this.describing.set(
+        id,
+        describe(id)
+          .catch((e: unknown) => (console.error(`conversation on ${this.c.id}: describing a screenshot:`, messageOf(e)), null))
+          .then((d) => void this.shots.set(id, d)),
+      );
+    }
+  }
+
+  /** Until the screenshots in the field are described, or so long that they stay unknown. */
+  private async described() {
+    const until = Date.now() + DESCRIBED_MS;
+    for (;;) {
+      const pending = (this.field?.images ?? []).filter((id) => !this.shots.has(id)).map((id) => this.describing.get(id)!);
+      if (!pending.length || Date.now() >= until || this.closed) return;
+      await Promise.race([Promise.all(pending), Bun.sleep(until - Date.now())]);
+    }
   }
 
   /** The owner heard the first of turn `n` `ms` after their last word: logged, and told to the answerer when asked how fast it is. */
@@ -639,7 +699,10 @@ export class Conversation implements Listener {
 
   /** Says that the Coordinator takes the owner's words on, and ends the turn: its answer follows by itself. */
   private async holdOn(t: Turn) {
-    void this.say(t, this.lines.toObeya, true, true);
+    const shots = t.took?.images.length ?? 0;
+    // with screenshots it says that they went along, also after "One moment."
+    if (shots) void this.say(t, this.lines.toObeyaWith(shots));
+    else void this.say(t, this.lines.toObeya, true, true);
     await this.finish(t);
   }
 
@@ -675,9 +738,12 @@ export class Conversation implements Listener {
     }
     if (draft) await this.mayAsk(draft);
     if (t.cancelled || this.closed) return;
+    // where a screenshot lies in the field, the answerer reads what it shows before it decides
+    await this.described();
+    if (t.cancelled || this.closed) return;
     await this.answer(
       t,
-      () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says ${this.saidIn(t)}: ${t.text}`,
+      () => `${this.context(t.focus, t)}${this.takeNote()}${note}The owner says ${this.saidIn(t)}: ${t.text}`,
       (r) => {
         if (draft) {
           draft.route = r;
@@ -732,11 +798,12 @@ export class Conversation implements Listener {
     if (r.to !== 'none' && r.to !== 'wait') this.turnTo(t.language);
     const open = t.focus.card ? this.c.board.item(t.focus.card) : undefined;
     if (r.to === 'say') return true;
+    if (r.to === 'agent' || r.to === 'obeya' || r.to === 'ask') this.takeFromField(t, r);
     if (r.to === 'ask') {
       // a question for the Coordinator: what the answerer wrote after the tag is spoken meanwhile, and its answer once it comes
       t.out = true;
       t.written = false;
-      this.send({ type: 'sent', turn: t.n });
+      this.send({ type: 'sent', turn: t.n, ...this.shotsSent(t) });
       void this.command(t, true);
       return true;
     }
@@ -770,7 +837,7 @@ export class Conversation implements Listener {
       t.written = false;
       if (r.to === 'agent' && open && agentListens(open)) this.tellAgent(t, open);
       else {
-        this.send({ type: 'sent', turn: t.n });
+        this.send({ type: 'sent', turn: t.n, ...this.shotsSent(t) });
         void this.command(t);
         t.go();
         await this.holdOn(t);
@@ -785,10 +852,12 @@ export class Conversation implements Listener {
     this.news = this.news.filter((e) => e.card !== card.id);
     const before = this.c.board.events(card.id).at(-1)?.id ?? 0;
     this.asked.set(card.id, before);
+    const { took } = t;
     try {
-      this.c.tell(card.id, t.text, [], true, undefined, undefined, true);
+      this.c.tell(card.id, this.words(t), took?.images ?? [], true, typeof took?.quote?.to === 'number' ? took.quote.to : undefined, undefined, true);
     } catch (e) {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
+      this.giveBack(t, true);
       return void this.finish(t, this.lines.failed);
     }
     const mine = this.c.board.events(card.id).find((e) => e.id > before && e.author === 'owner')?.id;
@@ -798,12 +867,56 @@ export class Conversation implements Listener {
         if (mine === undefined || !this.c.board.events(card.id).some((e) => e.id === mine && e.unread)) return false;
         this.c.press(card.id, { action: 'unsay', id: mine });
         this.note += `[The owner took back what was passed on to the agent of “${card.title}”]\n`;
+        // what came from the field goes back into it
+        this.giveBack(t, false);
         return true;
       },
     };
     t.go();
-    this.send({ type: 'sent', turn: t.n, title: card.title });
-    void this.finish(t, this.lines.toAgent);
+    this.send({ type: 'sent', turn: t.n, title: card.title, ...this.shotsSent(t) });
+    const shots = took?.images.length ?? 0;
+    void this.finish(t, shots ? this.lines.toAgentWith(shots) : this.lines.toAgent);
+  }
+
+  /**
+   * What of the field goes with turn `t`'s words, as the answerer's tag names it (`take`), from the
+   * field as it read it: the page takes it out of the field.
+   */
+  private takeFromField(t: Turn, r: Route) {
+    const f = t.field;
+    const take = r.take;
+    if (!f || !take) return;
+    const images = take.shots.flatMap((n) => f.images[n - 1] ?? []);
+    const text = take.text && f.text.trim() ? f.text.trim() : undefined;
+    const quote = take.quote ? f.quote : undefined;
+    if (!images.length && !text && !quote) return;
+    t.took = { key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote } : {}) };
+    this.send({ type: 'took', turn: t.n, key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote: true as const } : {}) });
+    // the answerer reads the field anew with the next words: what went is no longer in it
+    this.field = this.field?.key === f.key ? withoutTaken(this.field, t.took) : this.field;
+  }
+
+  /** The words that go on for turn `t`: those typed in the field before the spoken ones, where they went along. */
+  private words(t: Turn): string {
+    const typed = t.took?.text;
+    return typed ? `${typed}${/\n/.test(typed) ? '\n\n' : ' '}${t.text}` : t.text;
+  }
+
+  /** How many screenshots went with turn `t`'s words, for the page to show. */
+  private shotsSent(t: Turn): { shots?: number } {
+    const n = t.took?.images.length ?? 0;
+    return n ? { shots: n } : {};
+  }
+
+  /**
+   * What turn `t` took from the field goes back into it: with all its words where they were refused
+   * (`refused`), with the typed ones alone where the owner took them back.
+   */
+  private giveBack(t: Turn, refused: boolean) {
+    const { took } = t;
+    if (!took) return;
+    const text = refused ? this.words(t) : took.text;
+    this.send({ type: 'back', turn: t.n, ...(text ? { text } : {}), ...(refused ? { spoken: true as const } : {}) });
   }
 
   /** Settles once the owner is not in the middle of something. */
@@ -1134,12 +1247,14 @@ export class Conversation implements Listener {
     this.o.hold?.(reading, true);
     const patience = setTimeout(read, PATIENCE_MS);
     try {
-      const heard = await commander.hear(t.text, t.focus, [], { aloud: true, ...(question ? { question: true as const } : {}) });
+      const { took } = t;
+      const heard = await commander.hear(this.words(t), t.focus, took?.images ?? [], { aloud: true, ...(question ? { question: true as const } : {}), ...(took?.quote ? { replyTo: took.quote.to } : {}) });
       // that it looks the answer up only bridges the wait, which was bridged as the words went on
       if (heard.looksUp && !this.closed) this.unsaid(heard, heard.talk);
       else commander.announce(heard, t.focus.card && this.c.board.item(t.focus.card) ? t.focus.card : undefined, heard.talk, true);
     } catch (e) {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
+      this.giveBack(t, true);
       this.replies.push({ begin: () => void this.finish(this.begin(), this.lines.failed) });
     } finally {
       this.pump();
@@ -1258,7 +1373,7 @@ export class Conversation implements Listener {
   }
 
   /** The cards, where they changed since the answerer last heard of them, and the card in view, with its text where that changed. */
-  private context(focus: Focus): string {
+  private context(focus: Focus, t?: Turn): string {
     const cards = this.c.commander.digest().join('\n');
     const open = focus.card ? this.c.board.item(focus.card) : undefined;
     const now = new Date().toLocaleTimeString(this.language, { hour: '2-digit', minute: '2-digit' });
@@ -1268,7 +1383,24 @@ export class Conversation implements Listener {
     const text = open ? `[The open card, ${cardTag(open.number)} “${open.title}”:\n${this.textOf(open, GLANCE)}]\n` : '';
     const glance = text === this.glanced ? '' : text;
     if (text) this.glanced = text;
-    return `${news}${glance}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
+    // the field as it reads it with these words, where it changed
+    if (t) t.field = this.field;
+    const field = this.fieldNote();
+    const fieldNews = field === this.fielded ? '' : field || '[The owner\'s field is empty now]\n';
+    this.fielded = field;
+    return `${news}${glance}${fieldNews}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
+  }
+
+  /** The field as the answerer reads it (`fieldNote`), with what its screenshots show. */
+  private fieldNote(): string {
+    const f = this.field;
+    if (!f) return '';
+    return fieldNote({
+      where: f.key.startsWith('card:') ? 'card' : f.key === 'mic' ? 'mic' : 'obeya',
+      shots: f.images.map((id) => this.shots.get(id) ?? null),
+      ...(f.text.trim() ? { text: f.text } : {}),
+      ...(f.quote ? { quote: f.quote } : {}),
+    });
   }
 
   /** How fast the last answers came, as measured: what the answerer is sent when asked how fast it is (`@speed`), not with every message. */
@@ -1315,11 +1447,11 @@ export class Conversation implements Listener {
     const cards = this.c.commander.digest().join('\n');
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     // and the open card's text as last sent: the backend that takes over did not hear it, and it is not sent again while it stays the same
-    return `[The cards now:\n${cards || '(none)'}]\n${this.glanced}${recent}`;
+    return `[The cards now:\n${cards || '(none)'}]\n${this.glanced}${this.fielded}${recent}`;
   }
 
   private warm(answerer: Talker) {
-    this.cards = this.glanced = '';
+    this.cards = this.glanced = this.fielded = '';
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     return answerer.ask(this, () => `${this.context({})}${recent}[The conversation ${recent ? 'goes on' : 'begins'}. Reply with "@none".]`);
   }
@@ -1331,7 +1463,7 @@ export class Conversation implements Listener {
       this.answerer = this.fresh;
       this.fresh = undefined;
       // the old one may have heard of cards since
-      this.cards = this.glanced = '';
+      this.cards = this.glanced = this.fielded = '';
     }
     if (this.warming || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
     const next = (this.warming = this.c.answerer((self) => answererPrompt(this.language, self), () => this.fallbackSeed()));
@@ -1410,6 +1542,49 @@ export class Conversation implements Listener {
     if (this.ready && !this.closed && !this.busy && this.played >= this.clips) (this.replies.shift() ?? this.news.shift())?.begin();
     this.hold();
   }
+}
+
+/** The field as the page told it, checked: `known` says which screenshots there are. */
+function drafted(f: unknown, known: (id: string) => boolean): Drafted | null {
+  if (!f || typeof f !== 'object') return null;
+  const x = f as Record<string, unknown>;
+  if (typeof x.key !== 'string') return null;
+  const images = Array.isArray(x.images) ? x.images.filter((i): i is string => typeof i === 'string' && known(i)) : [];
+  const text = typeof x.text === 'string' ? x.text : '';
+  const q = x.quote as Record<string, unknown> | undefined;
+  const to = q && (typeof q.to === 'number' || (typeof q.to === 'object' && q.to && typeof (q.to as { talk?: unknown }).talk === 'number')) ? (q.to as NonNullable<Drafted['quote']>['to']) : undefined;
+  const quote = q && to !== undefined && typeof q.text === 'string' ? { to, by: typeof q.by === 'string' ? q.by : '', text: q.text } : undefined;
+  if (!images.length && !text.trim() && !quote) return null;
+  return { key: x.key, text, images, ...(quote ? { quote } : {}) };
+}
+
+/** The field without what went with the words. */
+function withoutTaken(f: Drafted, took: Took): Drafted | null {
+  const images = f.images.filter((id) => !took.images.includes(id));
+  const text = took.text && f.text.trim() === took.text ? '' : f.text;
+  const rest = { key: f.key, text, images, ...(f.quote && !took.quote ? { quote: f.quote } : {}) };
+  return images.length || text.trim() || rest.quote ? rest : null;
+}
+
+/** The field as the answerer reads it, for `converse-routes`'s cases too: where it is, what its screenshots show (null: not known), the typed words, the quote. */
+export interface FieldView {
+  where: 'card' | 'obeya' | 'mic';
+  shots: (string | null)[];
+  text?: string;
+  quote?: { by: string; text: string };
+}
+
+/** What the answerer reads of the owner's field (empty for none). */
+export function fieldNote(f: FieldView): string {
+  const where = f.where === 'card' ? 'the field of the open card' : f.where === 'obeya' ? "the field of Obeya's side panel" : 'beside the microphone';
+  const by = (b: string) => (b === 'owner' ? 'the owner' : b === 'coordinator' || b === 'obeya' ? 'Obeya' : "the card's agent");
+  const lines = [
+    ...f.shots.map((d, i) => `Screenshot ${i + 1}: ${d ? oneLine(d) : UNKNOWN_SHOT}`),
+    ...(f.text?.trim() ? [`Typed words: “${clip(oneLine(f.text), FIELD_TEXT)}”`] : []),
+    ...(f.quote ? [`Quoted message, which they reply to, by ${by(f.quote.by)}: “${clip(oneLine(f.quote.text), FIELD_TEXT)}”`] : []),
+  ];
+  if (!lines.length) return '';
+  return `[The owner's field (what they put ${where} and have not sent; it goes along only where you take it with the tag, else it stays there):\n${lines.join('\n')}]\n`;
 }
 
 /** Wakes what waits on draft `d` to ask the answerer. */

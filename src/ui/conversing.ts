@@ -3,8 +3,10 @@
 // by sentence (player.ts). The owner speaking stops it at once: it goes on after a cough, and is gone
 // after words. While the owner dictates or a video plays, the conversation does not listen.
 
-import type { AnsweredBy, ConverseEvent, ConverseSignal } from '../core/converse';
+import type { AnsweredBy, ConverseEvent, ConverseSignal, Drafted } from '../core/converse';
 import { api, type Where } from './api';
+import { type Draft, draftOf, putBack, updateDraft } from './draft';
+import { type Reply, replyOn, setReply } from './reply';
 import { DRAFT_MS, type Ear, EchoGate, FAST_PAUSE_MS, loudness, openEar, PAUSE_MS, RATE, Utterances } from './ear';
 import { Player } from './player';
 import { wav } from './recorder';
@@ -29,6 +31,8 @@ export interface Line {
   to?: string | null;
   /** The model that wrote Obeya's answer, where one did. */
   by?: AnsweredBy;
+  /** How many screenshots of the field went with the words. */
+  shots?: number;
 }
 
 /** Why it is over: the server's word for it, or the microphone was not to be had. */
@@ -72,7 +76,7 @@ export function after(v: View, e: ConverseEvent): View {
       // not meant for Obeya: it does not stay on the screen either
       return e.turn === undefined ? v : { ...v, lines: v.lines.filter((l) => l.turn !== e.turn) };
     case 'sent':
-      return { ...v, lines: v.lines.map((l) => (l.who === 'you' && l.turn === e.turn ? { ...l, to: e.title ?? null } : l)) };
+      return { ...v, lines: v.lines.map((l) => (l.who === 'you' && l.turn === e.turn ? { ...l, to: e.title ?? null, ...(e.shots ? { shots: e.shots } : {}) } : l)) };
     case 'confirm':
       return { ...v, question: e.question };
     case 'audio': {
@@ -117,6 +121,9 @@ export class Conversing {
   private bridging?: { turn: number; timer: ReturnType<typeof setTimeout> };
   /** The turn in which "One moment." was said: what of it only bridges the wait goes unsaid. */
   private bridged = 0;
+  /** The field's draft as the server last heard of it (`syncField`), and what the last turns took from fields, for what goes back. */
+  private fielded: { key: string | null; draft?: Draft; told: string } = { key: null, told: 'null' };
+  private took = new Map<number, { key: string; images: string[]; text?: string; reply?: Reply }>();
 
   constructor(
     /** The canvas it speaks about. */
@@ -127,6 +134,8 @@ export class Conversing {
     private level: (n: number) => void,
     /** Opens the card the owner asked to see (its id); null closes the open one. */
     private opens: (card: string | null) => void = () => {},
+    /** The draft whose field the owner's words would go out with by push-to-talk (`fieldOrMic`): the answerer decides what of it goes with them. */
+    private field: () => string | null = () => null,
   ) {
     this.player = new Player(
       (clip, at) => {
@@ -159,7 +168,7 @@ export class Conversing {
   }
 
   /** Another view of the page takes it over (the canvas's view mounts anew with each canvas). */
-  bind(o: { where: () => Where; show: (v: View) => void; level: (n: number) => void; opens: (card: string | null) => void }) {
+  bind(o: { where: () => Where; show: (v: View) => void; level: (n: number) => void; opens: (card: string | null) => void; field: () => string | null }) {
     Object.assign(this, o);
     this.show(this.view);
   }
@@ -238,6 +247,47 @@ export class Conversing {
     }
   }
 
+  /**
+   * Tells the server what stands in the field now, where that changed since it last heard: its
+   * screenshots are described as soon as they are there, before the owner speaks.
+   */
+  private syncField() {
+    if (!this.ready) return;
+    const key = this.field();
+    const draft = key ? draftOf(key) : undefined;
+    if (key === this.fielded.key && draft === this.fielded.draft) return;
+    const field: Drafted | null =
+      key && draft && (draft.text.trim() || draft.images.length || draft.reply)
+        ? { key, text: draft.text, images: draft.images, ...(draft.reply ? { quote: { to: draft.reply.to, by: draft.reply.quote.by, text: draft.reply.quote.text } } : {}) }
+        : null;
+    const told = JSON.stringify(field);
+    const changed = told !== this.fielded.told;
+    this.fielded = { key, ...(draft ? { draft } : {}), told };
+    if (changed) this.signal({ type: 'field', field });
+  }
+
+  /** What turn `turn` took from a field leaves it, as push-to-talk takes what it sends. */
+  private takeOut(e: ConverseEvent & { type: 'took' }) {
+    const reply = e.quote ? (replyOn(e.key) ?? undefined) : undefined;
+    this.took.set(e.turn, { key: e.key, images: e.images, ...(e.text ? { text: e.text } : {}), ...(reply ? { reply } : {}) });
+    for (const old of this.took.keys()) if (this.took.size > 20) this.took.delete(old);
+    updateDraft(e.key, (d) => ({
+      images: d.images.filter((id) => !e.images.includes(id)),
+      // the typed words went: what was typed since stays
+      ...(e.text && d.text.trim().startsWith(e.text) ? { text: d.text.trim().slice(e.text.length).trimStart() } : {}),
+    }));
+    if (reply) setReply(e.key, null);
+  }
+
+  /** What turn `turn` took from a field goes back into it, before what was put there since. */
+  private putBack(e: ConverseEvent & { type: 'back' }) {
+    const took = this.took.get(e.turn);
+    if (!took) return;
+    this.took.delete(e.turn);
+    putBack(took.key, e.text ?? '', took.images, !!e.spoken);
+    if (took.reply && !replyOn(took.key)) setReply(took.key, took.reply);
+  }
+
   private signal(s: ConverseSignal) {
     if (!this.ready) return;
     const { id } = this;
@@ -307,6 +357,8 @@ export class Conversing {
   private async converse() {
     this.id = crypto.randomUUID();
     this.stream = new AbortController();
+    // a new conversation hears of the field anew
+    this.fielded = { key: null, told: 'null' };
     this.telling = Promise.resolve();
     const res = await api.converse(this.id, AbortSignal.any([this.abort.signal, this.stream.signal]));
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -345,6 +397,7 @@ export class Conversing {
       this.quiet = false;
       this.greeted = true;
       this.set(after(this.view, e));
+      this.syncField();
       if (this.held) this.signal({ type: 'speaking' });
       // a page opened anew makes no sound before a click, and then hears nothing either
       if (this.player.ctx.state !== 'running' || this.ear!.ctx.state !== 'running') {
@@ -355,6 +408,8 @@ export class Conversing {
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }
     if (e.type === 'open') return this.opens(e.card);
+    if (e.type === 'took') return this.takeOut(e);
+    if (e.type === 'back') return this.putBack(e);
     if (e.type === 'bridge') {
       this.bridge = undefined;
       const buffer = e.wav ? await this.player.decode(e.wav).catch(() => null) : null;
@@ -424,6 +479,8 @@ export class Conversing {
     if (++this.frames % 8 === 0) {
       const video = sounding();
       if (video !== this.video) this.hold(() => (this.video = video));
+      // something pasted into the field, or another card opened with its own
+      this.syncField();
     }
     if (this.held) return;
     this.level(Math.min(1, loud * 12));
@@ -454,6 +511,8 @@ export class Conversing {
 
   /** Sends what was said so far, for Obeya to begin on the answer. */
   private say(frames: Float32Array[], length: number) {
+    // the words go with the field as it stands as they were said
+    this.syncField();
     const ended = performance.now() - DRAFT_MS;
     const [id, draft, audio, where, { over, heard }] = [this.id, ++this.drafts, wav(frames, RATE), this.where(), this.cutInto];
     this.tell(id, (signal) => api.converseSay(id, draft, audio, where, { ended: performance.now() - ended, length, heard, ...(over ? { over } : {}) }, signal));
