@@ -31,7 +31,7 @@ export type ConverseEvent =
    * What of the field `key` went on with the words of turn `turn`: the page takes it out of the field
    * (the screenshots `images`, the typed `text`, the quote), as push-to-talk does.
    */
-  | { type: 'took'; turn: number; key: string; images: string[]; text?: string; quote?: true }
+  | { type: 'took'; turn: number; key: string; images: string[]; text?: string; quote?: number | TalkRef }
   /**
    * What turn `turn` took from the field goes back into it: the words were refused (`text`: all of
    * them, spoken, as push-to-talk gives them back), or taken back before anybody read them (`text`:
@@ -125,8 +125,9 @@ export interface Route {
 /** The routes that pass the owner's words on, and with them what of the field they take. */
 const TAKERS: Route['to'][] = ['agent', 'obeya', 'ask'];
 
-/** What the brackets after a tag name: "1 2 text quote", "screenshot 1, typed text". */
-function takeOf(inside: string): Take | undefined {
+/** What the brackets after a tag name: "1 2 text quote", "screenshot 1, typed text"; null where they hold other words (a remark of the answerer's). */
+function takeOf(inside: string): Take | undefined | null {
+  if (inside.replace(/\b(screenshots?|shots?|nos?|and|with|text|typed|quote|quoted|reply|none|nothing)\b|#|\d+|[\s,;.+&]/gi, '')) return null;
   const shots = [...new Set((inside.match(/\d+/g) ?? []).map(Number).filter((n) => n > 0))];
   const text = /\b(text|typed)\b/i.test(inside);
   const quote = /\b(quote|quoted|reply)\b/i.test(inside);
@@ -152,10 +153,11 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
     const to = m[1]!.toLowerCase() as Route['to'];
     const after = s.slice(m[0].length);
     // what of the field goes with the words, in brackets: the route is known once they close
-    const bracket = TAKERS.includes(to) ? /^[[(]([^\])]*)([\])])?/.exec(after) : null;
+    const bracket = TAKERS.includes(to) ? /^\[([^\]]*)(\])?/.exec(after) : null;
     if (!bracket) return { route: { to }, rest: after };
     if (!bracket[2] && !whole) return null;
     const take = takeOf(bracket[1]!);
+    if (take === null) return { route: { to }, rest: after };
     return { route: { to, ...(take ? { take } : {}) }, rest: after.slice(bracket[0].length).replace(/^[\s:—-]+/, '') };
   }
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;

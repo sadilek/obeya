@@ -473,11 +473,11 @@ export class Conversation implements Listener {
     }
   }
 
-  /** Until the screenshots in the field are described, or so long that they stay unknown. */
-  private async described() {
+  /** Until the screenshots in turn `t`'s field are described, or so long that they stay unknown. */
+  private async described(t: Turn) {
     const until = Date.now() + DESCRIBED_MS;
     for (;;) {
-      const pending = (this.field?.images ?? []).filter((id) => !this.shots.has(id)).map((id) => this.describing.get(id)!);
+      const pending = (t.field?.images ?? []).filter((id) => !this.shots.has(id)).map((id) => this.describing.get(id)!);
       if (!pending.length || Date.now() >= until || this.closed) return;
       await Promise.race([Promise.all(pending), Bun.sleep(until - Date.now())]);
     }
@@ -561,6 +561,8 @@ export class Conversation implements Listener {
     }
     const t = (draft.made = this.make(text, focus, ended, began, how.heard ?? 0));
     t.marks.heard = heardAt;
+    // the field as it stood when they spoke, the page having told it before their words; another card's is not theirs
+    t.field = this.field && fieldOf(this.field, focus) ? this.field : null;
     if (goesOn) t.before = before;
     const told = writtenIn(text);
     if (told) t.language = told;
@@ -739,7 +741,7 @@ export class Conversation implements Listener {
     if (draft) await this.mayAsk(draft);
     if (t.cancelled || this.closed) return;
     // where a screenshot lies in the field, the answerer reads what it shows before it decides
-    await this.described();
+    await this.described(t);
     if (t.cancelled || this.closed) return;
     await this.answer(
       t,
@@ -891,7 +893,7 @@ export class Conversation implements Listener {
     const quote = take.quote ? f.quote : undefined;
     if (!images.length && !text && !quote) return;
     t.took = { key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote } : {}) };
-    this.send({ type: 'took', turn: t.n, key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote: true as const } : {}) });
+    this.send({ type: 'took', turn: t.n, key: f.key, images, ...(text ? { text } : {}), ...(quote ? { quote: quote.to } : {}) });
     // the answerer reads the field anew with the next words: what went is no longer in it
     this.field = this.field?.key === f.key ? withoutTaken(this.field, t.took) : this.field;
   }
@@ -1384,16 +1386,14 @@ export class Conversation implements Listener {
     const glance = text === this.glanced ? '' : text;
     if (text) this.glanced = text;
     // the field as it reads it with these words, where it changed
-    if (t) t.field = this.field;
-    const field = this.fieldNote();
+    const field = this.fieldNote(t ? (t.field ?? null) : this.field);
     const fieldNews = field === this.fielded ? '' : field || '[The owner\'s field is empty now]\n';
     this.fielded = field;
     return `${news}${glance}${fieldNews}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
   }
 
   /** The field as the answerer reads it (`fieldNote`), with what its screenshots show. */
-  private fieldNote(): string {
-    const f = this.field;
+  private fieldNote(f: Drafted | null): string {
     if (!f) return '';
     return fieldNote({
       where: f.key.startsWith('card:') ? 'card' : f.key === 'mic' ? 'mic' : 'obeya',
@@ -1557,6 +1557,9 @@ function drafted(f: unknown, known: (id: string) => boolean): Drafted | null {
   if (!images.length && !text.trim() && !quote) return null;
   return { key: x.key, text, images, ...(quote ? { quote } : {}) };
 }
+
+/** Whether field `f` is the one words said with `focus` go with: the open card's, or with none open Obeya's or the microphone's. */
+const fieldOf = (f: Drafted, focus: Focus) => (focus.card ? f.key === `card:${focus.card}` : !f.key.startsWith('card:'));
 
 /** The field without what went with the words. */
 function withoutTaken(f: Drafted, took: Took): Drafted | null {

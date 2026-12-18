@@ -268,7 +268,9 @@ export class Conversing {
 
   /** What turn `turn` took from a field leaves it, as push-to-talk takes what it sends. */
   private takeOut(e: ConverseEvent & { type: 'took' }) {
-    const reply = e.quote ? (replyOn(e.key) ?? undefined) : undefined;
+    // the quote that went, not one the owner put in its place since
+    const quoted = replyOn(e.key);
+    const reply = e.quote !== undefined && quoted && JSON.stringify(quoted.to) === JSON.stringify(e.quote) ? quoted : undefined;
     this.took.set(e.turn, { key: e.key, images: e.images, ...(e.text ? { text: e.text } : {}), ...(reply ? { reply } : {}) });
     for (const old of this.took.keys()) if (this.took.size > 20) this.took.delete(old);
     updateDraft(e.key, (d) => ({

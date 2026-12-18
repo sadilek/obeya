@@ -33,7 +33,10 @@ test('a tag that passes words on names in brackets what of the field goes with t
   expect(routeOf('@agent [1', false)).toBeNull();
   expect(routeOf('@obeya [2 text]', false)).toEqual({ route: { to: 'obeya', take: { shots: [2], text: true } }, rest: '' });
   expect(routeOf('@ask [screenshot 1, quote] Let me look at it.', false)).toEqual({ route: { to: 'ask', take: { shots: [1], quote: true } }, rest: 'Let me look at it.' });
-  expect(routeOf('@agent (1, 2)', true)).toEqual({ route: { to: 'agent', take: { shots: [1, 2] } }, rest: '' });
+  expect(routeOf('@agent [screenshots 1 and 2]', true)).toEqual({ route: { to: 'agent', take: { shots: [1, 2] } }, rest: '' });
+  // brackets with other words are no choice: nothing of the field goes
+  expect(routeOf('@ask [I see 2 errors in the text] Let me check.', true)).toEqual({ route: { to: 'ask' }, rest: '[I see 2 errors in the text] Let me check.' });
+  expect(routeOf('@ask (1) Let me check.', true)).toEqual({ route: { to: 'ask' }, rest: '(1) Let me check.' });
   // nothing in them takes nothing; other tags take nothing
   expect(routeOf('@agent []', true)).toEqual({ route: { to: 'agent' }, rest: '' });
   expect(routeOf('@say [1] It shows the login.', true)).toEqual({ route: { to: 'say' }, rest: '[1] It shows the login.' });

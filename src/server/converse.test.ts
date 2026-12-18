@@ -947,6 +947,20 @@ describe('screenshots in the field', () => {
     expect(asking.images[n]).toEqual([canvas.images.path(b)!]);
   });
 
+  test('the field of another card than the one the words were said on goes with none of them', async () => {
+    const c = await working('CSV export');
+    const other = await working('Login fix');
+    const a = shot();
+    shown.set(a, 'A spreadsheet with all values in one column.');
+    const page = await converse({ describe: describe_ });
+    await field(page, { key: `card:${other.id}`, images: [a] });
+    await page.say('Look at this.', { card: c.id });
+    expect(await asked(2)).not.toContain('Screenshot 1');
+    write('@agent [1]');
+    await page.says('Passed on.');
+    expect(page.of('took')).toEqual([]);
+  });
+
   test('what went to the agent comes back into the field where it was refused, or taken back', async () => {
     const c = await working('CSV export');
     const a = shot();
@@ -1126,7 +1140,7 @@ describe('the routing eval, through the fake answerer', () => {
     const take = t ? ` [${[...t.shots, ...(t.text ? ['text'] : []), ...(t.quote ? ['quote'] : [])].join(' ')}]` : '';
     write(route.reply(ids[c.card ?? 'login'].number).replace(/^(@\w+)/, `$1${take}`));
     await route.went(page, c, ids);
-    if (t) expect(page.of('took')).toEqual([expect.objectContaining({ images: t.shots.map((n) => shots[n - 1]![0]), ...(t.text ? { text: c.field!.text } : {}), ...(t.quote ? { quote: true } : {}) })]);
+    if (t) expect(page.of('took')).toEqual([expect.objectContaining({ images: t.shots.map((n) => shots[n - 1]![0]), ...(t.text ? { text: c.field!.text } : {}), ...(t.quote ? { quote: expect.any(Number) } : {}) })]);
     else expect(page.of('took')).toEqual([]);
   });
 });

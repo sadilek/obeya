@@ -39,25 +39,30 @@ function ask(runtime: AgentRuntime, file: string, ms: number): Promise<string | 
       resolve(result);
     };
     const timer = setTimeout(() => end(null), ms);
-    session = runtime.start(
-      {
-        cwd: tmpdir(),
-        system: SYSTEM,
-        harness: 'claude',
-        model: ANSWERER_MODEL,
-        tools: [],
-        // a short answer as fast as it comes, with no settings of any repository's
-        talker: true,
-        untrusted: true,
-        onEvent: (e) => {
-          if (e.type === 'delta') text += e.text;
-          else if (e.type === 'error') end(null);
-          else if (e.type === 'idle') end(text.trim() || null);
+    try {
+      session = runtime.start(
+        {
+          cwd: tmpdir(),
+          system: SYSTEM,
+          harness: 'claude',
+          model: ANSWERER_MODEL,
+          tools: [],
+          // a short answer as fast as it comes, with no settings of any repository's
+          talker: true,
+          untrusted: true,
+          onEvent: (e) => {
+            if (e.type === 'delta') text += e.text;
+            else if (e.type === 'error') end(null);
+            else if (e.type === 'idle') end(text.trim() || null);
+          },
         },
-      },
-      'Describe this screenshot.',
-      [file],
-    );
+        'Describe this screenshot.',
+        [file],
+      );
+    } catch {
+      // the harness did not start: not known, and asked for again later
+      return end(null);
+    }
     if (done) session.close();
   });
 }
