@@ -148,7 +148,8 @@ export function endGently(proc: Pick<Subprocess<'pipe', 'pipe', 'pipe'>, 'stdin'
 /** A helper process that stays up and answers JSON lines by id: `{id, …}` in, `{id, …}` or `{id, error}` out. */
 export class Sidecar {
   private proc: Subprocess<'pipe', 'pipe', 'inherit'> | null = null;
-  private pending = new Map<number, { resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+  private inflight: { id: number; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void } | null = null;
+  private queue: { job: Record<string, unknown>; background: boolean; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void }[] = [];
   private next = 1;
   /** Settles once the running process has loaded its model (`{"ready": true}`), or has ended before. */
   private loaded: Promise<void> = Promise.resolve();
@@ -171,18 +172,36 @@ export class Sidecar {
         if (!line.trim()) continue;
         const msg = JSON.parse(line) as { id?: number; error?: string; ready?: boolean };
         if (msg.ready) ready();
-        const job = msg.id !== undefined ? this.pending.get(msg.id) : undefined;
-        if (!job) continue;
-        this.pending.delete(msg.id!);
+        if (msg.id === undefined || !this.inflight || this.inflight.id !== msg.id) continue;
+        const job = this.inflight;
+        this.inflight = null;
         if (msg.error !== undefined) job.reject(new Error(msg.error));
         else job.resolve(msg);
+        this.pump();
       }
       // the sidecar died: fail what waits, the next request starts a new one
-      ended(new Error(`${this.name} sidecar exited (${await proc.exited})`));
-      for (const [, job] of this.pending) job.reject(new Error(`${this.name} sidecar exited`));
-      this.pending.clear();
+      const error = new Error(`${this.name} sidecar exited (${await proc.exited})`);
+      ended(error);
+      if (this.proc !== proc) return;
+      if (this.inflight) {
+        this.inflight.reject(new Error(`${this.name} sidecar exited`));
+        this.inflight = null;
+      }
+      for (const job of this.queue.splice(0)) job.reject(new Error(`${this.name} sidecar exited`));
     })();
     return proc;
+  }
+
+  private pump() {
+    if (this.inflight || !this.queue.length) return;
+    const proc = this.ensure();
+    // interactive voice requests jump ahead of background work (demo narration clips heard back)
+    const at = this.queue.findIndex((q) => !q.background);
+    const next = this.queue.splice(at >= 0 ? at : 0, 1)[0]!;
+    const id = this.next++;
+    this.inflight = { id, resolve: next.resolve, reject: next.reject };
+    proc.stdin.write(`${JSON.stringify({ id, ...next.job })}\n`);
+    proc.stdin.flush();
   }
 
   /** Starts the process if needed and waits until it has loaded its model. */
@@ -191,13 +210,11 @@ export class Sidecar {
     return this.loaded;
   }
 
-  request(job: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const proc = this.ensure();
-    const id = this.next++;
+  request(job: Record<string, unknown>, o: { background?: boolean } = {}): Promise<Record<string, unknown>> {
+    this.ensure();
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      proc.stdin.write(`${JSON.stringify({ id, ...job })}\n`);
-      proc.stdin.flush();
+      this.queue.push({ job, background: !!o.background, resolve, reject });
+      this.pump();
     });
   }
 
@@ -247,8 +264,8 @@ export class LocalTranscriber implements Transcriber {
    * A clip heard back for the times of its words (a walkthrough's sentence, walkthrough.ts): what was
    * heard in pieces, each with the second it starts at.
    */
-  async timed(audioPath: string, language: Language): Promise<[string, number][]> {
-    const { timed } = await this.sidecar.request({ path: audioPath, languages: [language], timed: true });
+  async timed(audioPath: string, language: Language, o: { background?: boolean } = {}): Promise<[string, number][]> {
+    const { timed } = await this.sidecar.request({ path: audioPath, languages: [language], timed: true }, o);
     return Array.isArray(timed) ? timed.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number') : [];
   }
 

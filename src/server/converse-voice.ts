@@ -42,7 +42,10 @@ export class KokoroSpeaker implements Speaker {
   /** A conversation wants it, or did a moment ago. */
   private wanted = false;
 
-  constructor(private home: string) {}
+  constructor(
+    private home: string,
+    private o: { threads?: number } = {},
+  ) {}
 
   async ready(language: Language, installing?: (mb: number) => void) {
     clearTimeout(this.resting);
@@ -69,7 +72,7 @@ export class KokoroSpeaker implements Speaker {
 
   private voice(language: Language): Sidecar {
     let voice = this.voices.get(language);
-    if (!voice) this.voices.set(language, (voice = new Sidecar('speech', () => converseServe(language, this.home))));
+    if (!voice) this.voices.set(language, (voice = new Sidecar('speech', () => converseServe(language, this.home, this.o.threads))));
     return voice;
   }
 

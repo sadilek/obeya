@@ -296,12 +296,13 @@ def main() -> None:
     ap.add_argument("--british", action="store_true", help="British English pronunciation (the b… voices)")
     ap.add_argument("--out", help="the WAV to write what stdin says into")
     ap.add_argument("--serve", action="store_true", help="stay loaded and speak line by line")
+    ap.add_argument("--threads", type=int, default=0, help="ONNX Runtime intra-op threads (0: default)")
     args = ap.parse_args()
     load = lambda threads: Kokoro(args.model, args.file, args.voice, revision=args.revision, language=args.language,
                                   british=args.british, threads=threads, voices=args.voices, tokenizer=args.tokenizer)
     if args.serve:
         # most of the cores, for somebody who waits: with 4 threads a sentence took twice as long as with 8, and 10 helps on 12+ core Macs
-        return serve(load(max(2, min(10, (os.cpu_count() or 4) - 2))), args.language)
+        return serve(load(args.threads or max(2, min(10, (os.cpu_count() or 4) - 2))), args.language)
     if not args.out:
         ap.error("--out or --serve is needed")
     voice = load(0)

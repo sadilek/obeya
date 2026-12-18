@@ -2,10 +2,12 @@
 
 import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { constants, getPriority, setPriority } from 'node:os';
 import { PassThrough } from 'node:stream';
+import { BACKGROUND_PRIORITY, backgroundArgv, NICE } from '../../plugin/lib/priority.ts';
+
+export { BACKGROUND_PRIORITY, backgroundArgv };
 
 /**
  * Whether a process Obeya starts and ends itself goes into a process group of its own (POSIX):
@@ -26,9 +28,6 @@ export const OWN_GROUP = process.platform !== 'win32';
  */
 export const AGENT_PRIORITY = process.platform === 'win32' ? constants.priority.PRIORITY_BELOW_NORMAL : 5;
 
-/** The `nice` program on macOS and Linux, null where there is none (and on Windows). */
-const NICE = process.platform === 'win32' ? null : (['/usr/bin/nice', '/bin/nice'].find((p) => existsSync(p)) ?? null);
-
 /**
  * `argv` as it starts at `AGENT_PRIORITY` from its first instruction on: through `nice` on macOS
  * and Linux. Lowered only once it runs, a shell had started its first commands already at normal
@@ -42,18 +41,18 @@ export function belowNormalArgv(argv: string[]): string[] {
 }
 
 /**
- * Lowers the process `pid` just started (through `belowNormalArgv`) where its start could not: on
- * Windows, which takes no priority at the start through Node's `spawn`, right as it was started,
- * before it starts anything itself (a process takes milliseconds to start there), so all it starts
- * inherits it; on Linux also its autogroup's, where the kernel has them: a process in a session of
- * its own (`OWN_GROUP`) is scheduled against the owner's browser as its session's autogroup, whose
- * nice its own does not change. A process it cannot lower runs as it is; `ended` says whether it
- * has ended by now, so that a change still waiting for its turn does not reach another process that
- * took its number.
+ * Lowers the process `pid` just started (through `belowNormalArgv` or `backgroundArgv`) where its
+ * start could not: on Windows, which takes no priority at the start through Node's `spawn`, right
+ * as it was started, before it starts anything itself (a process takes milliseconds to start there),
+ * so all it starts inherits it; on Linux also its autogroup's, where the kernel has them: a process
+ * in a session of its own (`OWN_GROUP`) is scheduled against the owner's browser as its session's
+ * autogroup, whose nice its own does not change. A process it cannot lower runs as it is; `ended`
+ * says whether it has ended by now, so that a change still waiting for its turn does not reach
+ * another process that took its number.
  */
-export function belowNormal(pid: number | undefined, ended: () => boolean = () => false) {
+export function belowNormal(pid: number | undefined, ended: () => boolean = () => false, target = AGENT_PRIORITY) {
   if (!pid) return;
-  const priority = Math.max(AGENT_PRIORITY, getPriority());
+  const priority = Math.max(target, getPriority());
   if (!NICE) {
     try {
       setPriority(pid, priority);

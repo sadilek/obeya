@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { HeldVoice } from '../../plugin/skills/demo/lib/voices.ts';
 import { endGently, lines, pythonSpawn } from './voice.ts';
+import { BACKGROUND_PRIORITY, backgroundArgv, belowNormal } from './spawn.ts';
 import { messageOf } from '../core/text';
 import { within } from '../core/late';
 
@@ -211,7 +212,8 @@ export class NarrationHost {
     const started = performance.now();
     let child: Running['child'];
     try {
-      child = Bun.spawn(argv, { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', ...pythonSpawn() });
+      child = Bun.spawn(backgroundArgv(argv), { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', ...pythonSpawn() });
+      belowNormal(child.pid, () => child.exitCode !== null, BACKGROUND_PRIORITY);
     } catch (e) {
       return { error: `the voice did not start: ${messageOf(e)}` };
     }

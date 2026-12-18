@@ -9,7 +9,6 @@
 // `node demo.ts --revoice en` narrates the rendered demo anew in another language (`revoice.ts`).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { Browser, Locator, Page } from 'playwright-core';
 import { assemble, frameList, GAP_SECONDS, holdRenderLock, type Mark, type Report, run } from './assemble.ts';
@@ -544,8 +543,8 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
     throw await failure('the end of the take', page, work, error, stillness);
   }
   await closeBrowser(browser);
-  // the encoding at normal priority: below it, a busy machine starved it for minutes
-  await prioritize(null, os.constants.priority.PRIORITY_NORMAL);
+  // restore the director's priority from before the take (below normal under a worker); ffmpeg itself runs with background priority
+  await prioritize(null, cast.before);
   const cut = cast.frames.find((f) => Math.round(f.width) !== viewport.width || Math.round(f.height) !== viewport.height);
   if (cut) console.warn(`screencast frames are ${Math.round(cut.width)}×${Math.round(cut.height)}, not ${viewport.width}×${viewport.height}: part of the page is missing`);
   const pixels = scale > 1 && cast.frames[0] ? frameWidth(cast.frames[0].file) : undefined;

@@ -504,9 +504,14 @@ The strip is read in gray before it is cut out: ffmpeg 6 cuts a 4:2:0 JPEG (as C
 frames) to even heights only, and the one-pixel row failed on every frame.
 
 During the take the recording browser's processes (its own, the GPU's, every renderer, again every
-few seconds for one that starts later) and the director run above normal priority, and the encoding
-after it at normal priority, so it gives way to another demo's take. Where raising a priority needs
-rights (Linux, macOS) the take runs at normal priority (see Decisions).
+few seconds for one that starts later) and the director run at normal priority when started below
+normal (under a worker on Windows, above all below-normal agents, builds and encoders without
+exceeding the owner's Obeya and conversation mode) or above normal when started at normal priority;
+after the take the director returns to its earlier priority, and ffmpeg and local voice synthesis
+run at background CPU priority (macOS `taskpolicy -c utility` and nice ≥ 5, Linux nice ≥ 10,
+Windows below-normal). Where raising a priority needs rights (Linux, macOS) the take runs at the
+priority it inherited (nice 5 under a worker, keeping 58 fps without clamping Chrome to utility QoS;
+see Decisions).
 
 #### Highlights
 
@@ -974,14 +979,17 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   JPEGs: encoded as they came (full range, tagged as such), a phone's player that ignored the tag
   showed everything above 235 of 255 as white, and Obeya's light buttons (238) vanished on its white
   cards (251), while a laptop and any screenshot showed them.
-- **The take runs above normal priority** (2026-10-30): on a busy machine (Windows, agents and
-  builds on every core) the page still painted 60 frames a second, but the screencast delivered as
-  few as 8: the copying, encoding and handing over of its frames waited for the CPU, and the video
-  stuttered. Above normal priority it delivered 55 to 60 under the same load; high priority did no
-  better. Rejected: acknowledging a frame before writing it, and a lower JPEG quality, which changed
-  nothing measurable; rendering on a virtual clock, which would decouple the page from the live app
-  and the agents it shows; encoding below normal priority, which a busy machine starved for over
-  ten minutes.
+- **The take outranks background work, while encoding and synthesis yield to the owner** (2026-10-30,
+  updated 2026-12-18): on a busy Windows machine the page painted 60 frames a second while the
+  screencast delivered as few as 8 when its copying and encoding competed with agents at the same
+  priority; raising the take above them delivered 55–60 fps. Since agents run below normal priority
+  (2026-12-08), a worker's take on Windows needs only normal priority to outrank them without
+  exceeding the owner's Obeya and conversation mode, and encoding and local voice synthesis run at
+  background priority (below normal on Windows, nice ≥ 10 on Linux, `taskpolicy -c utility` on
+  macOS) so they yield to both live voice and another take while sharing CPU fairly with other
+  background workers. On macOS, Chrome stays unclamped at nice 5 so screencasts hold 58 fps (see
+  Voice → Decisions). Rejected: acknowledging a frame before writing it, a lower JPEG quality, or a
+  virtual clock.
 - **A highlight ring takes only what can be seen** (2026-10-14): a ring around whole boxes took in
   a task message scrolled out of view and covered half the card.
 - **A held voice that stops answering fails its clip** (2026-10-21): one sat at 0 % CPU for 40

@@ -3,9 +3,9 @@
 //
 // Plain Node with type stripping, like the director.
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runBackgroundSync } from '../../../lib/priority.ts';
 import type { DemoSettings } from './settings.ts';
 import { ttsArgs, voiceSpec } from './voices.ts';
 
@@ -75,7 +75,7 @@ export function synthesize(says: string[], dir: string, settings: DemoSettings):
   console.log(`narration: ${says.length} clips, voice ${settings.voice}, language ${settings.language}`);
   const args = [...ttsArgs(spec), specFile, settings.language, jobsFile, dir];
   // tts.py's progress (the voice loading, waiting for the lock) shows as it happens.
-  const r = spawnSync('uv', args, { stdio: ['ignore', 'inherit', 'inherit'] });
+  const r = runBackgroundSync('uv', args, { stdio: ['ignore', 'inherit', 'inherit'] });
   if (r.status !== 0) throw new Error(`tts.py failed (${r.error?.message ?? r.status}); its output is above`);
   return (JSON.parse(fs.readFileSync(path.join(dir, 'tts.json'), 'utf8')) as { clips: Clip[] }).clips;
 }

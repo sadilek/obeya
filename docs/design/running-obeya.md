@@ -699,9 +699,11 @@ stop goes but without waiting for its workers:
   agent. A demo's take keeps it, since it has a page open, and a worker's checks do, since each
   calls its API or opens a page.
 
-Its log says why it ended, and the script's other commands repeat that, telling to stage afresh. It loads the speech recognition only for a recording (the owner pressed
-to speak) or a walkthrough that needs it, not ahead when the cursor goes into Obeya's field, as
-the owner's Obeya does.
+Its log says why it ended, and the script's other commands repeat that, telling to stage afresh. It
+starts at background CPU priority (macOS `taskpolicy -c utility` and nice ≥ 5, Linux nice ≥ 10 with
+autogroup lowered, Windows below-normal), caps its Kokoro speech synthesis at 4 threads, and loads
+the speech recognition only for a recording (the owner pressed to speak) or a walkthrough that needs
+it, not ahead when the cursor goes into Obeya's field, as the owner's Obeya does.
 
 A card it stages at work without a workspace (unless the stage gives it one) has, with idle
 workers, no session and none that could start: the owner's notes and Obeya's news for it wait as

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { runBackgroundSync } from '../../../lib/priority.ts';
 import { CLOCK, type Frame, onPaintTime, readClock } from './timeline.ts';
 
 /** A call into the recording page that takes longer has hung: the page answers never, and the render would wait forever. */
@@ -139,8 +140,13 @@ export async function startScreencast(ctx: BrowserContext, page: Page, dir: stri
     else if (now() - lastFrame > STALL_SECONDS) stall(new Error(`the recording page sent no frame for ${STALL_SECONDS} s: it hangs`));
   }, 1000);
   watch.unref();
+  // When already started below normal (a worker on Windows, where agents, builds, ffmpeg and
+  // scratch Obeyas also run below normal), normal priority puts the take above them without
+  // exceeding the owner's Obeya server and conversation mode.
+  const before = os.getPriority();
+  const level = before > os.constants.priority.PRIORITY_NORMAL ? os.constants.priority.PRIORITY_NORMAL : os.constants.priority.PRIORITY_ABOVE_NORMAL;
   // a renderer that starts later (another site in the page) is raised too
-  const raise = () => prioritize(ctx.browser(), os.constants.priority.PRIORITY_ABOVE_NORMAL);
+  const raise = () => prioritize(ctx.browser(), level);
   await raise();
   const raising = setInterval(raise, 5000);
   raising.unref();
@@ -160,6 +166,8 @@ export async function startScreencast(ctx: BrowserContext, page: Page, dir: stri
   });
   await answered(start, 'starting the screencast');
   return {
+    /** The director's priority before the take raised it, restored once the take ends. */
+    before,
     /** On the time they were painted once the screencast stops (`paintTimes`). */
     frames,
     /** Resolves once the screencast has sent its first frame. */
@@ -193,7 +201,7 @@ export function paintTimes(frames: Frame[], dir: string, size: { width: number; 
   const crop = `crop=w=${width}*${sx}:h=1:x=${CLOCK.left}*${sx}:y=${y}*${sy},scale=${width}:1:flags=neighbor`;
   // gray before the crop: ffmpeg 6 crops a 4:2:0 JPEG to even heights only, so a row of one pixel
   // failed every frame there and no frame was put on its paint time
-  const r = spawnSync(
+  const r = runBackgroundSync(
     'ffmpeg',
     ['-loglevel', 'error', '-f', 'image2', '-start_number', '0', '-i', path.join(dir, '%06d.jpg'), '-vf', `format=gray,${crop}`, '-f', 'rawvideo', 'pipe:1'],
     { maxBuffer: 1 << 30 },

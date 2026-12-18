@@ -641,6 +641,18 @@ The open card's text (about 1,200 characters) leaves Claude Haiku's first words 
 against 0.72 s without it, the mean of six questions); a look-up costs a second message, about 0.7 s
 more.
 
+Background demo work yields to the owner's conversation mode so that concurrent renders and scratch
+Obeyas do not slow speech recognition or Kokoro down: the held narration voice (`src/server/narration.ts`),
+scratch Obeyas (with Kokoro capped at 4 threads), and demo video encoding and local voice synthesis
+run at background CPU priority (macOS `taskpolicy -c utility` and nice ≥ 5, Linux nice ≥ 10 with
+autogroup lowered, Windows below-normal priority class), while the owner's Obeya and its voice
+sidecars stay at normal priority. Live voice input also jumps ahead of background demo clips queued
+for `/api/narration/hear` on the shared recognition sidecar. On an M4 Pro under concurrent `2× ffmpeg`
+(libx264 slow), two scratch voice instances (Parakeet and Kokoro) and a Chrome screencast (10 rounds
+each), this cuts median Parakeet + Kokoro time from 2.23 s (max 2.94 s; Parakeet 71 ms / max 614 ms,
+Kokoro 1.96 s / max 2.32 s) down to 0.28 s (max 0.39 s; Parakeet 44 ms / max 52 ms, Kokoro 234 ms /
+max 346 ms), matching idle speed (45 ms and 233 ms) while Chrome holds 58 fps.
+
 The other harnesses' small models, measured with three short questions each on an M4 Pro
 (2026-12-17, median to the first word after the first question): Codex Luna 0.75 s (Sol 2.8 s,
 Terra 2.5 s), Gemini Hydrogen 1.8 s (Neon 2.5 s, Carbon 8 s), Claude Haiku 0.90 s in the same run.
@@ -932,3 +944,14 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   than given to a model that sees images, so that every answerer can decide, the fast cloud models
   included; a description takes 2.7 to 3.6 s (four screenshots of the canvas, 2026-12-18), mostly
   done before the owner has finished speaking.
+- **Heavy demo and scratch work runs under `taskpolicy -c utility` on macOS, nice 10 on Linux, and
+  below-normal on Windows; workers and Chrome screencasts stay at nice 5** (2026-12-18): on an M4
+  Pro, `nice 5` alone still scheduled background `ffmpeg` and scratch-Obeya ONNX threads onto
+  performance cores, slowing Parakeet and Kokoro 5×–15× (up to 6.8 s to the first sound). Clamping
+  those heavy background jobs with `taskpolicy -c utility` keeps the owner's Parakeet and Kokoro at
+  idle speed (45 ms / 235 ms) with only ~1.5× overhead on `ffmpeg` and scratch voices, and works
+  inside macOS sandboxes. Rejected: `taskpolicy -b` (`PRIO_DARWIN_BG` fails with `EPERM` inside
+  sandboxes); `taskpolicy -c background` (slows `ffmpeg` and scratch voices ~17×, making
+  conversation-mode demos crawl); clamping all workers with `taskpolicy -c utility` (a QoS clamp is
+  irreversible for children and drops Chrome screencasts from 58 fps to 23–25 fps alone and 5.7 fps
+  under utility load, whereas leaving Chrome at nice 5 keeps 58 fps with negligible voice impact).

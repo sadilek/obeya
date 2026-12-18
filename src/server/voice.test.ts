@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
 import { pcm16Mono16k } from './said';
-import { listenBackend, LocalTranscriber, looping, silence, VoiceIn } from './voice';
+import { listenBackend, LocalTranscriber, looping, Sidecar, silence, VoiceIn } from './voice';
 import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE } from './voice-cloud';
 import { CHECK_CLIP, VoiceSetup } from './voice-setup';
 import { removeDir, silentWav } from './testing';
@@ -256,4 +256,39 @@ test('pcm16Mono16k slices raw PCM out of a 16 kHz mono 16-bit WAV and rejects ot
   expect(pcm16Mono16k(rate24)).toBeNull();
   // non-WAV bytes are rejected
   expect(pcm16Mono16k(new Uint8Array([0, 1, 2, 3]))).toBeNull();
+});
+
+test('Sidecar runs interactive requests ahead of queued background requests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-sidecar-prio-'));
+  try {
+    const script = join(dir, 'echo.ts');
+    writeFileSync(
+      script,
+      `
+      console.log(JSON.stringify({ ready: true }));
+      for await (const line of console) {
+        if (!line.trim()) continue;
+        const job = JSON.parse(line);
+        await Bun.sleep(40);
+        console.log(JSON.stringify({ id: job.id, tag: job.tag }));
+      }
+      `,
+    );
+    const sidecar = new Sidecar('test', () => [process.execPath, script]);
+    try {
+      await sidecar.ready();
+      const order: string[] = [];
+      const done = (p: Promise<Record<string, unknown>>) => p.then((m) => void order.push(String(m.tag)));
+      // first background job starts right away; second background waits; interactive jumps ahead of it
+      const first = done(sidecar.request({ tag: 'bg1' }, { background: true }));
+      const second = done(sidecar.request({ tag: 'bg2' }, { background: true }));
+      const live = done(sidecar.request({ tag: 'live' }));
+      await Promise.all([first, second, live]);
+      expect(order).toEqual(['bg1', 'live', 'bg2']);
+    } finally {
+      sidecar.stop();
+    }
+  } finally {
+    await removeDir(dir);
+  }
 });

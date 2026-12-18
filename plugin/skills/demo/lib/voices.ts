@@ -285,9 +285,9 @@ export function converseVoice(language: NarrationLanguage, home = obeyaHome()): 
 }
 
 /** The command that keeps the conversation mode's voice loaded and speaks line by line (`kokoro.py --serve`). */
-export function converseServe(language: NarrationLanguage, home = obeyaHome()): string[] {
+export function converseServe(language: NarrationLanguage, home = obeyaHome(), threads?: number): string[] {
   const head = [voicePython('kokoro', home), '-W', 'ignore', lib('kokoro.py')];
-  const tail = ['--language', language, '--serve'];
+  const tail = ['--language', language, '--serve', ...(threads ? ['--threads', String(threads)] : [])];
   if (language === 'en') return [...head, '--model', KOKORO_MODEL.repo, '--file', KOKORO_MODEL.file, '--voice', KOKORO_VOICE, ...tail];
   const { repo, revision, file, voices, voice } = KOKORO_GERMAN;
   return [...head, '--model', repo, '--revision', revision, '--file', file, '--voices', voices, '--voice', voice, '--tokenizer', KOKORO_MODEL.repo, ...tail];

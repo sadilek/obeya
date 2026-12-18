@@ -16,6 +16,7 @@ import { CONFIG_FILE } from '../../src/server/config';
 import { videoFacts } from '../../src/server/demo-files';
 import { loginLink, ownerApi, ownerHeaders } from '../../src/server/owner';
 import { mayRecordInto } from '../../src/server/replay';
+import { BACKGROUND_PRIORITY, backgroundArgv, belowNormal } from '../../src/server/spawn';
 import { ROOT, scratchDir, script, writeFiles } from '../common';
 import { waitUp } from '../wait-up';
 import { artifactDir, currentCheckout, foreignOwnerMessage, freed, ownerOf, pickPort, reserve, serverIn, type Staged, stop } from './process';
@@ -687,13 +688,14 @@ async function bringUp(dir: string, port: number, launch: Launch, whySlow = ''):
   const out = openSync(log, 'a');
   // not supervised: a scratch Obeya restarts itself only when asked to
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'OBEYA_SUPERVISED')), ...launch.env };
-  const [command, ...first] = launch.command;
+  const [command, ...first] = backgroundArgv([...launch.command, ...launch.canvases, ...launch.args]);
   let server: ReturnType<typeof spawn>;
   try {
-    server = spawn(command!, [...first, ...launch.canvases, ...launch.args], { cwd: launch.cwd, env, detached: true, stdio: ['ignore', out, out] });
+    server = spawn(command!, first, { cwd: launch.cwd, env, detached: true, stdio: ['ignore', out, out] });
   } finally {
     closeSync(out);
   }
+  belowNormal(server.pid, () => server.exitCode !== null || server.signalCode !== null, BACKGROUND_PRIORITY);
   server.unref();
   writeFileSync(join(dir, 'server.pid'), String(server.pid));
   let exited: number | null = null;

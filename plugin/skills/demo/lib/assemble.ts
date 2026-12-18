@@ -4,9 +4,9 @@
 //
 // Plain Node with type stripping, like the director.
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runBackgroundSync } from '../../../lib/priority.ts';
 import { holdPidLock } from '../../../lib/process.ts';
 import { languageName, preferredTrack } from './locale.ts';
 import { type Clip, heardNotes, printHeard } from './narration.ts';
@@ -37,7 +37,7 @@ export const GAP_SECONDS = 0.6;
 const SILENCE_WARN = 5;
 
 export function run(cmd: string, args: string[], opts: { cwd?: string } = {}) {
-  const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
+  const r = runBackgroundSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer: 1 << 26 });
   if (r.status !== 0) throw new Error(`${cmd} failed (${r.status}):\n${r.stderr?.slice(-3000)}`);
   return r.stdout;
 }

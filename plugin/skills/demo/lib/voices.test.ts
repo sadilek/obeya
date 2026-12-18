@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installState, KOKORO_MODEL, onMlx, qwen3Serve, voiceSpec } from './voices.ts';
+import { converseServe, installState, KOKORO_MODEL, onMlx, qwen3Serve, voiceSpec } from './voices.ts';
 
 let home: string;
 let hub: string;
@@ -137,5 +137,11 @@ describe('voices', () => {
     for (const voice of ['say', 'command', 'http', 'gemini', 'openai', 'elevenlabs', 'azure'] as const) {
       expect(installState({ language: 'de', voice }, home).installed).toBe(true);
     }
+  });
+
+  test('converseServe passes --threads only when a thread cap is requested', () => {
+    expect(converseServe('de', home)).not.toContain('--threads');
+    expect(converseServe('de', home, 4)).toEqual(expect.arrayContaining(['--serve', '--threads', '4']));
+    expect(converseServe('en', home, 4)).toEqual(expect.arrayContaining(['--serve', '--threads', '4']));
   });
 });

@@ -268,15 +268,15 @@ const commitOf = () => {
 };
 const scratchFrom = process.env.OBEYA_SCRATCH ? resolve(process.env.OBEYA_SCRATCH) : undefined;
 const transcriber = new VoiceIn(home, new LocalTranscriber(), { lazy: !!scratchFrom });
-/** What speaks in the conversation mode. */
-const speaker = new KokoroSpeaker(home);
+/** What speaks in the conversation mode: a scratch Obeya caps its threads so the owner's stays fast. */
+const speaker = new KokoroSpeaker(home, scratchFrom ? { threads: 4 } : {});
 const voiceSetup = new VoiceSetup({ home, local: transcriber.local });
 const forge = process.env.OBEYA_FORGE_FILE ? fileForge(process.env.OBEYA_FORGE_FILE) : routedForge(ghForge, forgejoForge, originOf, (remote) => onGitHub(remote));
 const narration = new NarrationHost({
   argv: (voice) => qwen3Serve(voice, home),
   log: (line) => console.log(line),
-  // a render's clips heard back as a walkthrough's sentences are, below
-  hear: (wav, language) => (cloudInUse(home) ? Promise.resolve('voice in runs through a cloud service, which gives no times of words') : transcriber.local.timed(wav, language)),
+  // a render's clips heard back as a walkthrough's sentences are, below, yielding to live voice input
+  hear: (wav, language) => (cloudInUse(home) ? Promise.resolve('voice in runs through a cloud service, which gives no times of words') : transcriber.local.timed(wav, language, { background: true })),
 });
 // what a demo's narration reaches of Obeya, for the voice it holds loaded (narration.ts): the
 // narration and nothing else, from a worker here as from one on another machine (design: Hosts)
