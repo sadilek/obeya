@@ -712,8 +712,9 @@ as the conversation starts, after Obeya said that it listens. Each voice's proce
 A voice makes one sentence at a time. Its fixed sentences are made once, ahead of their use: as the
 conversation starts the greeting and "One moment." before Obeya says that it listens, the others
 after it; as the owner turns to another language, all of them in its voice. A sentence made ahead
-is begun only while nothing that is to be said waits for the voice, so an answer waits at most for
-the one being made (about 0.3 s).
+is begun only in a pause (the owner does not speak, no turn is under way) and while nothing that is
+to be said waits for the voice, so an answer waits at most for one being made as the owner began to
+speak (about 0.3 s on an idle machine).
 
 The recognition of voice in on this machine hears each sentence of a walkthrough back, for the times
 of its words, which the caption's pointer follows. Demo narration is separate (see Demos).

@@ -225,11 +225,13 @@ export interface ConverseDeps {
 class Voice {
   /** The fixed sentences, by language and text. */
   private fixed = new Map<string, Promise<string>>();
-  private ahead: { text: string; language: Language; wanted: () => boolean; made: (wav: Promise<string> | undefined) => void }[] = [];
+  private ahead: { text: string; language: Language; wanted: () => boolean; idle: () => boolean; made: (wav: Promise<string> | undefined) => void }[] = [];
   /** Sentences to be said that are being made into sound. */
   private wanted = 0;
   /** One made ahead is being made. */
   private making = false;
+  /** Looks again whether the conversation is idle. */
+  private again?: ReturnType<typeof setTimeout>;
 
   constructor(private speaker: Speaker) {}
 
@@ -248,24 +250,38 @@ class Voice {
     return clip;
   }
 
-  /** The fixed sentence `text` once nothing else waits for the voice; nothing where `wanted` says no by then. */
-  later(text: string, language: Language, wanted: () => boolean): Promise<string | undefined> {
+  /**
+   * The fixed sentence `text` once nothing else waits for the voice and `idle` says that nothing is
+   * going on (begun in a pause, one would hold back an answer under way for as long as it takes);
+   * nothing where `wanted` says no by then.
+   */
+  later(text: string, language: Language, wanted: () => boolean, idle: () => boolean): Promise<string | undefined> {
     const { promise, resolve } = Promise.withResolvers<string | undefined>();
-    this.ahead.push({ text, language, wanted, made: resolve });
+    this.ahead.push({ text, language, wanted, idle, made: resolve });
     this.next();
     return promise;
   }
 
   private next(): void {
     if (this.making || this.wanted) return;
-    const line = this.ahead.shift();
+    const line = this.ahead[0];
     if (!line) return;
     const key = `${line.language} ${line.text}`;
     const had = this.fixed.get(key);
     if (had || !line.wanted()) {
+      this.ahead.shift();
       line.made(had);
       return this.next();
     }
+    if (!line.idle()) {
+      this.again ??= setTimeout(() => {
+        this.again = undefined;
+        this.next();
+      }, IDLE_LOOK_MS);
+      this.again.unref?.();
+      return;
+    }
+    this.ahead.shift();
     this.making = true;
     const clip = this.speaker.speak(line.text, line.language);
     this.keep(key, clip);
@@ -281,6 +297,8 @@ class Voice {
     clip.catch(() => this.fixed.delete(key));
   }
 }
+/** How often fixed sentences to be made ahead look whether the conversation is idle. */
+const IDLE_LOOK_MS = 250;
 const voices = new WeakMap<Speaker, Voice>();
 const voiceOf = (speaker: Speaker) => voices.get(speaker) ?? voices.set(speaker, new Voice(speaker)).get(speaker)!;
 
@@ -1203,7 +1221,8 @@ export class Conversation implements Listener {
     const voice = voiceOf(this.o.speaker);
     const { bridge } = MESSAGES[language].converse;
     const lines = [bridge, ...aheadLines(language).filter((text) => text !== bridge)];
-    return new Map(lines.map((text) => [text, voice.later(text, language, () => !this.closed)]));
+    const idle = () => !this.ownerSpeaks && !this.draft && (!this.current || this.current.over);
+    return new Map(lines.map((text) => [text, voice.later(text, language, () => !this.closed, idle)]));
   }
 
   /**
