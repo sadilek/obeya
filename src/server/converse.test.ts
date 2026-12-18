@@ -348,7 +348,43 @@ describe('starting', () => {
     await page.say('Ja, bitte.');
     await until(() => page.said().length > 1);
     expect(page.said().at(-1)).toBe('„Die Anmeldung“ ist freigegeben.');
-    expect(voices.at(-1)).toBe('de „Die Anmeldung“ ist freigegeben.');
+    expect(voices).toContain('de „Die Anmeldung“ ist freigegeben.');
+  });
+
+  test('an answer is made into sound before the fixed sentences made ahead', async () => {
+    const calls: string[] = [];
+    // the voice makes one sentence at a time, as Kokoro's process does
+    let line = Promise.resolve();
+    const page = await converse({
+      speaker: voice({
+        speak: (text, l) => {
+          calls.push(`${l} ${text}`);
+          const made = line.then(() => Bun.sleep(5)).then(() => clip);
+          line = made.then(() => {});
+          return made;
+        },
+      }),
+    });
+    await until(() => calls.includes('en Taken back.'));
+    await page.say('Was ist mit dem Export?');
+    await asked(2);
+    write('@say Der Export läuft noch.');
+    await page.says('Der Export läuft noch.');
+    const answer = calls.indexOf('de Der Export läuft noch.');
+    // at most the one that was being made when the answer came
+    expect(calls.slice(0, answer).filter((c) => c.startsWith('de')).length).toBeLessThanOrEqual(1);
+    await until(() => calls.includes('de Ist zurückgenommen.'));
+  });
+
+  test('loads the voice of the language the owner spoke last as the conversation starts', async () => {
+    canvas.board.sheet.addAloud('Schließe die Karte.', 'Ich mache sie zu.');
+    canvas.board.sheet.addAloud('Okay.', 'Gut.');
+    const ready: string[] = [];
+    const page = await converse({ speaker: voice({ ready: async (l) => void ready.push(l), speak: async (text, l) => (spoken.push(`${l} ${text}`), clip) }) });
+    await until(() => ready.includes('de'));
+    // it speaks the conversation's language until the owner's words say otherwise
+    expect(page.of('ready')[0]).toMatchObject({ greeting: { text: 'I’m listening.' } });
+    expect(spoken.filter((s) => s.startsWith('de'))).toEqual([]);
   });
 
   test('says why it cannot start', async () => {

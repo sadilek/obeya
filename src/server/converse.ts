@@ -217,8 +217,72 @@ export interface ConverseDeps {
   undoMs?: number;
 }
 
-/** The fixed sentences spoken ahead, by language and text: shared by all conversations. */
-const spoken = new WeakMap<Speaker, Map<string, Promise<string>>>();
+/**
+ * What a speaker makes into sound, shared by all conversations: each fixed sentence once, and those
+ * made ahead only while nothing that is to be said waits for the voice. The voice makes one sentence
+ * at a time, so seven fixed sentences made ahead of an answer held it back by seconds (2026-12-18).
+ */
+class Voice {
+  /** The fixed sentences, by language and text. */
+  private fixed = new Map<string, Promise<string>>();
+  private ahead: { text: string; language: Language; wanted: () => boolean; made: (wav: Promise<string> | undefined) => void }[] = [];
+  /** Sentences to be said that are being made into sound. */
+  private wanted = 0;
+  /** One made ahead is being made. */
+  private making = false;
+
+  constructor(private speaker: Speaker) {}
+
+  /** `text` as a WAV now; a fixed sentence is made once. */
+  speak(text: string, language: Language, fixed: boolean): Promise<string> {
+    const key = `${language} ${text}`;
+    const had = fixed ? this.fixed.get(key) : undefined;
+    if (had) return had;
+    this.wanted++;
+    const clip = this.speaker.speak(text, language);
+    void clip.catch(() => {}).finally(() => {
+      this.wanted--;
+      this.next();
+    });
+    if (fixed) this.keep(key, clip);
+    return clip;
+  }
+
+  /** The fixed sentence `text` once nothing else waits for the voice; nothing where `wanted` says no by then. */
+  later(text: string, language: Language, wanted: () => boolean): Promise<string | undefined> {
+    const { promise, resolve } = Promise.withResolvers<string | undefined>();
+    this.ahead.push({ text, language, wanted, made: resolve });
+    this.next();
+    return promise;
+  }
+
+  private next(): void {
+    if (this.making || this.wanted) return;
+    const line = this.ahead.shift();
+    if (!line) return;
+    const key = `${line.language} ${line.text}`;
+    const had = this.fixed.get(key);
+    if (had || !line.wanted()) {
+      line.made(had);
+      return this.next();
+    }
+    this.making = true;
+    const clip = this.speaker.speak(line.text, line.language);
+    this.keep(key, clip);
+    line.made(clip);
+    void clip.catch(() => {}).finally(() => {
+      this.making = false;
+      this.next();
+    });
+  }
+
+  private keep(key: string, clip: Promise<string>) {
+    this.fixed.set(key, clip);
+    clip.catch(() => this.fixed.delete(key));
+  }
+}
+const voices = new WeakMap<Speaker, Voice>();
+const voiceOf = (speaker: Speaker) => voices.get(speaker) ?? voices.set(speaker, new Voice(speaker)).get(speaker)!;
 
 /** The sentences Obeya says without a model in `language`, which are spoken once. */
 const fixedLines = (language: Language) => {
@@ -421,17 +485,24 @@ export class Conversation implements Listener {
   /** Loads everything before the owner is told to speak: the first answer of a new session takes seconds. */
   private async start() {
     try {
-      const voice = this.loaded(this.language)
+      const { greeting: hello, bridge: wait } = this.lines;
+      const voice = this.loaded(this.language).then(() => {
         // nobody waits for the voice any more where the mode was turned off while it was fetched
-        .then(() => (this.closed ? [] : Promise.all(aheadLines(this.language).map((text) => this.clip(text)))));
+        if (this.closed) return [];
+        const first: Promise<string[]> = Promise.all([this.clip(hello), this.clip(wait)]);
+        // the other fixed sentences are made while the owner has not said anything yet
+        void first.then(() => this.ahead(this.language), () => {});
+        return first;
+      });
       const [failed, [greeting, bridge]] = await Promise.all([this.warm(this.answerer), voice, this.o.transcriber.prepare?.()]);
       if (this.closed) return;
       if (failed && 'limit' in failed) return this.limited();
       if (failed) throw new Error(failed.error);
       this.ready = true;
       this.bridged = this.language;
-      this.send({ type: 'ready', greeting: { text: this.lines.greeting, wav: greeting! }, bridge: { text: this.lines.bridge, wav: bridge! } });
+      this.send({ type: 'ready', greeting: { text: hello, wav: greeting! }, bridge: { text: wait, wav: bridge! } });
       this.pump();
+      this.spokeBefore();
     } catch (e) {
       if (this.closed) return;
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
@@ -1115,12 +1186,36 @@ export class Conversation implements Listener {
   private bridge(language: Language) {
     if (this.closed || this.bridged === language) return;
     this.bridged = language;
-    for (const text of aheadLines(language)) void this.clip(text).catch(() => {});
     const { bridge } = MESSAGES[language].converse;
-    void this.clip(bridge).then(
-      (wav) => this.owner === language && this.send({ type: 'bridge', text: bridge, wav }),
-      () => {},
-    );
+    void this.ahead(language)
+      .get(bridge)
+      ?.then(
+        (wav) => wav && this.owner === language && this.send({ type: 'bridge', text: bridge, wav }),
+        () => {},
+      );
+  }
+
+  /**
+   * Makes the fixed sentences of `language` into sound while nothing that is to be said waits for the
+   * voice (the bridge first, as the page needs it); by text, each settles once it is made.
+   */
+  private ahead(language: Language): Map<string, Promise<string | undefined>> {
+    const voice = voiceOf(this.o.speaker);
+    const { bridge } = MESSAGES[language].converse;
+    const lines = [bridge, ...aheadLines(language).filter((text) => text !== bridge)];
+    return new Map(lines.map((text) => [text, voice.later(text, language, () => !this.closed)]));
+  }
+
+  /**
+   * The owner spoke another language than the conversation's when last here: its voice loads now, as
+   * their first words in it would otherwise wait seconds for it.
+   */
+  private spokeBefore() {
+    const spoke = this.c.board.sheet
+      .aloudSince(0, RECENT)
+      .map((talk) => writtenIn(talk.said))
+      .findLast((l) => !!l);
+    if (spoke && spoke !== this.language && !this.closed) this.loaded(spoke).catch(() => {});
   }
 
   /**
@@ -1138,14 +1233,7 @@ export class Conversation implements Listener {
     const voice = this.loaded(language);
     if (this.fetching.has(language)) throw new Error(`the voice for ${language} is still being fetched`);
     await voice;
-    if (!fixed) return speaker.speak(text, language);
-    let had = spoken.get(speaker);
-    if (!had) spoken.set(speaker, (had = new Map()));
-    const key = `${language} ${text}`;
-    const clip = had.get(key) ?? speaker.speak(text, language);
-    had.set(key, clip);
-    clip.catch(() => had.delete(key));
-    return clip;
+    return voiceOf(speaker).speak(text, language, !!fixed);
   }
 
   /**

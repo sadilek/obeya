@@ -538,7 +538,8 @@ yes is awaited: an agent's question, a handover, a landing, an agent's reply to 
 it aloud, the answer to a question that was looked up. Several wait in line, the newest of each
 card.
 
-When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.". A
+When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.",
+unless a card opened or closed meanwhile: the owner sees that their words took effect. A
 turn bridges the wait once: where "One moment." was said, what the turn then says only to bridge
 the wait for the Coordinator ("One moment, I'll see to it." as words go to it, the quick model's
 "Let me check the plan." as a question does) is neither spoken nor shown in the panel; what the
@@ -703,8 +704,16 @@ that of most of its words by whether English's pronouncing dictionary has them (
 language's phonemes; English terms in German text are respelt as for any voice that reads by German
 rules. The voice of a language the owner turns to loads as soon as their words are
 written down; where the machine does not have it yet, it is fetched in the background, the panel
-says so, and what Obeya says in that language meanwhile stands in writing only. Each voice's
-process stays loaded for 5 minutes after a conversation.
+says so, and what Obeya says in that language meanwhile stands in writing only. Where the owner's
+last words aloud on the canvas were in another language than the conversation's, its voice loads
+as the conversation starts, after Obeya said that it listens. Each voice's process stays loaded for
+5 minutes after a conversation.
+
+A voice makes one sentence at a time. Its fixed sentences are made once, ahead of their use: as the
+conversation starts the greeting and "One moment." before Obeya says that it listens, the others
+after it; as the owner turns to another language, all of them in its voice. A sentence made ahead
+is begun only while nothing that is to be said waits for the voice, so an answer waits at most for
+the one being made (about 0.3 s).
 
 The recognition of voice in on this machine hears each sentence of a walkthrough back, for the times
 of its words, which the caption's pointer follows. Demo narration is separate (see Demos).
@@ -881,6 +890,16 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   in which turn. Rejected: shortening the second to "I'll see to it." (still two sentences that
   only say an answer is coming); the server keeping them back once told of "One moment." (a
   sentence already on its way would still sound).
+- **Fixed sentences are made ahead only while the voice is idle, and the voice of the language
+  spoken last loads at the start** (owner's report, 2026-12-18): the owner spoke German in a
+  conversation whose language was English and asked to close and open a card. The card closed at
+  once, then "One moment.", and the confirmation came 6.0 and 6.8 s after the last word, though its
+  first sentence was written after 2.1 and 2.3 s and the voice makes "Ich mache sie zu." in 0.25 s.
+  The German voice loaded first (2–4 s), then its seven fixed sentences were all asked of it at once
+  and the confirmation waited behind them (replayed with the real voice: 4.0 s instead of 1.1 s).
+  Rejected: preloading every language's voice (a second process for owners who never speak
+  another language); keeping the start waiting until all fixed sentences are made (about 2 s more
+  before Obeya listens, for sentences only some turns need).
 - **Words that tell no language come with the talk's language** (2026-12-18): told nothing for
   "neue Demo zeigen." in a German conversation, the answerer answered in English. Rejected: naming
   the talk's language as the words' own (a short English command after German would be answered in

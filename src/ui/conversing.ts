@@ -409,7 +409,11 @@ export class Conversing {
       if (quiet) return;
       return this.player.add({ turn: 0, clip: 0, text: e.greeting.text, buffer: greeting });
     }
-    if (e.type === 'open') return this.opens(e.card);
+    if (e.type === 'open') {
+      // the owner sees what their words did: "One moment." would bridge no wait
+      this.endBridge();
+      return this.opens(e.card);
+    }
     if (e.type === 'took') return this.takeOut(e);
     if (e.type === 'back') return this.putBack(e);
     if (e.type === 'bridge') {
