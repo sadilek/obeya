@@ -37,11 +37,45 @@ export function writtenIn(text: string): Language | undefined {
  * quotation marks (a pasted bug report or log is in its author's language, not the owner's).
  */
 export const ownWords = (text: string) =>
-  text
-    .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
-    .replace(/^\s*>.*$/gm, ' ')
-    .replace(/„[^“”\n]*[“”]|“[^”\n]*”|"[^"\n]*"|«[^»\n]*»|»[^«\n]*«/g, ' ');
+  quoting(
+    text
+      .replace(/```[\s\S]*?(```|$)/g, ' ')
+      .replace(/`[^`\n]*`/g, ' ')
+      .replace(/^\s*>.*$/gm, ' '),
+  )
+    .map((p) => (p.quoted ? ' ' : p.text))
+    .join('');
+
+/** Each opening quotation mark, with the marks that close it. */
+const CLOSING: Record<string, string> = { '„': '“”', '“': '”', '"': '"', '«': '»', '»': '«' };
+
+/**
+ * A text cut into its own words and the passages it quotes, these without their outer quotation
+ * marks. A passage may quote in turn (a card's title with a phrase in quotation marks in it: “Live
+ * mode says “one moment” …”), and one not closed on its line stays the text's own.
+ */
+export function quoting(text: string): { text: string; quoted: boolean }[] {
+  const parts: { text: string; quoted: boolean }[] = [];
+  const open: string[] = [];
+  let own = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '\n') open.length = 0;
+    else if (open.length && open.at(-1)!.includes(c)) {
+      open.pop();
+      if (open.length) continue;
+      if (from - 1 > own) parts.push({ text: text.slice(own, from - 1), quoted: false });
+      parts.push({ text: text.slice(from, i), quoted: true });
+      own = i + 1;
+    } else if (CLOSING[c]) {
+      if (!open.length) from = i + 1;
+      open.push(CLOSING[c]);
+    }
+  }
+  if (own < text.length) parts.push({ text: text.slice(own), quoted: false });
+  return parts;
+}
 
 /** What a prompt tells an agent whose work lands in a repository (or a folder without git) about the language of what lands there. */
 export const repositoryLanguage = (repository: Language, folder = false) =>

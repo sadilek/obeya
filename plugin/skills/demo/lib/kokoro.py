@@ -7,11 +7,15 @@ where the installation put them.
 
     python kokoro.py --model <repo> --file onnx/model.onnx --voice af_heart --out x.wav
 
-The text becomes phonemes with misaki, Kokoro's own English frontend (with espeak-ng for words its
-dictionary lacks); for a German fine-tune (`--language de`) with espeak-ng, whose phonemes those were
-trained on. The model reads at most `MAX_PHONEMES` at a time, so a longer text goes in
-sentence by sentence, as many sentences as fit, and the parts are joined as they come: each ends
-with the model's own pause.
+English text becomes phonemes with misaki, Kokoro's own English frontend (with espeak-ng for words its
+dictionary lacks); German text with espeak-ng, whose phonemes the German fine-tune (`--language de`)
+was trained on. Both voices share Kokoro's phoneme signs, so either says a passage in the other
+language by that language's rules: a German sentence that names a card by its English title says the
+title as English, in the German voice, and the other way round. Read by the rules of the sentence's
+language, such a title could not be understood (2026-12-18: Parakeet heard „Liebe Mode sei ohne
+Moment Anten“ for "Live mode says one moment and then", and „Jessprichmada's“ for „Gesprächsmodus“).
+The model reads at most `MAX_PHONEMES` at a time, so a longer text goes in sentence by sentence, as
+many sentences as fit, and the parts are joined as they come: each ends with the model's own pause.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ import sys
 import tempfile
 import wave
 from pathlib import Path
+from typing import Callable
 
 SAMPLE_RATE = 24000
 #: The model's context: 512 tokens, two of them the pads around the phonemes.
@@ -87,6 +92,30 @@ def same_file(source: str, placed: str) -> bool:
     return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
 
 
+#: A space the joined phonemes of a sentence's parts leave before its punctuation.
+SPACE_BEFORE_MARK = re.compile(r"\s+(?=[.,!?;:])")
+#: Letters only German writes.
+GERMAN_LETTERS = re.compile(r"[äöüß]", re.IGNORECASE)
+
+
+def guessed(text: str, voice: str, english: Callable[[str], bool]) -> str:
+    """The language of a passage whose common words tell none (a card's title, quoted, as „Login
+    page“ or „Sprachausgabe“): German with letters only German writes, else that of most of its words
+    by whether `english` knows them, else the voice's ("Kokoro voice", "Demo")."""
+    words = re.findall(r"[^\W\d_]+", text)
+    if GERMAN_LETTERS.search(text):
+        return "de"
+    known = sum(1 for w in words if english(w))
+    if known * 2 == len(words):
+        return voice
+    return "en" if known * 2 > len(words) else "de"
+
+
+def pieces(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """`parts` ((text, language) pairs) cut at their sentence ends, as the model wants them."""
+    return [(piece, language) for text, language in parts for piece in SENTENCE_END.split(text) if piece.strip()]
+
+
 def chunks(phonemes: list[str]) -> list[str]:
     """The sentences' phonemes, joined into as few parts within `MAX_PHONEMES` as they fit in;
     a sentence longer than that is cut at its last space before the limit."""
@@ -138,15 +167,12 @@ class Kokoro:
                 self._pack = pack[voice].astype(np.float32).reshape(-1, 1, STYLE_DIM)
         else:
             self._pack = np.fromfile(cached(f"voices/{voice}.bin"), dtype=np.float32).reshape(-1, 1, STYLE_DIM)
-        if language == "de":
-            g2p = espeak.EspeakG2P(language="de")
-            # the model has no sign for espeak-ng's short ü
-            self._phonemes = lambda text: g2p(text)[0].replace("ʏ", "y")
-        else:
-            from misaki import en
-
-            g2p = en.G2P(trf=False, british=british, fallback=espeak.EspeakFallback(british=british))
-            self._phonemes = lambda text: g2p(text)[0]
+        self.language = language
+        german = espeak.EspeakG2P(language="de")
+        self._german = german
+        self._british = british
+        self._english = None
+        self._words: dict[str, str] = {}
         options = ort.SessionOptions()
         options.log_severity_level = 3
         options.intra_op_num_threads = threads
@@ -157,12 +183,45 @@ class Kokoro:
         # `input_ids` in Kokoro's export, `tokens` in others
         self._input = self._session.get_inputs()[0].name
 
+    def respell(self, words: dict[str, str]) -> None:
+        """English terms in German text said as `words` has them (`tts.py`'s lexicon)."""
+        self._words = words
+
+    def english(self):
+        """misaki, loaded the first time English is said: in German, that may never be."""
+        if self._english is None:
+            from misaki import en, espeak
+
+            british = self._british
+            self._english = en.G2P(trf=False, british=british, fallback=espeak.EspeakFallback(british=british))
+        return self._english
+
+    def knows(self, word: str) -> bool:
+        """Whether `word` is in misaki's English dictionary."""
+        lexicon = self.english().lexicon
+        return any(w in d for w in (word, word.lower()) for d in (lexicon.golds, lexicon.silvers))
+
+    def phonemes(self, text: str, language: str) -> str:
+        """`text` in phonemes by the rules of `language`."""
+        if language == "en":
+            return self.english()(text)[0]
+        from tts import respelt
+
+        # the model has no sign for espeak-ng's short ü
+        return self._german(respelt(text, self._words))[0].replace("ʏ", "y")
+
     def speak(self, text: str):
-        """The samples of `text`; none where nothing in it can be said."""
+        """The samples of `text` in the voice's language; none where nothing in it can be said."""
+        return self.speak_parts([(text, self.language)])
+
+    def speak_parts(self, parts: list[tuple[str, str | None]]):
+        """The samples of `parts`, (text, language) pairs, each said by the rules of its language (one
+        the text's words did not tell, `None`, by `guessed`); none where nothing in them can be said."""
         np = self._np
-        sentences = [s for s in SENTENCE_END.split(text) if s.strip()]
+        told = [(text, language or guessed(text, self.language, self.knows)) for text, language in parts]
         audio = []
-        for ps in chunks([self._phonemes(s) for s in sentences]):
+        said = chunks([self.phonemes(QUOTES.sub("", text), language) for text, language in pieces(told)])
+        for ps in (SPACE_BEFORE_MARK.sub("", p) for p in said):
             ids = [self._vocab[p] for p in ps if p in self._vocab]
             if not ids:
                 continue
@@ -194,25 +253,27 @@ def trimmed(audio):
 
 
 def serve(voice: Kokoro, language: str) -> None:
-    """Speaks line by line for as long as its stdin is open: `{"id", "text"}` in, `{"id", "wav"}`
-    (base64) or `{"id", "error"}` out, after a first `{"ready": true}`. English terms in German are
-    respelt as for any voice that reads by the rules of its language (`tts.py`)."""
-    from tts import lexicon, respelt
+    """Speaks line by line for as long as its stdin is open: `{"id", "parts": [{"text", "language"}]}`
+    (or `{"id", "text"}` in the voice's language) in, `{"id", "wav"}` (base64) or `{"id", "error"}`
+    out, after a first `{"ready": true}`. English terms in German text are respelt as for any voice
+    that reads by the rules of its language (`tts.py`)."""
+    from tts import lexicon
 
     # Obeya ends it through its stdin
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     # what a library prints must not get between the replies
     out, sys.stdout = sys.stdout, sys.stderr
-    words = lexicon(language)
-    # the first sentence is slow: it goes before anybody waits for one
-    voice.speak("Eins, zwei, drei." if language == "de" else "One, two, three.")
+    voice.respell(lexicon("de"))
+    # the first sentence is slow, and so is loading a language's rules: before anybody waits for them
+    voice.speak_parts([("Eins, zwei, drei.", "de"), ("One, two, three.", "en")])
     print(json.dumps({"ready": True}), file=out, flush=True)
     for line in sys.stdin:
         if not line.strip():
             continue
         job = json.loads(line)
         try:
-            audio = voice.speak(QUOTES.sub("", respelt(job["text"], words)))
+            parts = [(p["text"], p.get("language")) for p in job["parts"]] if "parts" in job else [(job["text"], language)]
+            audio = voice.speak_parts(parts)
             if not len(audio):
                 raise ValueError("nothing to say in this text")
             buffer = io.BytesIO()

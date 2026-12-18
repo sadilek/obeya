@@ -127,3 +127,42 @@ describe('espeak_data', () => {
     expect(readdirSync(temp)).toEqual([]);
   });
 });
+
+describe('the language of a quoted passage whose common words tell none', () => {
+  /** `guessed` for each text, by a voice of `voice`, with an English dictionary of `known`. */
+  const guessed = (voice: string, texts: string[]) => {
+    const known = ['login', 'page', 'phone', 'view', 'shrinks', 'usage', 'limits', 'demo', 'voice', 'die', 'export'];
+    const call = `import sys, json; sys.path.insert(0, sys.argv[1]); import kokoro
+known = set(json.loads(sys.argv[3]))
+print(json.dumps([kokoro.guessed(t, sys.argv[2], lambda w: w.lower() in known) for t in json.loads(sys.argv[4])]))`;
+    const r = spawnSync(python, ['-c', call, LIB, voice, JSON.stringify(known), JSON.stringify(texts)], { encoding: 'utf8', timeout: 60_000 });
+    expect(r.stderr).toBe('');
+    return JSON.parse(r.stdout);
+  };
+
+  test('is that of most of its words, and German with letters only German writes', () => {
+    expect(guessed('de', ['Login page', 'Phone view shrinks usage limits', 'Sprachausgabe', 'Login-Seite zeigt Fehler', 'Export für Vermieter'])).toEqual(['en', 'en', 'de', 'de', 'de']);
+    expect(guessed('en', ['Login page', 'Kartentitel', 'Demo Prüfung'])).toEqual(['en', 'de', 'de']);
+  });
+
+  test("is the voice's where its words are as much the one as the other", () => {
+    expect(guessed('de', ['Kokoro voice', 'die Karte'])).toEqual(['de', 'de']);
+    expect(guessed('en', ['Kokoro voice', 'die Karte'])).toEqual(['en', 'en']);
+  });
+});
+
+describe('the parts of a text', () => {
+  test('are cut at its sentence ends, each keeping its language', () => {
+    const call = `import sys, json; sys.path.insert(0, sys.argv[1]); import kokoro
+print(json.dumps(kokoro.pieces([("Die Karte ", "de"), ("Export: CSV for landlords", "en"), (" ist fertig. Und gut.", "de")])))`;
+    const r = spawnSync(python, ['-c', call, LIB], { encoding: 'utf8', timeout: 60_000 });
+    expect(r.stderr).toBe('');
+    expect(JSON.parse(r.stdout)).toEqual([
+      ['Die Karte ', 'de'],
+      ['Export:', 'en'],
+      ['CSV for landlords', 'en'],
+      [' ist fertig.', 'de'],
+      ['Und gut.', 'de'],
+    ]);
+  });
+});

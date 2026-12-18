@@ -1,7 +1,7 @@
 // The language a text is written in, as far as Obeya tells it itself, and what a prompt says of the owner's language.
 
 import { describe, expect, test } from 'bun:test';
-import { ownersLanguage, ownWords, writtenIn } from './locale';
+import { ownersLanguage, ownWords, quoting, writtenIn } from './locale';
 
 describe('the language of a text', () => {
   test('shows in its common words', () => {
@@ -27,6 +27,37 @@ describe('the language of a text', () => {
     expect(writtenIn(ownWords('Das hier geht nicht:\n```\nError: the file is not readable and the process exits with 1\n```\nund `it is not the cache` auch nicht.'))).toBe('de');
     expect(writtenIn(ownWords('> The build fails on Windows when the path has a space in it.\n\nBitte beheben, auch für die anderen Skripte.'))).toBe('de');
     expect(writtenIn(ownWords('„Das ist nicht gut und wird so nicht gehen“ — that is what the review said, and it is right.'))).toBe('en');
+    // a card's title that quotes in turn: its words after the inner quote are no more the sentence's own
+    expect(writtenIn(ownWords('Öffne die Aufgabe “Live mode says “one moment” and then another filler right after”.'))).toBe('de');
+  });
+});
+
+describe('the passages a text quotes', () => {
+  test('in either language, without their outer quotation marks', () => {
+    expect(quoting('Die Karte „Login page“ ist fertig.')).toEqual([
+      { text: 'Die Karte ', quoted: false },
+      { text: 'Login page', quoted: true },
+      { text: ' ist fertig.', quoted: false },
+    ]);
+    expect(quoting('"Gesprächsmodus" is on main, «Export» too.')).toEqual([
+      { text: 'Gesprächsmodus', quoted: true },
+      { text: ' is on main, ', quoted: false },
+      { text: 'Export', quoted: true },
+      { text: ' too.', quoted: false },
+    ]);
+  });
+
+  test('as one passage where it quotes in turn', () => {
+    expect(quoting('Die Karte “Live mode says “one moment”…” hat jetzt eine Demo.')).toEqual([
+      { text: 'Die Karte ', quoted: false },
+      { text: 'Live mode says “one moment”…', quoted: true },
+      { text: ' hat jetzt eine Demo.', quoted: false },
+    ]);
+    expect(quoting('„Sag „Moment“ nicht zweimal“')).toEqual([{ text: 'Sag „Moment“ nicht zweimal', quoted: true }]);
+  });
+
+  test('none where a quotation mark is not closed on its line', () => {
+    expect(quoting('Die Karte „Login page\nist fertig.“')).toEqual([{ text: 'Die Karte „Login page\nist fertig.“', quoted: false }]);
   });
 });
 

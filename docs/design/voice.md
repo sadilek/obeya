@@ -615,7 +615,13 @@ that language with each of the owner's words; words for somebody else in the roo
 sentence, change it not. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
 approving) follow it, and each sentence is spoken in the voice of the language it is written in,
 cards' titles in quotation marks aside, falling back to the language of the words it answers where
-its own tell none: a German answer is never read in the English voice. The voice of a language the owner turns to loads as soon as their words are
+its own tell none: a German answer is never read in the English voice. What a sentence quotes (a
+card's title, mostly; a passage may quote in turn, as “Live mode says “one moment” …” does) is said
+in the sentence's voice by the rules of its own language: the language its common words tell, else
+that of most of its words by whether English's pronouncing dictionary has them (German where it has
+ä, ö, ü or ß), else the sentence's. Both voices share Kokoro's phoneme signs, so each says the other
+language's phonemes; English terms in German text are respelt as for any voice that reads by German
+rules. The voice of a language the owner turns to loads as soon as their words are
 written down; where the machine does not have it yet, it is fetched in the background, the panel
 says so, and what Obeya says in that language meanwhile stands in writing only. Each voice's
 process stays loaded for 5 minutes after a conversation.
@@ -800,6 +806,17 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   which was hard to understand. Rejected: the conversation language alone (the owner speaks the one
   they think in); speaking a sentence in the other voice while its own is fetched (as hard to
   understand), waiting for the fetch (a minute of silence).
+- **A quoted passage is said by its own language's rules, in the sentence's voice** (owner,
+  2026-12-18): German answers name cards by English titles and the other way round, and read by the
+  sentence's rules such a title could not be understood. Heard back by Parakeet, „Die Karte „Live mode
+  says one moment and then …““ came out as "Liebe Mode sei ohne Moment Anten", „Login page shows the
+  wrong error“ as "Shows de Vrong Errohr", „Gesprächsmodus“ in English as "Jessprichmada's"; by the
+  passage's own rules every title came back as written, but for a word or two. English phonemes
+  come from misaki, the English voice's own frontend, also in the German voice: in eight titles espeak-ng's
+  English was understood about as well (each lost words the other kept), and misaki's dictionary
+  tells a title's language besides. Rejected: switching to the other voice mid-sentence (two speakers in one sentence, a seam
+  at each title, and the other voice loaded or fetched as well); respelling titles for the
+  sentence's language (only the lexicon's few terms are respelt, a title may be anything).
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.
 - **The conversation follows the owner to another canvas** (owner, 2026-12-17): switching canvases

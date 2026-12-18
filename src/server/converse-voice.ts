@@ -3,7 +3,7 @@
 // be a cloud service, which costs money, or a model that takes seconds for a sentence.
 
 import { converseServe, converseVoice } from '../../plugin/skills/demo/lib/voices.ts';
-import type { Language } from '../core/locale';
+import { type Language, quoting, writtenIn } from '../core/locale';
 import { which } from './path';
 import { Sidecar } from './voice';
 
@@ -17,6 +17,17 @@ export interface Speaker {
   rest(): void;
   stop(): void;
 }
+
+/**
+ * `text` in the parts the voice of `language` says each by the rules of its own language: what it
+ * quotes (a card's title, mostly) may be in the other, and read by the rules of the sentence's it
+ * could not be understood (2026-12-18). A passage whose words tell no language (`null`) the voice
+ * tells by its dictionary (`kokoro.py`).
+ */
+export const spokenParts = (text: string, language: Language) =>
+  quoting(text)
+    .filter((p) => p.text.trim())
+    .map((p) => ({ text: p.text, language: p.quoted ? (writtenIn(p.text) ?? null) : language }));
 
 /** uv, which fetches the voice and its Python, is not on this machine. */
 export class NoUv extends Error {}
@@ -63,7 +74,7 @@ export class KokoroSpeaker implements Speaker {
   }
 
   async speak(text: string, language: Language): Promise<string> {
-    const { wav } = await this.voice(language).request({ text });
+    const { wav } = await this.voice(language).request({ parts: spokenParts(text, language) });
     return String(wav);
   }
 
