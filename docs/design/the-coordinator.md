@@ -327,7 +327,8 @@ the agent at work while it answers. A look-up about a card gets its state, log a
 start task, from which it derives the worker's steps.
 
 The answer comes 10–30 s later: its start above the microphone (as plain text on one line, its
-Markdown stripped), in full in the open card's log, else
+Markdown stripped; not to a question asked in the conversation mode while it runs, which speaks the
+answer and shows it in its own panel), in full in the open card's log, else
 in the Coordinator's sheet; meanwhile the open card shows what the agent reads. An answer told as a
 walkthrough shows its first slide there before its words (see Walkthroughs). An answer in the
 sheet stays unread until the owner has the sheet in view (open, the page not hidden): until then

@@ -1231,8 +1231,10 @@ export class Conversation implements Listener {
     return ask.other;
   }
 
-  answered(question: string, answer: string) {
+  answered(question: string, answer: string): boolean {
+    if (this.closed) return false;
     this.tell(`The answer to the owner's question “${question}” was looked up; they can read all of it in Obeya's sheet. It says: ${clip(oneLine(answer), 2000)}`);
+    return true;
   }
 
   // ------------------------------------------------------------ what it knows

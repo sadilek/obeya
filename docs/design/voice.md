@@ -539,7 +539,8 @@ the wait for the Coordinator ("One moment, I'll see to it." as words go to it, t
 "Let me check the plan." as a question does) is neither spoken nor shown in the panel; what the
 Coordinator answers follows as ever. Where the Coordinator looks the answer up, its word that it does
 ("Let me look at the plan.") stands in the sheet only: the wait was bridged as the words went to it,
-and the answer is spoken once it comes. A look-up that leads to actions (a task for each open issue)
+and the answer is spoken once it comes, with no notice above the microphone beside the panel that
+shows it (owner, 2026-12-18). A look-up that leads to actions (a task for each open issue)
 is spoken as it names them.
 
 #### A spoken yes

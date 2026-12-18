@@ -256,8 +256,8 @@ const repoDown = (card: Pick<Item, 'repo'>) => new BadRequest('repoDown', `the r
 export interface Listener {
   /** The Coordinator's reply to words said aloud (`CommanderOptions.aloud`). */
   reply: (heard: Heard, card: string | undefined, talk: number | undefined) => boolean;
-  /** The answer to a question asked aloud was looked up. */
-  answered: (question: string, answer: string) => void;
+  /** The answer to a question asked aloud was looked up: it is told in the conversation, unless that ended (false). */
+  answered: (question: string, answer: string) => boolean;
 }
 
 export class CanvasRuntime {
@@ -519,10 +519,10 @@ export class CanvasRuntime {
       ...(deps.voicing ? { voicing: deps.voicing } : {}),
       onAnswer: (talk, question, answer) => {
         // looked up for an action: the Coordinator takes it now, hearing the answer with it
-        if (this.commander.answerIn(talk)) return;
+        if (this.commander.answerIn(talk)) return false;
         // asked in a project's sheet, the question went to its project agent without Obeya reading it
         const asked = board.sheet.exchange(talk);
-        if (asked?.aloud) this.conversation?.answered(question, answer);
+        const aloud = !!asked?.aloud && !!this.conversation?.answered(question, answer);
         const sheet = asked?.askedIn;
         const project = sheet ? board.item(sheet)?.title : undefined;
         // which conversation it stands in: a bare „ja“ there answers it, one in another does not
@@ -533,6 +533,7 @@ export class CanvasRuntime {
             ? `The owner asked the project agent of "${project}" in its sheet: “${question}”. Its answer ${answerTag(talk)} was shown to them there: ${answer}`
             : `The answer ${answerTag(talk)} you looked up for the owner's question “${question}” came in and was shown to them ${where}: ${answer}`,
         );
+        return aloud;
       },
     });
     this.commander = new Commander({

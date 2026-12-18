@@ -47,7 +47,8 @@ export interface AnswerOptions {
   /** The workers' permission mode, which the answering Coordinator turn runs in too. */
   permissionMode?: PermissionMode;
   /** The answer to an exchange is in: the Coordinator hears it with the owner's next command. */
-  onAnswer?: (talk: number, question: string, answer: string) => void;
+  /** True where the answer is told in the conversation mode, which the owner listens to: no notice then. */
+  onAnswer?: (talk: number, question: string, answer: string) => boolean | void;
   /** Passes on what the owner's words on a Question card ask of Obeya (`to_obeya`). */
   toObeya?: (cardId: string, request: string) => Promise<string>;
   /** The voice of walkthroughs: without it, answers come as text only. */
@@ -878,9 +879,9 @@ export class Answers {
       const s = this.o.board.thread(moved);
       this.o.board.setThread(moved, { answers: s.answers + 1, files: s.files + (a.files?.length ?? 0) });
     }
-    // above the microphone too, wherever the owner is by now; in full on the card or in the sheet
-    this.o.board.notify({ ...(card || moved ? { cardId: card ?? moved, inTalk: true as const } : { talk: talkId, ...(by === 'project' && project ? { project: project.id } : {}) }), text });
-    this.o.onAnswer?.(talkId, question, text);
+    const aloud = this.o.onAnswer?.(talkId, question, text);
+    // above the microphone too, wherever the owner is by now, unless the conversation mode tells it; in full on the card or in the sheet
+    if (!aloud) this.o.board.notify({ ...(card || moved ? { cardId: card ?? moved, inTalk: true as const } : { talk: talkId, ...(by === 'project' && project ? { project: project.id } : {}) }), text });
   }
 
   /**

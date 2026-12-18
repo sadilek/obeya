@@ -899,9 +899,17 @@ describe('a question the answerer cannot answer well', () => {
     // the Coordinator's word that it looks it up would be a second one: it stands in writing only
     expect(page.said()).toEqual(['Let me check the plan.']);
     expect(notices).toEqual([]);
-    // the answerer knows of it all the same
-    await page.say('Thanks.');
-    expect(await asked(3)).toContain('Let me look at the plan.');
+    // the answer is told aloud, and nothing pops up above the microphone beside it
+    const looker = runtime.withTool('answer_owner').at(-1)!;
+    looker.call('answer_owner', { text: 'It writes CSV with semicolons.' });
+    looker.emit({ type: 'idle' });
+    const told = await asked(3);
+    expect(told).toContain('It says: It writes CSV with semicolons.');
+    // the answerer knows of the Coordinator's word all the same
+    expect(told).toContain('Let me look at the plan.');
+    write('@say The plan says it writes CSV with semicolons.');
+    await page.says('The plan says it writes CSV with semicolons.');
+    expect(notices).toEqual([]);
   });
 
   test('passed on with no words of the answerer’s, it is said that it was', async () => {
