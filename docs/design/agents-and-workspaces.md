@@ -174,12 +174,15 @@ the shell), and npm's Codex is a batch file that cmd reads once more, so there t
 read the same to PowerShell, cmd and a POSIX shell, or what Codex is given is not what was checked
 (`-o C:\x\..\..\evil.md` has no `..` to a POSIX shell, whose backslashes escape, and writes to
 `C:\evil.md` from PowerShell): each word wholly unquoted, of letters, digits and `_-./:=+`, or wholly
-in quotes, with nothing inside that one of them reads (`%`, `^`, `&`, `|`, `<`, `>`, `$`, a
-backtick, typographic quotes, a double quote in single quotes, a backslash before the closing
-quote or, in double quotes, before another), no empty word, no `--`, no unquoted option with a `.` (Windows PowerShell drops or splits
-them), and the commands joined only by `|`, `&&` and `||`. A plain Windows path stays possible in
-quotes (`-o 'C:\Users\me\out.md'`). Rejected: reading the line as PowerShell reads it, since which
-shell runs it, and whether a batch file reads it again, is agy's and the installation's choice. A `.codex` directory in the workspace or above it (a project's own Codex configuration, whose
+in quotes, with nothing inside that one of them reads (`%`, `^`, `!`, `&`, `|`, `<`, `>`, `$`, a
+backtick, typographic quotes, a backslash before the closing quote or, in double quotes, before
+another), no blank or double quote in single quotes (cmd passes them on as they stand), no empty
+word, no `--`, no unquoted option with a `.` (Windows PowerShell drops or splits them), and the
+commands joined only by `|`, `&&` and `||`. A plain Windows path stays possible
+(`-o 'C:\Users\me\out.md'`, or in double quotes where it has a blank); under cmd the quoted one is a
+name in the workspace that cannot be made. Rejected: reading the line as
+PowerShell reads it, since which shell runs it, and whether a batch file reads it again, is agy's
+and the installation's choice. A `.codex` directory in the workspace or above it (a project's own Codex configuration, whose
 MCP servers and hooks would run outside Codex's sandbox) allows no run, nor does a session on a
 host, where Obeya reads neither configuration; a user configuration Obeya cannot read leaves only a
 sandbox named in the command. Codex cannot run in agy's sandbox (its own needs the system's sandbox, which does not

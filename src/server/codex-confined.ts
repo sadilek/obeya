@@ -65,20 +65,23 @@ export async function confinedCodex(command: string, place: CodexPlace): Promise
  * cmd where that is the shell, and the Codex they start may be npm's batch file, which cmd reads
  * again. Where their readings differ, what Codex is given is not what was checked (`-o
  * C:\x\..\..\evil.md`: to a POSIX shell the backslashes escape, so the path has no `..`; PowerShell
- * passes them on, and Codex writes to `C:\evil.md`). So each word is wholly unquoted or wholly in
- * quotes: unquoted, of letters, digits and `_-./:=+` only (a backslash, `$`, `@`, `,`, a
- * pattern, a brace or a comment sign each mean something else to one of them); in single quotes,
- * any text (a plain Windows path: `-o 'C:\Users\me\out.md'`) but a double quote; in double quotes,
- * none of `$`, `\\` or `\"`. In neither kind of quotes the characters cmd reads in quotes too (`%`,
- * `^`), those a batch file runs commands at (`&`, `|`, `<`, `>`), PowerShell's escape (a backtick)
- * or its typographic quotes, an empty word (Windows PowerShell drops it), or a backslash at its end
- * (which escapes the closing quote PowerShell adds when it passes the word on). Between the words: blanks, `|`, `&&`, `||` and
- * the duplication of an output (`2>&1`); not `;` or a line break, which cmd takes for neither. An
- * unquoted option has no `.` (Windows PowerShell splits `--model=gpt-6.3` at it), and `--` stands
- * nowhere (Windows PowerShell drops it, so Codex reads what follows as options).
+ * passes them on, and Codex writes to `C:\evil.md`).
+ *
+ * So each word is wholly unquoted or wholly in quotes. Unquoted, it has letters, digits and
+ * `_-./:=+` only (a backslash, `$`, `@`, `,`, a pattern, a brace or a comment sign each mean
+ * something else to one of them). In single quotes, which cmd passes on as they stand, it has no
+ * blank and no double quote: a plain Windows path (`-o 'C:\Users\me\out.md'`) is one, which under
+ * cmd becomes a name in the workspace that cannot be made. In double quotes, it has none of `$`,
+ * `\\` or `\"`. In neither kind of quotes: the characters cmd reads in quotes too (`%`, `^`, `!`),
+ * those a batch file runs commands at (`&`, `|`, `<`, `>`), PowerShell's escape (a backtick) or its
+ * typographic quotes, an empty word (Windows PowerShell drops it), or a backslash at the end (which
+ * escapes the closing quote PowerShell adds when it passes the word on). An unquoted option has no
+ * `.` (Windows PowerShell splits `--model=gpt-6.3` at it), and `--` stands nowhere (Windows
+ * PowerShell drops it, so Codex reads what follows as options). Between the words: blanks, `|`, `&&`,
+ * `||` and the duplication of an output (`2>&1`); not `;` or a line break, which cmd takes for neither.
  */
 export function readsAlikeOnWindows(line: string): boolean {
-  if (/[%^`\n\r\u2018-\u201e]/.test(line)) return false;
+  if (/[%^!`\n\r\u2018-\u201e]/.test(line)) return false;
   for (let i = 0; i < line.length; ) {
     const rest = line.slice(i);
     const blank = /^[ \t]+/.exec(rest)?.[0] ?? /^(?:\|\||&&|\||\d?>&\d)(?=[ \t]|$)/.exec(rest)?.[0];
@@ -93,7 +96,7 @@ export function readsAlikeOnWindows(line: string): boolean {
       if (close < 0) return false;
       const text = line.slice(i + 1, close);
       if (!text || text === '--' || text.endsWith('\\') || /[&|<>]/.test(text)) return false;
-      if (quote === "'" ? text.includes('"') : /[$]|\\\\/.test(text)) return false;
+      if (quote === "'" ? /["\s]/.test(text) : /[$]|\\\\/.test(text)) return false;
       word = line.slice(i, close + 1);
     } else {
       word = /^[\w\-./:=+]*/.exec(rest)![0];
