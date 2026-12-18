@@ -481,7 +481,11 @@ meanwhile (the gap closes the next time the ring opens), so that no ball slides 
 the second press of a double click on the × does nothing.
 
 The Coordinator has the tools `group` (by name; a new name creates the group), `ungroup` and
-`rename_group`, and sees each card's group.
+`rename_group`, and sees each card's group. A new card or idea the owner asks for in a group they
+name, in the same words or earlier in the conversation ("put a card in the group Routines"),
+goes into it as it is made (a new name creates the group), at the free spot nearest the middle of
+the group's cards rather than where the owner looks, a follow-up too rather than below its card:
+standing elsewhere, it would be an island of the group's colour.
 
 ### Proposals from the forge
 
@@ -693,6 +697,11 @@ code, a generic one otherwise.
   slightly larger target, not worth an interaction found nowhere else in Obeya.
 - **A group ends with its last card** (2026-10-06): no empty groups to clean up. Deleting exists for
   groups whose last cards sit in the archive, out of the ring's reach.
+- **A card asked for in a group is made in it** (2026-12-18, the owner): asked for by voice in a
+  group, a card had been made where the owner looked, outside the group, though the Coordinator
+  confirmed the group, and had to be moved by hand. The group is part of making the card, so the
+  card is in it from the start and beside its cards. Rejected: a `group` action after `new_card`,
+  which cannot name a card that does not exist yet.
 - **A project the owner does not work on collapses** (2026-10-21): it stays in sight and needs no
   second list. Rejected: hiding projects into a list beside the archive, filtered by the plan doc's
   git author ("Only my projects").

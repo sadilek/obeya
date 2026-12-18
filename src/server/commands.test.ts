@@ -1397,6 +1397,28 @@ describe('groups by voice', () => {
       { do: 'renameGroup', group: g.id, name: 'Billing' },
     ]);
   });
+
+  test('a new card or idea goes into the group the owner names for it', async () => {
+    const a = board.create({ title: 'Export', x: 0, y: 0 });
+    board.createGroup('Routines', [a.id]);
+    const k = commander();
+    const heard = k.hear('Leg in der Gruppe Routines eine Karte an: jede Woche die Modelle prüfen, und eine Idee dazu', {});
+    await delivered();
+    const s = runtime.last;
+    expect(s.call('act', { actions: [{ do: 'new_card', title: 'X', group: 'x'.repeat(61) }], confirm: '…' })).toContain("a group's name has at most 60 characters");
+    s.call('act', {
+      actions: [
+        { do: 'new_card', title: 'Weekly model check', body: 'jede Woche die Modelle prüfen', group: ' Routines ' },
+        { do: 'new_idea', title: 'Cheaper models', body: 'eine Idee dazu', group: 'Routines' },
+        { do: 'new_card', title: 'No group', body: '', group: '' },
+      ],
+      confirm: 'Neue Aufgabe und Idee in Routines.',
+    });
+    s.emit({ type: 'idle' });
+    k.arm((await heard).token!);
+    await ran(k);
+    expect(executed.map((c) => ('group' in c ? c.group : undefined))).toEqual(['Routines', 'Routines', undefined]);
+  });
 });
 
 describe('merging and deleting planned tasks by voice', () => {

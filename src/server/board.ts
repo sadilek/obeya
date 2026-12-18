@@ -661,6 +661,22 @@ export class Board {
   }
 
   /**
+   * Where a new card for the group named `name` (in any case) goes: the free spot nearest the middle
+   * of the group's cards on the canvas, so it joins their territory instead of standing apart as an
+   * island; none while the canvas has no such group or none of its cards.
+   */
+  groupSpot(name: string): { x: number; y: number } | undefined {
+    const g = this.store.groups(this.canvas.id).find((x) => x.name.toLowerCase() === oneLine(name).toLowerCase());
+    if (!g) return undefined;
+    const items = this.items();
+    const all = unionBounds(items.filter((i) => !i.parent && i.group === g.id).map((i) => boundsOf(i, items)));
+    if (!all) return undefined;
+    const [w, h] = CARD_SIZE.task;
+    const at = this.nearFree(items, { x: all.x + all.w / 2 - w / 2, y: all.y + all.h / 2 - h / 2 });
+    return { x: Math.round(at.x), y: Math.round(at.y) };
+  }
+
+  /**
    * Where a follow-up of a card goes: below it, each further one beside the one before; or, when
    * something is in the way there (the card's own project, for a workstream), the nearest free spot.
    */
@@ -2298,11 +2314,13 @@ export class Board {
     if (n.repo !== undefined) this.checkRepo(n.repo);
     const from = n.from !== undefined ? this.own(n.from) : undefined;
     if (from && n.idea) throw new BadRequest('invalid', 'an idea follows up on no card');
-    if (!from) {
+    // a follow-up placed elsewhere (into a group the owner named) goes there instead of below its card
+    const below = from && n.x === undefined && n.y === undefined ? from : undefined;
+    if (!below) {
       checkNumber(n.x, 'x');
       checkNumber(n.y, 'y');
     }
-    const at = from ? this.followUpSpot(from.id) : { x: n.x!, y: n.y! };
+    const at = below ? this.followUpSpot(below.id) : { x: n.x!, y: n.y! };
     // a follow-up stays in the repository of the card it comes from unless told otherwise
     const repo = n.repo ?? (from ? (from.repo ?? this.home) : undefined);
     if (n.images !== undefined) this.checkImages(n.images);

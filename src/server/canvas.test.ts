@@ -1824,6 +1824,30 @@ describe('groups by voice', () => {
     expect(canvas.board.snapshot().groups).toEqual([{ ...g!, name: 'Billing' }]);
     expect(item(a.id).group).toBeUndefined();
   });
+
+  test('a new card or idea for a group the owner named goes into it, beside its cards, wherever the owner looks; a new name makes the group', async () => {
+    const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
+    const b = canvas.board.create({ title: 'B', x: 400, y: 0 });
+    const far = canvas.board.create({ title: 'Far', x: 5000, y: 3000 });
+    canvas.board.createGroup('Routines', [a.id, b.id]);
+    const [g] = canvas.board.snapshot().groups;
+    canvas.inView = { x: 5000, y: 3500, view: { x: 4400, y: 3000, w: 1200, h: 800 } };
+    const near = (id: string) => Math.hypot(item(id).x - 200, item(id).y) < 900;
+    const task = await canvas.run({ do: 'newCard', title: 'Weekly check', body: '', start: false, group: 'routines' });
+    const idea = await canvas.run({ do: 'newIdea', title: 'Cheaper models', body: 'x', group: 'Routines' });
+    // a follow-up of a card outside the group goes into it too, not below its card
+    const followUp = await canvas.run({ do: 'newCard', title: 'Follow-up', body: '', start: false, from: far.id, group: 'Routines' });
+    for (const id of [task, idea, followUp] as string[]) {
+      expect(item(id).group).toBe(g!.id);
+      expect(near(id)).toBe(true);
+    }
+    expect(item(followUp as string).from).toBe(far.id);
+    const fresh = await canvas.run({ do: 'newCard', title: 'Fresh', body: '', start: false, group: 'Billing' });
+    const billing = canvas.board.snapshot().groups.find((x) => x.name === 'Billing');
+    expect(item(fresh as string).group).toBe(billing!.id);
+    // with no cards of that group yet, it goes where the owner looks
+    expect(item(fresh as string).x).toBeGreaterThan(4000);
+  });
 });
 
 describe('archiving by voice', () => {

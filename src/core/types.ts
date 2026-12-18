@@ -1585,7 +1585,7 @@ export type SettingProposalState = 'proposed' | 'machine' | 'repository' | 'reje
 export interface NewCard {
   title: string;
   body?: string;
-  /** Where it goes; left out for a follow-up, which goes below the card it comes from. */
+  /** Where it goes; left out for a follow-up, which then goes below the card it comes from. */
   x?: number;
   y?: number;
   /** A repository of the canvas; its home repository when left out (a follow-up's: that of its card). */

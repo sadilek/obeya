@@ -2336,7 +2336,7 @@ export class CanvasRuntime {
 
   /**
    * A new card or idea the owner asked for on another canvas: made there as there, its screenshots
-   * copied over; a follow-up of a card here goes there in no group and names that card. Its id, for
+   * copied over; a follow-up of a card here goes there in no group but the one the owner named, and names that card. Its id, for
    * a wait in the same command.
    */
   private elsewhere(c: Extract<Command, { do: 'newCard' | 'newIdea' }>): Executed | Promise<Executed> {
@@ -2351,7 +2351,10 @@ export class CanvasRuntime {
 
   /** A card the Coordinator of another canvas makes here for the owner, following up on a card of its own. */
   followUp(c: Extract<Command, { do: 'newCard' }>, from: string): string {
-    return this.created(this.board.create({ title: c.title, body: c.body, ...(c.images?.length ? { images: c.images } : {}), ...this.board.freeSpot(this.inView) }, from).id, c);
+    const at = (c.group ? this.board.groupSpot(c.group) : undefined) ?? this.board.freeSpot(this.inView);
+    const card = this.board.create({ title: c.title, body: c.body, ...(c.images?.length ? { images: c.images } : {}), ...at }, from);
+    if (c.group) this.board.createGroup(c.group, [card.id]);
+    return this.created(card.id, c);
   }
 
   /** What the owner named for a card a command just made: where it cannot be had any more, the card says so and is not started. */
@@ -2403,7 +2406,9 @@ export class CanvasRuntime {
         return;
       case 'newCard': {
         if (c.canvas && c.canvas !== this.id) return this.elsewhere(c);
-        const at = c.from ? { from: c.from } : this.board.freeSpot(c.place ?? this.inView);
+        // into the group the owner named: beside its cards, a follow-up too
+        const inGroup = c.group ? this.board.groupSpot(c.group) : undefined;
+        const at = { ...(c.from ? { from: c.from } : {}), ...(inGroup ?? (c.from ? {} : this.board.freeSpot(c.place ?? this.inView))) };
         const card = this.board.create({
           title: c.title,
           body: c.body,
@@ -2411,6 +2416,7 @@ export class CanvasRuntime {
           ...(c.images?.length ? { images: c.images } : {}),
           ...at,
         });
+        if (c.group) this.board.createGroup(c.group, [card.id]);
         // in a repository Obeya makes for it (a clone of a project, perhaps): started there, as "Start agent" on its card with that repository picked
         if (c.newRepo) {
           this.madeBy(card.id, c);
@@ -2430,7 +2436,9 @@ export class CanvasRuntime {
       }
       case 'newIdea': {
         if (c.canvas && c.canvas !== this.id) return this.elsewhere(c);
-        const card = this.board.create({ idea: true, title: c.title, body: c.body, ...(c.repo ? { repo: c.repo } : {}), ...this.board.freeSpot(c.place ?? this.inView) });
+        const inGroup = c.group ? this.board.groupSpot(c.group) : undefined;
+        const card = this.board.create({ idea: true, title: c.title, body: c.body, ...(c.repo ? { repo: c.repo } : {}), ...(inGroup ?? this.board.freeSpot(c.place ?? this.inView)) });
+        if (c.group) this.board.createGroup(c.group, [card.id]);
         this.madeBy(card.id, c);
         this.chooseNew(card.id, c.on);
         // the agent opens the discussion with what the owner said
