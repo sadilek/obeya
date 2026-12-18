@@ -514,7 +514,8 @@ finished before it stand, and where nothing was said yet the same message is sen
 second reply of markup is answered with "That did not work just now, please say it again."
 
 The answerer also opens the card the owner asks to see ("open the returns page"), in place of the
-one open, and closes the open card; what it says with that is spoken. What it does not know it asks
+one open, and closes the open card; what it says with that is spoken, a few words that it does so
+("Here it is."), never the owner's order echoed back. What it does not know it asks
 the server for with a tag, and answers once that came: another card's text (its task and the last
 eight messages of its conversation, a handover among them), or the usage of the subscriptions (each
 harness with a login: how much of each limit is used and when it starts anew, as the bar shows it,
@@ -536,7 +537,10 @@ When nothing of the answer is heard 2 s after the owner's last word, Obeya says 
 turn bridges the wait once: where "One moment." was said, what the turn then says only to bridge
 the wait for the Coordinator ("One moment, I'll see to it." as words go to it, the quick model's
 "Let me check the plan." as a question does) is neither spoken nor shown in the panel; what the
-Coordinator answers follows as ever.
+Coordinator answers follows as ever. Where the Coordinator looks the answer up, its word that it does
+("Let me look at the plan.") stands in the sheet only: the wait was bridged as the words went to it,
+and the answer is spoken once it comes. A look-up that leads to actions (a task for each open issue)
+is spoken as it names them.
 
 #### A spoken yes
 
@@ -627,8 +631,9 @@ revision of its model), which keeps Kokoro's phoneme signs but publishes its voi
 and no tokenizer of its own: Kokoro's is read. Obeya speaks the owner's language: the one of their
 most recent words that tell one (by their most common words, as for a card's task), before those the
 language of the conversations (see Language in Repositories and configuration). The answerer is told
-that language with each of the owner's words; words for somebody else in the room, or half a
-sentence, change it not. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
+that language with each of the owner's words, and with words that tell none ("Karte starten.") that
+they tell none and which language the talk was in until then, so that a short German command is not
+answered in English; words for somebody else in the room, or half a sentence, change it not. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
 approving) follow it, and each sentence is spoken in the voice of the language it is written in,
 cards' titles in quotation marks aside, falling back to the language of the words it answers where
 its own tell none: a German answer is never read in the English voice. What a sentence quotes (a
@@ -817,6 +822,14 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   in which turn. Rejected: shortening the second to "I'll see to it." (still two sentences that
   only say an answer is coming); the server keeping them back once told of "One moment." (a
   sentence already on its way would still sound).
+- **Words that tell no language come with the talk's language** (2026-12-18): told nothing for
+  "neue Demo zeigen." in a German conversation, the answerer answered in English. Rejected: naming
+  the talk's language as the words' own (a short English command after German would be answered in
+  German).
+- **A look-up's word that it looks up goes unsaid in the conversation mode** (2026-12-18): a
+  question passed on was heard as "Let me check the plan." and, seconds later, the Coordinator's
+  "Let me look at the plan.", two sentences that only say an answer is coming. Rejected: keeping the
+  Coordinator's instead of the answerer's (it comes seconds later, after a silence).
 - **No model is trusted with a yes**: the server asks and understands it. Rejected: a longer "Undo"
   for approving as well (words misheard while the owner looks away would land work).
 - **A proportion learned from the echo tells Obeya's voice from the owner's** (2026-12-16).

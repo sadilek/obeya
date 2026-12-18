@@ -231,7 +231,8 @@ describe('starting', () => {
     expect(voices).toContain('de Ist weitergegeben.');
     // a word that tells no language changes nothing; English words turn it back
     await page.say('Okay.');
-    await asked(4);
+    // the answerer is told the language the talk was in, as such words alone tell it none
+    expect(await asked(4)).toContain('The owner says (words that tell no language; the talk was in German until now): Okay.');
     write('@say Gut.');
     await page.says('Gut.');
     expect(voices.at(-1)).toBe('de Gut.');
@@ -558,7 +559,7 @@ describe('what the owner says', () => {
     write('@agent');
     await second;
     expect(canvas.board.events(a.id).at(-1)).toMatchObject({ author: 'owner', text: 'Use semicolons' });
-    expect(await asked(3)).toContain('The owner says: Read Excel too');
+    expect(await asked(3)).toContain('The owner says (words that tell no language; the talk was in English until now): Read Excel too');
     write('@agent');
     await until(() => canvas.board.events(b.id).at(-1)!.text === 'Read Excel too');
     expect(canvas.board.events(a.id).filter((e) => e.author === 'owner').map((e) => e.text)).not.toContain('Read Excel too');
@@ -642,7 +643,7 @@ describe('what the owner says', () => {
   test('may be a number', async () => {
     const page = await converse();
     await page.say('2.');
-    expect(await asked(2)).toContain('The owner says: 2.');
+    expect(await asked(2)).toContain('The owner says (words that tell no language; the talk was in English until now): 2.');
   });
 
   test('that is for nobody here leaves no trace', async () => {
@@ -882,6 +883,25 @@ describe('a question the answerer cannot answer well', () => {
     // the answerer knows the answer for what the owner asks next
     await page.say('Twice?');
     expect(await asked(4)).toContain('It reads every row twice.');
+  });
+
+  test('looked up, it is said once that the answer comes', async () => {
+    const page = await converse();
+    await page.say('What does the plan say about the export?');
+    await asked(2);
+    write('@ask Let me check the plan.');
+    await page.says('Let me check the plan.');
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    coordinator().call('look_up', { question: 'What does the plan say about the export?', confirm: 'Let me look at the plan.' });
+    coordinator().emit({ type: 'idle' });
+    await until(() => canvas.board.snapshot().talk.some((x) => x.reply === 'Let me look at the plan.'));
+    await settle();
+    // the Coordinator's word that it looks it up would be a second one: it stands in writing only
+    expect(page.said()).toEqual(['Let me check the plan.']);
+    expect(notices).toEqual([]);
+    // the answerer knows of it all the same
+    await page.say('Thanks.');
+    expect(await asked(3)).toContain('Let me look at the plan.');
   });
 
   test('passed on with no words of the answerer’s, it is said that it was', async () => {

@@ -155,6 +155,8 @@ export interface Heard {
   cannot?: true;
   /** The exchange of Obeya's sheet the reply stands in (none with a card open): a page that shows the sheet needs no line above the microphone. */
   talk?: number;
+  /** It only says that the answer is being looked up, which follows by itself: no step taken with it. */
+  looksUp?: true;
 }
 
 export interface Focus {
@@ -616,7 +618,7 @@ export class Commander {
       if (lookUp.then) this.o.board.sheet.step(talk, lookUp.then, focus.place);
       this.o.lookUp?.(talk);
       if (said) this.o.onOwnerInput?.(card, 'talk', said, confirm);
-      return { confirm };
+      return lookUp.then ? { confirm } : { confirm, looksUp: true };
     }
     // talking about an idea changes nothing that would need taking back: it goes on at once
     const talking = commands.filter((c) => c.do === 'discuss');

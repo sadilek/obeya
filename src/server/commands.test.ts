@@ -1077,7 +1077,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
     const s = runtime.last;
     expect(s.call('look_up', { question: 'What does Export change?', card: tag(a), confirm: 'Ich schaue nach.' })).toContain('Done');
     s.emit({ type: 'idle' });
-    expect(await heard).toEqual({ confirm: 'Ich schaue nach.' });
+    expect(await heard).toEqual({ confirm: 'Ich schaue nach.', looksUp: true });
   });
 
   test('without the owner\'s words, the request alone is read', async () => {
@@ -1493,7 +1493,7 @@ describe("wishes for Obeya's makers", () => {
     await delivered();
     runtime.last.call('look_up', { question: 'Kann Obeya Karten nach Datum sortieren?', confirm: 'Ich schaue nach.' });
     runtime.last.emit({ type: 'idle' });
-    expect(await heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1 });
+    expect(await heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1, looksUp: true });
     expect(board.snapshot().talk.at(-1)!.wish).toBeUndefined();
   });
 

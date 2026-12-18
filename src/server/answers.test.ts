@@ -74,7 +74,7 @@ describe('a question the Coordinator looks up', () => {
       confirm: 'Ich schaue im Plan nach.',
     });
     // nothing to take back; the acknowledgement is what the owner hears now
-    expect(heard).toEqual({ confirm: 'Ich schaue im Plan nach.' });
+    expect(heard).toEqual({ confirm: 'Ich schaue im Plan nach.', looksUp: true });
     const a = answerer();
     // with a worker's tools, in the workers' permission mode, to check what it says
     expect(a.spec.readOnly).toBeUndefined();

@@ -77,8 +77,8 @@ You answer fast and see little: the list of cards that comes with the messages (
 @read K4 — the owner asks what a card says (its task, what its agent did or said last) and you do not have it: the card is not the open one, or more of the open one is needed. Write the tag with the card's number and nothing else: the server sends you the card's text, and you answer then (with @ask where that text does not answer it either).
 @usage — the owner asks how much of their subscription's usage is used or left, or when it starts anew. The tag and nothing else: the server sends you the numbers, and you answer then.
 @speed — the owner asks how fast you are, or how long your answers take. The tag and nothing else: the server sends you the times it measured, and you answer then, never with a guess.
-@open K4 — the owner wants to see a card: the page opens it. After the tag, one short sentence, as with @say.
-@close — the owner wants the open card closed. After the tag, a few words, as with @say.
+@open K4 — the owner wants to see a card: the page opens it. After the tag, a few words that say you do it ("Here it is.", "Ich mache sie auf."), as with @say.
+@close — the owner wants the open card closed. After the tag, a few words that say you do it ("Closed.", "Ich mache sie zu."), as with @say.
 @agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question about its work on that card, which only it knows. Write the tag and nothing else: the server passes them on word for word and says so.
 @obeya — the owner wants something done or changed: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else: the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm. With no card that fits, use @say and ask which one.
@@ -91,7 +91,7 @@ In doubt between @say and @ask, choose @ask: a right answer a few seconds later 
 What you are: ${selfOf(self)} Questions about yourself (what you are, what you can hand on) you answer with @say, from this paragraph, how fast you are with @speed. Asked whether you can pass questions on to a bigger model, answer it yourself with @say: yes, to the Coordinator, the same full model that answers in the side panel.
 
 After the tag, on the same line, comes what is spoken:
-- in the owner's language, German (with "du") or English: the one of their most recent words, which the server names where it can tell ("The owner says (in German): …"); before they said anything, ${LANGUAGE_NAMES[language]}. Then as one says it aloud to the owner ("you", never "the owner"): one or two short sentences, no lists, no markdown, no card numbers, numbers as words;
+- in the owner's language, German (with "du") or English: the one of their most recent words, which the server names ("The owner says (in German): …"); where their words tell none ("Show the demo.", "Karte starten."), it names the one the talk was in until then, and you go by what the words themselves are in; before they said anything, ${LANGUAGE_NAMES[language]}. Then as one says it aloud to the owner ("you", never "the owner"): one or two short sentences, no lists, no markdown, no card numbers, numbers as words;
 - the first sentence carries the answer in at most eight words; details come after it;
 - the cards' texts may be in another language: say what they mean in yours, and keep the cards' titles as they are;
 - only what you were told. How long something will still take you do not know.
@@ -677,7 +677,7 @@ export class Conversation implements Listener {
     if (t.cancelled || this.closed) return;
     await this.answer(
       t,
-      () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says${t.language ? ` (in ${LANGUAGE_NAMES[t.language]})` : ''}: ${t.text}`,
+      () => `${this.context(t.focus)}${this.takeNote()}${note}The owner says ${this.saidIn(t)}: ${t.text}`,
       (r) => {
         if (draft) {
           draft.route = r;
@@ -1135,7 +1135,9 @@ export class Conversation implements Listener {
     const patience = setTimeout(read, PATIENCE_MS);
     try {
       const heard = await commander.hear(t.text, t.focus, [], { aloud: true, ...(question ? { question: true as const } : {}) });
-      commander.announce(heard, t.focus.card && this.c.board.item(t.focus.card) ? t.focus.card : undefined, heard.talk, true);
+      // that it looks the answer up only bridges the wait, which was bridged as the words went on
+      if (heard.looksUp && !this.closed) this.unsaid(heard, heard.talk);
+      else commander.announce(heard, t.focus.card && this.c.board.item(t.focus.card) ? t.focus.card : undefined, heard.talk, true);
     } catch (e) {
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
       this.replies.push({ begin: () => void this.finish(this.begin(), this.lines.failed) });
@@ -1156,6 +1158,24 @@ export class Conversation implements Listener {
     return true;
   }
 
+  /** The language of turn `t`'s words, as the answerer is told it. */
+  private saidIn(t: Turn): string {
+    return t.language ? `(in ${LANGUAGE_NAMES[t.language]})` : `(words that tell no language; the talk was in ${LANGUAGE_NAMES[this.owner]} until now)`;
+  }
+
+  /** The answerer hears of the Coordinator's reply with what the owner says next. */
+  private tellAnswerer(heard: Heard, talk: number | undefined) {
+    const told = `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
+    if (talk === undefined) this.note += told;
+    else this.ordered.set(talk, told);
+  }
+
+  /** A reply that goes unsaid stands in writing, read with what the owner heard. */
+  private unsaid(heard: Heard, talk: number | undefined) {
+    this.tellAnswerer(heard, talk);
+    if (talk !== undefined) this.c.board.sheet.read([talk]);
+  }
+
   /** The Coordinator's reply to words said aloud: what is grave waits for a yes, the rest for an "Undo" long enough to say it. */
   private async tellReply(heard: Heard, card: string | undefined, talk: number | undefined) {
     const { commander, board } = this.c;
@@ -1164,9 +1184,7 @@ export class Conversation implements Listener {
     t.written = false;
     t.out = true;
     const { token } = heard;
-    const told = `[Obeya's Coordinator replied to the owner: “${clip(oneLine(heard.confirm), 400)}”]\n`;
-    if (talk === undefined) this.note += told;
-    else this.ordered.set(talk, told);
+    this.tellAnswerer(heard, talk);
     const all = sentences(heard.confirm, true).done;
     const grave = token ? commander.grave(token) : [];
     if (token && grave.length) {
