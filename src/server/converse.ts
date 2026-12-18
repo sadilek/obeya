@@ -7,7 +7,7 @@
 // trusted with it. Approving a card that leaves no doubt which one it is goes without the question,
 // with "Undo" for a misheard word.
 
-import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, firstClause, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -1085,10 +1085,10 @@ export class Conversation implements Listener {
       const { done, rest: left } = sentences(rest, whole);
       rest = left;
       // a long first sentence starts with its first clause, so the voice begins sooner
-      const clause = first && !done.length ? /^(.{12,}?[,:;])\s+(?=\S)/.exec(rest) : null;
+      const clause = first && !done.length ? firstClause(rest) : undefined;
       if (clause) {
-        done.push(clause[1]!);
-        rest = rest.slice(clause[0].length);
+        done.push(clause.head);
+        rest = rest.slice(clause.next);
       }
       // an answer in another language than the owner's words is not begun: it is asked once more
       if (first && done.length && due && taken?.to === 'say') {

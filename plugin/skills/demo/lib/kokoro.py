@@ -98,6 +98,21 @@ SPACE_BEFORE_MARK = re.compile(r"\s+(?=[.,!?;:])")
 GERMAN_LETTERS = re.compile(r"[äöüß]", re.IGNORECASE)
 
 
+#: German phoneme signs the English voice says badly, each with the nearest of its own: eu, the r and
+#: the -er ending. Heard back by Parakeet, twelve German titles in an English sentence kept 63 of their
+#: 90 words with these, against 54 without (2026-12-18); the German voice says English phonemes as
+#: well as it would mapped ones (93 of 108 words against 90).
+GERMAN_IN_ENGLISH = (("ɔø", "Y"), ("ɾ", "ɹ"), ("ɜ", "ɚ"))
+
+
+def in_voice(phonemes: str, language: str, voice: str) -> str:
+    """`phonemes` of `language` as the voice of `voice` says them best."""
+    if language == "de" and voice == "en":
+        for sign, own in GERMAN_IN_ENGLISH:
+            phonemes = phonemes.replace(sign, own)
+    return phonemes
+
+
 def guessed(text: str, voice: str, english: Callable[[str], bool]) -> str:
     """The language of a passage whose common words tell none (a card's title, quoted, as „Login
     page“ or „Sprachausgabe“): German with letters only German writes, else that of most of its words
@@ -208,7 +223,7 @@ class Kokoro:
         from tts import respelt
 
         # the model has no sign for espeak-ng's short ü
-        return self._german(respelt(text, self._words))[0].replace("ʏ", "y")
+        return in_voice(self._german(respelt(text, self._words))[0].replace("ʏ", "y"), language, self.language)
 
     def speak(self, text: str):
         """The samples of `text` in the voice's language; none where nothing in it can be said."""

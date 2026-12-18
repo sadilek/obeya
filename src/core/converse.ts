@@ -1,6 +1,7 @@
 // The conversation mode, as its server (src/server/converse.ts) and its page (src/ui/converse.tsx)
 // share it: what travels between them, and how Obeya reads words without a model.
 
+import { quotedAt } from './locale.ts';
 import type { TalkRef } from './types';
 import { version as vadVersion } from '@ricky0123/vad-web/package.json';
 // by path: the package does not export it
@@ -171,22 +172,60 @@ const MARKUP = /<\/?(?:[\w-]+:)?(?:invoke|parameters?|function_calls|function_re
 /** Where a reply turns into markup that is no words to speak (a tool call written as text), or -1. */
 export const markupAt = (text: string): number => text.search(MARKUP);
 
-/** The sentences complete in `text` (`whole`: there is no more), and what remains of it. */
+/** Where a sentence may end: not after an ordinal or an abbreviation ("am 3. Mai", "z. B."). */
+const SENTENCE_END = /(?:[^\d\s.][!?…]|(?:\p{L}{2}|[^\p{L}\d\s.])\.|\d[!?…]|\d{4}\.)(["“”»)]?)\s+(?=\S)/gu;
+
+/**
+ * The sentences complete in `text` (`whole`: there is no more), and what remains of it. None ends
+ * inside a quotation: a card's title is read by the rules of its own language only where it is said
+ * in one piece („Fix v2. Then ship“, „Warum hängt der Build?“).
+ */
 export function sentences(text: string, whole: boolean): { done: string[]; rest: string } {
   const done: string[] = [];
   let rest = text;
   for (;;) {
-    // not after an ordinal or an abbreviation ("am 3. Mai", "z. B.")
-    const m = /^([\s\S]*?(?:[^\d\s.][!?…]|(?:\p{L}{2}|[^\p{L}\d\s.])\.|\d[!?…]|\d{4}\.)["“”»)]?)\s+(?=\S)/u.exec(rest);
-    if (!m || (m[1]!.trim().length < 4 && !whole)) break;
-    done.push(m[1]!.trim());
-    rest = rest.slice(m[0].length);
+    const m = cut(rest, SENTENCE_END, 4, whole);
+    if (!m) break;
+    done.push(m.head.trim());
+    rest = rest.slice(m.next);
   }
   if (whole && rest.trim()) {
     done.push(rest.trim());
     rest = '';
   }
   return { done, rest };
+}
+
+const CLAUSE_END = /[,:;]()\s+(?=\S)/g;
+
+/**
+ * The first clause of `text` where a long first sentence may start with it, so the voice begins
+ * sooner: after a comma, colon or semicolon outside a quotation (a card's title, „Live mode: a
+ * spoken yes …“, is said whole), with at least 12 characters before it.
+ */
+export function firstClause(text: string): { head: string; next: number } | undefined {
+  return cut(text, CLAUSE_END, 13, false);
+}
+
+/**
+ * The first place `end` matches in `text` outside a quotation (its first group: a closing mark
+ * after the punctuation, which counts as outside), with at least `min` characters before it unless
+ * `whole`: what comes before it and where what follows starts.
+ */
+function cut(text: string, end: RegExp, min: number, whole: boolean): { head: string; next: number } | undefined {
+  end.lastIndex = 0;
+  for (let m = end.exec(text); m; m = end.exec(text)) {
+    const at = m.index + m[0].length - m[0].replace(/^[^\s]*/, '').length;
+    const mark = at - m[1]!.length - 1;
+    if (quotedAt(text, mark)) continue;
+    const head = text.slice(0, at);
+    if (head.trim().length < min && !whole) {
+      if (end === CLAUSE_END) continue;
+      return undefined;
+    }
+    return { head, next: m.index + m[0].length };
+  }
+  return undefined;
 }
 
 // the recognition hears a short „Ja, bitte“ as English now and then ("Yeah, bitter")

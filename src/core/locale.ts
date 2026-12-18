@@ -46,8 +46,48 @@ export const ownWords = (text: string) =>
     .map((p) => (p.quoted ? ' ' : p.text))
     .join('');
 
-/** Each opening quotation mark, with the marks that close it. */
-const CLOSING: Record<string, string> = { '„': '“”', '“': '”', '"': '"', '«': '»', '»': '«' };
+/** The marks that open a quotation, and those that close one: a model mixes them („Login page" for „Login page“). */
+const OPENS = '„“"«»';
+const CLOSES = '“”"»«';
+const SPACE = /\s/;
+/** What may stand before a quotation mark that opens, besides a space: a bracket, a dash, another such mark. */
+const BEFORE_OPEN = /[([{\-–—/„“”"«»]/;
+/** What may follow one that closes, besides a space: punctuation, a bracket, a dash, another such mark. */
+const AFTER_CLOSE = /[.,;:!?…)\]}\-–—/„“”"«»]/;
+
+/**
+ * Where `text`'s quotations open and close, of the marks before `end`: a mark opens where a word
+ * follows it, and closes where one stands before it, as a writer sets them, whichever of the marks
+ * they took. `open`: those still open at `end`, on its line.
+ */
+function quotations(text: string, end = text.length): { found: { open: number; close: number }[]; open: number[] } {
+  const found: { open: number; close: number }[] = [];
+  const open: number[] = [];
+  for (let i = 0; i < end; i++) {
+    const c = text[i]!;
+    if (c === '\n') open.length = 0;
+    if (!OPENS.includes(c) && !CLOSES.includes(c)) continue;
+    const before = text[i - 1];
+    const after = text[i + 1];
+    const closes = before !== undefined && !SPACE.test(before) && (after === undefined || SPACE.test(after) || AFTER_CLOSE.test(after));
+    const opens = after !== undefined && !SPACE.test(after) && (before === undefined || SPACE.test(before) || BEFORE_OPEN.test(before));
+    if (open.length && CLOSES.includes(c) && closes) {
+      const at = open.pop()!;
+      if (!open.length) found.push({ open: at, close: i });
+    } else if (OPENS.includes(c) && opens) open.push(i);
+  }
+  return { found, open };
+}
+
+/**
+ * Whether `at` in `text` lies inside a quotation, as far as `text` goes: one opened before it and not
+ * closed before it on its line. One opened more than `reach` characters before counts as none (a
+ * stray mark, never closed, would hold back all that follows).
+ */
+export function quotedAt(text: string, at: number, reach = 200): boolean {
+  const [first] = quotations(text, at).open;
+  return first !== undefined && at - first <= reach;
+}
 
 /**
  * A text cut into its own words and the passages it quotes, these without their outer quotation
@@ -56,22 +96,11 @@ const CLOSING: Record<string, string> = { '„': '“”', '“': '”', '"': '"
  */
 export function quoting(text: string): { text: string; quoted: boolean }[] {
   const parts: { text: string; quoted: boolean }[] = [];
-  const open: string[] = [];
   let own = 0;
-  let from = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
-    if (c === '\n') open.length = 0;
-    else if (open.length && open.at(-1)!.includes(c)) {
-      open.pop();
-      if (open.length) continue;
-      if (from - 1 > own) parts.push({ text: text.slice(own, from - 1), quoted: false });
-      parts.push({ text: text.slice(from, i), quoted: true });
-      own = i + 1;
-    } else if (CLOSING[c]) {
-      if (!open.length) from = i + 1;
-      open.push(CLOSING[c]);
-    }
+  for (const q of quotations(text).found) {
+    if (q.open > own) parts.push({ text: text.slice(own, q.open), quoted: false });
+    parts.push({ text: text.slice(q.open + 1, q.close), quoted: true });
+    own = q.close + 1;
   }
   if (own < text.length) parts.push({ text: text.slice(own), quoted: false });
   return parts;

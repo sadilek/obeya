@@ -627,7 +627,8 @@ asked or passed on, but not for a page that has gone quiet for 5 minutes in the 
 
 Utterances are transcribed directly from 16 kHz mono PCM without writing a temporary file or
 spawning `ffmpeg`, with leading and trailing silence trimmed; the first clause of a longer reply
-begins synthesis as soon as 12 characters end at a comma, colon or semicolon; fixed replies
+begins synthesis as soon as 12 characters end at a comma, colon or semicolon outside a quotation
+(see Voice out); fixed replies
 (confirmations, acknowledgements, undo) are pre-synthesised once; and mono 16-bit PCM clips are
 decoded synchronously into Web Audio buffers.
 
@@ -702,7 +703,12 @@ its own tell none: a German answer is never read in the English voice. What a se
 card's title, mostly; a passage may quote in turn, as “Live mode says “one moment” …” does) is said
 in the sentence's voice by the rules of its own language: the language its common words tell, else
 that of most of its words by whether English's pronouncing dictionary has them (German where it has
-ä, ö, ü or ß), else the sentence's. Both voices share Kokoro's phoneme signs, so each says the other
+ä, ö, ü or ß), else the sentence's. In the English voice, a German passage takes the English signs
+nearest to German's eu, r and -er ending, which that voice says badly; the German voice says English
+phonemes as they are. Neither a sentence nor the first clause is cut inside a quotation,
+so a title is always said in one piece with its sentence; a quotation mark opens where a word follows
+it and closes where one stands before it, whichever of the marks it is („Login page" counts as
+quoted), and one opened more than 200 characters back, never closed, holds back no cut. Both voices share Kokoro's phoneme signs, so each says the other
 language's phonemes; English terms in German text are respelt as for any voice that reads by German
 rules. The voice of a language the owner turns to loads as soon as their words are
 written down; where the machine does not have it yet, it is fetched in the background, the panel
@@ -969,6 +975,20 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   tells a title's language besides. Rejected: switching to the other voice mid-sentence (two speakers in one sentence, a seam
   at each title, and the other voice loaded or fetched as well); respelling titles for the
   sentence's language (only the lexicon's few terms are respelt, a title may be anything).
+- **A title is never cut from its sentence** (owner, 2026-12-18): the first clause was cut at the
+  first colon after 12 characters, also inside a title („Ja, die Karte „Live mode:“ | „a spoken yes …
+  läuft gerade.“), and a model closes „ with a straight " now and then; neither half nor such a title
+  was taken for a quotation, so the title was read by German rules and the rest of the sentence in
+  the English voice, a second speaker mid-sentence. Heard back by Parakeet, six such sentences came
+  back with the title and the sentence as written once cut only outside quotations. Rejected: no
+  first clause (the voice would begin later); matching the cards' titles in the text (an answer may
+  shorten a title, and every quotation mark it sets already says where one is).
+- **German in the English voice is mapped onto its own signs** (2026-12-18): twelve German titles in
+  an English sentence, heard back by Parakeet, kept 54 of their 90 words with espeak-ng's German
+  phonemes as they are, 63 with eu, r and -er mapped (ɔø → ɔɪ, ɾ → ɹ, ɜ → ɚ), as many as with a
+  longer map that also replaced ts, ç, x and ø. English titles in the German voice kept 93 of 108
+  words as they are and fewer mapped (90 with r, ɚ, the diphthongs and æ mapped, 87 with more), so
+  that voice gets none.
 - **Other people's voices are not told apart** (owner, 2026-12-16, for the first version): anybody
   in the room can speak to Obeya and say yes.
 - **The conversation follows the owner to another canvas** (owner, 2026-12-17): switching canvases

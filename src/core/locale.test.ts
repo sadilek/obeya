@@ -1,7 +1,7 @@
 // The language a text is written in, as far as Obeya tells it itself, and what a prompt says of the owner's language.
 
 import { describe, expect, test } from 'bun:test';
-import { ownersLanguage, ownWords, quoting, writtenIn } from './locale';
+import { ownersLanguage, ownWords, quotedAt, quoting, writtenIn } from './locale';
 
 describe('the language of a text', () => {
   test('shows in its common words', () => {
@@ -56,6 +56,29 @@ describe('the passages a text quotes', () => {
     expect(quoting('„Sag „Moment“ nicht zweimal“')).toEqual([{ text: 'Sag „Moment“ nicht zweimal', quoted: true }]);
   });
 
+  test('whichever marks a model takes to open and close it', () => {
+    // as models wrote them in the conversation mode
+    expect(quoting('Die Karte „Conversation mode: switch the answerer" ist gelandet.')).toEqual([
+      { text: 'Die Karte ', quoted: false },
+      { text: 'Conversation mode: switch the answerer', quoted: true },
+      { text: ' ist gelandet.', quoted: false },
+    ]);
+    expect(quoting('Die Karte „Live mode says “one moment” and then another filler“ wartet.')).toEqual([
+      { text: 'Die Karte ', quoted: false },
+      { text: 'Live mode says “one moment” and then another filler', quoted: true },
+      { text: ' wartet.', quoted: false },
+    ]);
+    expect(quoting('The card "Live mode says \'one moment\' and then" is approved, »Export« too.')).toEqual([
+      { text: 'The card ', quoted: false },
+      { text: "Live mode says 'one moment' and then", quoted: true },
+      { text: ' is approved, ', quoted: false },
+      { text: 'Export', quoted: true },
+      { text: ' too.', quoted: false },
+    ]);
+    // a mark in a word or after a number opens nothing
+    expect(quoting('A 5" screen, it\'s fine.')).toEqual([{ text: 'A 5" screen, it\'s fine.', quoted: false }]);
+  });
+
   test('none where a quotation mark is not closed on its line', () => {
     expect(quoting('Die Karte „Login page\nist fertig.“')).toEqual([{ text: 'Die Karte „Login page\nist fertig.“', quoted: false }]);
   });
@@ -67,4 +90,15 @@ test("the owner's language names that of the task outright where Obeya can tell 
   // the task's own, with the conversation's where the task tells none
   expect(ownersLanguage('en', "the card's task")).toMatch(/until they have said anything, the language the card's task is written in \(where it tells none, English\)/);
   expect(ownersLanguage('de')).toMatch(/until they have said anything, German\b/);
+});
+
+test('a place lies inside a quotation opened before it on its line, and not long before', () => {
+  const text = 'Ja, die Karte „Live mode: a spoken yes';
+  expect(quotedAt(text, text.indexOf(':'))).toBe(true);
+  expect(quotedAt(text, text.indexOf(','))).toBe(false);
+  expect(quotedAt('Die Karte „Login“, sie läuft.', 'Die Karte „Login“'.length)).toBe(false);
+  expect(quotedAt('„Login\nläuft, gut', 12)).toBe(false);
+  // a stray mark, never closed, holds back nothing for long
+  const stray = `Sie sagt „${'so geht es weiter '.repeat(12)}, und dann`;
+  expect(quotedAt(stray, stray.lastIndexOf(','))).toBe(false);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { brokenOff, markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
+import { brokenOff, firstClause, markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -59,6 +59,11 @@ test('sentences end where one is said to end', () => {
   expect(sentences('Since 2026. Then', false).done).toEqual(['Since 2026.']);
   expect(sentences('“Export” is done!', true)).toEqual({ done: ['“Export” is done!'], rest: '' });
   expect(sentences('', true)).toEqual({ done: [], rest: '' });
+  // none ends inside a card's title, nor before its quote is closed
+  expect(sentences('Die Karte „Warum hängt der Build? Fix v2. Then ship“ läuft. Und', false)).toEqual({ done: ['Die Karte „Warum hängt der Build? Fix v2. Then ship“ läuft.'], rest: 'Und' });
+  expect(sentences('Die Karte „Fix it. Then', false)).toEqual({ done: [], rest: 'Die Karte „Fix it. Then' });
+  // a sentence quoted whole goes on into the next: what is read as one is never cut
+  expect(sentences('Er sagt „Fertig.“ Dann geht es weiter.', true).done).toEqual(['Er sagt „Fertig.“ Dann geht es weiter.']);
 });
 
 describe('a yes or a no', () => {
@@ -123,4 +128,12 @@ describe('brokenOff', () => {
       expect(brokenOff(s)).toBe(false);
     }
   });
+});
+
+test("a long first sentence starts with its first clause, but not inside a card's title", () => {
+  expect(firstClause('Ja, die Karte „Live mode: a spoken yes“ läuft gerade, ihr Agent')).toEqual({ head: 'Ja, die Karte „Live mode: a spoken yes“ läuft gerade,', next: 'Ja, die Karte „Live mode: a spoken yes“ läuft gerade, '.length });
+  // its title not closed yet: nothing to say yet
+  expect(firstClause('Ja, die Karte „Live mode: a spoken')).toBeUndefined();
+  expect(firstClause('The export, as you asked, runs')).toEqual({ head: 'The export, as you asked,', next: 'The export, as you asked, '.length });
+  expect(firstClause('Ja, gut.')).toBeUndefined();
 });

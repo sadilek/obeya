@@ -166,3 +166,11 @@ print(json.dumps(kokoro.pieces([("Die Karte ", "de"), ("Export: CSV for landlord
     ]);
   });
 });
+
+test("a German passage in the English voice takes its own signs for eu, the r and the -er ending; the German voice keeps them", () => {
+  const call = `import sys, json; sys.path.insert(0, sys.argv[1]); import kokoro
+print(json.dumps([kokoro.in_voice("nˈɔøən rˈuːtɜ ɛɾʦˈɔøɡən", "de", v) for v in ("en", "de")] + [kokoro.in_voice("ɹˈIt ˈæftəɹ", "en", "de")]))`;
+  const r = spawnSync(python, ['-c', call, LIB], { encoding: 'utf8', timeout: 60_000 });
+  expect(r.stderr).toBe('');
+  expect(JSON.parse(r.stdout)).toEqual(['nˈYən rˈuːtɚ ɛɹʦˈYɡən', 'nˈɔøən rˈuːtɜ ɛɾʦˈɔøɡən', 'ɹˈIt ˈæftəɹ']);
+});

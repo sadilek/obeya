@@ -387,6 +387,20 @@ describe('starting', () => {
     expect(spoken.filter((s) => s.startsWith('de'))).toEqual([]);
   });
 
+  test("a long first sentence starts with its first clause, never one inside a card's title, and stays in the voice of its language", async () => {
+    const voices: string[] = [];
+    const page = await converse({ speaker: voice({ speak: async (text, l) => (voices.push(`${l} ${text}`), clip) }) });
+    await page.say('Läuft gerade etwas?');
+    await asked(2);
+    const s = answerers()[0]!;
+    // as a model writes it, in pieces, with the title's colon early on
+    for (const d of ['@say Ja, die Karte „Live mode:', ' a spoken yes after the question is not heard“ läuft gerade,', ' ihr Agent ist fast fertig.']) s.emit({ type: 'delta', text: d });
+    s.emit({ type: 'idle' });
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Ja, die Karte „Live mode: a spoken yes after the question is not heard“ läuft gerade,', 'ihr Agent ist fast fertig.']);
+    expect(voices.slice(-2).map((v) => v.slice(0, 3))).toEqual(['de ', 'de ']);
+  });
+
   test('says why it cannot start', async () => {
     const noUv = new Page(new Conversations({ transcriber, speaker: voice({ ready: () => Promise.reject(new NoUv()) }) }));
     await until(() => noUv.ended);
