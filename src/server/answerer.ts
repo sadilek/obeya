@@ -170,6 +170,8 @@ export interface Backend {
   usable?(): boolean;
   /** Its model as the owner sees it named; else its label. */
   by?: { model: string; via?: string };
+  /** How long until its rate limit lets one of it, not made yet, send (ms): 0 where it may now. Once made, its talker's `wait` says. */
+  wait?(): number;
 }
 
 type PassedOver = NonNullable<AnsweredBy['standsIn']>['why'];
@@ -233,7 +235,8 @@ export class FallbackAnswerer implements Talker {
     const until = this.cooldownUntil[i]!;
     if (now < until) return { why: this.failedWhy[i]!, ...(Number.isFinite(until) ? { back: until - now } : {}) };
     // its rate limit, as far as the service told, lets it send nothing now
-    const wait = this.talkers[i]?.wait?.() ?? 0;
+    const talker = this.talkers[i];
+    const wait = (talker ? talker.wait?.() : this.backends[i]!.wait?.()) ?? 0;
     if (wait > 0) return { why: 'rate', back: wait };
     if (!(this.backends[i]!.usable?.() ?? true)) return { why: 'unavailable' };
     return undefined;
@@ -259,13 +262,12 @@ export class FallbackAnswerer implements Talker {
     return { ms: this.cooldowns.error ?? ERROR_COOLDOWN_MS, why: 'error' };
   }
 
-  /** The model of backend `i`, and what it stands in for, if it is not the first. */
-  private byOf(i: number): AnsweredBy {
+  /** The model of backend `i`, and what it stands in for, if it is not the first: why the first was passed over. */
+  private byOf(i: number, first: { why: PassedOver; back?: number } | undefined): AnsweredBy {
     const b = this.backends[i]!;
     const by: AnsweredBy = { ...(b.by ?? { model: b.label }) };
     if (i === 0 || !this.backends[0]) return by;
-    const passed = this.passedOver(0) ?? { why: this.failedWhy[0]! };
-    return { ...by, standsIn: { for: this.backends[0].label, ...passed } };
+    return { ...by, standsIn: { for: this.backends[0].label, ...(first ?? { why: this.failedWhy[0]! }) } };
   }
 
   ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<Unanswered | undefined> {
@@ -274,6 +276,8 @@ export class FallbackAnswerer implements Talker {
       const message = text();
       if (message === undefined) return undefined;
       let failed: Unanswered | undefined;
+      // why the first does not answer, as it was when the others were chosen
+      let first = this.passedOver(0);
       for (const i of this.candidates()) {
         const backend = this.backends[i]!;
         let talker = this.talkers[i];
@@ -287,7 +291,7 @@ export class FallbackAnswerer implements Talker {
         failed = await talker.ask(by, () => `${prefix}${message}`, (d) => {
           if (!emitted) {
             this.lastLabel = talker.label ?? backend.label;
-            this.answeredBy = this.byOf(i);
+            this.answeredBy = this.byOf(i, first);
           }
           emitted = true;
           delta(d);
@@ -303,6 +307,7 @@ export class FallbackAnswerer implements Talker {
         const rest = this.cooldown(failed);
         this.cooldownUntil[i] = this.now() + rest.ms;
         this.failedWhy[i] = rest.why;
+        if (i === 0) first = { why: rest.why, ...(Number.isFinite(rest.ms) ? { back: rest.ms } : {}) };
         // its session may be broken: a new one takes over once it is tried again
         talker.close();
         this.talkers[i] = undefined;

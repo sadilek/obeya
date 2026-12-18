@@ -872,7 +872,8 @@ export class Conversation implements Listener {
       (d) => {
         if (broken !== undefined) return;
         t.marks.began ??= Date.now();
-        t.by ??= this.answerer.by?.();
+        // where a look-up asks again, the one that writes what is said is named
+        t.by = this.answerer.by?.() ?? t.by;
         const all = text + d;
         const at = markupAt(all);
         if (at < 0) {

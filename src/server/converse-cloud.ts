@@ -114,10 +114,17 @@ export class RateBudget {
     }
   }
 
-  /** When the window `r` read in ends: as the service said, else a window's length after the request that opened it, else after the reading. */
+  /**
+   * When the window `r` read in ends: as the service said, else a window's length after the request
+   * that opened it (for tokens, the one that opened the requests' window of the same length), else
+   * after the reading.
+   */
   private end(r: Reading): number {
     if (r.resetAt !== undefined) return r.resetAt;
-    if (r.measure === 'requests' && r.limit !== undefined && r.remaining !== undefined) {
+    if (r.measure === 'tokens') {
+      const requests = [...this.readings.values()].find((q) => q.measure === 'requests' && q.ms === r.ms && q.at === r.at && q.resetAt === undefined);
+      if (requests) return this.end(requests);
+    } else if (r.limit !== undefined && r.remaining !== undefined) {
       // the requests counted in it, if they were all ours: the last so many up to the one read
       const counted = r.limit - r.remaining;
       const ours = this.sent.filter((s) => s.at <= r.sent && s.at > r.sent - r.ms);
@@ -173,7 +180,9 @@ export class RateBudget {
     // room comes back only where a window ends, or the refusal does
     const ends = [this.closedUntil, ...[...this.readings.values()].flatMap((r) => [this.end(r), ...this.sent.map((s) => s.at + r.ms)])];
     const times = [...new Set(ends.filter((t) => t > now))].sort((a, b) => a - b);
-    return (times.find((t) => this.roomAt(t, tokens) > 0) ?? times.at(-1) ?? now) - now;
+    // where by these counts it never fits (a request larger than a window takes), the service decides
+    const free = times.find((t) => this.roomAt(t, tokens) > 0);
+    return free === undefined ? 0 : free - now;
   }
 }
 
@@ -184,6 +193,11 @@ export function budgetOf(c: CloudConverse): RateBudget {
   let b = budgets.get(key);
   if (!b) budgets.set(key, (b = new RateBudget()));
   return b;
+}
+
+/** How long until the service lets a new answerer on `c` send its first message (ms): 0 where it may now. */
+export function cloudWait(c: CloudConverse): number {
+  return budgetOf(c).wait(MAX_TOKENS + NEXT_MESSAGE / 4);
 }
 
 /** About how many tokens a request with `messages` takes (Cerebras holds back the most it may write, too). */
@@ -360,10 +374,11 @@ export class CloudAnswerer implements Talker {
         if (!res.ok) {
           const err = apiError(res.status, await res.text().catch(() => ''), this.config.key);
           if (res.status !== 429) return { error: `${this.label}: ${err}`, status: res.status };
-          this.budget.refused(at, retryAfter(res.headers));
+          const said = retryAfter(res.headers);
+          this.budget.refused(at, said);
           // how long until the service lets it ask again, where it said so or its counts tell
           const wait = this.wait();
-          return { error: `${this.label}: ${err}`, status: res.status, ...(wait > 0 ? { wait } : {}) };
+          return { error: `${this.label}: ${err}`, status: res.status, ...(wait > 0 || said !== undefined ? { wait } : {}) };
         }
         const reply = await streamChat(
           res,
