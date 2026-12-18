@@ -51,6 +51,8 @@ export type ConverseEvent =
   | { type: 'end'; turn: number }
   /** The owner asked to see the card `card` (its id): the page opens it; null closes the open one. */
   | { type: 'open'; card: string | null }
+  /** The owner asked to see another canvas (its id): the page goes there; `moved`: the conversation went along already. */
+  | { type: 'canvas'; canvas: string; moved?: true }
   /** Keeps the connection alive. */
   | { type: 'beat' };
 
@@ -121,9 +123,11 @@ export interface Spoken {
 
 /** Where the owner's words go, as the answerer says with the tag its reply starts with. */
 export interface Route {
-  to: 'say' | 'ask' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'open' | 'close' | 'read' | 'usage' | 'speed' | 'undo' | 'wait' | 'none';
+  to: 'say' | 'ask' | 'agent' | 'obeya' | 'approve' | 'stop' | 'delete' | 'open' | 'close' | 'canvas' | 'read' | 'usage' | 'speed' | 'undo' | 'wait' | 'none';
   /** The number of the card to approve, stop, delete, open or read. */
   card?: number;
+  /** The name of the canvas to go to, as the answerer wrote it. */
+  canvas?: string;
   /** With `agent`, `obeya` and `ask`: what of the owner's field goes with the words (`[1 2 text quote]` after the tag). */
   take?: Take;
 }
@@ -154,6 +158,11 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
     // only what follows a card that opens is spoken
     return { route: { to, card: Number(numbered[2]) }, rest: to === 'open' ? s.slice(numbered[0].length).replace(/^[\s:—-]+/, '') : '' };
   }
+  // the canvas's name in brackets or quotes, as it may hold spaces; what follows is spoken
+  const canvas = /^@canvas\b[\s:—-]*(?:\[([^\]\n]*)\]|["“„«»]([^"“”„«»\n]*)["“”«»])[\s:—-]*/i.exec(s);
+  if (canvas && (whole || s.length > canvas[0].length)) return { route: { to: 'canvas', canvas: (canvas[1] ?? canvas[2]!).trim() }, rest: s.slice(canvas[0].length) };
+  // without them, the whole line names it
+  if (/^@canvas\b/i.test(s)) return whole ? { route: { to: 'canvas', canvas: s.replace(/^@canvas\b[\s:—-]*/i, '').split('\n')[0]!.trim() }, rest: '' } : null;
   const m = /^@(say|ask|agent|obeya|close|usage|speed|undo|wait|none)\b[\s:—-]*/i.exec(s);
   if (m && (whole || s.length > m[0].length)) {
     const to = m[1]!.toLowerCase() as Route['to'];

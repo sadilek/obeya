@@ -6,6 +6,9 @@
 import type { Language } from './locale';
 import type { Awaited, AwaitedState, Snooze } from './types';
 
+/** `items` as one says them: "A, B and C". */
+const listed = (items: string[], and: string) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} ${and} ${items.at(-1)}`);
+
 /** What a worker pauses for: Obeya restarting, Obeya stopping, or only its repository's agents restarting (a change to its configuration). */
 export type Pause = 'restart' | 'stop' | 'repo';
 
@@ -89,6 +92,8 @@ const de = {
     toAgentWith: (n: number) => `Ist weitergegeben, mit ${n === 1 ? 'dem Screenshot' : n === 2 ? 'beiden Screenshots' : `den ${n} Screenshots`}.`,
     toObeyaWith: (n: number) => `Ich kümmere mich darum, mit ${n === 1 ? 'dem Screenshot' : n === 2 ? 'beiden Screenshots' : `den ${n} Screenshots`}.`,
     which: 'Welche Karte meinst du?',
+    /** A canvas the owner named that does not run, with those that do (their names). */
+    whichCanvas: (names: string[]) => (names.length ? `Welche Leinwand meinst du? Es gibt ${listed(names.map((n) => `„${n}“`), 'und')}.` : 'Es gibt keine andere Leinwand.'),
     undone: 'Ist zurückgenommen.',
     nothingToUndo: 'Da gibt es nichts mehr zurückzunehmen.',
     left: 'Gut, ich lasse es.',
@@ -828,6 +833,7 @@ const en: Messages = {
     toAgentWith: (n: number) => `Passed on, with ${n === 1 ? 'the screenshot' : n === 2 ? 'both screenshots' : `the ${n} screenshots`}.`,
     toObeyaWith: (n: number) => `I’ll see to it, with ${n === 1 ? 'the screenshot' : n === 2 ? 'both screenshots' : `the ${n} screenshots`}.`,
     which: 'Which card do you mean?',
+    whichCanvas: (names: string[]) => (names.length ? `Which canvas do you mean? There is ${listed(names.map((n) => `“${n}”`), 'and')}.` : 'There is no other canvas.'),
     undone: 'Taken back.',
     nothingToUndo: 'There is nothing left to take back.',
     left: 'All right, I’ll leave it.',

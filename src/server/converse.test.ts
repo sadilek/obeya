@@ -16,6 +16,8 @@ let dir: string;
 let store: Store;
 let runtime: FakeRuntime;
 let canvas: CanvasRuntime;
+/** The canvases that run, which each knows of. */
+let running: CanvasRuntime[];
 let notices: Notice[];
 /** What the voice spoke, in order. */
 let spoken: string[];
@@ -38,11 +40,14 @@ const transcriber: ConverseDeps['transcriber'] = {
 };
 
 const home = () => (existsSync(join(dir, 'web')) ? join(dir, 'web') : plainFolder(join(dir, 'web')));
-const open = (conversation: 'de' | 'en' = 'en') =>
-  CanvasRuntime.start(
+const open = async (conversation: 'de' | 'en' = 'en') => {
+  const c = await CanvasRuntime.start(
     { name: 'Shop', repos: [{ path: home(), git: false }] },
-    { store, home: dir, runtime, forge: noForge, commandDelayMs: 20, language: () => 'en', conversation: () => conversation },
+    { store, home: dir, runtime, forge: noForge, commandDelayMs: 20, language: () => 'en', conversation: () => conversation, canvases: () => running },
   );
+  running.push(c);
+  return c;
+};
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-converse-'));
@@ -50,6 +55,7 @@ beforeEach(async () => {
   runtime = new FakeRuntime();
   notices = [];
   spoken = [];
+  running = [];
   spyOn(console, 'log').mockImplementation(() => {});
   spyOn(console, 'error').mockImplementation(() => {});
   
@@ -448,11 +454,14 @@ describe('starting', () => {
 });
 
 describe('another canvas', () => {
-  const other = (conversation: 'de' | 'en' = 'en') =>
-    CanvasRuntime.start(
+  const other = async (conversation: 'de' | 'en' = 'en') => {
+    const c = await CanvasRuntime.start(
       { name: conversation === 'en' ? 'Website' : 'Blog', repos: [{ path: plainFolder(join(dir, `site-${conversation}`)), git: false }] },
-      { store, home: dir, runtime, forge: noForge, commandDelayMs: 20, language: () => 'en', conversation: () => conversation },
+      { store, home: dir, runtime, forge: noForge, commandDelayMs: 20, language: () => 'en', conversation: () => conversation, canvases: () => running },
     );
+    running.push(c);
+    return c;
+  };
 
   test('the conversation goes on there, with its answerer, without a word, and about that canvas’s cards', async () => {
     const page = await converse();
@@ -474,6 +483,80 @@ describe('another canvas', () => {
       // kept in writing on the canvas it was said on
       expect(site.board.snapshot().talk.at(-1)).toMatchObject({ said: 'What is on here?', reply: 'The FAQ page is planned.' });
       expect(canvas.board.snapshot().talk).toEqual([]);
+    } finally {
+      site.shutdown();
+    }
+  });
+
+  test('the owner asks to see it: the conversation goes there with the words that asked, and the page follows', async () => {
+    const site = await other();
+    try {
+      site.board.create({ title: 'FAQ page', x: 0, y: 0 });
+      const page = await converse();
+      // the answerer knows the canvases there are
+      expect(answerers()[0]!.inbox[0]).toContain('[The canvases of this Obeya: “Shop” (shown now), “Website”]');
+      page.draft('Switch to the website canvas.');
+      await asked(2);
+      write('@canvas [Website] Here is the website.');
+      await page.talk!.signal({ type: 'done', draft: 1 });
+      await until(() => page.of('end').length);
+      expect(page.of('canvas')).toEqual([{ type: 'canvas', canvas: site.id, moved: true }]);
+      expect(page.said()).toEqual(['Here is the website.']);
+      // the page goes along: nothing begins anew
+      expect(page.talk!.moveTo(site)).toBe(true);
+      page.draft('What is on here?');
+      const message = await asked(3);
+      expect(message).toContain('[The owner went to the canvas “Website”');
+      expect(message).toContain('“Shop”, “Website” (shown now)');
+      expect(message).toContain('FAQ page');
+      write('@say The FAQ page is planned.');
+      await page.talk!.signal({ type: 'done', draft: 2 });
+      await until(() => page.of('end').length === 2);
+      expect(answerers()).toHaveLength(1);
+      expect(page.of('ready')).toHaveLength(1);
+      expect(site.board.snapshot().talk.map((x) => x.said)).toEqual(['Switch to the website canvas.', 'What is on here?']);
+    } finally {
+      site.shutdown();
+    }
+  });
+
+  test('a canvas there is not is asked about, and the page stays', async () => {
+    const site = await other();
+    try {
+      const page = await converse();
+      await page.say('Switch to the blog.');
+      await asked(2);
+      write('@canvas [Blog] Here is the blog.');
+      await until(() => page.of('end').length);
+      expect(page.of('canvas')).toEqual([]);
+      expect(page.said()).toEqual(['Which canvas do you mean? There is “Website”.']);
+      // the one shown already: only the words are said
+      await page.say('Show me the shop.');
+      await asked(3);
+      write('@canvas [Shop] You are on it.');
+      await page.says('You are on it.');
+      expect(page.of('canvas')).toEqual([]);
+    } finally {
+      site.shutdown();
+    }
+  });
+
+  test('where the Coordinator shows it, the conversation goes there as its reply is said', async () => {
+    const site = await other();
+    try {
+      const page = await converse();
+      await page.say('Switch to the website canvas and tell me what is there.');
+      await asked(2);
+      write('@obeya');
+      await until(() => (coordinator()?.inbox.length ?? 0) >= 1);
+      expect(coordinator().inbox[0]).toContain('reply with canvas shows one');
+      expect(coordinator().call('reply', { confirm: 'Here is the blog.', canvas: 'Blog' })).toContain('unknown canvas Blog');
+      expect(coordinator().call('reply', { confirm: 'You are on it.', canvas: 'Shop' })).toContain('sees already');
+      coordinator().call('reply', { confirm: 'Here is the website.', canvas: 'website' });
+      coordinator().emit({ type: 'idle' });
+      await page.says('Here is the website.');
+      expect(page.of('canvas')).toEqual([{ type: 'canvas', canvas: site.id, moved: true }]);
+      expect(page.talk!.moveTo(site)).toBe(true);
     } finally {
       site.shutdown();
     }
@@ -1283,6 +1366,8 @@ describe('the routing eval, through the fake answerer', () => {
     },
     approve: { reply: (n) => `@approve K${n}`, went: (page) => until(() => page.said().includes('Approving “Login fix”.')) },
     open: { reply: (n) => `@open K${n} Here it is.`, went: async (page, c, ids) => (await page.says('Here it is.'), expect(page.of('open')).toEqual([{ type: 'open', card: ids[c.card!].id }])) },
+    // the canvas shown: only the words are said
+    canvas: { reply: () => '@canvas [Shop] Here it is.', went: async (page) => (await page.says('Here it is.'), expect(page.of('canvas')).toEqual([])) },
     usage: { reply: () => '@usage', went: async () => expect(await asked(3)).toContain('The usage of the subscription') },
     read: { reply: (n) => `@read K${n}`, went: async () => expect(await asked(3)).toContain('as you asked') },
     speed: { reply: () => '@speed', went: async () => expect(await asked(3)).toContain('No answer of yours was measured yet') },

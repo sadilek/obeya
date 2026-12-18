@@ -42,6 +42,17 @@ test('a tag that passes words on names in brackets what of the field goes with t
   expect(routeOf('@say [1] It shows the login.', true)).toEqual({ route: { to: 'say' }, rest: '[1] It shows the login.' });
 });
 
+test('a canvas to go to is named in brackets or quotes, and what follows is spoken', () => {
+  expect(routeOf('@canvas [Irrigation Controller] Here it is.', false)).toEqual({ route: { to: 'canvas', canvas: 'Irrigation Controller' }, rest: 'Here it is.' });
+  expect(routeOf('@canvas “Super 59” — Da ist sie.', false)).toEqual({ route: { to: 'canvas', canvas: 'Super 59' }, rest: 'Da ist sie.' });
+  expect(routeOf('@canvas [Website]', true)).toEqual({ route: { to: 'canvas', canvas: 'Website' }, rest: '' });
+  // the name may still go on
+  expect(routeOf('@canvas [Irrig', false)).toBeNull();
+  expect(routeOf('@canvas', false)).toBeNull();
+  // without brackets, the whole line names it
+  expect(routeOf('@canvas Website', true)).toEqual({ route: { to: 'canvas', canvas: 'Website' }, rest: '' });
+});
+
 test('markup is found where a reply turns into a tool call written as text', () => {
   expect(markupAt('<parameter name="tag">@say</parameter> </invoke> Error: invalid parameters')).toBe(0);
   expect(markupAt('@say Yes. <invoke name="say">')).toBe(10);

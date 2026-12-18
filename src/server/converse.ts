@@ -54,7 +54,7 @@ const USAGE_MS = 10_000;
 const GLANCE = { task: 800, messages: 3, message: 300 };
 const READ = { task: 4000, messages: 8, message: 1200 };
 /** The tags after which what the answerer writes is spoken. */
-const SPOKEN: Route['to'][] = ['say', 'ask', 'open', 'close'];
+const SPOKEN: Route['to'][] = ['say', 'ask', 'open', 'close', 'canvas'];
 /** How many of the last answers' times the answerer is sent when the owner asks how fast it is. */
 const TIMES = 5;
 /**
@@ -86,6 +86,7 @@ You answer fast and see little: the list of cards that comes with the messages (
 @speed — the owner asks how fast you are, or how long your answers take. The tag and nothing else: the server sends you the times it measured, and you answer then, never with a guess.
 @open K4 — the owner wants to see a card: the page opens it. After the tag, a few words that say you do it ("Here it is.", "Ich mache sie auf."), as with @say.
 @close — the owner wants the open card closed. After the tag, a few words that say you do it ("Closed.", "Ich mache sie zu."), as with @say.
+@canvas [Name] — the owner wants to see another canvas ("Switch to the shop canvas.", "Geh auf Super 59."): the page shows it, and the conversation goes on there. In the brackets the canvas's name as the list of canvases has it; after them, a few words that say you do it ("Here is the shop.", "Hier ist Super 59."), as with @say. Where no canvas in the list fits, or several do, @say and ask which one.
 @agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question about its work on that card, which only it knows. Write the tag and nothing else (but what of the field goes with them, see below): the server passes them on word for word and says so.
 @obeya — the owner wants something done or changed: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else (but what of the field goes with them, see below): the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm where that is needed. With no card that fits, use @say and ask which one.
@@ -377,8 +378,9 @@ export class Conversation implements Listener {
    * heard them): it also hears which orders the owner took back, in words or with a click.
    */
   private ordered = new Map<number, string>();
-  /** The cards as it last heard of them, and the open card's text. */
+  /** The cards as it last heard of them, the canvases, and the open card's text. */
   private cards = '';
+  private canvases = '';
   private glanced = '';
   /** What was said last, for a new answerer. */
   private recent: string[] = [];
@@ -486,6 +488,39 @@ export class Conversation implements Listener {
   moveTo(c: CanvasRuntime): boolean {
     if (c === this.c) return true;
     if (this.closed || !this.ready || this.busy || c.board.conversation() !== this.language) return false;
+    this.shift(c);
+    return true;
+  }
+
+  /**
+   * The owner asked to see canvas `c`: the conversation goes there in the middle of the turn that
+   * asked, which says so there, and the page follows. Where it cannot go along (the canvas speaks
+   * another language), the page begins one there once it shows it. On the canvas shown, nothing
+   * happens but what the answerer says.
+   */
+  private goTo(c: CanvasRuntime) {
+    if (c === this.c) return;
+    const moved = c.board.conversation() === this.language;
+    if (moved) this.shift(c);
+    this.show(null);
+    this.send({ type: 'canvas', canvas: c.id, ...(moved ? { moved: true as const } : {}) });
+  }
+
+  /** The canvas a name the answerer or the Coordinator gave names, by its name or id, spaces and case aside. */
+  private canvasNamed(name: string | undefined): CanvasRuntime | undefined {
+    const key = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    const n = key(name ?? '');
+    if (!n) return undefined;
+    const all = this.c.everyCanvas();
+    const exact = all.find((c) => key(c.board.canvas.name) === n || key(c.id) === n);
+    if (exact) return exact;
+    // a name with a word more or less ("the shop canvas"), where it fits only one
+    const near = all.filter((c) => n.includes(key(c.board.canvas.name)) || key(c.board.canvas.name).includes(n));
+    return near.length === 1 ? near[0] : undefined;
+  }
+
+  /** The conversation goes on on canvas `c`, with what it was saying. */
+  private shift(c: CanvasRuntime) {
     for (const end of this.ends.splice(0)) end();
     // what waited on the canvas left takes the way it takes without a conversation
     for (const w of this.replies.splice(0)) w.drop?.();
@@ -502,10 +537,9 @@ export class Conversation implements Listener {
       c.converse(this),
     );
     // the answerer hears the cards of this canvas with the next message
-    this.cards = this.glanced = '';
+    this.cards = this.glanced = this.canvases = '';
     this.note += `[The owner went to the canvas “${c.board.canvas.name}”: the cards below are its cards, and what was said about cards before was about another canvas]\n`;
     console.log(`conversation ${this.id} goes on on ${c.id}`);
-    return true;
   }
 
   /** Loads everything before the owner is told to speak: the first answer of a new session takes seconds. */
@@ -952,6 +986,14 @@ export class Conversation implements Listener {
     } else if (r.to === 'close') {
       this.send({ type: 'open', card: null });
       this.show(null);
+      return true;
+    } else if (r.to === 'canvas') {
+      const there = this.canvasNamed(r.canvas);
+      if (!there) {
+        await this.finish(t, this.lines.whichCanvas(this.c.everyCanvas().filter((c) => c !== this.c).map((c) => c.board.canvas.name)));
+        return false;
+      }
+      this.goTo(there);
       return true;
     } else {
       t.out = true;
@@ -1567,6 +1609,9 @@ export class Conversation implements Listener {
         () => void commander.undo(token),
       );
     }
+    // the owner asked to see another canvas: the page goes there as the reply is said
+    const there = heard.canvas ? this.c.everyCanvas().find((c) => c.id === heard.canvas) : undefined;
+    if (there) this.goTo(there);
     const said = all.slice(0, SPOKEN_SENTENCES).map((s) => this.say(t, s));
     const seconds = (await Promise.all(said)).reduce((a, b) => a + b, 0);
     const ms = seconds * 1000 + (this.o.undoMs ?? UNDO_MS);
@@ -1623,6 +1668,13 @@ export class Conversation implements Listener {
     const now = new Date().toLocaleTimeString(this.language, { hour: '2-digit', minute: '2-digit' });
     const news = cards === this.cards ? '' : `[The cards now:\n${cards || '(none)'}]\n`;
     this.cards = cards;
+    // the canvases the owner may go to, where they changed
+    const canvases = `[The canvases of this Obeya: ${this.c
+      .everyCanvas()
+      .map((c) => `“${c.board.canvas.name}”${c === this.c ? ' (shown now)' : ''}`)
+      .join(', ')}]\n`;
+    const canvasNews = canvases === this.canvases ? '' : canvases;
+    this.canvases = canvases;
     // read once a card is open, and again once it changed: not with every message, which would make each answer slower
     const text = open ? `[The open card, ${cardTag(open.number)} “${open.title}”:\n${this.textOf(open, GLANCE)}]\n` : '';
     const glance = text === this.glanced ? '' : text;
@@ -1631,7 +1683,7 @@ export class Conversation implements Listener {
     const field = this.fieldNote(t ? (t.field ?? null) : this.field);
     const fieldNews = field === this.fielded ? '' : field || '[The owner\'s field is empty now]\n';
     this.fielded = field;
-    return `${news}${glance}${fieldNews}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
+    return `${news}${canvasNews}${glance}${fieldNews}[It is ${now}. ${open ? `Open card: “${open.title}”${agentListens(open) ? ', its agent listens' : ', no agent listens on it'}` : 'No card is open'}]\n`;
   }
 
   /** The field as the answerer reads it (`fieldNote`), with what its screenshots show. */
@@ -1694,7 +1746,7 @@ export class Conversation implements Listener {
   }
 
   private warm(answerer: Talker) {
-    this.cards = this.glanced = this.fielded = '';
+    this.cards = this.glanced = this.fielded = this.canvases = '';
     const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     return answerer.ask(this, () => `${this.context({})}${recent}[The conversation ${recent ? 'goes on' : 'begins'}. Reply with "@none".]`);
   }
@@ -1706,7 +1758,7 @@ export class Conversation implements Listener {
       this.answerer = this.fresh;
       this.fresh = undefined;
       // the old one may have heard of cards since
-      this.cards = this.glanced = this.fielded = '';
+      this.cards = this.glanced = this.fielded = this.canvases = '';
     }
     if (this.warming || this.fresh || this.closed || this.answerer.read < RENEW_AT) return;
     const next = (this.warming = this.c.answerer((self) => answererPrompt(this.language, self), () => this.fallbackSeed()));

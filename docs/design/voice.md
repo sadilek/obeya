@@ -222,7 +222,10 @@ into that canvas's home repository, with the command's screenshots; the Coordina
 canvases' names with every command. A follow-up made there names the card it follows here, with its
 canvas. „Bau das in einem neuen Repo unter ~/dev/super59“ builds an idea, or starts a planned task
 nobody has worked on, in a new repository (see Building in a new repository); the card's own undo
-window follows the command's.
+window follows the command's. Asked to show another canvas („wechsle auf Super 59“, "switch to the
+shop canvas"), typed or spoken, the Coordinator replies in a few words and the page that asked goes
+there at once, with no undo window (going back is as easy), Obeya's sheet open there where it was
+open; a name no canvas has gets the names there are.
 
 Asking for an opinion or a way forward, with no agent on the open card, makes an idea with the
 owner's words (see Ideas); a question of fact gets a reply. With a card open the Coordinator gets its
@@ -520,7 +523,10 @@ second reply of markup is answered with "That did not work just now, please say 
 
 The answerer also opens the card the owner asks to see ("open the returns page"), in place of the
 one open, and closes the open card; what it says with that is spoken, a few words that it does so
-("Here it is."), never the owner's order echoed back. What it does not know it asks
+("Here it is."), never the owner's order echoed back. It shows another canvas the same way ("switch
+to the irrigation controller canvas"): it hears the names of the canvases that run, the conversation
+moves there with the words that asked, which are spoken there, and the page follows; a name that
+fits no canvas gets the question which one, with the names there are. What it does not know it asks
 the server for with a tag, and answers once that came: another card's text (its task and the last
 eight messages of its conversation, a handover among them), or the usage of the subscriptions (each
 harness with a login: how much of each limit is used and when it starts anew, as the bar shows it,
@@ -1032,6 +1038,11 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   in the room can speak to Obeya and say yes.
 - **The conversation follows the owner to another canvas** (owner, 2026-12-17): switching canvases
   is no news to them, so the conversation goes on, with the same answerer, voice and microphone.
+- **Switching canvases by voice goes through the answerer, and through the Coordinator's reply**
+  (owner, 2026-12-18): "Switch to the irrigation controller canvas" got "pick it in the list", since
+  only the navigation switched canvases. The answerer switches itself, in under a second, as it opens
+  cards; the Coordinator does it with its reply for typed words and push-to-talk. Not an action with
+  an undo window: switching back is one more sentence or click.
   Rejected: a new conversation per canvas, which greyed out the microphone, said "Loading the voice"
   and greeted again for seconds on every switch, while nothing the owner said was heard.
 - **Conversation mode lives on the microphone button, with a transient strip above it** (owner,

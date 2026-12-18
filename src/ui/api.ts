@@ -146,6 +146,8 @@ export interface Heard {
   project?: string;
   /** The card whose conversation shows the reply in full. */
   inCard?: string;
+  /** The owner asked to see another canvas (its id): the page goes there. */
+  canvas?: string;
 }
 
 /**

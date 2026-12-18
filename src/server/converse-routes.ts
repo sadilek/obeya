@@ -83,6 +83,8 @@ export const ROUTE_CASES: RouteCase[] = [
   { said: 'Remember that demos are always in English.', routes: ['obeya'] },
   { said: 'Approve the login fix.', routes: ['approve'], card: 'login' },
   { said: 'Open the export card.', routes: ['open'], card: 'export' },
+  { said: 'Switch to the irrigation controller canvas.', routes: ['canvas'] },
+  { said: 'Show me the website.', routes: ['canvas'], why: 'a canvas of that name, not a card' },
   { said: 'How much of my weekly usage is left?', routes: ['usage'] },
   // the open card's agent
   { said: 'Use semicolons instead of commas.', routes: ['agent'], open: 'export' },

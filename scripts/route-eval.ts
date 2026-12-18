@@ -14,7 +14,7 @@ const numbers = Object.fromEntries(ROUTE_CARDS.map((c, n) => [c.key, 3 + 2 * n])
 const cards = routeCardLines((k) => numbers[k]);
 
 /** What a new answerer is sent first, as `Conversation.warm` sends it: the cards, which later messages leave out while they stay the same. */
-const WARM = `[The cards now:\n${cards}]\n[It is 14:05. No card is open]\n[The conversation begins. Reply with "@none".]`;
+const WARM = `[The cards now:\n${cards}]\n[The canvases of this Obeya: “Shop” (shown now), “Irrigation Controller”, “Website”]\n[It is 14:05. No card is open]\n[The conversation begins. Reply with "@none".]`;
 
 /** The message the conversation sends with the words of `c`, in the shape `Conversation.take` gives it. */
 function message(c: RouteCase): string {

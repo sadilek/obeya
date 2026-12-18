@@ -743,6 +743,11 @@ export class CanvasRuntime {
     return this.board.canvas.id;
   }
 
+  /** The canvases that run now, this one among them, in their order. */
+  everyCanvas(): CanvasRuntime[] {
+    return this.deps.canvases?.() ?? [this];
+  }
+
   private preferences = () => this.board.preferencesText();
 
   /** What an agent passes on to Obeya (`forward`). */

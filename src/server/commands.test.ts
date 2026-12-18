@@ -1990,7 +1990,7 @@ describe('other canvases and new repositories', () => {
     const heard = k.hear('leg auf Super 59 eine Aufgabe Termine an', {});
     await delivered();
     const s = runtime.last;
-    expect(s.inbox.at(-1)).toContain('Other canvases of this Obeya (new_card and new_idea go there with canvas): "Super 59"');
+    expect(s.inbox.at(-1)).toContain('Other canvases of this Obeya (new_card and new_idea go there with canvas; reply with canvas shows one to the owner): "Super 59"');
     expect(s.call('act', { actions: [{ do: 'new_idea', title: 'X', canvas: 'Shop' }], confirm: '…' })).toContain('unknown canvas Shop; the other canvases are "Super 59"');
     s.call('act', { actions: [{ do: 'new_card', title: 'Termine', body: 'Termine.', canvas: 'Super 59' }, { do: 'new_idea', title: 'Hier', canvas: 'C' }], confirm: 'Lege „Termine“ auf Super 59 an.' });
     s.emit({ type: 'idle' });
@@ -1999,6 +1999,20 @@ describe('other canvases and new repositories', () => {
     expect(executed[0]).toMatchObject({ do: 'newCard', title: 'Termine', canvas: 'super59' });
     // this canvas by its name is no other one
     expect(executed[1]).not.toHaveProperty('canvas');
+  });
+
+  test('„wechsle auf Super 59“ shows that canvas at once, with nothing to take back; one there is not is refused with those there are', async () => {
+    const k = new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, canvases: () => [{ id: 'super59', name: 'Super 59' }] });
+    const heard = k.hear('wechsle auf die Leinwand Super 59', {});
+    await delivered();
+    const s = runtime.last;
+    expect(s.call('reply', { confirm: '…', canvas: 'Shop' })).toContain('unknown canvas Shop; the other canvases are "Super 59"');
+    expect(s.call('reply', { confirm: '…', canvas: board.canvas.name })).toContain('sees already');
+    s.call('reply', { confirm: 'Hier ist Super 59.', canvas: 'super 59' });
+    s.emit({ type: 'idle' });
+    expect(await heard).toMatchObject({ confirm: 'Hier ist Super 59.', canvas: 'super59' });
+    expect((await heard).token).toBeUndefined();
+    expect(executed).toEqual([]);
   });
 
   test('„bau das in einem neuen Repo unter …“ builds an idea, or starts a planned task, in a new repository; a card already at work is refused', async () => {

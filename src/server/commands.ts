@@ -154,6 +154,8 @@ export interface Heard {
   wish?: Wish;
   /** The reply says Obeya cannot do what the owner asked: a link under it offers to report that as a wish. */
   cannot?: true;
+  /** The owner asked to see another canvas (its id): the page goes there. */
+  canvas?: string;
   /** The exchange of Obeya's sheet the reply stands in (none with a card open): a page that shows the sheet needs no line above the microphone. */
   talk?: number;
   /** It only says that the answer is being looked up, which follows by itself: no step taken with it. */
@@ -309,8 +311,8 @@ export interface Session {
  * exchange), and the step to take once the answer is in, when the owner asked for an action that needs it.
  */
 type LookUp = { question: string; about?: string; follows?: number; then?: string };
-/** `wish`: what the owner wants Obeya's makers told; `cannot`: the reply says Obeya cannot do what they asked. */
-type More = { wish?: string; cannot?: boolean };
+/** `wish`: what the owner wants Obeya's makers told; `cannot`: the reply says Obeya cannot do what they asked; `canvas`: the canvas they asked to see (its id). */
+type More = { wish?: string; cannot?: boolean; canvas?: string };
 type Decision = { commands: Command[]; confirm: string; lookUp?: LookUp } & More;
 
 /** The actions `act` takes, as the Coordinator names them. */
@@ -632,7 +634,7 @@ export class Commander {
     const event = reply(confirm, { wish, waits: !commands.length });
     for (const c of talking) await this.run(c);
     if (!commands.length && said && !decision.wish) this.o.onOwnerInput?.(card, 'talk', said, confirm);
-    if (!rest.length) return { confirm, ...drafted };
+    if (!rest.length) return { confirm, ...drafted, ...(decision.canvas && !commands.length ? { canvas: decision.canvas } : {}) };
     const token = crypto.randomUUID();
     // the words reach the learner as the agent's note when an agent passed them on
     const learn = said && !commands.some((c) => LEARNED.includes(c.do)) ? { said } : {};
@@ -1169,10 +1171,16 @@ export class Commander {
           description:
             [
               'No action: answer a question from what this conversation gives you (the cards, their states and history, what was said), or say that it is unclear what is meant (ask what is meant, briefly).',
+              "canvas: where the owner asks to see another canvas of this Obeya („wechsle auf die Leinwand Super 59“, “switch to the shop canvas”, „zeig mir Super 59“): its name from the list of other canvases; the page shows it at once, and confirm says so in a few words (“Here is the shop.”).",
               "wish: true when the reply says Obeya cannot do what the owner asked because Obeya has no such feature (sorting cards by date, say, where nothing in Obeya does that), and no agent could do it for them on the machine; the owner then gets a link to send it to Obeya's makers as a wish. Not when it is unclear what they mean, when something failed just now (git, the network, a refused tool call), when the request does not fit a card's state (an action that waits, a card that is not there), or for a question of fact.",
             ].join('\n'),
-          schema: { confirm: z.string(), wish: z.boolean().optional() },
-          run: ({ confirm, wish }) => finish([], String(confirm), undefined, wish === true ? { cannot: true } : {}),
+          schema: { confirm: z.string(), wish: z.boolean().optional(), canvas: z.string().optional() },
+          run: ({ confirm, wish, canvas }) => {
+            const there = canvas ? this.otherCanvas(String(canvas)) : undefined;
+            if (canvas && there === undefined) return `${String(canvas)} is the canvas the owner sees already: call reply again without canvas, and say so.`;
+            if (there?.startsWith('unknown canvas ')) return `Nothing recorded: ${there}. Call reply again with one of them, or without canvas to ask which one the owner means.`;
+            return finish([], String(confirm), undefined, { ...(wish === true ? { cannot: true } : {}), ...(there ? { canvas: there } : {}) });
+          },
         },
         ...(config
           ? [
@@ -1977,7 +1985,7 @@ export class Commander {
       rules.length
         ? `The owner's rules, which every agent follows (follow them yourself too):\n${rules.map((r, n) => `${n + 1}. ${r.text}`).join('\n')}`
         : 'The owner has recorded no rules yet.',
-      ...(this.o.canvases?.().length ? [`Other canvases of this Obeya (new_card and new_idea go there with canvas): ${this.o.canvases().map((c) => `"${c.name}"${machinesLine(c.machines).replace(/^; (.*)$/, ' ($1)')}`).join(', ')}`] : []),
+      ...(this.o.canvases?.().length ? [`Other canvases of this Obeya (new_card and new_idea go there with canvas; reply with canvas shows one to the owner): ${this.o.canvases().map((c) => `"${c.name}"${machinesLine(c.machines).replace(/^; (.*)$/, ' ($1)')}`).join(', ')}`] : []),
       `Repositories on this canvas (the first is the default for a new card): ${this.o.board.canvas.repos.map((r) => `${r.id} (${r.name}${r.pullRequests ? `; approved work goes out as a pull request${r.direct ? ", or directly onto main by the card's button" : ''}` : ''}${machinesLine(r.machines, pools.find((p) => p.repo === r.id)?.hosts)})`).join(', ')}`,
       ...(this.harnesses.length
         ? [`What cards' agents may run on (model, by id or name): ${modelsLine(this.harnesses)}.${this.o.agents ? ` A card nothing was chosen for runs on ${agentName(this.o.agents.setting('worker'))}, effort ${this.o.agents.setting('worker').effort}.` : ''}`]
@@ -2280,7 +2288,7 @@ This is one ongoing conversation. The owner refers back to it ("the card from be
 
 For each message, call act, reply or look_up once, then end your turn:
 - act, with every action the owner asked for, in their order, on the cards they meant (the open card unless they name another). One sentence may hold several ("gib das frei und mach eine Folgeaufgabe …" is approve and new_card, with the open card as the one it follows up on): leave none out. A step that can only follow once a card gets somewhere (a start once another card has landed) is wait_for in the same act: Obeya wakes you when the card gets there, and you take the step then. Only a wait_for brings you back to a step: one your confirm promises for later needs it.
-- reply, when the owner asks you a question of fact you can answer from what you know (the cards, their states and history, this conversation), also about the open card, or when nothing fits or it is unclear which card or what is meant.
+- reply, when the owner asks you a question of fact you can answer from what you know (the cards, their states and history, this conversation), also about the open card, or when nothing fits or it is unclear which card or what is meant; with canvas, when the owner wants to see another canvas.
 - look_up, when the answer needs reading or checking: what an agent would do on a card ("Was würde der Agent hier machen, wenn ich starte?"), what the plan says, how or why something works, what is on the machine or on GitHub (which file is newest, whether a script ran, what a release holds). Never reply that you cannot know or predict it; look it up. The answer follows in a few seconds. Also when the actions the owner asks for depend on such reading (a task for each open GitHub issue): look_up with then, and you take the actions yourself once the answer is in; confirm names both, the reading and the actions to follow.
 All three take confirm: one short sentence in the owner's language (two at most for an answer or several actions) the owner hears back, saying what will happen, naming the cards (${CONFIRM[language].act}). No preamble, no questions back unless you use reply. ${ownersLanguage(language)} A new card's or idea's title is in the owner's language too.
 ${LANGUAGES.map((l) => CONFIRM[l].words).join('\n')}

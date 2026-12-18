@@ -149,6 +149,8 @@ export class Conversing {
     private opens: (card: string | null) => void = () => {},
     /** The draft whose field the owner's words would go out with by push-to-talk (`fieldOrMic`): the answerer decides what of it goes with them. */
     private field: () => string | null = () => null,
+    /** Shows the canvas the owner asked to see (its id). */
+    private goes: (canvas: string) => void = () => {},
   ) {
     this.player = new Player(
       (clip, at) => {
@@ -181,7 +183,7 @@ export class Conversing {
   }
 
   /** Another view of the page takes it over (the canvas's view mounts anew with each canvas). */
-  bind(o: { where: () => Where; show: (v: View) => void; level: (n: number) => void; opens: (card: string | null) => void; field: () => string | null }) {
+  bind(o: { where: () => Where; show: (v: View) => void; level: (n: number) => void; opens: (card: string | null) => void; field: () => string | null; goes: (canvas: string) => void }) {
     Object.assign(this, o);
     this.show(this.view);
   }
@@ -440,6 +442,12 @@ export class Conversing {
       // the owner sees what their words did: "One moment." would bridge no wait
       this.endBridge();
       return this.opens(e.card);
+    }
+    if (e.type === 'canvas') {
+      this.endBridge();
+      // the conversation went there with the words that asked, where it could: the page follows
+      if (e.moved) this.canvas = e.canvas;
+      return this.goes(e.canvas);
     }
     if (e.type === 'took') return this.takeOut(e);
     if (e.type === 'back') return this.putBack(e);

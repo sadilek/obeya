@@ -141,6 +141,7 @@ export function useConversation({
   dictating,
   onLevel,
   onOpen,
+  onCanvas,
   onOff,
 }: {
   on: boolean;
@@ -151,6 +152,7 @@ export function useConversation({
   dictating: boolean;
   onLevel: (n: number) => void;
   onOpen: (card: string | null) => void;
+  onCanvas: (canvas: string) => void;
   onOff: () => void;
 }) {
   const [view, setView] = useState<View>(() => (parked && !parked.c.ended ? parked.c.current : FRESH));
@@ -160,6 +162,7 @@ export function useConversation({
   const fieldNow = useLatest(field);
   const levelNow = useLatest(onLevel);
   const openNow = useLatest(onOpen);
+  const canvasNow = useLatest(onCanvas);
   const conversing = useRef<Conversing | null>(null);
   const { over } = view;
 
@@ -170,14 +173,14 @@ export function useConversation({
       levelNow.current(0);
       return;
     }
-    const views = { where: () => whereNow.current(), show: setView, level: (n: number) => levelNow.current(n), opens: (card: string | null) => openNow.current(card), field: () => fieldNow.current() };
+    const views = { where: () => whereNow.current(), show: setView, level: (n: number) => levelNow.current(n), opens: (card: string | null) => openNow.current(card), field: () => fieldNow.current(), goes: (to: string) => canvasNow.current(to) };
     let c = unpark();
     if (c) {
       c.bind(views);
       c.moveTo(canvas);
     } else {
       setView(FRESH);
-      c = new Conversing(canvas, views.where, views.show, views.level, views.opens, views.field);
+      c = new Conversing(canvas, views.where, views.show, views.level, views.opens, views.field, views.goes);
     }
     conversing.current = c;
     return () => {

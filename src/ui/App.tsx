@@ -876,9 +876,14 @@ function Canvas({
   };
   // a command that makes a card: when it appears out of view, the camera goes there
   const newCardWatch = useRef<{ known: Set<string>; until: number } | null>(null);
+  /** The canvas the owner asked Obeya to show (its id), with Obeya's sheet open there where it is open here. */
+  function showCanvas(id: string) {
+    if (id !== snapshotRef.current.canvas.id) goTo(`${canvasPath(id)}${kOnRef.current ? '?talk' : ''}`);
+  }
   function onHeard(h: Heard) {
     // said to the open card's agent: the card shows it
     if (h.quiet) return;
+    if (h.canvas) showCanvas(h.canvas);
     // the owner asked to tell Obeya's makers something: the draft for them opens
     if (h.wish) openWish(h.wish);
     if (h.token && !focusRef.current) newCardWatch.current = { known: new Set(itemsRef.current.map((i) => i.id)), until: Date.now() + 20_000 };
@@ -957,6 +962,7 @@ function Canvas({
     dictating: ptt.phase === 'listening',
     onLevel: (n) => cvRingRef.current?.style.setProperty('--cv-lvl', n.toFixed(3)),
     onOpen: (card) => void openAsked(card).catch(console.error),
+    onCanvas: showCanvas,
     onOff: () => setConversing(false),
   });
   const converseRef = useLatest(converse);
