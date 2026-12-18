@@ -3,12 +3,14 @@
 
 import { quotedAt } from './locale.ts';
 import type { TalkRef } from './types';
-import { version as vadVersion } from '@ricky0123/vad-web/package.json';
+// as default imports with their type named, so that Node loads this module too (the hero video's
+// render imports it through owner.ts), not only Bun
+import vadPackage from '@ricky0123/vad-web/package.json' with { type: 'json' };
 // by path: the package does not export it
-import { version as ortVersion } from '../../node_modules/onnxruntime-web/package.json';
+import ortPackage from '../../node_modules/onnxruntime-web/package.json' with { type: 'json' };
 
 /** Where the server serves the voice activity detection and what it loads: under its versions, so that a browser takes no other version's from its cache. */
-export const VAD_BASE = `/vad/${vadVersion}-${ortVersion}/`;
+export const VAD_BASE = `/vad/${vadPackage.version}-${ortPackage.version}/`;
 
 /** What the server tells the page, in order, as long as the conversation runs. */
 export type ConverseEvent =
