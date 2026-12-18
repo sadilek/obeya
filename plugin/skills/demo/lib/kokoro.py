@@ -113,6 +113,30 @@ def in_voice(phonemes: str, language: str, voice: str) -> str:
     return phonemes
 
 
+#: The signs that set the pauses before a quoted passage and after it, where the sentence's own words
+#: run into it: read over, a title ran into its sentence, hard to tell apart (owner, 2026-12-18). A
+#: comma pauses about 0.2 s before it; after it a comma alone paused 0.1 s in the German voice, two
+#: about 0.2 s (0.45 s in the English voice), without a seam in the sentence's melody. Rejected:
+#: each part said on its own with silence between (0.6 to 1 s, and the melody broken at each).
+PAUSE_BEFORE_QUOTE, PAUSE_AFTER_QUOTE = ",", ",,"
+#: A sign that pauses already.
+PAUSES = ",.;:!?…—"
+
+
+def paused(phonemes: list[str], parts: list[tuple[str, bool]]) -> list[str]:
+    """Each part's `phonemes` with a pause where the sentence's own words run into what it quotes or
+    back (`parts`: each part's text and whether it is quoted), not where a sign pauses already."""
+    out = list(phonemes)
+    for i, (ps, (_, quoted)) in enumerate(zip(phonemes, parts)):
+        following = parts[i + 1] if i + 1 < len(parts) else None
+        if not ps.strip() or following is None or following[1] == quoted:
+            continue
+        if ps.rstrip()[-1] in PAUSES or not re.match(r"\s*\w", following[0]):
+            continue
+        out[i] = ps.rstrip() + (PAUSE_AFTER_QUOTE if quoted else PAUSE_BEFORE_QUOTE)
+    return out
+
+
 def guessed(text: str, voice: str, english: Callable[[str], bool]) -> str:
     """The language of a passage whose common words tell none (a card's title, quoted, as „Login
     page“ or „Sprachausgabe“): German with letters only German writes, else that of most of its words
@@ -229,13 +253,18 @@ class Kokoro:
         """The samples of `text` in the voice's language; none where nothing in it can be said."""
         return self.speak_parts([(text, self.language)])
 
-    def speak_parts(self, parts: list[tuple[str, str | None]]):
+    def speak_parts(self, parts: list[tuple[str, str | None]] | list[tuple[str, str | None, bool]]):
         """The samples of `parts`, (text, language) pairs, each said by the rules of its language (one
-        the text's words did not tell, `None`, by `guessed`); none where nothing in them can be said."""
+        the text's words did not tell, `None`, by `guessed`), with a third, whether the part is quoted,
+        for a pause at its edges (`paused`); none where nothing in them can be said."""
         np = self._np
-        told = [(text, language or guessed(text, self.language, self.knows)) for text, language in parts]
+        told = [(p[0], p[1] or guessed(p[0], self.language, self.knows)) for p in parts]
+        quoted = [(p[0], bool(p[2]) if len(p) > 2 else False) for p in parts]
+        # each part's sentences in phonemes, its last one paused at its edge
+        each = [[self.phonemes(QUOTES.sub("", text), language) for text, language in pieces([part])] for part in told]
+        ends = paused([ps[-1] if ps else "" for ps in each], quoted)
         audio = []
-        said = chunks([self.phonemes(QUOTES.sub("", text), language) for text, language in pieces(told)])
+        said = chunks([p for ps, end in zip(each, ends) for p in ps[:-1] + [end] if ps])
         for ps in (SPACE_BEFORE_MARK.sub("", p) for p in said):
             ids = [self._vocab[p] for p in ps if p in self._vocab]
             if not ids:
@@ -287,7 +316,7 @@ def serve(voice: Kokoro, language: str) -> None:
             continue
         job = json.loads(line)
         try:
-            parts = [(p["text"], p.get("language")) for p in job["parts"]] if "parts" in job else [(job["text"], language)]
+            parts = [(p["text"], p.get("language"), p.get("quoted", False)) for p in job["parts"]] if "parts" in job else [(job["text"], language)]
             audio = voice.speak_parts(parts)
             if not len(audio):
                 raise ValueError("nothing to say in this text")

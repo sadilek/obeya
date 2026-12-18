@@ -22,12 +22,12 @@ export interface Speaker {
  * `text` in the parts the voice of `language` says each by the rules of its own language: what it
  * quotes (a card's title, mostly) may be in the other, and read by the rules of the sentence's it
  * could not be understood (2026-12-18). A passage whose words tell no language (`null`) the voice
- * tells by its dictionary (`kokoro.py`).
+ * tells by its dictionary (`kokoro.py`), which also pauses at a quoted passage's edges.
  */
 export const spokenParts = (text: string, language: Language) =>
   quoting(text)
     .filter((p) => p.text.trim())
-    .map((p) => ({ text: p.text, language: p.quoted ? (writtenIn(p.text) ?? null) : language }));
+    .map((p) => ({ text: p.text, language: p.quoted ? (writtenIn(p.text) ?? null) : language, ...(p.quoted ? { quoted: true } : {}) }));
 
 /** uv, which fetches the voice and its Python, is not on this machine. */
 export class NoUv extends Error {}

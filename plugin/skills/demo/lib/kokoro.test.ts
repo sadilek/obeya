@@ -174,3 +174,21 @@ print(json.dumps([kokoro.in_voice("nˈɔøən rˈuːtɜ ɛɾʦˈɔøɡən", "de"
   expect(r.stderr).toBe('');
   expect(JSON.parse(r.stdout)).toEqual(['nˈYən rˈuːtɚ ɛɹʦˈYɡən', 'nˈɔøən rˈuːtɜ ɛɾʦˈɔøɡən', 'ɹˈIt ˈæftəɹ']);
 });
+
+test("a quoted passage gets a pause where the sentence's own words run into it and back, none where a sign pauses already", () => {
+  const call = `import sys, json; sys.path.insert(0, sys.argv[1]); import kokoro
+print(json.dumps([
+  kokoro.paused(["diː kˈaɾtə", "lˈIv mˈOd", "vˈaɾtət."], [("Die Karte ", False), ("Live mode", True), (" wartet.", False)]),
+  kokoro.paused(["ɪç ˈœfnə", "lˈɔɡɪn pˈAʤ", "."], [("Ich öffne ", False), ("Login page", True), (".", False)]),
+  kokoro.paused(["tsˈuːɾ dˈeːmoː:", "ˈɛkspɔɾt"], [("Zur Demo: ", False), ("Export", True)]),
+  kokoro.paused(["ɡəʃpɾˈɛːçsmoːdˌʊs", "ɪz ˈɑn mˈAn."], [("Gesprächsmodus", True), (" is on main.", False)]),
+]))`;
+  const r = spawnSync(python, ['-c', call, LIB], { encoding: 'utf8', timeout: 60_000 });
+  expect(r.stderr).toBe('');
+  expect(JSON.parse(r.stdout)).toEqual([
+    ['diː kˈaɾtə,', 'lˈIv mˈOd,,', 'vˈaɾtət.'],
+    ['ɪç ˈœfnə,', 'lˈɔɡɪn pˈAʤ', '.'],
+    ['tsˈuːɾ dˈeːmoː:', 'ˈɛkspɔɾt'],
+    ['ɡəʃpɾˈɛːçsmoːdˌʊs,,', 'ɪz ˈɑn mˈAn.'],
+  ]);
+});

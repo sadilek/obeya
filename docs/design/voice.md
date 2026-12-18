@@ -705,7 +705,9 @@ in the sentence's voice by the rules of its own language: the language its commo
 that of most of its words by whether English's pronouncing dictionary has them (German where it has
 ä, ö, ü or ß), else the sentence's. In the English voice, a German passage takes the English signs
 nearest to German's eu, r and -er ending, which that voice says badly; the German voice says English
-phonemes as they are. Neither a sentence nor the first clause is cut inside a quotation,
+phonemes as they are. A quoted passage gets a short pause at each edge where the sentence's own words
+run into it (about 0.2 s; none where punctuation pauses already), so a title stands apart from the
+words around it. Neither a sentence nor the first clause is cut inside a quotation,
 so a title is always said in one piece with its sentence; a quotation mark opens where a word follows
 it and closes where one stands before it, whichever of the marks it is („Login page" counts as
 quoted), and one opened more than 200 characters back, never closed, holds back no cut. Both voices share Kokoro's phoneme signs, so each says the other
@@ -983,6 +985,12 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   back with the title and the sentence as written once cut only outside quotations. Rejected: no
   first clause (the voice would begin later); matching the cards' titles in the text (an answer may
   shorten a title, and every quotation mark it sets already says where one is).
+- **A pause at each edge of a quoted passage, set within the sentence** (owner, 2026-12-18): read
+  over, „Die Karte „Live mode says … right after“ wartet auf deine Freigabe.“ ran title and sentence
+  together, hard to parse. A comma before the passage and two after it pause about 0.2 s on each
+  side (0.45 s after it in the English voice), where none was before, and keep the sentence's melody.
+  Rejected: each part said on its own with silence between (0.6 to 1 s at each edge, each part with
+  the melody of a sentence of its own).
 - **German in the English voice is mapped onto its own signs** (2026-12-18): twelve German titles in
   an English sentence, heard back by Parakeet, kept 54 of their 90 words with espeak-ng's German
   phonemes as they are, 63 with eu, r and -er mapped (ɔø → ɔɪ, ɾ → ɹ, ɜ → ɚ), as many as with a
