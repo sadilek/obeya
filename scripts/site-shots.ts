@@ -157,6 +157,9 @@ const staged = scratch(stageFile);
 const reviewing = scratch(reviewFile);
 const base = `http://127.0.0.1:${PORT}`;
 console.log('staged', staged.url, reviewing.url);
+// the review card is the canvas's first about a pull request, which offers to propose new ones by
+// itself: answered, so that the picture shows the review
+await fetch(`http://127.0.0.1:${REVIEW_PORT}/api/c/tipjar/entry-hint`, { method: 'DELETE', headers: ownerHeaders(join(reviewing.dir, 'home')) });
 
 // the Coordinator reads the new project's plan doc for what builds on what and arranges it: until
 // then its head says "Arranging …", which a shot taken at once showed

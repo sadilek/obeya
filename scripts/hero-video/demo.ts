@@ -625,7 +625,11 @@ const scenes: Scene[] = [
       // a step back from the wall, where the groups' names show
       await zoom(d, 720, 450, 8);
       await phone(d);
+      // the conversation mode: a click on the microphone
+      await saying(d, say, 'click the microphone');
+      await d.highlight(d.page.locator('#mic'), 'conversation mode');
       await saying(d, say, 'You can also pair your phone');
+      await d.clearHighlights();
       await d.page.evaluate(() => document.querySelector('#hero-phone')!.classList.add('on'));
       // what waits for the owner, and one of it opened on the phone, with its decisions
       await saying(d, say, 'You watch the demo');
