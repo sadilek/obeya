@@ -534,9 +534,11 @@ their words are written down, the window stands still, and then goes on with wha
 "Undo" also takes back words to an agent that has not read them yet.
 
 Obeya also tells by itself, in one or two sentences and never while the owner or Obeya speaks or a
-yes is awaited: an agent's question, a handover, a landing, an agent's reply to what the owner told
-it aloud, the answer to a question that was looked up. Several wait in line, the newest of each
-card.
+yes is awaited: the answer to a question that was looked up, and, of the card open on the page, its
+agent's question, its handover, its landing, its agent's reply to what the owner told it aloud. Of
+every other card it says nothing, then or later: the canvas shows it, and the page tells the server
+which card is open whenever that changes, so what waited to be told of a card goes unsaid once the
+owner closes it. Several wait in line, the newest of each card.
 
 When nothing of the answer is heard 2 s after the owner's last word, Obeya says "One moment.",
 unless a card opened or closed meanwhile: the owner sees that their words took effect. A
@@ -918,6 +920,13 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   “HN-Scout” asks …") after German words, without a language, both qwen-3.8-27b and Haiku told it in
   English in 15 of 15 replays; named with it, in German in 16 of 16. Rejected: leaving it to the
   check above (a second answer, and a second's wait, for most news in a German talk).
+- **Obeya tells by itself only of the open card** (owner, 2026-12-18): in two days, Obeya told
+  of 21 events unasked, many of them on cards the owner did not have open (a landing while they
+  dictated a new card, another card's question about an order), which broke into what they were
+  doing.
+  Rejected: also the cards the owner created or spoke to in the conversation, and everything on the
+  screen (with no card open, the whole canvas, which filters nothing); telling what waited of a card
+  once it is opened (the card shows it then).
 - **A look-up's word that it looks up goes unsaid in the conversation mode** (2026-12-18): a
   question passed on was heard as "Let me check the plan." and, seconds later, the Coordinator's
   "Let me look at the plan.", two sentences that only say an answer is coming. Rejected: keeping the

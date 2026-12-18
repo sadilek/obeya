@@ -80,7 +80,9 @@ export type ConverseSignal =
   /** The owner heard the first of the answer `ms` after their last word. */
   | { type: 'sounded'; turn: number; ms: number }
   /** What stands in the field the conversation mode reads now (`Drafted`), or nothing. */
-  | { type: 'field'; field: Drafted | null };
+  | { type: 'field'; field: Drafted | null }
+  /** The card open on the page now (its id), or none: Obeya tells by itself only of that one. */
+  | { type: 'shown'; card: string | null };
 
 /**
  * The draft of the field the owner's words would go out with by push-to-talk (the open card's,

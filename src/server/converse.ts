@@ -387,6 +387,8 @@ export class Conversation implements Listener {
   private times: { s: number; who?: string; began?: number }[] = [];
   private replies: Waiting[] = [];
   private news: Waiting[] = [];
+  /** The card open on the page, as it last told: Obeya tells by itself only of this one. */
+  private shown: string | null = null;
   /** What of each card was worth telling when last looked at. */
   private known = new Map<string, string>();
   /** The cards whose agents the owner told something aloud, each with the last line of its log then: what they answer is told. */
@@ -558,6 +560,7 @@ export class Conversation implements Listener {
     }
     else if (s.type === 'sounded') this.sounded(s.turn, s.ms);
     else if (s.type === 'field') return this.setField(s.field);
+    else if (s.type === 'shown') this.show(typeof s.card === 'string' ? s.card : null);
     this.pump();
   }
 
@@ -634,6 +637,7 @@ export class Conversation implements Listener {
    */
   hear(id: number, audio: Blob, focus: Focus, how: Spoken) {
     this.told = Date.now();
+    this.show(focus.card ?? null);
     this.dropDraft();
     this.ownerSpeaks = true;
     const ended = Date.now() - how.ended;
@@ -937,9 +941,11 @@ export class Conversation implements Listener {
         return false;
       }
       this.send({ type: 'open', card: card.id });
+      this.show(card.id);
       return true;
     } else if (r.to === 'close') {
       this.send({ type: 'open', card: null });
+      this.show(null);
       return true;
     } else {
       t.out = true;
@@ -1744,15 +1750,25 @@ export class Conversation implements Listener {
     return said.map((e) => e.text.trim()).join('\n');
   }
 
-  /** Obeya tells the owner of `text` once it is quiet, in the answerer's words. */
+  /**
+   * The owner looks at card `card` now (null: none open). What Obeya was to tell of another card
+   * goes unsaid: the owner did not ask, and the canvas shows it.
+   */
+  private show(card: string | null) {
+    this.shown = card;
+    this.news = this.news.filter((e) => !e.card || e.card === card);
+  }
+
+  /** Obeya tells the owner of `text` once it is quiet, in the answerer's words: of a card only while it is the open one. */
   private tell(text: string, card?: string) {
+    if (card && card !== this.shown) return;
     this.news.push({
       ...(card ? { card } : {}),
       begin: () => {
         const t = this.begin();
         void this.answer(
           t,
-          () => `${this.context({})}${this.takeNote()}[event, to tell in ${LANGUAGE_NAMES[this.owner]}] ${text}`,
+          () => `${this.context(this.shown ? { card: this.shown } : {})}${this.takeNote()}[event, to tell in ${LANGUAGE_NAMES[this.owner]}] ${text}`,
           async (r) => r.to === 'say',
         );
       },

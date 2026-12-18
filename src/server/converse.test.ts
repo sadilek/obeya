@@ -1292,9 +1292,6 @@ describe('approving a card that leaves no doubt', () => {
     write(`@approve K${c.number}`);
     await page.says('Approving “Export”.');
     await c.worker.call('ready_for_review', { summary: 'It writes XML now.', demo: artifact() });
-    // the answerer is told of the new handover
-    await asked(3);
-    write('@none');
     await page.says('Something just changed on “Export”, so I did nothing.');
     expect(canvas.board.item(c.id)!.state).toBe('waiting');
   });
@@ -1602,7 +1599,7 @@ describe('news', () => {
     const page = await converse();
     const c = await working();
     page.listening = true;
-    await page.say('How are you?');
+    await page.say('How are you?', { card: c.id });
     await asked(2);
     write('@say Fine.');
     await until(() => page.said().length);
@@ -1622,6 +1619,33 @@ describe('news', () => {
     expect(canvas.board.snapshot().talk.at(-1)).toMatchObject({ said: '', reply: 'Export asks whether you want CSV or Excel.' });
     // what Obeya told by itself are no words of the owner's
     expect(canvas.board.history.utterances('2000-01-01', 10).map((u) => u.text)).not.toContain('');
+  });
+
+  test('is told only of the card the owner has open', async () => {
+    const page = await converse();
+    const [shown, other, left] = [await working('Export'), await working('Import'), await working('Billing')];
+    await page.talk!.signal({ type: 'shown', card: shown.id });
+    const before = answerers()[0]!.inbox.length;
+    // a card the owner does not look at asks: nothing is said, now or later
+    other.worker.call('ask', { question: 'Which delimiter?' });
+    await settle();
+    expect(answerers()[0]!.inbox).toHaveLength(before);
+    // the open card asks: that is told
+    shown.worker.call('ask', { question: 'CSV or Excel?' });
+    expect(await asked(before + 1)).toContain('[event, to tell in English] The agent of “Export” asks the owner: CSV or Excel?');
+    write('@say Export asks whether you want CSV or Excel.');
+    await page.says('Export asks whether you want CSV or Excel.');
+    await page.talk!.signal({ type: 'idle', clip: 1, heard: 1 });
+    // what waited to be told of a card goes unsaid once the owner closed it
+    await page.talk!.signal({ type: 'shown', card: left.id });
+    void page.talk!.signal({ type: 'speaking' });
+    left.worker.call('ask', { question: 'Monthly or yearly?' });
+    await settle();
+    await page.talk!.signal({ type: 'shown', card: null });
+    void page.talk!.signal({ type: 'quiet' });
+    await settle();
+    expect(answerers()[0]!.inbox).toHaveLength(before + 1);
+    expect(page.said()).toEqual(['Export asks whether you want CSV or Excel.']);
   });
 });
 

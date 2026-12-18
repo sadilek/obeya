@@ -123,6 +123,8 @@ export class Conversing {
   private bridged = 0;
   /** The field's draft as the server last heard of it (`syncField`), and what the last turns took from fields, for what goes back. */
   private fielded: { key: string | null; draft?: Draft; told: string } = { key: null, told: 'null' };
+  /** The open card as the server last heard of it (undefined: not yet). */
+  private shown: string | null | undefined;
   private took = new Map<number, { key: string; images: string[]; text?: string; reply?: Reply }>();
 
   constructor(
@@ -248,11 +250,17 @@ export class Conversing {
   }
 
   /**
-   * Tells the server what stands in the field now, where that changed since it last heard: its
-   * screenshots are described as soon as they are there, before the owner speaks.
+   * Tells the server which card is open and what stands in the field now, where that changed since
+   * it last heard: its screenshots are described as soon as they are there, before the owner speaks.
    */
   private syncField() {
     if (!this.ready) return;
+    const where = this.where();
+    const shown = where && 'card' in where ? where.card : null;
+    if (shown !== this.shown) {
+      this.shown = shown;
+      this.signal({ type: 'shown', card: shown });
+    }
     const key = this.field();
     const draft = key ? draftOf(key) : undefined;
     if (key === this.fielded.key && draft === this.fielded.draft) return;
@@ -361,6 +369,7 @@ export class Conversing {
     this.stream = new AbortController();
     // a new conversation hears of the field anew
     this.fielded = { key: null, told: 'null' };
+    this.shown = undefined;
     this.telling = Promise.resolve();
     const res = await api.converse(this.id, AbortSignal.any([this.abort.signal, this.stream.signal]));
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
