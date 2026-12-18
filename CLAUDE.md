@@ -132,20 +132,18 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   viewers can tell the demo's narrator from the presentation inside it. The two never play over
   each other: the narration waits while the app speaks, and the text the video highlights is what
   is being spoken at that moment.
-- Videos on the site (the hero video, anything for obeya.si) are narrated in the owner's ElevenLabs
-  voice clone (voice ID `IErGHDQU4vPqicCi8dwR`), not the voice of the demo settings; demo videos
-  published elsewhere (in a PR or issue comment, say) keep the voice of the demo settings. Its API
-  key is in `.voice/elevenlabs.key` of the main checkout (`/Users/sadilek/dev/obeya`, gitignored);
-  render with an `OBEYA_HOME` whose `demo.json` names both (`voice: elevenlabs`, `voiceName`,
-  `keyFile`), as `scripts/hero-video/render.ts` sets up for the hero video (its README says how to
-  change and re-render it). Credits are limited: only for the site's videos, never as Obeya's own
-  demo voice, and even there only once: a video for the site is iterated in local renders in the
-  owner's Qwen3 voice, and the ElevenLabs render happens after the owner has approved the video.
-  Qwen3-TTS references of the owner's voice lie beside the key, each with its transcript (`.txt`):
-  `.voice/qwen-reference-de.wav` (a recording) and `qwen-reference-en.wav` (cut from the ElevenLabs
-  voice); the demo settings' `references` name each under its narration language. Qwen3 is good
-  enough for demos, ElevenLabs marginally better for the site, so the site stays with ElevenLabs
-  (owner, 2026-10-12); `scripts/hero-video/render.ts --qwen` renders the hero video in Qwen3.
+- Videos on the site (the hero video, anything for obeya.si) are narrated in the owner's voice
+  cloned by Qwen3-TTS, not the voice of the demo settings; demo videos published elsewhere (in a PR
+  or issue comment, say) keep the voice of the demo settings. Its references lie in `.voice/` of the
+  main checkout (`/Users/sadilek/dev/obeya`, gitignored), each with its transcript (`.txt`):
+  `qwen-reference-de.wav` (a recording) and `qwen-reference-en.wav` (cut from the owner's former
+  ElevenLabs voice clone); the demo settings' `references` name each under its narration language.
+  `scripts/hero-video/render.ts` sets up such a home for the hero video (its README says how to
+  change and re-render it). The site's videos were narrated with ElevenLabs until the owner ended
+  that subscription (2026-12-18): ElevenLabs locks a cloned voice without a plan that includes
+  cloning, it was only marginally better than Qwen3, and a release should not hang on a monthly
+  subscription. `render.ts --elevenlabs` still renders with it (voice ID `IErGHDQU4vPqicCi8dwR`,
+  key in `.voice/elevenlabs.key`), should the owner subscribe again.
 - The site (obeya.si) stays quick to read and understand: it names features in a few plain words
   and leaves out details and special cases (which forges, how a single interaction goes); those
   belong in the docs or the README.

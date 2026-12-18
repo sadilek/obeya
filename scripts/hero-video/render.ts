@@ -1,9 +1,10 @@
-// Renders the hero video (`demo.ts`) in the owner's ElevenLabs voice, without touching Obeya's own
-// demo settings: a home of its own beside the output holds the voice settings, its voices directory
-// is Obeya's (for Qwen3-TTS with `--qwen`). The key lies in `.voice/elevenlabs.key` of the main
-// checkout, gitignored. `--qwen` renders in the owner's voice cloned by Qwen3-TTS instead (the
-// reference `.voice/qwen-reference-en.wav` there), which costs no credits: for trying a change out,
-// into `obeya-hero-qwen` in the demo directory (`~/demos` unless the demo settings name another).
+// Renders the hero video (`demo.ts`) in the owner's voice cloned by Qwen3-TTS (the reference
+// `.voice/qwen-reference-en.wav` of the main checkout, gitignored), without touching Obeya's own demo
+// settings: a home of its own beside the output holds the voice settings, its voices directory is
+// Obeya's. `--elevenlabs` renders in the owner's ElevenLabs voice instead, with the key in
+// `.voice/elevenlabs.key` there; it needs a plan that includes voice cloning, and costs credits for
+// every sentence not in the clip cache. Either goes to `obeya-hero` in the demo directory (`~/demos`
+// unless the demo settings name another), whose `.work/` caches the clips by voice and text.
 // `--record` records the take's agents (real ones) into a directory, `obeya-hero-recording` there
 // unless named; `--replay` plays such a recording back instead of
 // running agents, the same take in minutes (the README says when which). A take on a busy machine
@@ -12,7 +13,7 @@
 // too while another render runs. `--check-load` only measures and says whether a take may start
 // (exit 0, else 3). Other arguments go on to the demo (`--narration`, `--dry`).
 //
-//   node scripts/hero-video/render.ts [--qwen] [--record [<dir>] | --replay [<dir>]] [--ignore-load] [--narration | --dry]
+//   node scripts/hero-video/render.ts [--elevenlabs] [--record [<dir>] | --replay [<dir>]] [--ignore-load] [--narration | --dry]
 //   node scripts/hero-video/render.ts --check-load
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,10 +24,10 @@ import { demoDirectory, obeyaHome } from '../../plugin/skills/demo/lib/settings.
 import { measure, quiet, reasons, warning } from './load.ts';
 
 const VOICE = 'IErGHDQU4vPqicCi8dwR';
-const qwen = process.argv.includes('--qwen');
+const qwen = !process.argv.includes('--elevenlabs');
 /** The owner's demo directory: the take's own home below names it too, so its agents' demos go there. */
 const DEMOS = demoDirectory();
-const OUT = process.env.HERO_OUT ?? path.join(DEMOS, qwen ? 'obeya-hero-qwen' : 'obeya-hero');
+const OUT = process.env.HERO_OUT ?? path.join(DEMOS, 'obeya-hero');
 const common = spawnSync('git', ['-C', import.meta.dirname, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).stdout.trim();
 const voiceDir = path.join(path.dirname(common), '.voice');
 const keyFile = path.join(voiceDir, 'elevenlabs.key');
@@ -50,7 +51,7 @@ if (record && replay) {
   console.error('--record or --replay, not both');
   process.exit(1);
 }
-const own = new Set(['--qwen', '--record', '--replay', '--ignore-load', '--check-load', ...[record, replay].filter((d) => d !== undefined)]);
+const own = new Set(['--elevenlabs', '--record', '--replay', '--ignore-load', '--check-load', ...[record, replay].filter((d) => d !== undefined)]);
 
 /** Whether the machine is quiet enough for a take: says so, or why not and what loads it. */
 async function quietEnough() {

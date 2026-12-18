@@ -27,9 +27,9 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    this version may ask for, and whether the keys are there, where only the signing jobs
    read them (The keys). It ends with what stands in the way and exits with 1 then.
 2. The narration (`scripts/hero-video/narration.ts`), read against the UI being released: a
-   sentence that no longer holds is reworded before the render. Every changed sentence costs
-   ElevenLabs credits; the others come from the clip cache in the render's `.work/`, so the render
-   goes to its default directory `obeya-hero/` in the demo directory (`<demos>`: `~/demos` unless
+   sentence that no longer holds is reworded before the render, as close to the old wording as it
+   can stay. Every changed sentence is synthesised anew in the owner's Qwen3 voice; the others come
+   from the clip cache in the render's `.work/`, so the render goes to its default directory `obeya-hero/` in the demo directory (`<demos>`: `~/demos` unless
    the demo settings name another), not a new one. The README's and the site's text is read the same
    way: both name what the release adds that a newcomer should know.
 3. The video, rendered whole from the release's code, with real agents whose run is recorded

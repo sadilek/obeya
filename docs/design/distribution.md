@@ -468,8 +468,7 @@ README says how to change, re-render and publish it) on a scratch canvas over Ti
 calculator with its own settings and plan doc. It goes through the main features once, from
 arranging the wall and an idea by voice through a real worker's demo, comments spoken into it and
 the approval to proposals and an idea discussed with its agent. About four and a half minutes, as sharp as the
-app on a Retina screen, narrated in English in the owner's ElevenLabs voice clone after being
-iterated in the Qwen3 clone (see CLAUDE.md). A release's render runs real agents and records them;
+app on a Retina screen, narrated in English in the owner's voice cloned by Qwen3-TTS (see CLAUDE.md). A release's render runs real agents and records them;
 corrections after it play that recording back (Demos: Agents played back), so they take minutes and
 change only what was corrected.
 

@@ -27,12 +27,11 @@ lines, by what the owner and the users notice, grouped, not commit by commit.
 **Step 2, the narration.** Read `narration.ts` scene by scene with `demo.ts` beside it, against
 today's UI: `src/ui/strings.ts`, the parts of the UI the scenes show, and the UI commits since the
 video went up (`git log --since=<its date> -- src/ui`). `HERO_SHORT=1 node
-scripts/hero-video/render.ts` shows the scenes up to Obeya's sidebar in a few minutes; an unchanged
-narration costs no credits there. A sentence that names a button, a label or a gesture the UI no
+scripts/hero-video/render.ts` shows the scenes up to Obeya's sidebar in a few minutes. A sentence that names a button, a label or a gesture the UI no
 longer has, or tells a step the way it no longer goes, gets reworded, as close to the old wording
 as it can stay.
 - Sentences changed: one `ask` with the version, the summary and each changed sentence old and
-  new. Render after the answer; credits go only on the wording the owner OKed.
+  new. Render after the answer, with the wording the owner OKed.
 - None changed: no question. Version and summary go into the handover.
 
 **Step 3, the video.** The render records its agents (`--record`) and takes about ten minutes; run
@@ -43,7 +42,7 @@ with those lines and the options "Machine is free now, render" and "Render anywa
 README's three failures, check that each card the narration names is in the picture and that the UI
 looks as it does today, without a stray dialog or an error. A fault in the scenes is fixed in
 `demo.ts` or `stage.ts` (committed with the release) and rendered again with the recording played
-back (`--replay`), in a few minutes; the clips are cached, so that costs no credits. The agent's
+back (`--replay`), in a few minutes, with the clips from the cache. The agent's
 run differs each time it is recorded: a run that went wrong (the Tipjar agent stuck, a demo that
 shows nothing) is recorded again as it is, as is one whose playback refuses. If the same fault
 comes back after two renders, ask. Then the screenshots, the poster and the copy; look at the new

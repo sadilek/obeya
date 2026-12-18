@@ -6,7 +6,7 @@ group), an idea said into the microphone, a bug report typed, pasted and spoken 
 a real agent building the idea and recording its demo, two comments said into that video and the
 agent's new demo on them, the approval landing it on main, proposals from an agent and from Obeya's
 work retrospective, an idea discussed with its agent, and the phone view of the same wall in a
-phone's frame. About four and a half minutes, in English, in the owner's ElevenLabs voice,
+phone's frame. About four and a half minutes, in English, in the owner's voice cloned by Qwen3-TTS,
 recorded at twice the pixels (2880×1800, as the app looks on a Retina screen) with gentle
 compression (`sharp` in the spec).
 
@@ -15,9 +15,10 @@ compression (`sharp` in the spec).
 - `stage.ts`: the canvas it starts on (cards, their states and places); the repository is `tipjar/`.
 - `tipjar/`: the example app, with its own settings (work lands on main, how its app runs) and a
   plan doc.
-- `render.ts`: renders in the owner's ElevenLabs voice (`eleven_v4`, which reads the audio tags in
-  square brackets), with the key from `.voice/elevenlabs.key` of the main checkout (gitignored);
-  with `--qwen` in the owner's voice cloned by Qwen3-TTS, which costs no credits.
+- `render.ts`: renders in the owner's voice cloned by Qwen3-TTS, from the reference
+  `.voice/qwen-reference-en.wav` of the main checkout (gitignored); with `--elevenlabs` in the
+  owner's ElevenLabs voice (`eleven_v4`, key in `.voice/elevenlabs.key` there), which needs a plan
+  with voice cloning and costs credits for every sentence not cached.
 
 Every release renders it again and puts it out with the release (`docs/release.md` § "A release",
 which the project skill `.claude/skills/release/` goes through).
@@ -25,12 +26,12 @@ which the project skill `.claude/skills/release/` goes through).
 ## Render
 
 ```sh
-node scripts/hero-video/render.ts --narration   # only the narration: costs ElevenLabs credits for changed sentences
+node scripts/hero-video/render.ts --narration   # only the narration: synthesises the changed sentences
 HERO_SHORT=1 node scripts/hero-video/render.ts  # the scenes up to Obeya’s sidebar and its preferences, without agents, in a few minutes
 node scripts/hero-video/render.ts               # the whole video, with real agents: about ten minutes
 node scripts/hero-video/render.ts --record      # the same, with the agents recorded into ~/demos/obeya-hero-recording/ (or the directory after it)
 node scripts/hero-video/render.ts --replay      # the whole video with that recording's agents played back: the same run, in minutes
-node scripts/hero-video/render.ts --qwen        # any of these in Qwen3-TTS, into ~/demos/obeya-hero-qwen/: to try a change out first
+node scripts/hero-video/render.ts --elevenlabs  # any of these in the owner's ElevenLabs voice instead
 ```
 
 Before a take starts, the render measures the machine for five seconds and does not start when it
@@ -43,8 +44,7 @@ swap that stalls the take, and a busy CPU counts only near saturation. The narra
 (`--narration`) and a dry run are not measured. A second render while one runs is refused too: both
 use the scratch Obeya on port 4730, and the second would stop the first's.
 
-A change is tried out with `--qwen` (with `HERO_SHORT=1` for the first scenes) and rendered in
-ElevenLabs once it stands.
+A change is tried out with `HERO_SHORT=1` for the first scenes, then rendered whole.
 
 The render that goes out with a release is a real run, recorded (`--record`). Corrections after it
 (a scene, the layout, the narration's timing) play that recording back (`--replay`): every agent,
@@ -59,7 +59,7 @@ a recorded run too, since the recorded agents act on the old words. Then record 
 The output goes to `obeya-hero/` in the demo directory (`~/demos` unless the demo settings name
 another; `HERO_OUT` names another output): `demo.mp4`, `captions.vtt`, `chapters.vtt` (the scenes,
 which the site lists under the video), `review/` with a still from the middle and the end of each scene, and `index.html`. Clips are
-cached by voice and text, so a re-render after a visual change costs no credits. The scratch
+cached by voice and text, so a re-render after a visual change synthesises nothing again. The scratch
 Obeya runs on port 4730; `bun scripts/scratch-obeya.ts --stop 4730` ends it, which the render
 leaves running for a look.
 
