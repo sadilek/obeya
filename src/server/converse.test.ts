@@ -243,6 +243,46 @@ describe('starting', () => {
     expect(voices.at(-1)).toBe('en It waits for you.');
   });
 
+  test('asks once more where the answer begins in another language than the owner’s words', async () => {
+    canvas.board.create({ title: 'Export for the landlords and the tenants is ready', x: 0, y: 0 });
+    const page = await converse();
+    // the talk was in English until now, which the answerer may go on in
+    await page.say('Is the export done?');
+    await asked(2);
+    write('@say It runs.');
+    await page.says('It runs.');
+    await page.say('Ich möchte einfach, dass meine Bestätigung nicht mehr überhört wird.');
+    const question = await asked(3);
+    write('@say The new card for that issue is already running.');
+    expect(await asked(4)).toBe(`${question}\n[You began your answer in English; the owner's words are in German: answer in German.]`);
+    write('@say Die neue Karte dafür läuft schon.');
+    await page.says('Die neue Karte dafür läuft schon.');
+    expect(page.said()).not.toContain('The new card for that issue is already running.');
+    // a card's title in another language is no other language of the answer
+    await page.say('Was ist mit dem Export?');
+    await asked(5);
+    write('@say Export for the landlords and the tenants is ready ist fertig und wartet auf dich.');
+    await page.says('Export for the landlords and the tenants is ready ist fertig und wartet auf dich.');
+    expect(answerers()[0]!.inbox).toHaveLength(5);
+  });
+
+  test('tells of an event in the language the talk is in, asking once more where it began in another', async () => {
+    const c = await working();
+    const page = await converse();
+    await page.say('Benutze bitte Semikolons.', { card: c.id });
+    await asked(2);
+    write('@agent');
+    await page.says('Ist weitergegeben.');
+    await c.worker.call('reply', { text: 'It writes semicolons now.' });
+    const told = await asked(3);
+    write('@say The agent of Export writes semicolons now.');
+    expect(await asked(4)).toBe(`${told}\n[You began your answer in English; the talk is in German: answer in German.]`);
+    // asked once more, it is not asked a third time
+    write('@say The agent writes semicolons now.');
+    await page.says('The agent writes semicolons now.');
+    expect(answerers()[0]!.inbox).toHaveLength(4);
+  });
+
   test('writes what it says in a language whose voice is still being fetched, and says so', async () => {
     let fetched = () => {};
     const voices: string[] = [];

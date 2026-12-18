@@ -664,7 +664,11 @@ most recent words that tell one (by their most common words, as for a card's tas
 language of the conversations (see Language in Repositories and configuration). The answerer is told
 that language with each of the owner's words, and with words that tell none ("Karte starten.") that
 they tell none and which language the talk was in until then, so that a short German command is not
-answered in English; words for somebody else in the room, or half a sentence, change it not. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
+answered in English; words for somebody else in the room, or half a sentence, change it not. An
+answer whose first sentence is in another language than the owner's words (or, telling of an event,
+than the talk's), by its common words with what it quotes and the cards' titles left out, is not
+begun: the answerer is asked once more, told which language it began in and which one to answer in,
+and what it writes then is spoken as it is. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
 approving) follow it, and each sentence is spoken in the voice of the language it is written in,
 cards' titles in quotation marks aside, falling back to the language of the words it answers where
 its own tell none: a German answer is never read in the English voice. What a sentence quotes (a
@@ -857,6 +861,13 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   "neue Demo zeigen." in a German conversation, the answerer answered in English. Rejected: naming
   the talk's language as the words' own (a short English command after German would be answered in
   German).
+- **An answer begun in the wrong language is asked for again** (2026-12-18): told that the owner's
+  words were German, the cloud model still answered a German sentence in English after a stretch of
+  English in the talk ("Yes." to the question before approving). A replay of that talk answered in
+  German every time: the slip is rare, so a check of the first sentence, which costs a second only
+  where it fires, catches it where a stronger prompt cannot be shown to. Rejected: translating the
+  answer (a second model on every answer); speaking it anyway in its language's voice (the owner
+  asked in German).
 - **A look-up's word that it looks up goes unsaid in the conversation mode** (2026-12-18): a
   question passed on was heard as "Let me check the plan." and, seconds later, the Coordinator's
   "Let me look at the plan.", two sentences that only say an answer is coming. Rejected: keeping the

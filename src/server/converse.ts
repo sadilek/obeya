@@ -949,6 +949,10 @@ export class Conversation implements Listener {
     let bridged = false;
     let asked: string | undefined;
     let broken: string | undefined;
+    /** The language the answer is to be in, where the server knows it: that of the owner's words, or, telling of an event, the talk's. */
+    const due = again ? undefined : t.text ? t.language : this.owner;
+    /** The language it began its answer in instead. */
+    let strayed: Language | undefined;
     const flow = (whole: boolean) => {
       if (t.cancelled) return;
       if (!spoken) {
@@ -973,6 +977,15 @@ export class Conversation implements Listener {
         done.push(clause[1]!);
         rest = rest.slice(clause[0].length);
       }
+      // an answer in another language than the owner's words is not begun: it is asked once more
+      if (first && done.length && due && taken?.to === 'say') {
+        const began = this.spokenIn(done.join(' '));
+        if (began && began !== due) {
+          strayed = began;
+          this.answerer.interrupt(t);
+          return;
+        }
+      }
       if (done.length) {
         first = false;
         bridged = true;
@@ -985,7 +998,7 @@ export class Conversation implements Listener {
       t,
       () => (t.cancelled ? undefined : (asked = message())),
       (d) => {
-        if (broken !== undefined) return;
+        if (broken !== undefined || strayed) return;
         t.marks.began ??= Date.now();
         // where a look-up asks again, the one that writes what is said is named
         t.by = this.answerer.by?.() ?? t.by;
@@ -1006,6 +1019,13 @@ export class Conversation implements Listener {
       },
     );
     if (t.cancelled || this.closed) return;
+    // its last sentence is whole only now
+    if (broken === undefined && !failed && !strayed) flow(true);
+    if (strayed && due && asked !== undefined) {
+      console.warn(`conversation on ${this.c.id}: the answerer began in ${LANGUAGE_NAMES[strayed]}, not ${LANGUAGE_NAMES[due]}: it is asked once more`);
+      const again = `${asked}\n[You began your answer in ${LANGUAGE_NAMES[strayed]}; ${t.text ? "the owner's words are" : 'the talk is'} in ${LANGUAGE_NAMES[due]}: answer in ${LANGUAGE_NAMES[due]}.]`;
+      return this.answer(t, () => again, route, true);
+    }
     if (broken !== undefined) {
       console.warn(`conversation on ${this.c.id}: the answerer wrote markup, which is not spoken: ${clip(oneLine(broken), 200)}`);
       // nothing of an answer was said: it is asked once more, with what it was asked
@@ -1014,7 +1034,6 @@ export class Conversation implements Listener {
         return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
       }
     } else if (failed) return void (await this.unanswered(t, failed));
-    else flow(true);
     // it wrote nothing at all
     if (!spoken) return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
     const sure = await spoken;
@@ -1273,6 +1292,13 @@ export class Conversation implements Listener {
     });
     this.pump();
     return true;
+  }
+
+  /** The language of what the answerer says, as its common words tell it: what it quotes and the cards' titles aside, which may be in another. */
+  private spokenIn(text: string): Language | undefined {
+    let own = ownWords(text);
+    for (const { title } of this.c.board.snapshot().items) if (title.trim().length > 3) own = own.replaceAll(title, ' ');
+    return writtenIn(own);
   }
 
   /** The language of turn `t`'s words, as the answerer is told it. */
