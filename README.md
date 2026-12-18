@@ -62,7 +62,9 @@ before any of that code runs on your machine, reviews it, and records a demo of 
 after the change. For each finding you choose what happens: it goes to the contributor, the agent
 fixes it, it becomes a follow-up task, or you ignore it, and you can add a comment to it. You can edit the text that goes onto the
 pull request, then click "Push and merge" or "Push and comment only". When it is the contributor's
-turn, the card waits. Once they comment or push, the agent reviews the pull request again.
+turn, the card waits. Once they comment or push, the agent reviews the pull request again. New
+issues and pull requests can also show up on the canvas as proposals, if you turn that on for a
+repository: an issue you accept becomes a task or an idea, a pull request a review card.
 
 You talk to Obeya itself, by voice or in writing. It takes your instructions, splits large tasks
 into packages that run in parallel, and learns your preferences. It queues cards whose changes would
@@ -70,6 +72,10 @@ collide, and an arrow you draw from one card to another makes the second wait fo
 Obeya how something works or what a change does, and it can answer with a short walkthrough of
 slides and narration, which starts to play while Obeya is still writing it. "Show as walkthrough"
 turns any of its text answers into one.
+
+Click the microphone once, and you talk with Obeya without holding a key: it answers aloud about
+the whole canvas, opens cards and reads them to you, approves work and passes your words on to the
+agents, while they keep working. Holding the microphone or the space bar stays push-to-talk.
 
 An idea gets a card and an agent of its own, and you think it through with that agent. The agent
 keeps a brief of the variants and the open questions, and it can have throwaway prototypes built.
