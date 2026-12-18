@@ -170,6 +170,14 @@ and `d.page` for raw Playwright. Keep the recording on the app's own pages: othe
 results page, a report) goes on screen with `showImage`, since a `goto` to another origin and back
 breaks the timeline.
 
+Where the owner speaks in the app (voice input, a conversation, through the page's microphone),
+`ownerLines` from `${CLAUDE_SKILL_DIR}/lib/owner-voice.ts` makes the owner's sentences, in English:
+`await ownerLines({ ask: 'Which cards are waiting for me?' }, `${here}/voice`)` in `login` writes
+`voice/ask.wav`, cut to the words, and `voice/voice.json` with the voice and what speech recognition
+heard of each line. The voice is a fixed male Kokoro voice, another than the narration's and than
+the app's own answers, so a viewer tells narrator, owner and app apart. A line it reports heard
+otherwise is reworded: the app hears it the same way. Clips are cached, so it runs on every take.
+
 ## 5. Render
 
 ```bash

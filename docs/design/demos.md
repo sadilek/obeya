@@ -360,6 +360,19 @@ sends no frame for 20 s. A computer that sleeps mid-take fails the take at once,
 director's timer ticking five seconds late; on a Mac the kernel's sleep time confirms it). On a Mac
 the director holds `caffeinate -i` against idle sleep; a closed lid on battery sleeps regardless.
 
+#### The owner's words in the app
+
+Where a demo shows the owner speaking to the app (voice input, the conversation mode), it plays the
+owner's sentences into the page's microphone. The skill makes them (`lib/owner-voice.ts`), so no
+demo carries a script of its own for it: English only, in a fixed male Kokoro voice (`am_michael`,
+or the next male voice where Obeya's English voice in the conversation mode or a Kokoro narration
+is that one already), cached by voice and text. Each sentence is heard back by Obeya's speech
+recognition, the one the app hears it with: recognition locates the first and last word, the sound
+where exactly they begin and end (recognition put Kokoro's words up to a quarter of a second
+early), and the clip is cut from 0.08 s before the first word to 0.12 s after the last, so it
+starts without a wait. A sentence heard otherwise than written is named, to be reworded. A
+`voice.json` beside the clips names the voice and what was heard of each.
+
 #### Cutting waits
 
 A scene wraps a wait in `d.skip`: the page fades to white, the cut falls while it is white, and it
@@ -742,6 +755,12 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
 
 ### Decisions
 
+- **The owner in the app speaks with a fixed Kokoro voice, not the owner's clone** (owner,
+  2026-12-18): the narration speaks in the clone already, and the viewer has to tell the narrator
+  from the owner in the app; and a voice apart from Obeya's answers in the conversation mode, so
+  the three never sound alike. Rejected: Qwen3's stock speaker, which demos had got by a wrong key
+  in a script copied from demo to demo, often laughed or made noises for two to three seconds
+  before its first word, and sounded silly to the owner.
 - **Subtitles are switchable tracks in a free list of languages** (owner, 2026-11-01): a colleague
   who reads another language picks their track. Rejected: subtitles burnt into the picture, and a
   video per language; switchable tracks do the same with one video.
