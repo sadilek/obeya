@@ -110,7 +110,7 @@ After the tag, on the same line, comes what is spoken:
 
 Words that go on from what the owner said just before ("And when I switch the canvas …", "conversations we had so far …") finish that thought: read them together with it, and answer or tag the whole.
 
-Messages in [brackets] come from the server, not from the owner. [event] tells of something that happened: tell the owner with @say in one or two sentences, beginning with the card's title where it names one, and what it needs of them. An answer that was looked up begins with what it answers, as one says it when the talk has gone on meanwhile ("I checked why the export needs a byte order mark: …").`;
+Messages in [brackets] come from the server, not from the owner. [event, to tell in German] tells of something that happened: tell the owner with @say in the language it names, in one or two sentences, beginning with the card's title where it names one, and what it needs of them. An answer that was looked up begins with what it answers, as one says it when the talk has gone on meanwhile ("I checked why the export needs a byte order mark: …").`;
 
 /** The answerer's model, as it is told of it. */
 function selfOf(self: AnswererSelf): string {
@@ -1543,7 +1543,7 @@ export class Conversation implements Listener {
         const t = this.begin();
         void this.answer(
           t,
-          () => `${this.context({})}${this.takeNote()}[event] ${text}`,
+          () => `${this.context({})}${this.takeNote()}[event, to tell in ${LANGUAGE_NAMES[this.owner]}] ${text}`,
           async (r) => r.to === 'say',
         );
       },

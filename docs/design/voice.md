@@ -664,7 +664,9 @@ most recent words that tell one (by their most common words, as for a card's tas
 language of the conversations (see Language in Repositories and configuration). The answerer is told
 that language with each of the owner's words, and with words that tell none ("Karte starten.") that
 they tell none and which language the talk was in until then, so that a short German command is not
-answered in English; words for somebody else in the room, or half a sentence, change it not. An
+answered in English; words for somebody else in the room, or half a sentence, change it not. What
+Obeya tells by itself (an agent's question, a card on main) comes to the answerer with the language
+to tell it in, the talk's: the text of such news is often English. An
 answer whose first sentence is in another language than the owner's words (or, telling of an event,
 than the talk's), by its common words with what it quotes and the cards' titles left out, is not
 begun: the answerer is asked once more, told which language it began in and which one to answer in,
@@ -863,11 +865,17 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   German).
 - **An answer begun in the wrong language is asked for again** (2026-12-18): told that the owner's
   words were German, the cloud model still answered a German sentence in English after a stretch of
-  English in the talk ("Yes." to the question before approving). A replay of that talk answered in
-  German every time: the slip is rare, so a check of the first sentence, which costs a second only
-  where it fires, catches it where a stronger prompt cannot be shown to. Rejected: translating the
-  answer (a second model on every answer); speaking it anyway in its language's voice (the owner
+  English in the talk ("Yes." to the question before approving). Replays of such talks against
+  qwen-3.8-27b and Haiku (eight each) answered German questions in German every time: the slip is
+  rare, so a check of the first sentence, which costs a second only where it fires, catches it where
+  a stronger prompt cannot be shown to. It can fire wrongly on a German answer that quotes English
+  without quotation marks; the answer asked for again is spoken as it comes. Rejected: translating
+  the answer (a second model on every answer); speaking it anyway in its language's voice (the owner
   asked in German).
+- **News is told with the talk's language** (2026-12-18): told an English event ("The agent of
+  “HN-Scout” asks …") after German words, without a language, both qwen-3.8-27b and Haiku told it in
+  English in 15 of 15 replays; named with it, in German in 16 of 16. Rejected: leaving it to the
+  check above (a second answer, and a second's wait, for most news in a German talk).
 - **A look-up's word that it looks up goes unsaid in the conversation mode** (2026-12-18): a
   question passed on was heard as "Let me check the plan." and, seconds later, the Coordinator's
   "Let me look at the plan.", two sentences that only say an answer is coming. Rejected: keeping the

@@ -266,7 +266,7 @@ describe('starting', () => {
     expect(answerers()[0]!.inbox).toHaveLength(5);
   });
 
-  test('tells of an event in the language the talk is in, asking once more where it began in another', async () => {
+  test('tells of an event in the language the talk is in, named with it, asking once more where it began in another', async () => {
     const c = await working();
     const page = await converse();
     await page.say('Benutze bitte Semikolons.', { card: c.id });
@@ -275,6 +275,8 @@ describe('starting', () => {
     await page.says('Ist weitergegeben.');
     await c.worker.call('reply', { text: 'It writes semicolons now.' });
     const told = await asked(3);
+    // it is told the language of the talk, as what it tells of may be in another
+    expect(told).toContain('[event, to tell in German] The agent of “Export” replied');
     write('@say The agent of Export writes semicolons now.');
     expect(await asked(4)).toBe(`${told}\n[You began your answer in English; the talk is in German: answer in German.]`);
     // asked once more, it is not asked a third time
@@ -523,7 +525,7 @@ describe('what the owner says', () => {
     expect(canvas.board.snapshot().talk).toEqual([]);
     // what the agent answers is told
     await c.worker.call('reply', { text: 'It writes semicolons now.' });
-    expect(await asked(3)).toContain('[event] The agent of “Export” replied to what the owner told it (“you” in it is the owner, not the product\'s users): It writes semicolons now.');
+    expect(await asked(3)).toContain('[event, to tell in English] The agent of “Export” replied to what the owner told it (“you” in it is the owner, not the product\'s users): It writes semicolons now.');
   });
 
   test('can be taken back from an agent that has not read it, without a model', async () => {
@@ -1449,7 +1451,7 @@ describe('news', () => {
     // and now the owner speaks
     expect(answerers()[0]!.inbox).toHaveLength(2);
     void page.talk!.signal({ type: 'quiet' });
-    expect(await asked(3)).toContain('[event] The agent of “Export” asks the owner: CSV or Excel? (options: CSV, Excel)');
+    expect(await asked(3)).toContain('[event, to tell in English] The agent of “Export” asks the owner: CSV or Excel? (options: CSV, Excel)');
     write('@say Export asks whether you want CSV or Excel.');
     await until(() => canvas.board.snapshot().talk.length === 2);
     expect(canvas.board.snapshot().talk.at(-1)).toMatchObject({ said: '', reply: 'Export asks whether you want CSV or Excel.' });
