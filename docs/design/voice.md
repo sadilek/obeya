@@ -456,7 +456,10 @@ minute, 27,000 an hour and 150,000 tokens a minute, gpt-oss-120b only 5 a minute
 (the Voice settings name the requests a minute where they offer Cerebras); Groq's gpt-oss-120b
 allows 10 a minute, 100 a day and 8,000 tokens a minute (less than a longer conversation sends with
 one message). A talk where the owner says something every 12 s on average reaches five a minute
-with no draft at all (see Hearing).
+with no draft at all (see Hearing). The free tiers gain models now and then: which of the models a
+service lists on the owner's key would answer better than its preset's default (none of its limits
+lower, the routing eval below at least as right, its first word at most 0.05 s later, and better on
+one of these) is compared with `scripts/converse-models.ts`.
 
 Where the one that answers cannot, the next answers the same words, so the owner hears an answer,
 not the failure: the cloud service (where one is set up), then Claude Haiku, then a small model of
