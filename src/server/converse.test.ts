@@ -1374,6 +1374,18 @@ describe('adaptive end-of-sentence pause', () => {
   });
 });
 
+test('Obeya\'s sentences name the model that wrote them, and what it stands in for', async () => {
+  const by = { model: 'Claude Haiku 5.5', standsIn: { for: 'Cerebras', why: 'rate' as const, back: 30_000 } };
+  const make = canvas.answerer.bind(canvas);
+  spyOn(canvas, 'answerer').mockImplementation((system, seed) => Object.assign(make(system, seed), { by: () => by }));
+  const page = await converse();
+  await page.say('What is running?');
+  await asked(2);
+  write('@say Nothing is running.');
+  await page.says('Nothing is running.');
+  expect(page.of('audio').at(-1)).toMatchObject({ text: 'Nothing is running.', by });
+});
+
 describe('an answerer with a rate limit', () => {
   /** The answerer may send `room()` more messages before its limit. */
   function limited(room: () => number) {

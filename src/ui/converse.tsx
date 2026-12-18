@@ -293,6 +293,13 @@ export function ConversationStrip({
             <div className="cv-who">
               {l.who === 'you' ? t.converse.you : l.at !== undefined && phase === 'speaking' ? t.converse.speaks : t.converse.obeya}
               {l.to !== undefined && <span> → {l.to === null ? t.converse.toObeya : t.converse.toAgent(l.to)}</span>}
+              {l.by && (
+                <span className={`cv-by${l.by.standsIn ? ' stands-in' : ''}`}>
+                  {' · '}
+                  {t.converse.by(l.by.model, l.by.via)}
+                  {l.by.standsIn && ` (${t.converse.standsIn[l.by.standsIn.why](l.by.standsIn.for, l.by.standsIn.back)})`}
+                </span>
+              )}
             </div>
             <p>
               {l.text.map((s, i) => (

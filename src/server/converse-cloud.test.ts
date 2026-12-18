@@ -71,7 +71,7 @@ test('CloudAnswerer omits reasoning_effort for arbitrary OpenAI-compatible endpo
   expect(ans.read).toBe(0);
 });
 
-test('RateBudget counts down what Cerebras says is left in each window, and fills up again once the window has passed', () => {
+test('RateBudget counts down what Cerebras says is left in each window, and fills up again once the window the first request opened has passed', () => {
   let now = 0;
   const b = new RateBudget(() => now);
   expect(b.room(1000)).toBe(Infinity);
@@ -95,10 +95,40 @@ test('RateBudget counts down what Cerebras says is left in each window, and fill
   // the tokens a minute are the tighter limit for big requests
   expect(b.room(10_000)).toBe(2);
   expect(b.room(14_000)).toBe(1);
-  // a minute after the first: it went out of the window, the two after it not yet
+  // a minute after the first, which opened the window: all five again, though the two after it went out less than a minute ago
+  expect(b.wait(1000)).toBe(0);
   now = 60_350;
+  expect(b.room(1000)).toBe(5);
+  // the next window opens with the next request, and lasts a minute from it
+  b.sending(1000);
+  now = 100_000;
+  b.sending(1000);
   expect(b.room(1000)).toBe(3);
-  now = 61_000;
+  now = 120_400;
+  expect(b.room(1000)).toBe(5);
+});
+
+test('RateBudget knows when Cerebras lets it send again: at the end of the window, or as long as a refusal says', () => {
+  let now = 0;
+  const b = new RateBudget(() => now);
+  const headers = (left: number) => new Headers({ 'x-ratelimit-limit-requests-minute': '5', 'x-ratelimit-remaining-requests-minute': String(left) });
+  for (const [i, t] of [0, 10_000, 10_500, 11_000, 11_500].entries()) {
+    now = t;
+    const at = b.sending(1000);
+    now = t + 200;
+    b.read(headers(4 - i), at);
+  }
+  expect(b.room(1000)).toBe(0);
+  // the window opened with the first request
+  expect(b.wait(1000)).toBe(60_000 - now);
+  // a refusal does not count, and its retry-after holds even where the window would have passed
+  now = 20_000;
+  const refused = b.sending(1000);
+  b.refused(refused, 50_000);
+  expect(b.wait(1000)).toBe(50_000);
+  now = 60_000;
+  expect(b.room(1000)).toBe(0);
+  now = 70_000;
   expect(b.room(1000)).toBe(5);
 });
 
@@ -118,10 +148,8 @@ test('RateBudget reads Groq\'s requests a day and tokens a minute, each until th
   );
   expect(b.room(2000)).toBe(2);
   expect(b.room(500)).toBe(3);
-  // the requests fill up later than the tokens; of these, the last minute's count until it has passed
+  // the tokens are all there again once Groq said they would be, the requests later
   now = 23_000;
-  expect(b.room(2000)).toBe(2);
-  now = 61_000;
   expect(b.room(2000)).toBe(3);
   now = 15 * 60_000;
   expect(b.room(2000)).toBe(4);
@@ -206,6 +234,78 @@ test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, and goe
   expect(cloudCalls).toBe(2);
   // the service it went back to did not hear what Haiku answered: it heard the cards first
   expect(cloudBodies.at(-1)).toContain('[The cards now:');
+});
+
+test('FallbackAnswerer leaves the cloud model alone only as long as its rate limit says, and tells who answers and why', async () => {
+  let clock = 0;
+  let left = 5;
+  let refuse: string | undefined;
+  let calls = 0;
+  const fetcher = (async () => {
+    calls++;
+    if (refuse !== undefined) return new Response('{"message":"Requests per minute limit exceeded"}', { status: 429, headers: { 'retry-after': refuse } });
+    const res = sseResponse([{ choices: [{ delta: { content: '@say From Cerebras.' } }] }]);
+    res.headers.set('x-ratelimit-limit-requests-minute', '5');
+    res.headers.set('x-ratelimit-remaining-requests-minute', String(--left));
+    return res;
+  }) as unknown as typeof fetch;
+  const budget = new RateBudget(() => clock);
+  const cerebras = { preset: 'cerebras' as const, baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', key: 'csk-x' };
+  const haiku = (): Talker => ({
+    read: 0,
+    label: 'Haiku',
+    async ask(_by, text, delta) {
+      text();
+      delta?.('@say From Haiku.');
+      return undefined;
+    },
+    interrupt() {},
+    close() {},
+  });
+  const fb = new FallbackAnswerer(
+    [
+      { label: 'Cerebras', by: { model: 'gpt-oss-120b', via: 'Cerebras' }, make: () => new CloudAnswerer(cerebras, 'Sys', fetcher, budget) },
+      { label: 'Haiku', by: { model: 'Claude Haiku 5.5' }, make: haiku },
+    ],
+    () => '',
+    () => clock,
+  );
+  const ask = async () => {
+    let out = '';
+    expect(await fb.ask({}, () => 'Status?', (d) => (out += d))).toBeUndefined();
+    return out;
+  };
+
+  // five a minute, the first at 0 s
+  for (let i = 0; i < 5; i++) {
+    clock = i * 2000;
+    expect(await ask()).toBe('@say From Cerebras.');
+  }
+  expect(fb.by()).toEqual({ model: 'gpt-oss-120b', via: 'Cerebras' });
+  expect(fb.room()).toBe(Infinity);
+  // the sixth goes straight to Haiku, without a request that would be refused
+  clock = 20_000;
+  expect(await ask()).toBe('@say From Haiku.');
+  expect(calls).toBe(5);
+  expect(fb.by()).toEqual({ model: 'Claude Haiku 5.5', standsIn: { for: 'Cerebras', why: 'rate', back: 40_000 } });
+  // back on Cerebras the moment the window has passed
+  clock = 60_000;
+  left = 5;
+  expect(await ask()).toBe('@say From Cerebras.');
+  expect(calls).toBe(6);
+
+  // refused all the same (the key is used elsewhere too): as long as retry-after says, not a minute
+  clock = 61_000;
+  refuse = '7';
+  expect(await ask()).toBe('@say From Haiku.');
+  expect(fb.by()?.standsIn).toEqual({ for: 'Cerebras', why: 'rate', back: 7000 });
+  clock = 67_000;
+  expect(await ask()).toBe('@say From Haiku.');
+  expect(calls).toBe(7);
+  clock = 68_000;
+  refuse = undefined;
+  expect(await ask()).toBe('@say From Cerebras.');
+  expect(calls).toBe(8);
 });
 
 test('VoiceSetup tests, saves, reuses Groq key, and switches back from a fast cloud answerer', async () => {

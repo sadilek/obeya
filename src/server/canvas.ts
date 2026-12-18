@@ -1867,8 +1867,8 @@ export class CanvasRuntime {
     void ownSmallModel().then((m) => (this.opencodeSmall = m), () => {});
     const models: TalkerModel[] = [...TALKER_MODELS, ...(small ? [{ harness: 'opencode' as const, model: small, label: `OpenCode ${small}` }] : [])];
     const chain: (Omit<Backend, 'make'> & { name: string; make: (self: AnswererSelf) => Talker })[] = [
-      ...(cloud ? [{ label: converseServiceName(cloud), name: `${cloud.model} on ${converseServiceName(cloud)}`, make: (self: AnswererSelf) => new CloudAnswerer(cloud, system(self)) }] : []),
-      ...models.map((m) => ({ label: m.label, name: m.harness === 'claude' ? ANSWERER_NAME : m.label, usable: () => this.avail.ready(m.harness) && !this.avail.limit(m.harness), make: (self: AnswererSelf) => new Answerer(this.deps.runtime, system(self), m) })),
+      ...(cloud ? [{ label: converseServiceName(cloud), name: `${cloud.model} on ${converseServiceName(cloud)}`, by: { model: cloud.model, via: converseServiceName(cloud) }, make: (self: AnswererSelf) => new CloudAnswerer(cloud, system(self)) }] : []),
+      ...models.map((m) => ({ label: m.label, name: m.harness === 'claude' ? ANSWERER_NAME : m.label, by: { model: m.harness === 'claude' ? ANSWERER_NAME : m.label }, usable: () => this.avail.ready(m.harness) && !this.avail.limit(m.harness), make: (self: AnswererSelf) => new Answerer(this.deps.runtime, system(self), m) })),
     ];
     const selfOf = (i: number): AnswererSelf => {
       const model = chain[i]!.name;

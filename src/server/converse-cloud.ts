@@ -16,20 +16,19 @@ interface ChatMessage {
   content: string;
 }
 
-/** A failure with its HTTP status, so that `FallbackAnswerer` knows how long to leave the service alone. */
-type CloudFailure = Unanswered & { status?: number };
 
 const WINDOW_MS = { minute: 60_000, hour: 3_600_000, day: 86_400_000 } as const;
 type Window = keyof typeof WINDOW_MS;
 type Measure = 'requests' | 'tokens';
 
-/** What a service said of one of its limits, at `at`: how many it allows in the window, how many are left, when it fills up again. */
+/** What a service said of one of its limits: how many it allows in the window, how many were left once the request sent at `sent` was counted (read at `at`), when it fills up again. */
 interface Reading {
   measure: Measure;
   ms: number;
   limit?: number;
   remaining?: number;
   at: number;
+  sent: number;
   resetAt?: number;
 }
 
@@ -44,33 +43,58 @@ function duration(s: string): number | undefined {
   return any ? ms : undefined;
 }
 
+/** How long `retry-after` says to wait (seconds, or an HTTP date), in ms. */
+export function retryAfter(headers: Headers, now = Date.now()): number | undefined {
+  const v = headers.get('retry-after')?.trim();
+  if (!v) return undefined;
+  if (/^\d+(\.\d+)?$/.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
 /**
  * What a cloud service still lets the conversation mode send, as its rate-limit headers last said,
- * less what went out since: Cerebras names each window (`x-ratelimit-remaining-requests-minute`,
- * `-hour`, `-day`, the same for tokens); Groq counts requests per day and tokens per minute without
- * naming the window, and says when each fills up again (`x-ratelimit-reset-requests`). Requests
- * count where they were broken off, too.
+ * less what went out since, and when it lets it send again once it does not: Cerebras names each
+ * window (`x-ratelimit-remaining-requests-minute`, `-hour`, `-day`, the same for tokens) without
+ * saying when it ends, and answers a refusal with `retry-after` alone; Groq counts requests per day
+ * and tokens per minute without naming the window, and says when each fills up again
+ * (`x-ratelimit-reset-requests`). Cerebras's window begins with the first request after the last
+ * one ended (measured 2026-12-18: five requests from 11:56:26 on, the sixth refused with
+ * `retry-after: 50` at 11:56:36, and at 11:57:28 four were left again), so where nothing says when
+ * a window ends, it ends a window's length after the request that opened it, and where that is not
+ * known either, a window's length after the reading. Requests count where they were broken off,
+ * too; refused ones do not.
  */
 export class RateBudget {
   private readings = new Map<string, Reading>();
   private sent: { at: number; tokens: number }[] = [];
+  /** Refused until then (`retry-after`). */
+  private closedUntil = 0;
 
   constructor(private now: () => number = Date.now) {}
 
-  /** A request of about `tokens` tokens goes out. */
-  sending(tokens: number) {
+  /** A request of about `tokens` tokens goes out; returns when, to name it by. */
+  sending(tokens: number): number {
     const now = this.now();
     this.sent = [...this.sent.filter((s) => now - s.at < WINDOW_MS.day), { at: now, tokens }];
+    return now;
   }
 
-  /** The headers of an answer, a refusal included. */
-  read(headers: Headers) {
+  /** The request sent at `at` was refused: it did not count, and nothing is sent for `wait` ms. */
+  refused(at: number, wait?: number) {
+    const i = this.sent.findLastIndex((s) => s.at === at);
+    if (i >= 0) this.sent.splice(i, 1);
+    if (wait !== undefined) this.closedUntil = Math.max(this.closedUntil, this.now() + wait);
+  }
+
+  /** The headers of the answer to the request sent at `sent`, a refusal included. */
+  read(headers: Headers, sent = this.now()) {
     const at = this.now();
     const reading = (measure: Measure, window: Window) => {
       const key = `${measure}-${window}`;
       const r = this.readings.get(key);
       if (r?.at === at) return r;
-      const fresh: Reading = { measure, ms: WINDOW_MS[window], at };
+      const fresh: Reading = { measure, ms: WINDOW_MS[window], at, sent };
       this.readings.set(key, fresh);
       return fresh;
     };
@@ -90,20 +114,66 @@ export class RateBudget {
     }
   }
 
+  /** When the window `r` read in ends: as the service said, else a window's length after the request that opened it, else after the reading. */
+  private end(r: Reading): number {
+    if (r.resetAt !== undefined) return r.resetAt;
+    if (r.measure === 'requests' && r.limit !== undefined && r.remaining !== undefined) {
+      // the requests counted in it, if they were all ours: the last so many up to the one read
+      const counted = r.limit - r.remaining;
+      const ours = this.sent.filter((s) => s.at <= r.sent && s.at > r.sent - r.ms);
+      const opener = counted >= 1 && ours.length >= counted ? ours[ours.length - counted] : undefined;
+      if (opener) return opener.at + r.ms;
+    }
+    return r.at + r.ms;
+  }
+
+  /** How many may go out at `t`, by `r`, each of `tokens`; `Infinity` where it tells none. */
+  private left(r: Reading, t: number, tokens: number): number {
+    const cost = (s: { tokens: number }) => (r.measure === 'requests' ? 1 : s.tokens);
+    const used = (from: number, exclusive = false) => this.sent.filter((s) => (exclusive ? s.at > from : s.at >= from) && s.at <= t).reduce((n, s) => n + cost(s), 0);
+    const end = this.end(r);
+    let left = Infinity;
+    if (t < end) {
+      // what was left then, less what went out since
+      if (r.remaining !== undefined) left = r.remaining - used(r.sent, true);
+      else if (r.limit !== undefined) left = r.limit - used(t - r.ms, true);
+    } else if (r.limit !== undefined) {
+      // the windows after it: each opened by the first request after the last one ended
+      let from = end;
+      for (;;) {
+        const opener = this.sent.find((s) => s.at >= from && s.at <= t);
+        if (!opener) break;
+        if (opener.at + r.ms > t) {
+          left = r.limit - used(opener.at);
+          break;
+        }
+        from = opener.at + r.ms;
+      }
+      if (left === Infinity) left = r.limit;
+    }
+    return r.measure === 'requests' ? left : left / Math.max(1, tokens);
+  }
+
+  private roomAt(t: number, tokens: number): number {
+    if (t < this.closedUntil) return 0;
+    let room = Infinity;
+    for (const r of this.readings.values()) room = Math.min(room, this.left(r, t, tokens));
+    return Math.max(0, Math.floor(room));
+  }
+
   /** How many requests of about `tokens` tokens may go out now before a limit; `Infinity` where the service told none. */
   room(tokens: number): number {
+    return this.roomAt(this.now(), tokens);
+  }
+
+  /** How long until a request of about `tokens` tokens may go out (ms): 0 where it may now. */
+  wait(tokens: number): number {
     const now = this.now();
-    let room = Infinity;
-    for (const r of this.readings.values()) {
-      const cost = (s: { tokens: number }) => (r.measure === 'requests' ? 1 : s.tokens);
-      const used = (since: number) => this.sent.filter((s) => s.at > since).reduce((n, s) => n + cost(s), 0);
-      let left = Infinity;
-      // what was left then, less what went out since, until the window has passed
-      if (r.remaining !== undefined && now < (r.resetAt ?? r.at + r.ms)) left = r.remaining - used(r.at);
-      if (r.limit !== undefined) left = Math.min(left, r.limit - used(now - r.ms));
-      room = Math.min(room, r.measure === 'requests' ? left : left / Math.max(1, tokens));
-    }
-    return Math.max(0, Math.floor(room));
+    if (this.roomAt(now, tokens) > 0) return 0;
+    // room comes back only where a window ends, or the refusal does
+    const ends = [this.closedUntil, ...[...this.readings.values()].flatMap((r) => [this.end(r), ...this.sent.map((s) => s.at + r.ms)])];
+    const times = [...new Set(ends.filter((t) => t > now))].sort((a, b) => a - b);
+    return (times.find((t) => this.roomAt(t, tokens) > 0) ?? times.at(-1) ?? now) - now;
   }
 }
 
@@ -266,8 +336,8 @@ export class CloudAnswerer implements Talker {
     this.messages = [{ role: 'system', content: system }];
   }
 
-  ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<CloudFailure | undefined> {
-    const run = this.last.then(async (): Promise<CloudFailure | undefined> => {
+  ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<Unanswered | undefined> {
+    const run = this.last.then(async (): Promise<Unanswered | undefined> => {
       if (this.closed) return undefined;
       const message = text();
       if (message === undefined) return undefined;
@@ -276,7 +346,7 @@ export class CloudAnswerer implements Talker {
       const timeout = AbortSignal.timeout(CLOUD_CONVERSE_TIMEOUT_MS);
       const signal = AbortSignal.any([abort.signal, timeout]);
       const sent: ChatMessage[] = [...this.messages, { role: 'user', content: message }];
-      this.budget.sending(tokensOf(sent, MAX_TOKENS));
+      const at = this.budget.sending(tokensOf(sent, MAX_TOKENS));
       try {
         const res = await this.fetcher(`${this.config.baseUrl}/chat/completions`, {
           method: 'POST',
@@ -285,11 +355,15 @@ export class CloudAnswerer implements Talker {
           body: JSON.stringify(payload(this.config, sent)),
           signal,
         });
-        this.budget.read(res.headers);
+        this.budget.read(res.headers, at);
         if (res.status >= 300 && res.status < 400) return { error: `${this.label}: ${res.status}: redirects are not followed`, status: res.status };
         if (!res.ok) {
           const err = apiError(res.status, await res.text().catch(() => ''), this.config.key);
-          return { error: `${this.label}: ${err}`, status: res.status };
+          if (res.status !== 429) return { error: `${this.label}: ${err}`, status: res.status };
+          this.budget.refused(at, retryAfter(res.headers));
+          // how long until the service lets it ask again, where it said so or its counts tell
+          const wait = this.wait();
+          return { error: `${this.label}: ${err}`, status: res.status, ...(wait > 0 ? { wait } : {}) };
         }
         const reply = await streamChat(
           res,
@@ -317,7 +391,16 @@ export class CloudAnswerer implements Talker {
 
   /** How many more messages it may send now before the service's rate limit, as far as the service told. */
   room(): number {
-    return this.budget.room(tokensOf(this.messages, MAX_TOKENS) + NEXT_MESSAGE / 4);
+    return this.budget.room(this.nextTokens());
+  }
+
+  /** How long until it may send the next message (ms), as far as the service told: 0 where it may now. */
+  wait(): number {
+    return this.budget.wait(this.nextTokens());
+  }
+
+  private nextTokens() {
+    return tokensOf(this.messages, MAX_TOKENS) + NEXT_MESSAGE / 4;
   }
 
   interrupt(by: object) {

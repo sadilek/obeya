@@ -5,6 +5,7 @@
 
 import { tmpdir } from 'node:os';
 import { type Harness, modelName } from '../core/agents';
+import type { AnsweredBy } from '../core/converse';
 import type { AgentRuntime, AgentSession } from './runtime';
 
 /** Named in full: the short name "haiku" still gave Haiku 4.5, which claimed to have done what it had no tool for. */
@@ -44,8 +45,11 @@ export const TALKER_MODELS: readonly TalkerModel[] = [
   { harness: 'gemini', model: 'gemini-#-hydrogen', label: 'Gemini Hydrogen' },
 ];
 
-/** Why an answer did not come: the usage limit, or what went wrong (`status`: a cloud service's HTTP status). */
-export type Unanswered = ({ limit: true } | { error: string }) & { status?: number };
+/**
+ * Why an answer did not come: the usage limit, or what went wrong (`status`: a cloud service's HTTP
+ * status; `wait`: how long until it may be asked again, where the service told).
+ */
+export type Unanswered = ({ limit: true } | { error: string }) & { status?: number; wait?: number };
 
 /** What answers the owner in the conversation mode: a harness's small model (`Answerer`), a fast cloud service (`converse-cloud.ts`), or a chain of them (`FallbackAnswerer`). */
 export interface Talker {
@@ -56,6 +60,10 @@ export interface Talker {
   ask(by: object, text: () => string | undefined, delta?: (text: string) => void): Promise<Unanswered | undefined>;
   /** How many more messages it may send now before a rate limit; left out where it knows none. */
   room?(): number;
+  /** How long until its rate limit lets it send the next message (ms): 0 where it may now; left out where it knows none. */
+  wait?(): number;
+  /** The model that writes the answer being written (or wrote the last one), and what it stands in for. */
+  by?(): AnsweredBy | undefined;
   interrupt(by: object): void;
   close(): void;
 }
@@ -160,11 +168,15 @@ export interface Backend {
   make(): Talker;
   /** Whether it may answer now: its harness set up, logged in and not at its limit. Asked before each message. */
   usable?(): boolean;
+  /** Its model as the owner sees it named; else its label. */
+  by?: { model: string; via?: string };
 }
+
+type PassedOver = NonNullable<AnsweredBy['standsIn']>['why'];
 
 /** How long a backend that hit its usage limit is left alone, unless it says it is usable again earlier than that is asked. */
 const LIMIT_COOLDOWN_MS = 10 * 60_000;
-/** How long a cloud service is left alone after a rate limit (429). */
+/** How long a cloud service is left alone after a rate limit (429), where it says nothing of how long. */
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
 /** How long one is left alone after an error (a network failure, a 5xx, a session that failed). */
 const ERROR_COOLDOWN_MS = 15_000;
@@ -179,6 +191,9 @@ const ERROR_COOLDOWN_MS = 15_000;
 export class FallbackAnswerer implements Talker {
   private talkers: (Talker | undefined)[];
   private cooldownUntil: number[];
+  /** Why each was left alone last. */
+  private failedWhy: PassedOver[];
+  private answeredBy: AnsweredBy | undefined;
   /** Exchanges answered, and up to which each backend's talker heard them. */
   private answered = 0;
   private heard: number[];
@@ -195,6 +210,7 @@ export class FallbackAnswerer implements Talker {
   ) {
     this.talkers = backends.map(() => undefined);
     this.cooldownUntil = backends.map(() => 0);
+    this.failedWhy = backends.map(() => 'error');
     this.heard = backends.map(() => 0);
     this.lastLabel = backends[0]?.label ?? '';
   }
@@ -207,22 +223,49 @@ export class FallbackAnswerer implements Talker {
     return this.lastLabel;
   }
 
+  by(): AnsweredBy | undefined {
+    return this.answeredBy;
+  }
+
+  /** Why backend `i` may not answer now, and in how many ms it may again, where known; nothing where it may. */
+  private passedOver(i: number): { why: PassedOver; back?: number } | undefined {
+    const now = this.now();
+    const until = this.cooldownUntil[i]!;
+    if (now < until) return { why: this.failedWhy[i]!, ...(Number.isFinite(until) ? { back: until - now } : {}) };
+    // its rate limit, as far as the service told, lets it send nothing now
+    const wait = this.talkers[i]?.wait?.() ?? 0;
+    if (wait > 0) return { why: 'rate', back: wait };
+    if (!(this.backends[i]!.usable?.() ?? true)) return { why: 'unavailable' };
+    return undefined;
+  }
+
   /**
-   * The backends to try now, in their order: those not left alone that may answer; where none may,
-   * the first not left alone, else the first, whose failure then says why there is no answer.
+   * The backends to try now, in their order: those that may answer; where none may, the first not
+   * left alone, else the first, whose failure then says why there is no answer.
    */
   private candidates(): number[] {
     const now = this.now();
-    const rested = this.backends.map((_, i) => i).filter((i) => now >= this.cooldownUntil[i]!);
-    const open = rested.filter((i) => this.backends[i]!.usable?.() ?? true);
+    const all = this.backends.map((_, i) => i);
+    const open = all.filter((i) => !this.passedOver(i));
+    const rested = all.filter((i) => now >= this.cooldownUntil[i]!);
     return open.length ? open : rested.length ? [rested[0]!] : this.backends.length ? [0] : [];
   }
 
-  private cooldown(failed: Unanswered): number {
-    if ('limit' in failed) return this.cooldowns.limit ?? LIMIT_COOLDOWN_MS;
-    if (failed.status === 401 || failed.status === 403) return Infinity;
-    if (failed.status === 429) return this.cooldowns.rateLimit ?? RATE_LIMIT_COOLDOWN_MS;
-    return this.cooldowns.error ?? ERROR_COOLDOWN_MS;
+  private cooldown(failed: Unanswered): { ms: number; why: PassedOver } {
+    if ('limit' in failed) return { ms: this.cooldowns.limit ?? LIMIT_COOLDOWN_MS, why: 'limit' };
+    if (failed.status === 401 || failed.status === 403) return { ms: Infinity, why: 'key' };
+    // as long as the service said, else a while
+    if (failed.status === 429) return { ms: failed.wait ?? this.cooldowns.rateLimit ?? RATE_LIMIT_COOLDOWN_MS, why: 'rate' };
+    return { ms: this.cooldowns.error ?? ERROR_COOLDOWN_MS, why: 'error' };
+  }
+
+  /** The model of backend `i`, and what it stands in for, if it is not the first. */
+  private byOf(i: number): AnsweredBy {
+    const b = this.backends[i]!;
+    const by: AnsweredBy = { ...(b.by ?? { model: b.label }) };
+    if (i === 0 || !this.backends[0]) return by;
+    const passed = this.passedOver(0) ?? { why: this.failedWhy[0]! };
+    return { ...by, standsIn: { for: this.backends[0].label, ...passed } };
   }
 
   ask(by: object, text: () => string | undefined, delta: (text: string) => void = () => {}): Promise<Unanswered | undefined> {
@@ -242,6 +285,10 @@ export class FallbackAnswerer implements Talker {
         const prefix = this.heard[i]! < this.answered ? this.seed() : '';
         let emitted = false;
         failed = await talker.ask(by, () => `${prefix}${message}`, (d) => {
+          if (!emitted) {
+            this.lastLabel = talker.label ?? backend.label;
+            this.answeredBy = this.byOf(i);
+          }
           emitted = true;
           delta(d);
         });
@@ -253,7 +300,9 @@ export class FallbackAnswerer implements Talker {
           return undefined;
         }
         if (emitted) return failed;
-        this.cooldownUntil[i] = this.now() + this.cooldown(failed);
+        const rest = this.cooldown(failed);
+        this.cooldownUntil[i] = this.now() + rest.ms;
+        this.failedWhy[i] = rest.why;
         // its session may be broken: a new one takes over once it is tried again
         talker.close();
         this.talkers[i] = undefined;

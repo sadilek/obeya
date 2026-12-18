@@ -16,6 +16,14 @@ test('the panel shows the last words, where they went, and what Obeya says to th
   expect([says(3, 4, 'A'), says(4, 5, 'B'), says(5, 6, 'C')].reduce(after, v).lines.map((l) => l.turn)).toEqual([3, 4, 5]);
 });
 
+test('the panel names the model that wrote Obeya\'s answer, and what it stands in for', () => {
+  const by = { model: 'Claude Haiku 5.5', standsIn: { for: 'Cerebras', why: 'rate' as const, back: 40_000 } };
+  const v = through(heard(1, 'Hi'), { type: 'audio', turn: 1, clip: 1, text: 'Hello.', by }, { type: 'audio', turn: 1, clip: 2, text: 'What now?', by });
+  expect(v.lines[1]).toEqual({ who: 'obeya', turn: 1, text: ['Hello.', 'What now?'], by });
+  // what no model wrote (a confirmation) names none
+  expect(through(says(2, 3, 'Done.')).lines[0]!.by).toBeUndefined();
+});
+
 test('words that were not meant for Obeya go from the panel', () => {
   expect(through(heard(1, 'Dinner is ready'), { type: 'nothing', turn: 1 }).lines).toEqual([]);
   expect(through(heard(1, 'Hi'), { type: 'nothing' }).lines).toHaveLength(1);

@@ -396,7 +396,10 @@ push-to-talk takes over in orange as usual. The line under the microphone shows 
 (highlighted in orange while waiting for a yes or no). Above the microphone, in the same stack
 below any confirmations so open cards keep their full height, a compact strip appears only while an
 exchange is underway — plus a few seconds after Obeya finishes speaking so the last sentence and
-where the words went ("Agent: …", "Obeya") can still be read, the sentence being spoken in bold —
+where the words went ("Agent: …", "Obeya") can still be read, the sentence being spoken in bold,
+and beside Obeya's answer the model that wrote it ("gpt-oss-120b on Cerebras", "Claude Haiku 5.5");
+where it stands in for the model set up to answer first, why, in orange ("Cerebras at its rate
+limit, back in 40 s") —
 while a yes/no question waits for an answer, or when an error ended the mode (with its actions to
 set up voice input, try again, or close). When idle, the space above the microphone stays clear. All
 of it is kept in writing, in the Coordinator's sheet or, where the words went to a card's agent, in
@@ -445,8 +448,8 @@ configure a fast OpenAI-compatible chat service in the Voice settings (Cerebras,
 compatible endpoint, kept in `voice.json` like the cloud speech recognition): it streams replies
 directly with low reasoning effort where the model supports it. If the owner already stored a Groq
 API key for cloud speech recognition, Groq reuses it without typing it again. The free tiers limit
-requests tightly, and by model: on Cerebras, gpt-oss-120b allows 5 a minute and 150 an hour,
-qwen-3.8-27b 450 a minute; Groq's gpt-oss-120b allows 10 a minute, 100 a day and 8,000 tokens a
+requests tightly, and by model: on Cerebras, gpt-oss-120b allows 5 a minute and 150 an hour (which
+the Voice settings say where they offer it), qwen-3.8-27b 450 a minute; Groq's gpt-oss-120b allows 10 a minute, 100 a day and 8,000 tokens a
 minute (less than a longer conversation sends with one message). A talk where the owner says
 something every 12 s on average reaches five a minute with no draft at all (see Hearing).
 
@@ -456,8 +459,15 @@ each other harness, Codex's Luna family, Gemini's Hydrogen, and on OpenCode the 
 owner's own OpenCode configuration names (`small_model`; OpenCode is left out where it names none).
 A harness takes part where it is installed and logged in and not at its usage limit; one whose turn
 fails before it said a word (its limit, a rate limit, a timeout, an error) is passed over for ten
-minutes at its usage limit, one at the cloud service's rate limit for a minute, one with an error
-for 15 s, and then tried again first. A model that takes over without having heard the last
+minutes at its usage limit, one with an error for 15 s, and then tried again first. The cloud
+service is passed over at its rate limit only until the limit lets it answer again, as the service
+tells it: as long as a refusal's `retry-after` says (a minute where it says nothing), and,
+before any refusal, where its rate-limit headers less what went out since leave no request, until
+the window that is used up ends. Cerebras names each window and not when it ends; its window begins
+with the first request after the last one ended (measured 2026-12-18: five requests from 11:56:26
+on, the sixth refused at 11:56:36 with `retry-after: 50`, four left again at 11:57:28), so it ends a
+window's length after the request that opened it, the one as many requests back as the headers count
+in it. A refused request does not count. Groq says when each window fills up again. A model that takes over without having heard the last
 exchanges hears the current cards, the open card's text and the recent exchanges first. On every
 harness the answerer runs as on Claude Code: on its system prompt alone where the harness lets it
 (Gemini's own prompt stays, with Obeya's after it), with no tool it could call (a call Gemini tries
@@ -765,6 +775,15 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   by a fixed rule (slower on every service, the generous ones too, and the replay showed the
   owner's pace alone reaching five a minute, so a fixed rule still lost answers to the stand-in);
   acting on the 429 alone (the answer that counts is the one refused).
+- **Back to the cloud model as soon as its rate limit allows, and the strip names the model**
+  (2026-12-18). After a refusal, Claude Haiku answered for a fixed minute, at ~1 s to the first word
+  instead of ~0.25 s, though Cerebras's `retry-after` often said less, and an hour's limit (all
+  requests refused for about an hour on 2026-12-17) was asked again every minute. The service's own
+  numbers now say when it is free again, and where they say it is used up, no request goes out that
+  it would refuse. The owner did not see who answered, so a slower conversation had no visible
+  reason: the strip now names the model and, where it stands in, why and for how long. Rejected:
+  a shorter fixed cooldown (refusals again within the window; the hour's limit hit every few
+  seconds); asking the service whether it is free (a request of its own, counted against the limit).
 - **Where Claude cannot answer, the other harnesses' small models do** (owner, 2026-12-17): the
   conversation mode depended on Claude Code alone, so it was gone for an owner without Claude Code,
   logged out, or at the limit, though Codex or Gemini were at hand. Their fastest model each (Luna,

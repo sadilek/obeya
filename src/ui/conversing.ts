@@ -3,7 +3,7 @@
 // by sentence (player.ts). The owner speaking stops it at once: it goes on after a cough, and is gone
 // after words. While the owner dictates or a video plays, the conversation does not listen.
 
-import type { ConverseEvent, ConverseSignal } from '../core/converse';
+import type { AnsweredBy, ConverseEvent, ConverseSignal } from '../core/converse';
 import { api, type Where } from './api';
 import { DRAFT_MS, type Ear, EchoGate, FAST_PAUSE_MS, loudness, openEar, PAUSE_MS, RATE, Utterances } from './ear';
 import { Player } from './player';
@@ -27,6 +27,8 @@ export interface Line {
   at?: number;
   /** Where the words went: a card's agent (by its title), or the Coordinator (null). */
   to?: string | null;
+  /** The model that wrote Obeya's answer, where one did. */
+  by?: AnsweredBy;
 }
 
 /** Why it is over: the server's word for it, or the microphone was not to be had. */
@@ -75,7 +77,8 @@ export function after(v: View, e: ConverseEvent): View {
       return { ...v, question: e.question };
     case 'audio': {
       const had = v.lines.find((l) => l.who === 'obeya' && l.turn === e.turn);
-      return { ...v, lines: had ? v.lines.map((l) => (l === had ? { ...l, text: [...l.text, e.text] } : l)) : shown([...v.lines, { who: 'obeya', turn: e.turn, text: [e.text] }]) };
+      const by = e.by ? { by: e.by } : {};
+      return { ...v, lines: had ? v.lines.map((l) => (l === had ? { ...l, ...by, text: [...l.text, e.text] } : l)) : shown([...v.lines, { who: 'obeya', turn: e.turn, text: [e.text], ...by }]) };
     }
     default:
       return v;

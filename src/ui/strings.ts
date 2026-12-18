@@ -984,6 +984,14 @@ const de = {
     speaks: 'Obeya spricht',
     toAgent: (title: string) => `Agent: ${title}`,
     toObeya: 'Obeya',
+    by: (model: string, via?: string) => (via ? `${model} auf ${via}` : model),
+    standsIn: {
+      rate: (name: string, back?: number) => `${name} am Ratenlimit${back === undefined ? '' : `, wieder in ${lasted(Math.max(1, Math.ceil(back / 1000)))}`}`,
+      limit: (name: string) => `${name} am Nutzungslimit`,
+      error: (name: string) => `${name} hat nicht geantwortet`,
+      key: (name: string) => `${name} lehnt den API-Schlüssel ab`,
+      unavailable: (name: string) => `${name} nicht verfügbar`,
+    },
     over: {
       limit: 'Die Nutzungslimits aller Modelle, die antworten können, sind erreicht. Der Gesprächsmodus ist aus.',
       elsewhere: 'Das Gespräch läuft jetzt in einem anderen Fenster.',
@@ -2033,7 +2041,7 @@ const de = {
         open: 'Schnelles Cloud-Modell einrichten …',
         names: { cerebras: 'Cerebras', groq: 'Groq', openai: 'OpenAI oder kompatibel' } satisfies Record<ConverseCloudPreset, string>,
         about: {
-          cerebras: 'Cerebras: kostenloser Tarif (~1 Mio. Token/Tag, ohne Kreditkarte), sehr schnell mit gpt-oss-120b. Kartentitel und Gesprochenes gehen an Cerebras.',
+          cerebras: 'Cerebras: kostenloser Tarif ohne Kreditkarte, sehr schnell mit gpt-oss-120b, aber nur 5 Anfragen pro Minute und 150 pro Stunde; darüber hinaus antwortet Claude Haiku, bis Cerebras wieder frei ist. Kartentitel und Gesprochenes gehen an Cerebras.',
           groq: 'Groq: kostenloser Tarif (Anmeldung per E-Mail), schnell mit openai/gpt-oss-120b. Kartentitel und Gesprochenes gehen an Groq.',
           openai: 'OpenAI oder ein anderer Dienst mit derselben Chat-Schnittstelle, auch ein eigener Server. Kartentitel und Gesprochenes gehen dorthin.',
         } satisfies Record<ConverseCloudPreset, string>,
@@ -3590,6 +3598,14 @@ const en: Strings = {
     speaks: 'Obeya speaks',
     toAgent: (title: string) => `Agent: ${title}`,
     toObeya: 'Obeya',
+    by: (model: string, via?: string) => (via ? `${model} on ${via}` : model),
+    standsIn: {
+      rate: (name: string, back?: number) => `${name} at its rate limit${back === undefined ? '' : `, back in ${lasted(Math.max(1, Math.ceil(back / 1000)))}`}`,
+      limit: (name: string) => `${name} at its usage limit`,
+      error: (name: string) => `${name} did not answer`,
+      key: (name: string) => `${name} refused the API key`,
+      unavailable: (name: string) => `${name} not available`,
+    },
     over: {
       limit: 'The usage limits of every model that can answer are reached. Conversation mode is off.',
       elsewhere: 'The conversation goes on in another window now.',
@@ -4581,7 +4597,7 @@ const en: Strings = {
         open: 'Set up a fast cloud model …',
         names: { cerebras: 'Cerebras', groq: 'Groq', openai: 'OpenAI or compatible' },
         about: {
-          cerebras: 'Cerebras: free tier (~1M tokens/day, no card), very fast with gpt-oss-120b. Card titles and spoken words go to Cerebras.',
+          cerebras: 'Cerebras: free tier (no card), very fast with gpt-oss-120b, but only 5 requests a minute and 150 an hour; beyond that, Claude Haiku answers until Cerebras is free again. Card titles and spoken words go to Cerebras.',
           groq: 'Groq: free tier (sign up with e-mail), fast with openai/gpt-oss-120b. Card titles and spoken words go to Groq.',
           openai: 'OpenAI or another service with the same chat interface, a server of your own included. Card titles and spoken words go there.',
         },

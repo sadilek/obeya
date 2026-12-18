@@ -6,7 +6,7 @@
 // deleting wait for a spoken yes, which the server itself asks for and understands: no model is
 // trusted with it.
 
-import { brokenOff, type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -150,6 +150,8 @@ interface Turn {
   clip?: number;
   /** When it was written down, the answer began, its first sentence was complete, and was sent as sound: where the time goes. */
   marks: { heard?: number; began?: number; sentence?: number; sent?: number };
+  /** The model that wrote its answer, where one did. */
+  by?: AnsweredBy;
   /** Its sentences are made into sound one after the other. */
   sound: Promise<unknown>;
   /** It stands in the Coordinator's sheet as said and answered here; not what stands elsewhere, or was for nobody. */
@@ -870,6 +872,7 @@ export class Conversation implements Listener {
       (d) => {
         if (broken !== undefined) return;
         t.marks.began ??= Date.now();
+        t.by ??= this.answerer.by?.();
         const all = text + d;
         const at = markupAt(all);
         if (at < 0) {
@@ -1022,7 +1025,7 @@ export class Conversation implements Listener {
       t.clip = this.clips + 1;
       t.marks.sent ??= Date.now();
       this.told = Date.now();
-      this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}), ...(hold ? { hold: true as const } : {}) });
+      this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}), ...(hold ? { hold: true as const } : {}), ...(t.by ? { by: t.by } : {}) });
       return wav ? wavSeconds(wav) : 0;
     });
     this.speaking = said;

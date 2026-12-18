@@ -31,15 +31,27 @@ export type ConverseEvent =
   /**
    * A sentence of Obeya's; without `wav` the voice failed on it. `clip` counts them. `hold`: it only
    * bridges the wait for what follows ("One moment, I'll see to it."), which the page's own "One
-   * moment." did already where it played in this turn.
+   * moment." did already where it played in this turn. `by`: the model that wrote it, where one did.
    */
-  | { type: 'audio'; turn: number; clip: number; text: string; wav?: string; hold?: true }
+  | { type: 'audio'; turn: number; clip: number; text: string; wav?: string; hold?: true; by?: AnsweredBy }
   /** Obeya has said all it says in this turn. */
   | { type: 'end'; turn: number }
   /** The owner asked to see the card `card` (its id): the page opens it; null closes the open one. */
   | { type: 'open'; card: string | null }
   /** Keeps the connection alive. */
   | { type: 'beat' };
+
+/**
+ * The model that answers in the conversation mode (`via`: the cloud service it runs on), and where it
+ * stands in for the one set up to answer first: that one's name, why it does not answer (`rate`: at
+ * the service's rate limit; `limit`: at its usage limit; `error`: it failed; `key`: it refused the
+ * key; `unavailable`: not set up or not logged in), and in how many ms it answers again, where known.
+ */
+export interface AnsweredBy {
+  model: string;
+  via?: string;
+  standsIn?: { for: string; why: 'rate' | 'limit' | 'error' | 'key' | 'unavailable'; back?: number };
+}
 
 /** What the page tells the server beside the owner's words. */
 export type ConverseSignal =

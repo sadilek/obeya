@@ -2805,6 +2805,7 @@ button.link:hover { text-decoration: underline; }
 .cv-strip .cv-question { margin: 0; font-weight: 600; }
 .cv-strip .cv-lines { display: flex; flex-direction: column; gap: 6px; max-height: 112px; overflow-y: auto; }
 .cv-strip .cv-who { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+.cv-strip .cv-by.stands-in { color: var(--waiting); }
 .cv-strip .cv-line p { margin: 1px 0 0; }
 .cv-strip .cv-line.you p { color: var(--muted); }
 .cv-strip .cv-line .now { font-weight: 600; }
