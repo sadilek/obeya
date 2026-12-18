@@ -4,7 +4,7 @@
 
 import { basename } from 'node:path';
 import { DEFAULT_DEMO_DIRECTORY } from '../../plugin/skills/demo/lib/settings.ts';
-import { type Language, LANGUAGE_NAMES, ownersLanguage, ownWords, repositoryLanguage, writtenIn } from '../core/locale';
+import { type Language, LANGUAGE_NAMES, ownersLanguage, ownWords, repositoryLanguage, spokenIn } from '../core/locale';
 import { dimensions } from '../core/page-tags';
 import type { AdoptedBranch, Item, Mock, UpstreamRef } from '../core/types';
 import { taskAuthor } from '../core/card';
@@ -53,6 +53,16 @@ export class WorkerBriefing {
     return this.o.adapter.demo?.language ?? this.o.demoLanguage?.() ?? this.o.board.conversation();
   }
 
+  /**
+   * What the worker of a card whose task the owner wrote (or had written) is told of their language:
+   * the task's, where a single word of another language than the one the owner spoke on the canvas
+   * does not count ("And release." for a misheard „Und Release“), and that one where it tells none.
+   */
+  private taskLanguage(card: Item): string {
+    const owner = this.o.board.ownerLanguage();
+    return ownersLanguage(owner, "the card's task", spokenIn(ownWords(card.body), owner));
+  }
+
   system(preferences: string, harness: Harness, prototype = false, card?: Item): string {
     // a task the owner wrote, or an agent wrote for them in their language (a proposal, a brief, a
     // retrospective's card), is where the worker's conversation with the owner starts; a plan doc's is not
@@ -65,7 +75,7 @@ export class WorkerBriefing {
       : by === 'plan'
         ? `${ownersLanguage(conversation)} ${PLAN_TASK}`
         : by && by !== 'outside'
-          ? ownersLanguage(conversation, "the card's task", writtenIn(ownWords(card!.body)))
+          ? this.taskLanguage(card!)
           : ownersLanguage(conversation);
     const folder = !!this.folder;
     return `

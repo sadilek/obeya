@@ -9,7 +9,7 @@
 
 import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, firstClause, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
-import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, writtenIn } from '../core/locale';
+import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, spokenIn, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import { clip, messageOf, oneLine } from '../core/text';
 import type { CardEvent, Item, Usage, UsageLimit } from '../core/types';
@@ -315,9 +315,9 @@ const aheadLines = (language: Language) => {
 
 /** One owner's conversation on one canvas, as long as the page holds its stream open. */
 export class Conversation implements Listener {
-  /** The conversation language: Obeya's before the owner said anything. */
+  /** The conversation language: Obeya's before the owner said anything on the canvas. */
   private readonly language: Language;
-  /** The owner's language: the one of their most recent words that tell one. */
+  /** The owner's language: the one of their most recent words that tell one, on the canvas before this conversation too. */
   private owner: Language;
   /** The voices this conversation loaded, or loads, by language: the owner may speak another than the conversation's. */
   private voices = new Map<Language, Promise<void>>();
@@ -407,8 +407,11 @@ export class Conversation implements Listener {
     private o: ConverseDeps,
     readonly id: string,
   ) {
-    this.language = this.owner = c.board.conversation();
-    this.answerer = c.answerer((self) => answererPrompt(this.language, self), () => this.fallbackSeed());
+    this.language = c.board.conversation();
+    // the owner who spoke German on the canvas before an Obeya restart is greeted, and told the news, in German
+    this.owner = c.board.ownerLanguage();
+    const first = this.owner;
+    this.answerer = c.answerer((self) => answererPrompt(first, self), () => this.fallbackSeed());
     for (const i of c.board.snapshot().items) this.known.set(i.id, this.newsOf(i).key);
     this.ends.push(
       c.board.onChange(() => this.look()),
@@ -506,12 +509,12 @@ export class Conversation implements Listener {
   private async start() {
     try {
       const { greeting: hello, bridge: wait } = this.lines;
-      const voice = this.loaded(this.language).then(() => {
+      const voice = this.loaded(this.owner).then(() => {
         // nobody waits for the voice any more where the mode was turned off while it was fetched
         if (this.closed) return [];
         const first: Promise<string[]> = Promise.all([this.clip(hello), this.clip(wait)]);
         // the other fixed sentences are made while the owner has not said anything yet
-        void first.then(() => this.ahead(this.language), () => {});
+        void first.then(() => this.ahead(this.owner), () => {});
         return first;
       });
       const [failed, [greeting, bridge]] = await Promise.all([this.warm(this.answerer), voice, this.o.transcriber.prepare?.()]);
@@ -519,10 +522,9 @@ export class Conversation implements Listener {
       if (failed && 'limit' in failed) return this.limited();
       if (failed) throw new Error(failed.error);
       this.ready = true;
-      this.bridged = this.language;
+      this.bridged = this.owner;
       this.send({ type: 'ready', greeting: { text: hello, wav: greeting! }, bridge: { text: wait, wav: bridge! } });
       this.pump();
-      this.spokeBefore();
     } catch (e) {
       if (this.closed) return;
       console.error(`conversation on ${this.c.id}:`, messageOf(e));
@@ -656,7 +658,7 @@ export class Conversation implements Listener {
     await taking;
     // a cough, a door, or Obeya itself out of the loudspeakers
     if (draft.stale || this.closed || !said || !/\p{L}{2}|\d/u.test(said) || (over && ownVoice(said, over))) return null;
-    const language = writtenIn(said);
+    const language = spokenIn(said, this.owner);
     // its voice loads while the answer is being written; the owner's language changes only once the words count
     if (language) this.loaded(language).catch(() => {});
     const before = this.current;
@@ -675,7 +677,7 @@ export class Conversation implements Listener {
     // the field as it stood when they spoke, the page having told it before their words; another card's is not theirs
     t.field = this.field && fieldOf(this.field, focus) ? this.field : null;
     if (goesOn) t.before = before;
-    const told = writtenIn(text);
+    const told = spokenIn(text, this.owner);
     if (told) t.language = told;
     // an answer to a question needs no model
     if (!this.confirm) void this.take(t, note, draft);
@@ -1066,8 +1068,10 @@ export class Conversation implements Listener {
     const due = again ? undefined : t.text ? t.language : this.owner;
     /** The language it began its answer in instead. */
     let strayed: Language | undefined;
+    /** What it writes after a tag that acted already (a question passed on, a card opened) began in another language: none of it is said. */
+    let muted = false;
     const flow = (whole: boolean) => {
-      if (t.cancelled) return;
+      if (t.cancelled || muted) return;
       if (!spoken) {
         const tag = routeOf(text, whole);
         if (!tag) return;
@@ -1090,11 +1094,14 @@ export class Conversation implements Listener {
         done.push(clause.head);
         rest = rest.slice(clause.next);
       }
-      // an answer in another language than the owner's words is not begun: it is asked once more
-      if (first && done.length && due && taken?.to === 'say') {
+      // an answer in another language than the owner's words is not begun: it is asked once more;
+      // after a tag that acted already, asking again would act twice, and its words go unsaid instead
+      if (first && done.length && due) {
         const began = this.spokenIn(done.join(' '));
         if (began && began !== due) {
-          strayed = began;
+          console.warn(`conversation on ${this.c.id}: the answerer began in ${LANGUAGE_NAMES[began]}, not ${LANGUAGE_NAMES[due]}: ${taken?.to === 'say' ? 'it is asked once more' : 'its words go unsaid'}`);
+          if (taken?.to === 'say') strayed = began;
+          else muted = true;
           this.answerer.interrupt(t);
           return;
         }
@@ -1111,7 +1118,7 @@ export class Conversation implements Listener {
       t,
       () => (t.cancelled ? undefined : (asked = message())),
       (d) => {
-        if (broken !== undefined || strayed) return;
+        if (broken !== undefined || strayed || muted) return;
         t.marks.began ??= Date.now();
         // where a look-up asks again, the one that writes what is said is named
         t.by = this.answerer.by?.() ?? t.by;
@@ -1133,9 +1140,8 @@ export class Conversation implements Listener {
     );
     if (t.cancelled || this.closed) return;
     // its last sentence is whole only now
-    if (broken === undefined && !failed && !strayed) flow(true);
+    if (broken === undefined && !failed && !strayed && !muted) flow(true);
     if (strayed && due && asked !== undefined) {
-      console.warn(`conversation on ${this.c.id}: the answerer began in ${LANGUAGE_NAMES[strayed]}, not ${LANGUAGE_NAMES[due]}: it is asked once more`);
       const again = `${asked}\n[You began your answer in ${LANGUAGE_NAMES[strayed]}; ${t.text ? "the owner's words are" : 'the talk is'} in ${LANGUAGE_NAMES[due]}: answer in ${LANGUAGE_NAMES[due]}.]`;
       return this.answer(t, () => again, route, true);
     }
@@ -1146,7 +1152,7 @@ export class Conversation implements Listener {
         if (!again && asked !== undefined) return this.answer(t, () => asked!, route, true);
         return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
       }
-    } else if (failed) return void (await this.unanswered(t, failed));
+    } else if (failed && !muted) return void (await this.unanswered(t, failed));
     // it wrote nothing at all
     if (!spoken) return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
     const sure = await spoken;
@@ -1229,18 +1235,6 @@ export class Conversation implements Listener {
     const lines = [bridge, ...aheadLines(language).filter((text) => text !== bridge)];
     const idle = () => !this.ownerSpeaks && !this.draft && (!this.current || this.current.over);
     return new Map(lines.map((text) => [text, voice.later(text, language, () => !this.closed, idle)]));
-  }
-
-  /**
-   * The owner spoke another language than the conversation's when last here: its voice loads now, as
-   * their first words in it would otherwise wait seconds for it.
-   */
-  private spokeBefore() {
-    const spoke = this.c.board.sheet
-      .aloudSince(0, RECENT)
-      .map((talk) => writtenIn(talk.said))
-      .findLast((l) => !!l);
-    if (spoke && spoke !== this.language && !this.closed) this.loaded(spoke).catch(() => {});
   }
 
   /**

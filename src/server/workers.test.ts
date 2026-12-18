@@ -663,6 +663,20 @@ describe('workers', () => {
     expect(runtime.last.inbox[0]).not.toContain('The owner wrote this task themselves');
   });
 
+  test("a task of a word or two is in the language the owner spoke on the canvas, not that of a single English word in it", async () => {
+    setConversation('en');
+    board.sheet.add('Mach bitte eine neue Karte für das Release.', 'Gut.');
+    // „Und Release“, misheard, as the Coordinator made it the card's task
+    const c = board.create({ title: 'Release', body: 'And release.', x: 0, y: 0 });
+    await workers.start(c.id);
+    expect(runtime.last.spec.system).toContain("until they have said anything, German, the language the card's task is written in.");
+    await workers.stop(c.id);
+    // a task whose words tell none: the owner's language on the canvas, not the conversation language
+    const bare = board.create({ title: 'Release', body: 'Release', x: 0, y: 0 });
+    await workers.start(bare.id);
+    expect(runtime.last.spec.system).toContain("(where it tells none, German).");
+  });
+
   test("a proposal's task, written in the owner's language, names that language to the worker that takes it on", async () => {
     setConversation('en');
     const c = manual();

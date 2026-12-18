@@ -266,6 +266,25 @@ describe('starting', () => {
     expect(answerers()[0]!.inbox).toHaveLength(5);
   });
 
+  test('a word or two that only an "and", "yes" or "no" tells as English keep a German talk in German', async () => {
+    const page = await converse();
+    await page.say('Mach bitte eine neue Karte für das Release.');
+    await asked(2);
+    write('@say Mache ich.');
+    await page.says('Mache ich.');
+    // „Und Release“, misheard
+    await page.say('And release.');
+    const question = await asked(3);
+    expect(question).toContain('The owner says (in German): And release.');
+    write('@say Okay, the release.');
+    expect(await asked(4)).toBe(`${question}\n[You began your answer in English; the owner's words are in German: answer in German.]`);
+    write('@say Gut, das Release.');
+    await page.says('Gut, das Release.');
+    // a sentence in English turns it
+    await page.say('Yes, and what is planned?');
+    expect(await asked(5)).toContain('The owner says (in English): Yes, and what is planned?');
+  });
+
   test('tells of an event in the language the talk is in, named with it, asking once more where it began in another', async () => {
     const c = await working();
     const page = await converse();
@@ -376,15 +395,22 @@ describe('starting', () => {
     await until(() => calls.includes('de Ist zurückgenommen.'));
   });
 
-  test('loads the voice of the language the owner spoke last as the conversation starts', async () => {
+  test('speaks the language the owner spoke on the canvas before, also after a restart', async () => {
+    const c = await working();
+    // typed in the sheet, then said in an earlier conversation, misheard at the end
+    canvas.board.sheet.add('Mach bitte einen neuen Release.', 'Neue Aufgabe „Release“, der Agent startet.');
     canvas.board.sheet.addAloud('Schließe die Karte.', 'Ich mache sie zu.');
-    canvas.board.sheet.addAloud('Okay.', 'Gut.');
+    canvas.board.sheet.addAloud('And release.', 'Gut.');
     const ready: string[] = [];
     const page = await converse({ speaker: voice({ ready: async (l) => void ready.push(l), speak: async (text, l) => (spoken.push(`${l} ${text}`), clip) }) });
-    await until(() => ready.includes('de'));
-    // it speaks the conversation's language until the owner's words say otherwise
-    expect(page.of('ready')[0]).toMatchObject({ greeting: { text: 'I’m listening.' } });
-    expect(spoken.filter((s) => s.startsWith('de'))).toEqual([]);
+    // its voice is the only one that loads, before Obeya says that it listens
+    expect(ready).toEqual(['de']);
+    expect(page.of('ready')[0]).toMatchObject({ greeting: { text: 'Ich höre zu.' }, bridge: { text: 'Moment.' } });
+    expect(answerers()[0]!.spec.system).toContain('before they said anything, German');
+    // what it tells by itself is in German before the owner says anything
+    await page.talk!.signal({ type: 'shown', card: c.id });
+    c.worker.call('ask', { question: 'Which delimiter?' });
+    expect(await asked(2)).toContain('[event, to tell in German]');
   });
 
   test("a long first sentence starts with its first clause, never one inside a card's title, and stays in the voice of its language", async () => {
@@ -1144,6 +1170,23 @@ describe('a question the answerer cannot answer well', () => {
     write('@say The plan says it writes CSV with semicolons.');
     await page.says('The plan says it writes CSV with semicolons.');
     expect(notices).toEqual([]);
+  });
+
+  test('looked up, what it says meanwhile in another language than the owner’s words goes unsaid', async () => {
+    canvas.shutdown();
+    canvas = await open('de');
+    const page = await converse();
+    await page.say('Ah nee, ich meinte die README, die die Nutzer sehen, wenn sie meine GitHub-Seite öffnen.');
+    await asked(2);
+    write('@ask Let me check what the public README says.');
+    // the question goes on all the same, once, and the owner hears that it did in their language
+    await page.says('Moment, ich kümmere mich darum.');
+    expect(page.said()).toEqual(['Moment, ich kümmere mich darum.']);
+    await until(() => (runtime.withTool('act').at(-1)?.inbox.length ?? 0) >= 1);
+    await settle();
+    expect(runtime.withTool('act')).toHaveLength(1);
+    expect(runtime.withTool('act')[0]!.inbox).toHaveLength(1);
+    expect(answerers()[0]!.inbox).toHaveLength(2);
   });
 
   test('passed on with no words of the answerer’s, it is said that it was', async () => {

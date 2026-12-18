@@ -12,7 +12,7 @@ import { arrangeWorkstreams, type Bounds, boundsOf, CARD_SIZE, freeSpotNear, GAP
 import { entryNoteBox } from '../core/entries';
 import { answerText, validPicks } from '../core/answer';
 import { cardNumbersIn, cardTag } from '../core/card-number';
-import type { Language } from '../core/locale';
+import { type Language, talkedIn } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
 import { type CanvasInfo, type Addendum, type CanvasSnapshot, type Overlap, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
@@ -57,6 +57,9 @@ const SETTING_DRAFT_MAX = 20_000;
 
 /** Exchanges with the Coordinator its sheet shows. */
 const SHEET_TALK = 30;
+
+/** How many of the owner's latest words tell their language on a canvas (`ownerLanguage`). */
+const OWNER_WORDS = 12;
 
 /** The setting that names the card collecting accepted rules for a repository's CLAUDE.md, per repository. */
 const CLAUDE_MD_SETTING = 'claude_md_card:';
@@ -211,6 +214,16 @@ export class Board {
   }
 
   readonly conversation: () => Language;
+
+  /**
+   * The owner's language on the canvas (design: Language in Voice): the one their latest words to
+   * Obeya tell, typed or spoken, those of exchange `before` and after left out; the conversation
+   * language before they said anything.
+   */
+  ownerLanguage(before?: number): Language {
+    return talkedIn(this.sheet.ownerWords(OWNER_WORDS, before), this.conversation());
+  }
+
   /** The Coordinator's memory of the canvas: its exchanges with the owner, the questions it looks up, the commands waiting for "Undo". */
   readonly sheet: Sheet;
   /** What happened on the canvas, as the Coordinator and the learner read it back. */

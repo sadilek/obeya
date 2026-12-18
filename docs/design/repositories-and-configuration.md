@@ -705,9 +705,13 @@ language), nor are the docs a worker reads or the owner's standing preferences (
 2026-10-20: an English task answered in German looked wrong; 2026-10-21: a worker took German from
 German preferences). Where the task's own words tell its language, the worker's instructions name
 it outright: its most common words decide, without what it quotes (code, quoted lines, passages in
-quotation marks), since a pasted bug report or log is in its author's language. Where they tell
-none, the instructions point to the task, with the conversation language for a task that tells none
-either. Agents without the owner's words (conflict reasons, proposed rules) use the
+quotation marks), since a pasted bug report or log is in its author's language; a task of a word or
+two that only an "and", "yes" or "no" tells ("And release." for a misheard „Und Release“) counts as
+in the language the owner spoke to Obeya on the canvas (see Voice out in Voice). Where they tell
+none, the instructions point to the task, with that language for a task that tells none either.
+The Coordinator is told the same of the owner's words where they alone may mislead it: words that
+tell no language, and such a word or two, come with the language the owner spoke on the canvas until
+then, and the second count as in it. Agents without the owner's words (conflict reasons, proposed rules) use the
 conversation language; the card namer uses the task's. The Coordinator knows the owner's words for
 its cards in both languages, takes examples in the conversation language, names Obeya's own cards
 ("Add to CLAUDE.md") in the interface language, and starts its session afresh when either language changes. An analysis

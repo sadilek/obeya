@@ -33,6 +33,30 @@ export function writtenIn(text: string): Language | undefined {
 }
 
 /**
+ * Common words that speakers of either language also say in the other, and speech recognition swaps
+ * for their counterpart (it writes a German „Und“ as "And"): alone, they tell no turn to a language.
+ */
+const LOOSE = new Set(['and', 'und', 'yes', 'ja', 'no', 'nein']);
+
+/**
+ * The language of words said to Obeya, typed or spoken, in a talk that was in `talk` until then
+ * (design: Language in Voice): as `writtenIn`, but a word or two whose language only one of `LOOSE`
+ * tells ("And release." for a misheard „Und Release“, "Yes." in a German talk) do not turn the talk
+ * to it: such words count as in the talk's language. `undefined` where the words tell none.
+ */
+export function spokenIn(text: string, talk: Language | undefined): Language | undefined {
+  const language = writtenIn(text);
+  if (!language || !talk || language === talk) return language;
+  const lower = text.toLowerCase();
+  const signs = (lower.match(/\p{L}+/gu) ?? []).filter((w) => COMMON[language].has(w));
+  const words = lower.match(/[\p{L}'’]+/gu)?.length ?? 0;
+  return words < 3 && signs.length === 1 && LOOSE.has(signs[0]!) ? talk : language;
+}
+
+/** The language a talk is in after the owner's words `said` (oldest first), begun in `start`. */
+export const talkedIn = (said: readonly string[], start: Language): Language => said.reduce<Language>((talk, s) => spokenIn(ownWords(s), talk) ?? talk, start);
+
+/**
  * A text without what its writer quoted rather than wrote: code, quoted lines and passages in
  * quotation marks (a pasted bug report or log is in its author's language, not the owner's).
  */

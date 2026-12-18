@@ -24,7 +24,7 @@ import { folderPath } from './new-repo';
 import type { Mark, Moment } from './history';
 import type { TalkReply, TalkWaitRow } from './sheet';
 import { type AgentRuntime, type AgentSession, atTime, failureReason, LIMIT_MARGIN, limitLifts, outageRetry, type TurnLimit } from './runtime';
-import { type Language, LANGUAGES, ownersLanguage } from '../core/locale';
+import { type Language, LANGUAGE_NAMES, LANGUAGES, ownersLanguage, ownWords, spokenIn, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import { clip, oneLine, messageOf } from '../core/text';
 import type { Wish } from '../core/wish';
@@ -405,6 +405,8 @@ interface Held {
   input: Input;
   /** When the owner said them (ISO time). */
   at: string;
+  /** The owner's language on the canvas before these words (`Board.ownerLanguage`). */
+  before?: Language;
 }
 
 /** The Coordinator's turn failed on the account's usage limit, which lifts at `resetsAt` when the API said when, or on an outage (`TurnLimit`). */
@@ -468,10 +470,11 @@ export class Commander {
     const said = input.forwarded ? undefined : transcript;
     const replyTo = card ? this.o.board.quoted(card, input.replyTo)?.id : undefined;
     const quoted = card ? undefined : this.o.board.sheet.quote(input.replyTo);
+    const before = this.o.board.ownerLanguage();
     // the owner's words stand in the conversation at once, the Coordinator's reply follows once it has read them
     const talk = this.o.board.sheet.add(transcript, '', { card, images, replyTo: quoted, aloud: input.aloud });
     if (card && said) this.o.board.log(card, 'say', 'owner', said, { images, replyTo });
-    const held: Held = { transcript, images, focus, input, at: new Date().toISOString() };
+    const held: Held = { transcript, images, focus, input, at: new Date().toISOString(), before };
     // A reply to a model question goes straight to the session that asked, even for
     // a look-up that would normally need the Coordinator to identify its thread.
     const prior = quoted && this.o.board.sheet.exchange(quoted.talk);
@@ -1721,7 +1724,7 @@ export class Commander {
 
   /** Reads one command; settles when the turn has ended, while the decision goes out as soon as it is taken. */
   private async read(held: Held, decide: (d: Decision) => void, retry = true): Promise<void> {
-    const { transcript, focus, images, input, continuation } = held;
+    const { transcript, focus, images, input, continuation, before } = held;
     // the first command after a start waits for the models; every later one reads those last heard
     const heard = this.knowHarnesses();
     if (this.o.agents && !this.harnesses.length) await Promise.race([heard, Bun.sleep(MODELS_WAIT_MS)]);
@@ -1747,7 +1750,7 @@ export class Commander {
       };
     });
     const files = this.o.imageFiles?.(images) ?? [];
-    s.agent.send([continuation?.note, this.brief(s, transcript, focus, input, files.length)].filter(Boolean).join('\n\n'), files);
+    s.agent.send([continuation?.note, this.brief(s, transcript, focus, input, files.length, before)].filter(Boolean).join('\n\n'), files);
     const error = await ended;
     s.reading = undefined;
     if (error && !decided) {
@@ -1780,7 +1783,7 @@ export class Commander {
   }
 
   /** The message for one command: what the Coordinator needs to know besides what it already knows. */
-  private brief(s: Session, transcript: string, focus: Focus, input: Input, shots = 0): string {
+  private brief(s: Session, transcript: string, focus: Focus, input: Input, shots = 0, before?: Language): string {
     const { items, groups: groupList } = this.o.board.snapshot();
     const groups = new Map(groupList.map((g) => [g.id, g.name]));
     // a finished card the owner marked to check by hand among them, so they can ask which are left to check
@@ -1925,6 +1928,7 @@ export class Commander {
               : input.dictated
                 ? `The owner dictated${focused && input.field ? ` into ${FIELDS[input.field]}` : ''} (speech recognition, may contain errors; they may have edited it by hand) and sent: "${transcript}"`
                 : `The owner said (speech recognition, may contain errors): "${transcript}"`,
+            before ? languageNote(transcript, before) : '',
             // in reply to a message of the open card's conversation, or of the sheet
             (focused ? replyNote(this.o.board.quoted(focused.id, input.replyTo), 'coordinator') : focus.card ? '' : talkReplyNote(this.o.board.sheet.quote(input.replyTo))).trim(),
           ].filter(Boolean)),
@@ -1980,6 +1984,20 @@ export class Commander {
         : []),
     ].join('\n\n');
   }
+}
+
+/**
+ * What the Coordinator is told of the language of the owner's words where they alone may mislead it
+ * (design: Language in Voice): a single word of another language than the one the owner spoke on
+ * the canvas until now ("And release." for a misheard „Und Release“) counts as that one.
+ */
+function languageNote(words: string, before: Language): string {
+  const own = ownWords(words);
+  const told = writtenIn(own);
+  const language = LANGUAGE_NAMES[before];
+  if (!told) return `(These words tell no language by themselves; the owner spoke ${language} until now.)`;
+  if (spokenIn(own, before) !== told) return `(Only one word of these tells ${LANGUAGE_NAMES[told]}, which may be misheard or a word of ${language} speech; the owner spoke ${language} until now: they count as ${language}, and your answer and a new card's title are in ${language}.)`;
+  return '';
 }
 
 /** A command that has not run yet, as the Coordinator reads it: what it creates by its title, else its action and card. */

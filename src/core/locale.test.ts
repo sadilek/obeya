@@ -1,7 +1,7 @@
 // The language a text is written in, as far as Obeya tells it itself, and what a prompt says of the owner's language.
 
 import { describe, expect, test } from 'bun:test';
-import { ownersLanguage, ownWords, quotedAt, quoting, writtenIn } from './locale';
+import { ownersLanguage, ownWords, quotedAt, quoting, spokenIn, talkedIn, writtenIn } from './locale';
 
 describe('the language of a text', () => {
   test('shows in its common words', () => {
@@ -18,6 +18,24 @@ describe('the language of a text', () => {
     expect(writtenIn('No, please cancel.')).toBe('en');
     expect(writtenIn('Was läuft gerade?')).toBe('de');
     expect(writtenIn('Okay.')).toBeUndefined();
+  });
+
+  test('of words said in a talk: an "and", "yes" or "no" alone does not turn it', () => {
+    // „Und Release“, misheard
+    expect(spokenIn('And release.', 'de')).toBe('de');
+    expect(spokenIn('Yes.', 'de')).toBe('de');
+    expect(spokenIn('Nein.', 'en')).toBe('en');
+    // more words, or another common word, do
+    expect(spokenIn('Yes, please.', 'de')).toBe('en');
+    expect(spokenIn('And what is planned?', 'de')).toBe('en');
+    expect(spokenIn('Bitte fixen.', 'en')).toBe('de');
+    expect(spokenIn('Lösche das Projekt.', 'en')).toBe('de');
+    // without a talk before, they tell their own; words that tell none stay so
+    expect(spokenIn('Yes.', undefined)).toBe('en');
+    expect(spokenIn('Karte starten.', 'en')).toBeUndefined();
+    expect(talkedIn(['Mach bitte ein Release.', 'Okay.', 'And release.'], 'en')).toBe('de');
+    expect(talkedIn(['Mach bitte ein Release.', 'What is planned?'], 'de')).toBe('en');
+    expect(talkedIn([], 'en')).toBe('en');
   });
 
   test("of a task is that of the owner's own words, not of what they quoted", () => {

@@ -1101,6 +1101,19 @@ describe('what the owner says or types to the Coordinator about a card with an a
     return a;
   };
 
+  test('the Coordinator learns the language the owner spoke where their words alone may mislead it', async () => {
+    board.sheet.add('Mach bitte eine neue Karte für das Release.', 'Gut.');
+    const k = commander();
+    // „Und Release“, misheard: one English word against the German talk
+    const misheard = await say(k, 'And release.', 'reply', { confirm: 'Gut.' });
+    expect(misheard.brief).toContain('the owner spoke German until now: they count as German, and your answer and a new card\'s title are in German.');
+    const bare = await say(k, 'Release.', 'reply', { confirm: 'Gut.' });
+    expect(bare.brief).toContain('(These words tell no language by themselves; the owner spoke German until now.)');
+    // words in English tell their own
+    const english = await say(k, 'What is planned for the release?', 'reply', { confirm: 'The search.' });
+    expect(english.brief).not.toContain('the owner spoke');
+  });
+
   test('the Coordinator learns whether the words were spoken, typed or dictated, and in which field', async () => {
     const source = board.create({ title: 'Login', x: 0, y: 0 });
     const p = board.propose(source.id, { title: 'Export', task: 'CSV', reason: 'Fehlt.', idea: false, questions: [] });

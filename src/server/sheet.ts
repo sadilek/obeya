@@ -93,6 +93,12 @@ export class Sheet {
     this.changed();
   }
 
+  /** The owner's latest words to Obeya on the canvas, typed or spoken, before exchange `before` where given: at most `limit`, oldest first. */
+  ownerWords(limit: number, before = Number.MAX_SAFE_INTEGER): string[] {
+    const rows = this.db.query("SELECT said FROM talk WHERE canvas_id = $c AND said != '' AND id < $before ORDER BY id DESC LIMIT $limit").all({ c: this.canvasId, before, limit }) as { said: string }[];
+    return rows.map((r) => r.said).reverse();
+  }
+
   /** What was said in the conversation mode without the Coordinator after exchange `id`, at most the latest `limit`, oldest first. */
   aloudSince(id: number, limit: number): Talk[] {
     return (this.db.query("SELECT * FROM talk WHERE canvas_id = $c AND aloud = 'answered' AND id > $id ORDER BY id DESC LIMIT $limit").all({ c: this.canvasId, id, limit }) as TalkRow[]).reverse().map(toTalk);

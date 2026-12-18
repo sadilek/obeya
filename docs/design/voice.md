@@ -686,8 +686,13 @@ settings name: that voice may cost money by the sentence, or take seconds for on
 Kokoro's `af_heart`, German a fine-tune of Kokoro on a single male speaker (Martin, pinned to a
 revision of its model), which keeps Kokoro's phoneme signs but publishes its voice as a NumPy archive
 and no tokenizer of its own: Kokoro's is read. Obeya speaks the owner's language: the one of their
-most recent words that tell one (by their most common words, as for a card's task), before those the
-language of the conversations (see Language in Repositories and configuration). The answerer is told
+most recent words that tell one (by their most common words, as for a card's task), counting their
+words to Obeya on the canvas before the conversation too, typed or spoken, so that a conversation
+begun anew (after Obeya restarted, say) greets them and tells the news in the language they spoke;
+before any such words, the language of the conversations (see Language in Repositories and
+configuration). A word or two that only an "and", "yes" or "no" tells as the other language ("And
+release." for a misheard „Und Release“, "Yes." in a German talk) count as in the talk's language:
+speakers say those in either language, and the recognition swaps them. The answerer is told
 that language with each of the owner's words, and with words that tell none ("Karte starten.") that
 they tell none and which language the talk was in until then, so that a short German command is not
 answered in English; words for somebody else in the room, or half a sentence, change it not. What
@@ -696,7 +701,9 @@ to tell it in, the talk's: the text of such news is often English. An
 answer whose first sentence is in another language than the owner's words (or, telling of an event,
 than the talk's), by its common words with what it quotes and the cards' titles left out, is not
 begun: the answerer is asked once more, told which language it began in and which one to answer in,
-and what it writes then is spoken as it is. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
+and what it writes then is spoken as it is. What it writes after a tag that acts at once (a question
+passed on, a card opened or closed) is checked the same way, but not asked for again, which would
+act twice: it goes unsaid, and a question passed on is followed by the fixed sentence that it was. Obeya's fixed sentences ("Passed on.", "One moment.", the question before
 approving) follow it, and each sentence is spoken in the voice of the language it is written in,
 cards' titles in quotation marks aside, falling back to the language of the words it answers where
 its own tell none: a German answer is never read in the English voice. What a sentence quotes (a
@@ -712,11 +719,10 @@ so a title is always said in one piece with its sentence; a quotation mark opens
 it and closes where one stands before it, whichever of the marks it is („Login page" counts as
 quoted), and one opened more than 200 characters back, never closed, holds back no cut. Both voices share Kokoro's phoneme signs, so each says the other
 language's phonemes; English terms in German text are respelt as for any voice that reads by German
-rules. The voice of a language the owner turns to loads as soon as their words are
-written down; where the machine does not have it yet, it is fetched in the background, the panel
-says so, and what Obeya says in that language meanwhile stands in writing only. Where the owner's
-last words aloud on the canvas were in another language than the conversation's, its voice loads
-as the conversation starts, after Obeya said that it listens. Each voice's process stays loaded for
+rules. The voice of the owner's language loads as the conversation starts, before Obeya says that
+it listens; that of a language they turn to, as soon as their words are written down. Where the
+machine does not have it yet, it is fetched in the background, the panel says so, and what Obeya
+says in that language meanwhile stands in writing only. Each voice's process stays loaded for
 5 minutes after a conversation.
 
 A voice makes one sentence at a time. Its fixed sentences are made once, ahead of their use: as the
@@ -901,9 +907,9 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   in which turn. Rejected: shortening the second to "I'll see to it." (still two sentences that
   only say an answer is coming); the server keeping them back once told of "One moment." (a
   sentence already on its way would still sound).
-- **Fixed sentences are made ahead only while the voice is idle, and the voice of the language
-  spoken last loads at the start** (owner's report, 2026-12-18): the owner spoke German in a
-  conversation whose language was English and asked to close and open a card. The card closed at
+- **Fixed sentences are made ahead only while the voice is idle** (owner's report, 2026-12-18): the
+  owner spoke German in a conversation whose language was English and asked to close and open a
+  card. The card closed at
   once, then "One moment.", and the confirmation came 6.0 and 6.8 s after the last word, though its
   first sentence was written after 2.1 and 2.3 s and the voice makes "Ich mache sie zu." in 0.25 s.
   The German voice loaded first (2–4 s), then its seven fixed sentences were all asked of it at once
@@ -924,6 +930,27 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   without quotation marks; the answer asked for again is spoken as it comes. Rejected: translating
   the answer (a second model on every answer); speaking it anyway in its language's voice (the owner
   asked in German).
+- **The owner's language carries over from their words on the canvas before the conversation**
+  (owner's report, 2026-12-18): the owner had spoken German all day in a canvas whose conversation
+  language was English; after Obeya restarted for a landing, the conversation began anew in English
+  and told three pieces of news in English before the owner said anything. Their latest words to
+  Obeya on the canvas, typed or spoken, now set the language the conversation starts in, greeting and
+  voice included (the voice that loads at the start is that language's, in the same time). Rejected:
+  the conversation language until the owner speaks (what went wrong); loading the conversation
+  language's voice first and the owner's after the greeting (two voices where one is needed).
+- **An "and", "yes" or "no" alone does not turn the talk** (owner's report, 2026-12-18): the
+  recognition wrote the owner's „Und Release“ as "And release.", which its one English common word
+  made English: the Coordinator confirmed in English, titled the new card in English, and its worker
+  then asked in English. Over all of the owner's 1,394 words to Obeya so far, the rule changes the
+  language of nine, each a lone "yes", "ja", "Nein." or the misheard one, and none where the owner
+  spoke a sentence. Rejected: any single common word (it would keep "Bitte fixen." in an English talk
+  English); requiring two common words always (short German commands such as "Lösche das Projekt."
+  would no longer turn an English talk).
+- **What the answerer says before a look-up is held to the language too** (owner's report,
+  2026-12-18): asked in German about the README, the answerer passed the question on and said "Let
+  me check what the public README says …" first; the Coordinator's answer then came in German. The
+  first check covered only answers of the answerer's own. Rejected: asking it again there too (the
+  question would go to the Coordinator twice).
 - **News is told with the talk's language** (2026-12-18): told an English event ("The agent of
   “HN-Scout” asks …") after German words, without a language, both qwen-3.8-27b and Haiku told it in
   English in 15 of 15 replays; named with it, in German in 16 of 16. Rejected: leaving it to the
