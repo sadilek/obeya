@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { type CodexPlace, codexConfiguration, configuredSandbox, confinedCodex } from './codex-confined';
 import { removeDir } from './testing';
 
-const place: CodexPlace = { cwd: import.meta.dir, writable: ['/tmp', '/private/tmp'], configured: undefined, here: true };
+// the temporary directory a session's grants make writable, and on macOS and Linux `/tmp`, where agents
+// there put Codex's last message (on Windows, `/tmp` is a directory at the root of the drive instead)
+const windows = process.platform === 'win32';
+const place: CodexPlace = { cwd: import.meta.dir, writable: [tmpdir(), ...(windows ? [] : ['/tmp', '/private/tmp'])], configured: undefined, here: true };
 const dirs: string[] = [];
 afterEach(async () => {
   for (const d of dirs.splice(0)) await removeDir(d);
@@ -20,7 +23,8 @@ describe('confinedCodex', () => {
   test("Codex runs non-interactively in a sandbox of its own that writes at most into its workspace", async () => {
     for (const c of [
       'codex exec "Review the current uncommitted changes (git diff and untracked src/server/converse-cloud.ts) for bugs. Be concise."',
-      "codex exec --sandbox read-only --skip-git-repo-check -o /tmp/codex-out.md 'Review `src/a.ts`' </dev/null",
+      `codex exec --sandbox read-only --skip-git-repo-check -o '${join(tmpdir(), 'codex-out.md')}' 'Review \`src/a.ts\`' </dev/null`,
+      ...(windows ? [] : ["codex exec --sandbox read-only --skip-git-repo-check -o /tmp/codex-out.md 'Review `src/a.ts`' </dev/null"]),
       'codex exec -s workspace-write "Fix the failing test"',
       'codex exec "Any bugs? Look at src/*.ts" | grep -v "^$"',
       'codex exec --sandbox=read-only -m gpt-6.3-astra -c model_reasoning_effort=high "Review"',
@@ -81,6 +85,8 @@ describe('confinedCodex', () => {
       'codex exec Review <"$((1+2))"',
       'codex exec -s danger-full-access -c sandbox_mode=read-only Review',
       'codex exec Review >/dev/null\r',
+      // on Windows, `/tmp` is not the temporary directory but one at the root of the drive
+      ...(windows ? ['codex exec -o /tmp/codex-out.md "Review"'] : []),
     ])
       expect([c, await confinedCodex(c, place)]).toEqual([c, false]);
   });
