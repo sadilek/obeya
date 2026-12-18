@@ -32,6 +32,8 @@ export interface CodexPlace {
   configured: string | undefined | null | false;
   /** Whether the paths are on this machine, where Obeya resolves their links; on a host, Codex writes no file of the command's naming. */
   here: boolean;
+  /** Whether the command runs on Windows, where agy hands it to PowerShell (or cmd) rather than to a POSIX shell (`readsAlikeOnWindows`); this machine's system where not given. */
+  windows?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export interface CodexPlace {
  * into a file) is not.
  */
 export async function confinedCodex(command: string, place: CodexPlace): Promise<boolean> {
+  if ((place.windows ?? process.platform === 'win32') && !readsAlikeOnWindows(command)) return false;
   const commands = plainCommands(command);
   if (!commands?.length) return false;
   let codex = false;
@@ -54,6 +57,53 @@ export async function confinedCodex(command: string, place: CodexPlace): Promise
     } else if (!FILTERS.has(c.words[0] ?? '') || c.expands.some(Boolean) || !readsOnly(c.words)) return false;
   }
   return codex;
+}
+
+/**
+ * Whether PowerShell, cmd and a POSIX shell all read the line as `plainCommands` does: agy runs an
+ * agent's commands on Windows in PowerShell (Windows PowerShell where PowerShell 7 is missing), or in
+ * cmd where that is the shell, and the Codex they start may be npm's batch file, which cmd reads
+ * again. Where their readings differ, what Codex is given is not what was checked (`-o
+ * C:\x\..\..\evil.md`: to a POSIX shell the backslashes escape, so the path has no `..`; PowerShell
+ * passes them on, and Codex writes to `C:\evil.md`). So each word is wholly unquoted or wholly in
+ * quotes: unquoted, of letters, digits and `_-./:=+` only (a backslash, `$`, `@`, `,`, a
+ * pattern, a brace or a comment sign each mean something else to one of them); in single quotes,
+ * any text (a plain Windows path: `-o 'C:\Users\me\out.md'`) but a double quote; in double quotes,
+ * none of `$`, `\\` or `\"`. In neither kind of quotes the characters cmd reads in quotes too (`%`,
+ * `^`), those a batch file runs commands at (`&`, `|`, `<`, `>`), PowerShell's escape (a backtick)
+ * or its typographic quotes, an empty word (Windows PowerShell drops it), or a backslash at its end
+ * (which escapes the closing quote PowerShell adds when it passes the word on). Between the words: blanks, `|`, `&&`, `||` and
+ * the duplication of an output (`2>&1`); not `;` or a line break, which cmd takes for neither. An
+ * unquoted option has no `.` (Windows PowerShell splits `--model=gpt-6.3` at it), and `--` stands
+ * nowhere (Windows PowerShell drops it, so Codex reads what follows as options).
+ */
+export function readsAlikeOnWindows(line: string): boolean {
+  if (/[%^`\n\r\u2018-\u201e]/.test(line)) return false;
+  for (let i = 0; i < line.length; ) {
+    const rest = line.slice(i);
+    const blank = /^[ \t]+/.exec(rest)?.[0] ?? /^(?:\|\||&&|\||\d?>&\d)(?=[ \t]|$)/.exec(rest)?.[0];
+    if (blank) {
+      i += blank.length;
+      continue;
+    }
+    const quote = rest[0] === "'" || rest[0] === '"' ? rest[0] : undefined;
+    let word: string;
+    if (quote) {
+      const close = line.indexOf(quote, i + 1);
+      if (close < 0) return false;
+      const text = line.slice(i + 1, close);
+      if (!text || text === '--' || text.endsWith('\\') || /[&|<>]/.test(text)) return false;
+      if (quote === "'" ? text.includes('"') : /[$]|\\\\/.test(text)) return false;
+      word = line.slice(i, close + 1);
+    } else {
+      word = /^[\w\-./:=+]*/.exec(rest)![0];
+      if (!word || word === '--' || (word.startsWith('-') && word.includes('.'))) return false;
+    }
+    i += word.length;
+    // a word ends at a blank or the line's end: one part quoted and the next not (`-c key='"v"'`) each shell joins in its own way
+    if (i < line.length && !/[ \t]/.test(line[i]!)) return false;
+  }
+  return true;
 }
 
 /** Whether Codex's arguments (after `codex`) run it non-interactively in a confined sandbox. */

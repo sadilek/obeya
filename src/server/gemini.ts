@@ -879,9 +879,9 @@ class GeminiSession implements AgentSession {
    * Where the agent's commands run and may write: what a Codex it runs may write (`confinedCodex`),
    * and what Obeya's sandbox lets the work's own code write (`localRun`), with the demo directories
    * there and what agy's sandbox lets every command write (`shared`); `here`: on this machine, whose Codex configuration Obeya reads (on a host it reads none,
-   * and allows no run).
+   * and allows no run); `windows`: on Windows, whose shells read a command line otherwise (hosts are reached as POSIX systems).
    */
-  private place: { cwd: string; writable: string[]; demos: string[]; shared: string[]; here: boolean } | undefined;
+  private place: { cwd: string; writable: string[]; demos: string[]; shared: string[]; here: boolean; windows: boolean } | undefined;
   /** The session's own Gemini directory (here or there), once prepared. */
   private own: string | undefined;
   /** The script that runs a command (`OBEYA_RUN`) in Obeya's sandbox, once a command needed it; undefined where none starts. */
@@ -1009,7 +1009,7 @@ class GeminiSession implements AgentSession {
       write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...demos],
     });
     if (this.closed) return undefined;
-    this.place = { cwd: spec.cwd, writable: grants.write, demos, shared: await sharedDirs(homedir()), here: true };
+    this.place = { cwd: spec.cwd, writable: grants.write, demos, shared: await sharedDirs(homedir()), here: true, windows: process.platform === 'win32' };
     const session = (this.own = await this.dir.prepare(this, grants, spec.plugins ?? []));
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
@@ -1043,7 +1043,7 @@ class GeminiSession implements AgentSession {
     let gemini = hostDirs.get(host);
     if (!gemini) hostDirs.set(host, (gemini = new HostGeminiDir(host, `${dir}/gemini`)));
     this.hostDir = gemini;
-    this.place = { cwd, writable: grants.write, demos: [`${found.home}/demos`], shared: SHARED.map((d) => d.replace(/^~/, found.home)), here: false };
+    this.place = { cwd, writable: grants.write, demos: [`${found.home}/demos`], shared: SHARED.map((d) => d.replace(/^~/, found.home)), here: false, windows: false };
     const session = (this.own = await gemini.prepare(this, grants, found.skills));
     if (this.closed) return undefined;
     const hooks = (this.hooks = new Hooks((h) => this.hook(h)));

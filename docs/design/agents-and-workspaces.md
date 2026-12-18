@@ -168,7 +168,18 @@ not know (so none that adds a directory, changes the one Codex works in, picks a
 elsewhere), a sandbox that is `read-only` or `workspace-write`, named in the command or else set at
 the top of the owner's Codex configuration (none set counts as Codex's default), and its last message
 (`-o`) written only into the workspace or a directory the session's grants make writable, by the real
-path of the directory it goes into (no `..`, no link at the file itself). A `.codex` directory in the workspace or above it (a project's own Codex configuration, whose
+path of the directory it goes into (no `..`, no link at the file itself). On Windows, agy runs
+commands in PowerShell (Windows PowerShell where PowerShell 7 is missing; cmd where that is set as
+the shell), and npm's Codex is a batch file that cmd reads once more, so there the line also has to
+read the same to PowerShell, cmd and a POSIX shell, or what Codex is given is not what was checked
+(`-o C:\x\..\..\evil.md` has no `..` to a POSIX shell, whose backslashes escape, and writes to
+`C:\evil.md` from PowerShell): each word wholly unquoted, of letters, digits and `_-./:=+`, or wholly
+in quotes, with nothing inside that one of them reads (`%`, `^`, `&`, `|`, `<`, `>`, `$`, a
+backtick, typographic quotes, a double quote in single quotes, a backslash before the closing
+quote or, in double quotes, before another), no empty word, no `--`, no unquoted option with a `.` (Windows PowerShell drops or splits
+them), and the commands joined only by `|`, `&&` and `||`. A plain Windows path stays possible in
+quotes (`-o 'C:\Users\me\out.md'`). Rejected: reading the line as PowerShell reads it, since which
+shell runs it, and whether a batch file reads it again, is agy's and the installation's choice. A `.codex` directory in the workspace or above it (a project's own Codex configuration, whose
 MCP servers and hooks would run outside Codex's sandbox) allows no run, nor does a session on a
 host, where Obeya reads neither configuration; a user configuration Obeya cannot read leaves only a
 sandbox named in the command. Codex cannot run in agy's sandbox (its own needs the system's sandbox, which does not

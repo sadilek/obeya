@@ -2,13 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type CodexPlace, codexConfiguration, configuredSandbox, confinedCodex } from './codex-confined';
+import { type CodexPlace, codexConfiguration, configuredSandbox, confinedCodex, readsAlikeOnWindows } from './codex-confined';
 import { removeDir } from './testing';
 
 // the temporary directory a session's grants make writable, and on macOS and Linux `/tmp`, where agents
-// there put Codex's last message (on Windows, `/tmp` is a directory at the root of the drive instead)
+// there put Codex's last message (on Windows, `/tmp` is a directory at the root of the drive instead);
+// command lines read as a POSIX shell reads them (as the shells on Windows do, under `on Windows`)
 const windows = process.platform === 'win32';
-const place: CodexPlace = { cwd: import.meta.dir, writable: [tmpdir(), ...(windows ? [] : ['/tmp', '/private/tmp'])], configured: undefined, here: true };
+const place: CodexPlace = { cwd: import.meta.dir, writable: [tmpdir(), ...(windows ? [] : ['/tmp', '/private/tmp'])], configured: undefined, here: true, windows: false };
 const dirs: string[] = [];
 afterEach(async () => {
   for (const d of dirs.splice(0)) await removeDir(d);
@@ -130,6 +131,73 @@ describe('confinedCodex', () => {
     expect(await codexConfiguration(work, codexHome)).toBe(false);
     // not even a sandbox named in the command holds what the project's configuration may start
     expect(await confinedCodex('codex exec -s read-only "Review"', { ...place, configured: false })).toBe(false);
+  });
+});
+
+describe('on Windows', () => {
+  const onWindows: CodexPlace = { ...place, windows: true };
+
+  test('a line PowerShell, cmd and a POSIX shell all read alike is read as on the other systems', async () => {
+    for (const c of [
+      'codex exec "Review the current uncommitted changes for bugs. Be concise."',
+      `codex exec -s read-only --skip-git-repo-check -o '${join(tmpdir(), 'codex-out.md')}' 'Review src/a.ts'`,
+      'codex exec -s workspace-write -m gpt-6.3-astra -c model_reasoning_effort=high "Fix the failing test"',
+      'codex exec review --base main --json 2>&1 | tail -n 40',
+      'codex exec -o review.md "Review" && cat review.md',
+      `codex exec "Review what it's for, and C:\\Users\\me\\src"`,
+    ])
+      expect([c, await confinedCodex(c, onWindows)]).toEqual([c, true]);
+    // plain Windows paths in single quotes, as an agent there writes them
+    for (const c of [
+      "codex exec -o 'C:\\Users\\me\\AppData\\Local\\Temp\\out.md' 'Review'",
+      "codex exec -o 'C:\\Users\\me\\My Documents\\out.md' \"Review\"",
+    ])
+      expect([c, readsAlikeOnWindows(c)]).toEqual([c, true]);
+  });
+
+  test('a line another shell there reads otherwise is not', async () => {
+    for (const c of [
+      // a POSIX shell takes the backslashes for escapes and finds no `..`; PowerShell passes them on, and Codex writes to C:\evil.md
+      'codex exec -o C:\\x\\..\\..\\evil.md "Review"',
+      'codex exec -o C:\\x\\out.md "Review"',
+      // a backslash before the closing quote, which PowerShell's passing on makes an escaped quote
+      "codex exec -o 'C:\\my dir\\' -s read-only \"Review\"",
+      'codex exec "Review \\"src\\" now"',
+      'codex exec "Review C:\\\\server"',
+      // cmd's variables and escapes, PowerShell's escape, variables and typographic quotes
+      'codex exec "Review %USERPROFILE%"',
+      'codex exec "Review ^& del x"',
+      "codex exec 'Review `$HOME'",
+      "codex exec 'Review $HOME'.Length",
+      'codex exec \u2018Review\u2019',
+      "codex exec 'Review \u2019 & del x \u2018'",
+      // what cmd, or a batch file of Codex's, runs in quotes
+      "codex exec 'Review & del x'",
+      'codex exec "Review | more"',
+      "codex exec 'Review > out.md'",
+      // a double quote in single quotes, which cmd takes for one
+      `codex exec 'say "hi' "there"`,
+      // words that are part quoted, part not, empty or doubled quotes
+      `codex exec -c sandbox_mode='"read-only"' "Review"`,
+      'codex exec -o out"put.md" "Review"',
+      `codex exec "Review ""all"" of it"`,
+      `codex exec -o '' "Review"`,
+      // PowerShell's arrays, splatting, comments
+      'codex exec Review,Fix',
+      'codex exec @args',
+      'codex exec Review # and more',
+      // what Windows PowerShell drops or splits
+      'codex exec -- "Review"',
+      "codex exec '--' \"Review\"",
+      'codex exec --model=gpt-6.3-astra "Review"',
+      // separators cmd does not know, line breaks, redirections into a file there
+      'codex exec "Review"; cat out.md',
+      'codex exec "Review\nmore"',
+      'codex exec "Review" 2>/dev/null',
+      'codex exec - < prompt.md',
+      'codex exec "Review"|tail',
+    ])
+      expect([c, await confinedCodex(c, onWindows)]).toEqual([c, false]);
   });
 });
 
