@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { brokenOff, firstClause, markupAt, ownVoice, routeOf, sentenceComplete, sentences, takesBack, yesOrNo } from './converse';
+import { brokenOff, firstClause, markupAt, ownVoice, routeOf, sentenceComplete, sentences, settledOn, startsOver, takesBack, yesOrNo } from './converse';
 
 test('a reply says with its tag where the words go, once enough of it is there', () => {
   expect(routeOf('@s', false)).toBeNull();
@@ -62,6 +62,33 @@ test('markup is found where a reply turns into a tool call written as text', () 
   // words with angle brackets are words
   expect(markupAt('@say Three is < four, and “<Button> shows” is done.')).toBe(-1);
   expect(markupAt('@say The parameters card is done.')).toBe(-1);
+});
+
+test('a sentence in which the answerer talks about its tags or instructions starts it over', () => {
+  expect(startsOver('Wait, the tag must be only @say followed by spoken text.')).toBe(true);
+  expect(startsOver('Details need the card’s text, so use @read K3.')).toBe(true);
+  expect(startsOver('@read K3')).toBe(true);
+  expect(startsOver('Correct response: the question asks what the agent works on.')).toBe(true);
+  expect(startsOver('I used the wrong tag.')).toBe(true);
+  expect(startsOver('Per my instructions, I only know the title.')).toBe(true);
+  // an answer, a card's title with a tag in it, an address
+  expect(startsOver('The release card waits for the tag to be pushed.')).toBe(false);
+  expect(startsOver('“Mention @say in the docs” is done.')).toBe(false);
+  expect(startsOver('Write to support@say.example, it says.')).toBe(false);
+  expect(startsOver('The instructions in the plan are clear.')).toBe(false);
+});
+
+test('after starting over, the last tag that changes nothing is the one it settles on', () => {
+  const aside = 'Wait, the tag must be only @say followed by spoken text. Correct response: details need the card’s text, so use @read K3.\n\n@read K3';
+  expect(settledOn(aside)).toEqual({ to: 'read', card: 3 });
+  expect(settledOn('I should have used @ask, not @say.')).toEqual({ to: 'ask' });
+  expect(settledOn('Correction: @canvas [Shop] Here it is.')).toEqual({ to: 'canvas', canvas: 'Shop' });
+  // what does something to a card, or passes the owner's words on, is not done on second thoughts
+  expect(settledOn('Wait, this needs @approve K4.')).toBeUndefined();
+  expect(settledOn('The right tag is @obeya.')).toBeUndefined();
+  expect(settledOn('Wait, the tag must be only @say.')).toBeUndefined();
+  // a canvas without brackets would take the rest of the line for its name
+  expect(settledOn('Use @canvas Shop, then.')).toBeUndefined();
 });
 
 test('sentences end where one is said to end', () => {

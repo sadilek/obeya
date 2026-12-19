@@ -7,7 +7,7 @@
 // trusted with it. Approving a card that leaves no doubt which one it is goes without the question,
 // with "Undo" for a misheard word.
 
-import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, firstClause, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, type Spoken, takesBack, yesOrNo } from '../core/converse';
+import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, firstClause, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, settledOn, type Spoken, startsOver, takesBack, yesOrNo } from '../core/converse';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, spokenIn, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -1099,8 +1099,10 @@ export class Conversation implements Listener {
 
   /**
    * Has the answerer write; `route` acts on its tag and says whether what follows is spoken. A reply
-   * that turns into markup (a tool call written as text) is cut off there: what it said before stands,
-   * and where that was nothing, it is asked once more (`again`).
+   * that turns into markup (a tool call written as text), or in which the answerer starts over (talks
+   * about its tags, writes another one), is cut off there: what it said before stands, a tag it
+   * settles on after starting over is acted on where that changes nothing, and where nothing was
+   * said, it is asked once more (`again`).
    */
   private async answer(t: Turn, message: () => string, route: (r: Route) => Promise<boolean>, again = false): Promise<void> {
     let text = '';
@@ -1119,6 +1121,14 @@ export class Conversation implements Listener {
     let strayed: Language | undefined;
     /** What it writes after a tag that acted already (a question passed on, a card opened) began in another language: none of it is said. */
     let muted = false;
+    /** What it wrote from where it started over, which is not said. */
+    let aside: string | undefined;
+    const go = (r: Route) =>
+      route(r).catch((e: unknown) => {
+        console.error(`conversation on ${this.c.id}:`, messageOf(e));
+        void this.say(t, this.lines.failed);
+        return false;
+      });
     const flow = (whole: boolean) => {
       if (t.cancelled || muted) return;
       if (!spoken) {
@@ -1127,14 +1137,15 @@ export class Conversation implements Listener {
         rest = tag.rest;
         taken = tag.route;
         says = SPOKEN.includes(tag.route.to);
-        spoken = route(tag.route).catch((e: unknown) => {
-          console.error(`conversation on ${this.c.id}:`, messageOf(e));
-          void this.say(t, this.lines.failed);
-          return false;
-        });
+        spoken = go(tag.route);
       }
       // what it writes after another tag is not spoken, nor waited for by what is
       if (!says) return;
+      if (aside !== undefined) {
+        aside += rest;
+        rest = '';
+        return;
+      }
       const { done, rest: left } = sentences(rest, whole);
       rest = left;
       // a long first sentence starts with its first clause, so the voice begins sooner
@@ -1142,6 +1153,12 @@ export class Conversation implements Listener {
       if (clause) {
         done.push(clause.head);
         rest = rest.slice(clause.next);
+      }
+      // where it starts over, nothing from there on is said
+      const over = done.findIndex(startsOver);
+      if (over >= 0) {
+        aside = [...done.splice(over), rest].join(' ');
+        rest = '';
       }
       // an answer in another language than the owner's words is not begun: it is asked once more;
       // after a tag that acted already, asking again would act twice, and its words go unsaid instead
@@ -1204,6 +1221,21 @@ export class Conversation implements Listener {
     } else if (failed && !muted) return void (await this.unanswered(t, failed));
     // it wrote nothing at all
     if (!spoken) return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
+    if (aside !== undefined && broken === undefined) {
+      console.warn(`conversation on ${this.c.id}: the answerer started over, which is not spoken: ${clip(oneLine(aside), 200)}`);
+      // only after a tag that did nothing yet: one that acted already is not undone by another
+      const next = taken?.to === 'say' ? settledOn(aside) : undefined;
+      if (next) {
+        // what it said before goes first
+        if (!(await spoken) || t.cancelled) return;
+        taken = next;
+        spoken = go(next);
+      } else if (first && taken?.to === 'say') {
+        // nothing of an answer was said: it is asked once more, with what it was asked
+        if (!again && asked !== undefined) return this.answer(t, () => asked!, route, true);
+        return void ((await t.gate) && !t.cancelled && (await this.finish(t, this.lines.again)));
+      }
+    }
     const sure = await spoken;
     // a question passed on with no words of its own: the owner hears that it was
     if (sure && taken?.to === 'ask' && !bridged && !t.cancelled) await this.holdOn(t);

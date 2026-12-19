@@ -178,6 +178,42 @@ export function routeOf(text: string, whole: boolean): { route: Route; rest: str
   return whole ? { route: { to: 'say' }, rest: s.replace(/^@\w*\s*/, '') } : null;
 }
 
+/** A tag written outside a quotation (a card's title may hold one). */
+const TAG_IN = /(?<![\w@])@(?:say|ask|agent|obeya|approve|stop|delete|open|close|canvas|read|usage|speed|undo|wait|none)\b/gi;
+/** Words in which the answerer talks about how it is to reply, instead of to the owner. */
+const ABOUT_ITSELF = /\b(?:(?:wrong|correct|right|my) tag|(?:my|the system) (?:instructions|prompt)|system prompt|correct(?:ed)? (?:response|reply|answer|format)|correction:|meine Anweisungen|Systemprompt)/i;
+
+/**
+ * Whether in `sentence` the answerer starts over in the middle of its reply ("Wait, the tag must be
+ * only @say …"): it writes another tag, or talks about its tags or instructions. Neither it nor what
+ * follows is for the owner's ears.
+ */
+export function startsOver(sentence: string): boolean {
+  for (const m of sentence.matchAll(TAG_IN)) if (!quotedAt(sentence, m.index)) return true;
+  return ABOUT_ITSELF.test(sentence);
+}
+
+/** The tags still acted on after a reply's first words were spoken: they look something up or show something, and change nothing. */
+const AFTER_WORDS: Route['to'][] = ['read', 'usage', 'speed', 'ask', 'open', 'close', 'canvas'];
+
+/**
+ * The tag the answerer settles on where it started over, in what it wrote from there on (`aside`):
+ * the last it wrote of those safe to act on after words already spoken (`@read K3`), or none. One
+ * that does something to a card or passes the owner's words on stays undone: the words before it
+ * said something else.
+ */
+export function settledOn(aside: string): Route | undefined {
+  let found: Route | undefined;
+  for (const m of aside.matchAll(TAG_IN)) {
+    if (quotedAt(aside, m.index)) continue;
+    const from = aside.slice(m.index);
+    const r = routeOf(from, true)?.route;
+    // a canvas named without brackets takes the rest of its line, which is no name here
+    if (r && AFTER_WORDS.includes(r.to) && (r.to !== 'canvas' || /^@canvas\b[\s:—-]*[[“"„«]/i.test(from))) found = r;
+  }
+  return found;
+}
+
 /** The markup of a tool call, or a model's special tokens, that a model with no tools writes as text now and then. */
 const MARKUP = /<\/?(?:[\w-]+:)?(?:invoke|parameters?|function_calls|function_results|functions?|tool_calls?|tool_use|tool_results?|tool)\b|<\|[\w-]+\|>/i;
 

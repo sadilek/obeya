@@ -521,6 +521,18 @@ invented. None of that is ever spoken: the reply is cut where such markup begins
 finished before it stand, and where nothing was said yet the same message is sent once more; a
 second reply of markup is answered with "That did not work just now, please say it again."
 
+Now and then the answerer also starts over in the middle of a plain reply: after a real first
+sentence it talks about its tags or instructions ("Wait, the tag must be only @say …", "Correct
+response: …") and ends with the tag it should have begun with (`@read K3`). Such a sentence, a tag
+written later in the reply or a mention of its tags or instructions (outside a quotation, as a
+card's title may hold one), cuts the reply off as markup does: nothing from there on is spoken. Where
+it began as a plain answer, the last tag it wrote after that is acted on if it changes nothing (a
+look-up, a question for the Coordinator, opening or closing a card, showing a canvas), so the
+answer to `@read K3` follows the sentences already said; a tag that would act on a card or pass the
+owner's words on stays undone, since the words already spoken said something else. Where nothing
+was said and no such tag follows, it is asked once more, as with markup. The routing eval takes a
+reply the same way, and marks one that started over.
+
 The answerer also opens the card the owner asks to see ("open the returns page"), in place of the
 one open, and closes the open card; what it says with that is spoken, a few words that it does so
 ("Here it is."), never the owner's order echoed back. It shows another canvas the same way ("switch

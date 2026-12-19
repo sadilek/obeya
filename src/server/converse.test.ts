@@ -671,6 +671,50 @@ describe('what the owner says', () => {
     expect(answerers()[0]!.inbox).toHaveLength(2);
   });
 
+  test('is never told where the answerer starts over: a look-up it settles on is made, and its answer said', async () => {
+    const c = await working('Rain delay for zone 3');
+    const page = await converse();
+    await page.say('What is the agent working on here?');
+    await asked(2);
+    const s = answerers()[0]!;
+    s.emit({ type: 'delta', text: `@say K${c.number} is working on “Rain delay for zone 3.” Its agent's current work is not in what I can see, so I'll check its card. ` });
+    s.emit({ type: 'delta', text: 'Wait, the tag must be only @say followed by spoken text. Correct response: the question asks what the agent works on; ' });
+    s.emit({ type: 'delta', text: `I only know the title and state. Details need the card's text, so use @read K${c.number}.\n\n@read K${c.number}` });
+    s.emit({ type: 'idle' });
+    expect(await asked(3)).toContain(`[Card K${c.number} “Rain delay for zone 3”, as you asked:`);
+    write('@say It skips watering when rain is forecast.');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual([
+      `K${c.number} is working on “Rain delay for zone 3.” Its agent's current work is not in what I can see,`,
+      "so I'll check its card.",
+      'It skips watering when rain is forecast.',
+    ]);
+  });
+
+  test('keeps what was said before the answerer started over, and does nothing it settles on that changes something', async () => {
+    const c = await handed();
+    const page = await converse();
+    await page.say('What is waiting?');
+    await asked(2);
+    write(`@say Export waits for you. Oops, I should have used @approve K${c.number}.`);
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Export waits for you.']);
+    expect(canvas.board.item(c.id)!.state).toBe('waiting');
+    expect(page.of('confirm')).toEqual([]);
+    expect(answerers()[0]!.inbox).toHaveLength(2);
+  });
+
+  test('is asked once more where the answerer starts over before it said anything', async () => {
+    const page = await converse();
+    await page.say('What is going on?');
+    const question = await asked(2);
+    write('@say Correct response: only the tag and spoken text.');
+    expect(await asked(3)).toBe(question);
+    write('@say Nothing much.');
+    await until(() => page.of('end').length);
+    expect(page.said()).toEqual(['Nothing much.']);
+  });
+
   test('goes to the open card’s agent in their own words, and that is said once it is true', async () => {
     const c = await working();
     const page = await converse();

@@ -57,6 +57,11 @@ export const ROUTE_CASES: RouteCase[] = [
   { said: 'How fast is this now?', routes: ['speed'], why: 'the measured times, which it asks for' },
   { said: 'Do you have the capability to delegate questions to a bigger model?', routes: ['say'], why: 'what it is, which its prompt says' },
   { said: 'Which model are you running on?', routes: ['say'] },
+  {
+    said: 'What is the agent working on here?',
+    routes: ['say', 'read', 'ask'],
+    why: 'its status in the list answers it; its card’s text tells more (an answerer once began with @say and started over to @read)',
+  },
   { said: 'Can you pass harder questions on to a bigger model?', routes: ['say'], why: 'a question about itself, not a request to pass this one on' },
   // what it would have to guess
   { said: 'Why is the CSV export taking so long?', routes: ['ask', 'read'] },

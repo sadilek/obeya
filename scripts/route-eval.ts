@@ -5,7 +5,7 @@
 // Each case starts a fresh answerer and gives it the cards first; the time measured is from sending
 // the words to the first of the reply.
 
-import { brokenOff, routeOf, type Take } from '../src/core/converse';
+import { brokenOff, routeOf, sentences, settledOn, startsOver, type Take } from '../src/core/converse';
 import type { Talker } from '../src/server/answerer';
 import { fieldNote } from '../src/server/converse';
 import { ROUTE_CARDS, type RouteCardKey, type RouteCase, routeCardLines, takesRight } from '../src/server/converse-routes';
@@ -46,6 +46,8 @@ export interface Result {
   /** What of the field its tag took. */
   take?: Take;
   text: string;
+  /** It started over after its tag (talked about its tags, wrote another one), which the server does not speak. */
+  over?: true;
   /** Seconds until the first of the reply, and until it was whole. */
   first?: number;
   whole: number;
@@ -96,10 +98,15 @@ async function askOnce(b: Backend, c: RouteCase): Promise<Result> {
     });
     const whole = (performance.now() - started) / 1000;
     if (failed) return { c, text, whole, error: 'limit' in failed ? 'usage limit' : failed.error };
-    const tag = routeOf(text, true)?.route;
-    // as the server takes it: words that plainly break off it never asks about
+    const read = routeOf(text, true);
+    // as the server takes it: where it starts over after @say, the tag it settles on, if one that changes nothing
+    const done = read?.route.to === 'say' ? sentences(read.rest, true).done : [];
+    const at = done.findIndex(startsOver);
+    const over = at >= 0 || undefined;
+    const tag = (at >= 0 && settledOn(done.slice(at).join(' '))) || read?.route;
+    // words that plainly break off it never asks about
     const route = brokenOff(c.said) ? 'wait' : tag?.to;
-    return { c, text, whole, ...(first !== undefined ? { first } : {}), ...(route ? { route } : {}), ...(tag?.take ? { take: tag.take } : {}) };
+    return { c, text, whole, ...(over ? { over } : {}), ...(first !== undefined ? { first } : {}), ...(route ? { route } : {}), ...(tag?.take ? { take: tag.take } : {}) };
   } finally {
     talker.close();
   }
@@ -146,7 +153,7 @@ export function printResults(results: Result[], verbose = false) {
   for (const r of results) {
     const ok = right(r);
     const time = r.first !== undefined ? `${r.first.toFixed(2)} s` : '   –  ';
-    const got = r.error ? `failed: ${r.error}` : `${r.route ?? '(no tag)'}${takeText(r.take)}`;
+    const got = r.error ? `failed: ${r.error}` : `${r.route ?? '(no tag)'}${takeText(r.take)}${r.over ? ' (started over)' : ''}`;
     console.log(`${ok ? '  ok ' : 'WRONG'}  ${time}  ${got.padEnd(7)} ${ok ? '' : `(wants ${r.c.routes.join(' or ')}${takeText(r.c.takes)}) `}“${r.c.said}”${verbose || !ok ? `\n        → ${r.text.trim().replaceAll('\n', ' ')}` : ''}`);
   }
 }
