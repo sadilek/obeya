@@ -407,22 +407,27 @@ Played back, a session Obeya starts gets the first recorded one not played yet o
 tools, the one with the same first message where several are left (so that two workers started in
 another order each get their own). Its events go out again, its calls run Obeya's tools of the code
 being run with the recorded arguments, a step recorded after a message waits until that message
-comes, and one that read a context update (the owner's words in the middle of a turn) until there
-is one. Before a worker's call its recorded commits go onto the card's workspace as recorded,
-merges too: each stands for the commit of today with its tree, author, message and parents (the
-staged main, a pull request's head, also where only the workspace's remote has them yet), and one
-without such a commit is written anew onto the commits of today, with its change carried over where
-its parent of today holds other files; the branch then moves forward to the recorded head. Rewritten
-ones (an amend, a rebase) go as one commit of what they changed, or not at all where the
-workspace holds that already (a rebase the landing of today did too). Before a handover the demo
-goes back where it was. Everything else is Obeya's own code as it stands: card states, layout, held
+comes, and one that read a context update (the owner's words in the middle of a turn) until there is
+one. Before a worker's call its recorded commits go onto the card's workspace as recorded, merges
+too: each stands for the commit of today with its tree, author, message and parents (the staged
+main, a pull request's head, also where only the workspace's remote has them yet), and one without
+such a commit is written anew onto the commits of today, with its change carried over where its
+parent of today holds other files; the branch then moves forward to the recorded head. Rewritten
+ones (an amend, a rebase) go as one commit of what they changed, or not at all where the workspace
+holds that already (a rebase the landing of today did too). Before a handover the demo goes back
+where it was, over what lies there (the recording's own demo, a take's before): each recorded file
+and link replaces the one of its name, and a link (the demo serving the workspace, say) points where
+its target is today. Everything else is Obeya's own code as it stands: card states, layout, held
 comments, the handover, the landing; the page is always live, so a change to the UI never breaks a
 playback. Card ids, branches, commits and paths differ in every staging: where a text the agent got
 then and gets now (its instructions, a message, a tool's result) differ in such tokens alone, they
-are paired, and what the agent says and calls is told in today's. The steps keep the recorded pace,
-except that a gap within the recorded take's cuts lasts a moment; without the cuts no gap lasts
-more than two seconds. Which sessions were played stays in Obeya's home, so a scratch Obeya that
-starts again goes on with the next.
+are paired; where they differ in more (the path to the code being run holds an id in one and none in
+the other), each line that differs in such tokens alone is, as long as both have as many lines, so
+that a card's short id still pairs and its demo goes to the folder named by today's, and what the
+agent says and calls is told in today's. The steps keep the recorded pace, except that a gap within
+the recorded take's cuts lasts a moment; without the cuts no gap lasts more than two seconds. Which
+sessions were played stays in Obeya's home, so a scratch Obeya that starts again goes on with the
+next.
 
 The playback refuses once the recording no longer fits: the instructions of an agent, a tool's
 description or its schema, or its set of tools differ from the recorded ones (after pairing), a

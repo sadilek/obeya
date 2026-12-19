@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -185,6 +185,76 @@ test('a handover plays the recorded commits into the workspace of today and its 
   expect(readFileSync(join(b, 'ws', 'split.js'), 'utf8')).toContain('bill / people');
   // the demo's work files stay out of the recording
   expect(existsSync(join(b, 'demos', 'split', '.work'))).toBe(false);
+});
+
+test("a demo with links plays back over the recording's own, whose links lead nowhere now; they lead into today's workspace", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'replay-'));
+  const rec = join(root, 'rec');
+  // the demo lies outside the scratch Obeya, where recording and playback both put it
+  const demo = join(root, 'demos', 'comma');
+  const worker = (dir: string, id: string, calls: string[], events: AgentEvent[] = []): AgentSpec => ({
+    cwd: join(dir, 'home', 'workspaces', 'tipjar', id.slice(0, 8)),
+    role: 'worker',
+    system: 'You build the card.',
+    tools: [
+      {
+        name: 'ready_for_review',
+        description: 'Hand over.',
+        schema: { summary: z.string(), demo: z.object({ dir: z.string() }).optional() },
+        run: (args) => {
+          calls.push((args.demo as { dir: string }).dir);
+          return 'Handed over.';
+        },
+      },
+    ],
+    onEvent: (e) => events.push(e),
+  });
+  const first = (dir: string, id: string) => `Your card.\n\nYou are on branch obeya/comma-${id.slice(0, 6)}.\n\nThe demo skill: ${dir}/obeya/${id === THEN ? '8d3c16f9/' : ''}plugin/skills/demo/SKILL.md`;
+
+  // recorded: the demo serves the workspace through a link, and keeps one that leads nowhere
+  const a = join(root, 'a');
+  const ws = join(a, 'home', 'workspaces', 'tipjar', THEN.slice(0, 8));
+  gitRepo(ws, { 'calc.js': 'export const tip = 0.15;\n' });
+  const fake = new FakeRuntime();
+  const then: string[] = [];
+  const started = headRead();
+  recordingRuntime(fake, rec, join(a, 'home')).start(worker(a, THEN, then), first(a, THEN));
+  await started;
+  mkdirSync(join(demo, 'serve', 'before'), { recursive: true });
+  writeFileSync(join(demo, 'demo.mp4'), 'the video');
+  writeFileSync(join(demo, 'serve', 'before', 'index.html'), 'before');
+  symlinkSync(ws, join(demo, 'serve', 'after'));
+  symlinkSync(join(root, 'gone'), join(demo, 'serve', 'gone'));
+  await fake.last.call('ready_for_review', { summary: 'Done.', demo: { dir: demo } });
+  fake.last.emit({ type: 'idle' });
+
+  // played back: the recording's workspace is gone, its demo with the links is still there
+  rmSync(a, { recursive: true, force: true });
+  const b = join(root, 'b');
+  const today = join(b, 'home', 'workspaces', 'tipjar', NOW.slice(0, 8));
+  gitRepo(today, { 'calc.js': 'export const tip = 0.15;\n' });
+  const now: string[] = [];
+  const events: AgentEvent[] = [];
+  const refused: string[] = [];
+  replayRuntime(rec, { home: join(b, 'home'), log: () => {}, refused: (why) => refused.push(why) }).start(worker(b, NOW, now, events), first(b, NOW));
+  await until(() => events.some((e) => e.type === 'idle'));
+  expect(refused).toEqual([]);
+  expect(now).toEqual([demo]);
+  expect(readFileSync(join(demo, 'demo.mp4'), 'utf8')).toBe('the video');
+  expect(readlinkSync(join(demo, 'serve', 'after'))).toBe(today);
+  expect(readlinkSync(join(demo, 'serve', 'gone'))).toBe(join(root, 'gone'));
+});
+
+test('a demo named by the short id of its card goes where the card of today has it, though a line of the first message differs in more', async () => {
+  const swap = new Swap();
+  swap.learn(
+    `Your card.\n\nYou are on branch obeya/comma-${THEN.slice(0, 6)}.\n\nThe skill: /work/obeya/8d3c16f9/plugin/SKILL.md`,
+    `Your card.\n\nYou are on branch obeya/comma-${NOW.slice(0, 6)}.\n\nThe skill: /tmp/obeya-proof/plugin/SKILL.md`,
+  );
+  expect(swap.text(`/demos/tipjar-comma-${THEN.slice(0, 6)}`)).toBe(`/demos/tipjar-comma-${NOW.slice(0, 6)}`);
+  // texts of another shape still teach nothing
+  swap.learn('card 0a0a0a0a\nand 1b1b1b1b', 'card 2c2c2c2c');
+  expect(swap.text('0a0a0a0a')).toBe('0a0a0a0a');
 });
 
 test('a gap plays back as recorded, what the take cut out of it in a moment; without cuts no gap is long', () => {

@@ -18,6 +18,7 @@
 // pairs them, and what it says and calls is told in today's.
 
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFile, lstat, mkdir, readdir, readlink, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type AgentTool, stepNews, toolSchema } from './runtime';
@@ -375,12 +376,28 @@ export class Swap {
     return this.moves ? text.replace(this.moves, (t) => this.paths.find(([p]) => p === t)![1]) : text;
   }
 
-  /** Pairs what differs between `then` and `now`, when they hold as many volatile tokens. */
+  /**
+   * Pairs what differs between `then` and `now`, when they hold as many volatile tokens; else line by
+   * line, where they hold as many lines (a path to Obeya's own code, with an id then and none now,
+   * teaches nothing, the card's branch on another line still does).
+   */
   learn(then: string | undefined, now: string | undefined) {
     if (!then || !now) return;
-    const a = this.moved(then).match(VOLATILE) ?? [];
+    const moved = this.moved(then);
+    const a = moved.match(VOLATILE) ?? [];
     const b = now.match(VOLATILE) ?? [];
-    if (a.length !== b.length) return;
+    if (a.length === b.length) return this.pair(a, b);
+    const before = moved.split('\n');
+    const after = now.split('\n');
+    if (before.length !== after.length) return;
+    before.forEach((line, i) => {
+      const x = line.match(VOLATILE) ?? [];
+      const y = after[i]!.match(VOLATILE) ?? [];
+      if (x.length === y.length) this.pair(x, y);
+    });
+  }
+
+  private pair(a: string[], b: string[]) {
     a.forEach((x, i) => {
       const y = b[i]!;
       if (x === y || this.tokens.has(x)) return;
@@ -401,6 +418,30 @@ export class Swap {
     if (Array.isArray(value)) return value.map((v) => this.deep(v)) as T;
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.deep(v)])) as T;
     return value;
+  }
+}
+
+/**
+ * The recorded demo `from` into `to`, over what lies there (the demo of the recording itself, or of a
+ * take before): each entry replaces the one of its name, a link included, which points where its
+ * target is now (a demo's link into the workspace of then goes to today's).
+ */
+export async function placeDemo(from: string, to: string, swap: Swap): Promise<void> {
+  const there = await lstat(to).catch(() => undefined);
+  if (there && !there.isDirectory()) await rm(to, { force: true });
+  await mkdir(to, { recursive: true });
+  for (const name of await readdir(from)) {
+    const src = join(from, name);
+    const dest = join(to, name);
+    const kind = await lstat(src);
+    if (kind.isDirectory()) {
+      await placeDemo(src, dest, swap);
+      continue;
+    }
+    // a link is replaced, never written through
+    await rm(dest, { recursive: true, force: true });
+    if (kind.isSymbolicLink()) await symlink(swap.text(await readlink(src)), dest);
+    else await copyFile(src, dest);
   }
 }
 
@@ -630,7 +671,7 @@ function play(rec: Recorded, spec: AgentSpec, p: Player): AgentSession {
     if (!tool) return `the ${rec.start.role ?? 'agent'} has no tool ${e.name} any more`;
     try {
       if (e.head) await commits(e.head);
-      if (e.demo) cpSync(join(p.dir, e.demo.copy), swap.text(e.demo.dir), { recursive: true });
+      if (e.demo) await placeDemo(join(p.dir, e.demo.copy), swap.text(e.demo.dir), swap);
     } catch (error) {
       return `the recorded work of ${e.name} does not go into the workspace: ${messageOf(error)}`;
     }
