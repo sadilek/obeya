@@ -433,7 +433,8 @@ spoken command, a comment) must stay as recorded, since the recorded agents act 
 A session the recording has none for ends each turn at once. Not played back: what an agent leaves
 uncommitted until its next call, files it writes outside its commits and its demo (a looked-up
 answer's files), a folder without git's changes, and the app an agent ran, so the card offers no
-link to it.
+link to it. Its `app_running` still takes the address as recorded: in a playback a port nothing
+listens on counts as the card's app, while one another program holds stays refused.
 
 #### Pauses in every voice
 

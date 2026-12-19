@@ -66,7 +66,8 @@ import { opencodeRuntime, opencodeUsage } from './opencode';
 import { type AgentRuntime, byHarness, endAgentsHere, limitedRuntime, withRest } from './runtime';
 import type { Harness } from '../core/agents';
 import { claim, release, restarting, running, takenOver } from './instance';
-import { recordingRuntime, replayRuntime } from './replay';
+import { listenerOf } from './listeners';
+import { recordingRuntime, replayListener, replayRuntime } from './replay';
 import { findClaude, MachineSetup, updateClaude, updateCodex, welcome } from './machine';
 import { codexRuntime, codexUsage } from './codex';
 import { HarnessLimits } from './limits';
@@ -356,6 +357,8 @@ canvases = await Canvases.start(
     store,
     home,
     runtime: agentRuntime(),
+    // the apps the agents started in the recording do not run in a playback
+    ...(values.replay ? { listener: replayListener(listenerOf) } : {}),
     ...(idleWorkers ? { idleWorkers: true } : {}),
     forge,
     permissionMode: values['permission-mode'] as 'auto',

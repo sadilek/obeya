@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type AgentTool, stepNews, toolSchema } from './runtime';
 import { gitAsync, isAncestor } from './git';
+import type { listenerOf } from './listeners';
 import { messageOf } from '../core/text';
 
 /** What an agent was given of a tool: what the fingerprint of a recording covers. */
@@ -505,6 +506,19 @@ export function replayRuntime(dir: string, o: ReplayOptions): AgentRuntime {
         log(`session ${rec.n} (${rec.start.role ?? 'agent'}) starts with another message than recorded: ${firstDifference(swap.text(rec.start.first ?? ''), firstMessage ?? '')}`);
       return play(rec, spec, { dir, cuts, swap, log, refuse });
     },
+  };
+}
+
+/**
+ * Whose the listener on a port is while the agents are played back, by what `listener` says: the app
+ * an agent started then does not run now (only its events and Obeya's tools are played), so a port
+ * nothing listens on counts as the card's, as it did in the recording. A port another program
+ * holds stays another's.
+ */
+export function replayListener(listener: typeof listenerOf): typeof listenerOf {
+  return async (workspace, card, port) => {
+    const l = await listener(workspace, card, port);
+    return l.state === 'none' ? { state: 'own' } : l;
   };
 }
 

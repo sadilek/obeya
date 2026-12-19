@@ -3,11 +3,15 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { CUT_MS, GAP_MS, paced, readRecording, recordingRuntime, replayRuntime, Swap } from './replay';
+import { generic } from '../adapters/generic';
+import { CardApps } from './card-app';
+import type { Listener } from './listeners';
+import { CUT_MS, GAP_MS, paced, readRecording, recordingRuntime, replayListener, replayRuntime, Swap } from './replay';
 import type { AgentEvent, AgentSpec, AgentTool } from './runtime';
 import { onStart } from './spawn';
 import { commit, FakeRuntime, gitRepo, identify, until } from './testing';
 import { git } from './git';
+import type { WorkerOptions } from './worker-options';
 
 const THEN = '3f2a9c4e-1b7d-4e8a-9c3f-5d6e7f8a9b0c';
 const NOW = 'b81c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e';
@@ -434,4 +438,51 @@ test("the owner's words a step brought are recorded apart from Obeya's news, and
   await until(() => before.events.some((e) => e.type === 'text'));
   expect(waiting.words).toBeUndefined();
   again.close();
+});
+
+test("an agent's app plays back without running: where nothing listens on its port, it counts as the card's, as recorded", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'replay-'));
+  const rec = join(root, 'rec');
+  const URL = 'http://localhost:5173/';
+  /** A worker in `dir` whose app_running is Obeya's, the listener on the port being `listener`'s; the app it offers goes into `offered`. */
+  const worker = (dir: string, listener: WorkerOptions['listener'], offered: { app?: string }, events: AgentEvent[] = []): AgentSpec => {
+    const cwd = join(dir, 'ws');
+    const board = { row: () => ({ workspace: cwd }), item: () => offered, work: (_: string, w: { app: string | null }) => (offered.app = w.app ?? undefined) };
+    const apps = new CardApps({ board, adapter: generic, listener } as unknown as WorkerOptions, { busy: () => true, sameRun: () => () => true, shut: () => false });
+    return {
+      cwd,
+      role: 'worker',
+      system: 'You build the card.',
+      tools: [{ name: 'app_running', description: 'The app runs.', schema: { url: z.string() }, run: ({ url }) => apps.offer('card', String(url)) }],
+      onEvent: (e) => events.push(e),
+    };
+  };
+  // recorded: the agent started its app, which listened on the port, and named it
+  const fake = new FakeRuntime();
+  const then: { app?: string } = {};
+  recordingRuntime(fake, rec, join(root, 'a', 'home')).start(worker(join(root, 'a'), async () => ({ state: 'own' }), then), 'Build it.');
+  fake.last.emit({ type: 'tool', name: 'Bash', input: { command: 'python3 -m http.server 5173' } });
+  expect(await fake.last.call('app_running', { url: URL })).toStartWith('Recorded');
+  fake.last.emit({ type: 'idle' });
+  expect(then.app).toBe(URL);
+
+  /** Plays the recording back where `now` listens on the port, through the listener of a playback. */
+  const playBack = async (home: string, now: Listener) => {
+    const refused: string[] = [];
+    const offered: { app?: string } = {};
+    const events: AgentEvent[] = [];
+    const replay = replayRuntime(rec, { home: join(root, home, 'home'), refused: (w) => refused.push(w), log: () => {} });
+    replay.start(worker(join(root, home), replayListener(async () => now), offered, events), 'Build it.');
+    await until(() => events.some((e) => e.type === 'idle'));
+    return { refused, offered, events };
+  };
+  // played back: the command that started the app is only an event, so nothing listens on the port; the card offers it as recorded
+  const played = await playBack('b', { state: 'none' });
+  expect(played.refused).toEqual([]);
+  expect(played.events.map((e) => e.type)).toEqual(['tool', 'idle']);
+  expect(played.offered.app).toBe(URL);
+  // a program that holds the port now is still not the card's
+  const taken = await playBack('c', { state: 'other', by: 'postgres (process 42)' });
+  expect(taken.refused[0]).toContain('app_running refuses now what it took in the recording: Not recorded: what listens on port 5173, postgres (process 42)');
+  expect(taken.offered.app).toBeUndefined();
 });
