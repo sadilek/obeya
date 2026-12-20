@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CLOCK, frameDurations, laterLabel, onPaintTime, readClock, videoTime } from './timeline.ts';
+import { CLOCK, cutUnion, frameDurations, laterLabel, onPaintTime, readClock, videoTime } from './timeline.ts';
 
 const frame = (t: number) => ({ file: `f${t}`, t, width: 1440, height: 900 });
 
@@ -10,6 +10,44 @@ describe('the video timeline', () => {
     expect(videoTime(120, 100, cuts)).toBe(10);
     expect(videoTime(150, 100, cuts)).toBe(20);
     expect(videoTime(150, 100, [...cuts, { from: 145, to: 148 }])).toBe(17);
+  });
+
+  test('a cut inside a cut, or two overlapping, takes each second out once', () => {
+    const nested = [{ from: 115, to: 120 }, { from: 110, to: 140 }];
+    expect(videoTime(150, 100, nested)).toBe(20);
+    expect(videoTime(150, 100, [{ from: 110, to: 130 }, { from: 120, to: 140 }])).toBe(20);
+    expect(cutUnion([{ from: 120, to: 140 }, { from: 110, to: 130 }, { from: 145, to: 148 }])).toEqual([
+      { from: 110, to: 140 },
+      { from: 145, to: 148 },
+    ]);
+  });
+
+  test('a cut before the video starts takes nothing from it', () => {
+    expect(videoTime(110, 100, [{ from: 90, to: 95 }])).toBe(10);
+    expect(videoTime(110, 100, [{ from: 95, to: 102 }])).toBe(8);
+  });
+
+  test('frames across nested cuts fill the video as long as narration and chapters run', () => {
+    // a frame every 0.1 s for a minute, with quiet skips nested in a longer one, as a scene whose
+    // helper skips inside the scene's own skip
+    const frames = Array.from({ length: 600 }, (_, i) => frame(100 + i / 10));
+    const cuts = [
+      { from: 115, to: 118 },
+      { from: 112, to: 125 },
+      { from: 131, to: 133 },
+      { from: 130.5, to: 133.2 },
+    ];
+    const held = frameDurations(frames, 100, 160, cuts);
+    const total = videoTime(160, 100, cuts);
+    expect(total).toBeCloseTo(60 - 13 - 2.7, 6);
+    expect(held.reduce((s, h) => s + h.seconds, 0)).toBeCloseTo(total, 2);
+    // the frame painted at 150 s shows where a chapter starting then is placed
+    let at = 0;
+    for (const h of held) {
+      if (h.file === 'f150') break;
+      at += h.seconds;
+    }
+    expect(at).toBeCloseTo(videoTime(150, 100, cuts), 2);
   });
 
   test('a frame is held until the next one, less the cut, and one seen only inside the cut is dropped', () => {

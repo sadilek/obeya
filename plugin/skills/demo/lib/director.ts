@@ -18,7 +18,7 @@ import { answered, frameWidth, now, prioritize, Stillness, startScreencast, stay
 import { type DemoSettings, demoSettingsHere, type NarrationLanguage, silent, subtitleLanguages, withVoice } from './settings.ts';
 import { checkSetup, describeSetup } from './setup.ts';
 import { narrationTrack, readingTimes, sentencesOf, spokenTimes, subtitleTracks } from './subtitles.ts';
-import { type Cut, laterLabel, videoTime } from './timeline.ts';
+import { type Cut, cutBetween, cutUnion, laterLabel, videoTime } from './timeline.ts';
 
 export type { Report } from './assemble.ts';
 
@@ -69,9 +69,11 @@ export class Director {
   readonly #paced: boolean;
   #sceneStart = 0;
   #sceneSpeech = 0;
-  /** Stretches `skip` cut out (two per jump: before and after its fade), and how much of them fell into the current scene. */
+  /**
+   * Stretches `skip` cut out (two per jump: before and after its fade), in order and none
+   * overlapping another: a skip inside a skip cuts its seconds once.
+   */
   readonly cuts: Cut[] = [];
-  #skippedInScene = 0;
 
   // No parameter properties: Node runs this file by type stripping, which does not transform them.
   constructor(page: Page, baseUrl: string, workDir: string, language: NarrationLanguage, paced = true) {
@@ -101,8 +103,9 @@ export class Director {
   async untilSpoken(fraction = 1) {
     if (!this.#paced) return;
     // A cut stops the clock of the video, not of the narration: what was cut is added on.
-    const due = this.#sceneStart + LEAD_SECONDS + this.#sceneSpeech * fraction + this.#skippedInScene;
-    const left = due - now();
+    const t = now();
+    const due = this.#sceneStart + LEAD_SECONDS + this.#sceneSpeech * fraction + cutBetween(this.#sceneStart, t, this.cuts);
+    const left = due - t;
     if (left > 0) await this.wait(left * 1000);
   }
 
@@ -120,9 +123,7 @@ export class Director {
     const from = now();
     if (o.quiet) {
       await fn();
-      const to = now();
-      this.#cut({ from, to });
-      this.#skippedInScene += to - from;
+      this.#cut({ from, to: now() });
       return;
     }
     const done = fn().then(() => true);
@@ -135,7 +136,6 @@ export class Director {
     await done;
     const to = now();
     this.#cut({ from, to: fadeFrom }, { from: cutFrom, to });
-    this.#skippedInScene += fadeFrom - from + to - cutFrom;
     await this.evaluate((l) => window.__demo.timeJump(l), laterLabel(to - from, this.#language));
     await this.wait(1100);
     await this.evaluate(() => window.__demo.whiteIn());
@@ -147,7 +147,7 @@ export class Director {
    * that plays this take's agents back (`--replay`): what was cut goes by in a moment there.
    */
   #cut(...cuts: Cut[]) {
-    this.cuts.push(...cuts);
+    this.cuts.splice(0, this.cuts.length, ...cutUnion([...this.cuts, ...cuts]));
     fs.writeFileSync(path.join(this.workDir, 'cuts.json'), JSON.stringify(this.cuts));
   }
 
@@ -278,7 +278,6 @@ export class Director {
   beginScene(speechSeconds: number) {
     this.#sceneStart = now();
     this.#sceneSpeech = speechSeconds;
-    this.#skippedInScene = 0;
     return this.#sceneStart;
   }
 }
@@ -501,7 +500,9 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
   fs.mkdirSync(framesDir, { recursive: true });
 
   const { browser, ctx, page, d, stillness, scale } = await openPage(r, true);
-  // this take's cuts, none so far (`Director.#cut`): after the login, which may stage a playback of the take before
+  // this take's cuts, none so far (`Director.#cut`): after the login, which may stage a playback of
+  // the take before, and without those of `open`, which is no part of the video
+  d.cuts.length = 0;
   fs.writeFileSync(path.join(work, 'cuts.json'), '[]');
   const cast = await startScreencast(ctx, page, framesDir, viewport, scale, stillness);
   // The take starts once a frame has come: at twice the pixels the first one took seconds, and what
@@ -584,5 +585,5 @@ export async function runDemo(spec: DemoSpec, demoDir: string) {
     outDir, work, list, clips: prepared.clips, marks, total, viewport: r.viewport, sharp: !!spec.sharp,
     title: spec.title, narration: prepared.narration, tracks: prepared.tracks, report: spec.report, language: r.settings.language,
   });
-  if (cuts.length) console.log(`cut ${cuts.length / 2}× (${Math.round(cuts.reduce((s, c) => s + c.to - c.from, 0))} s of waiting)`);
+  if (cuts.length) console.log(`cut ${Math.round(cuts.reduce((s, c) => s + c.to - c.from, 0))} s of waiting`);
 }
