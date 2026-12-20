@@ -291,10 +291,14 @@ def load_audio(path: str) -> np.ndarray:
         direct = load_wav(path)
         if direct is not None:
             return direct
-    pcm = subprocess.run(
-        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
-        capture_output=True,
-    )
+    try:
+        pcm = subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
+            capture_output=True,
+        )
+    except FileNotFoundError:
+        # the system's own words ("[WinError 2] …") do not say which program is missing
+        raise RuntimeError("ffmpeg is not on the PATH, and only 16 kHz mono 16-bit WAV is read without it") from None
     if pcm.returncode != 0 and not pcm.stdout:
         why = pcm.stderr.decode(errors="replace").strip()
         if "End of file" in why or "does not contain any stream" in why:

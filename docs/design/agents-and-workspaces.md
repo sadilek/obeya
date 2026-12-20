@@ -26,6 +26,13 @@ case-insensitive variable names even in copies of the environment: `Path` and `P
 same search path. Where a copy holds several spellings, the one that sorts first counts (`PATH`
 before `Path`), the one a started program gets. Unix environment names remain case sensitive.
 
+Where no ffmpeg is on Windows' search path, Obeya adds the newest one in winget's package directory
+(`%LOCALAPPDATA%\Microsoft\WinGet\Packages\<package>\<version>\bin`) to its own as it starts and
+after an installation: winget links a portable package's programs into its `Links` directory, which
+is on the search path, but not every time, and then neither the speech recognition (which converts
+a demo's narration clips with it to hear them back) nor a worker's render found it, while the
+package was installed (2026-12-20).
+
 A worker is one session per card with streaming input, permission mode `auto`, and the repository's
 Claude Code settings and CLAUDE.md (only once the owner trusted them, see Trusting a repository's
 commands); after a restart it resumes by session id. A project agent is one session per project in

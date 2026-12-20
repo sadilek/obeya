@@ -421,9 +421,12 @@ describe('a voice Obeya holds', () => {
       const first = await render('a', { OBEYA_URL: hears.url.href });
       expect(first.status).toBe(0);
       expect(asked).toEqual(['de:RIFF', 'de:RIFF', 'de:RIFF']);
+      expect(first.stderr).toContain('narration: 3 clips heard back by Obeya');
       expect(JSON.parse(readFileSync(join(dir, 'a', 'tts.json'), 'utf8')).clips.map((c: { timed?: unknown }) => c.timed)).toEqual([[[' Eins', 0.05]], [[' Eins', 0.05]], [[' Eins', 0.05]]]);
       // cached with its clip: the next render asks no more
-      expect((await render('a', { OBEYA_URL: hears.url.href })).status).toBe(0);
+      const again = await render('a', { OBEYA_URL: hears.url.href });
+      expect(again.status).toBe(0);
+      expect(again.stderr).not.toContain('heard back by Obeya');
       expect(asked).toHaveLength(3);
     } finally {
       hears.stop(true);

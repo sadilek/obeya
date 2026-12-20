@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
 import { pcm16Mono16k } from './said';
-import { listenBackend, LocalTranscriber, looping, Sidecar, silence, VoiceIn } from './voice';
+import { lines, listenBackend, LocalTranscriber, looping, Sidecar, silence, VoiceIn } from './voice';
 import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE } from './voice-cloud';
 import { CHECK_CLIP, VoiceSetup } from './voice-setup';
 import { removeDir, silentWav } from './testing';
@@ -222,6 +222,33 @@ test.skipIf(!Bun.which('uv') || !Bun.which('ffmpeg'))('the recognition sidecar e
     const log = await new Response(p.stderr).text();
     expect(log).toContain('voice: 3.0 s');
     expect(log).not.toContain('BrokenPipeError');
+  } finally {
+    await removeDir(dir);
+  }
+}, 60_000);
+
+// a narration clip (Kokoro writes 24 kHz) is converted by ffmpeg, which the system's error names nowhere
+test.skipIf(!Bun.which('uv'))('the recognition sidecar names ffmpeg when a recording needs it and it is not on the PATH', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-sidecar-'));
+  try {
+    writeFileSync(join(dir, 'mlx_whisper.py'), 'def transcribe(audio, **kw):\n    return {"text": "Hallo"}\n');
+    writeFileSync(join(dir, 'clip.wav'), silentWav(1, 24000));
+    const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+    const path = (process.env[key] ?? '').split(delimiter).filter((d) => !Bun.which('ffmpeg', { PATH: d }));
+    const p = Bun.spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py'), '--backend', 'mlx'], {
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'ignore',
+      env: { ...process.env, [key]: path.join(delimiter), PYTHONPATH: dir },
+    });
+    const replies = lines(p.stdout as ReadableStream<Uint8Array>)[Symbol.asyncIterator]();
+    expect((await replies.next()).value).toContain('"ready": true');
+    p.stdin.write(`${JSON.stringify({ id: 1, path: join(dir, 'clip.wav'), languages: ['en'], timed: true })}\n`);
+    p.stdin.flush();
+    const reply = JSON.parse((await replies.next()).value as string) as { error?: string };
+    expect(reply.error).toContain('ffmpeg is not on the PATH');
+    p.stdin.end();
+    await p.exited;
   } finally {
     await removeDir(dir);
   }
