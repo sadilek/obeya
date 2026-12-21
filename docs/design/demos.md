@@ -155,10 +155,7 @@ heard stays with the cached clip, so a render after a visual fix hears nothing a
 cannot be heard back (no Obeya, voice in through a cloud service, which gives no times of words, a
 recognition that fails or takes over 2 minutes) is shared out over its sentences by their length,
 without timestamps, and the render says why once; where it lacks a program (ffmpeg, which converts
-a clip that is not already 16 kHz mono for the recognition), the reason names it. Once ffmpeg is
-installed, by Obeya or by hand, the next clip is heard back without a restart of Obeya: the
-recognition finds no ffmpeg, Obeya reads the PATH afresh and, finding one now, starts the
-recognition anew, which keeps the PATH it was started with. With the voice
+a clip that is not already 16 kHz mono for the recognition), the reason names it. With the voice
 `none` there is no synthesis, no audio track and nothing to install: each sentence stays as long as
 it takes to read in the slowest to read of its tracks' languages (15 characters a second, a wide character as in
 Chinese counting twice, at least 2 s), and `untilSpoken` waits for that, so demo scripts are the same
