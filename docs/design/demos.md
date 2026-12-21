@@ -13,8 +13,8 @@ no Chrome), cuts with ffmpeg and runs under plain Node on macOS, Linux and Windo
 
 No browser a worker starts plays sound through the machine's speakers: the owner heard a
 walkthrough's narration that a worker's own WebKit script had started. The demo's browser and the
-browser skill's are Chromium started with `--mute-audio` (a demo's sound is its narration alone; a
-page's sound is never recorded), and every page of them gets a silent `speechSynthesis`:
+browser skill's are Chromium started with `--mute-audio` (a demo's sound is mixed from clips,
+its narration's and, where asked for, the app's; the browser's output is never recorded), and every page of them gets a silent `speechSynthesis`:
 Chrome's `--mute-audio` leaves the Web Speech API alone, so pages spoke through the system's voice.
 The replacement keeps the API and speaks nothing: utterances queue, fire `start` and, after about as
 long as saying them takes, `end`; `pause`, `resume` and `cancel` fire the spec's events, and a page
@@ -374,6 +374,39 @@ early), and the clip is cut from 0.08 s before the first word to 0.12 s after th
 starts without a wait. A sentence heard otherwise than written is named, to be reworded. A
 `voice.json` beside the clips names the voice and what was heard of each.
 
+#### The app's own sound
+
+A demo in which the app speaks names the app in its script; then what the page plays goes on the
+video's sound track too, both sides of a conversation, with a caption per clip and its speaker
+before it ("Obeya: One moment."). The render does this itself, on every take from that take alone:
+before recording it deletes what the last one left (frames, clips, captions' source), so nothing of
+an earlier take can end up in a later video.
+
+The page reports each clip it plays to the speakers (Web Audio buffers, `<audio>` and `<video>`
+elements with their sound on, in the document or not) with its samples and when it starts, stops,
+is held in the middle and goes on. The clips are placed by those times, less what a cut takes out,
+and levelled one by one to about the narration's loudness. Recording the browser's output instead
+would bring along the machine's load as gaps. What the page generates (oscillators, the browser's
+speech synthesis) or plays into something other than the speakers is left out. The page's
+microphone is a stand-in, a quiet room into which the owner's sentences are played. A clip that cannot be read
+fails the render.
+
+Narration and app never speak at once. The narration waits: a sentence due while the app sounds
+starts a quarter of a second after it, as does the next scene, and a script can hold the narration
+for a whole exchange, the silence between question and answer included. For this the scene's clip is
+split in the longest pause around the sentence's place (recognition's times alone would cut into
+words), and `untilSpoken`, the captions, the words' times and the chapters follow. What waiting
+cannot mend, the app starting in the middle of a sentence, fails the take at the end of its scene
+with the scene, the sentence and both times. The check counts a sentence from its first sound to its
+last, not the silence around it.
+
+A caption is the words of the owner's sentence, those the page gives with a clip, or, without them,
+what Obeya's speech recognition hears. The script can name another wording or a translation by the
+words said, one for all tracks or one per language, and the captions of the last render can be
+written anew alone, since a take with a real model may say something else. In the caption files the
+app's cues carry an identifier (`app-1`), which tells them from the narration's. A silent demo has
+no sound track, and shows the app's words as captions only.
+
 #### Cutting waits
 
 A scene wraps a wait in `d.skip`: the page fades to white, the cut falls while it is white, and it
@@ -480,8 +513,10 @@ The narration and the frames it reads are those of one take: a render that stops
    aside („Teilen“, share), which Qwen3 spoke more reliably than parentheses. A translation that
    drops a scene, an audio tag, a sentence or a paragraph of the summary is refused with what is missing.
 2. The clips are synthesised in that language's voice.
-3. Each scene's narrated stretch is stretched or squeezed to its new clip, so an action timed with
-   `untilSpoken` lands on the same word; leads, gaps and the cuts' flashes keep their length. A scene
+3. Each scene's narrated stretch (or, where the narration waited for the app, each part of it between
+   two waits, the new clip split before the same sentence) is stretched or squeezed to its new clip, so an action timed with
+   `untilSpoken` lands on the same word; what the app says keeps its sound and pace, with its
+   captions translated like the narration; leads, gaps and the cuts' flashes keep their length. A scene
    whose words change length by more than a third is flagged for a look at its stills.
 4. Video, captions, chapters, stills, poster and report are rebuilt in place by the render's own
    code. The new narration's track comes first, and the demo keeps its other tracks (one from
@@ -770,6 +805,12 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
 
 ### Decisions
 
+- **The render puts the app's own sound on the track, and an overlap with the narration fails it**
+  (2026-12-21): a script copied from demo to demo did the mixing after the render, and kept its copy
+  of the first render's video, so after a retake the app's words lay under another take's narration.
+  Rejected: a shared script run after the render, a second step that can still meet the wrong take;
+  a warning in the review table, which is easily passed over; lowering the app's sound under the
+  narration, which leaves two voices at once.
 - **The owner in the app speaks with a fixed Kokoro voice, not the owner's clone** (owner,
   2026-12-18): the narration speaks in the clone already, and the viewer has to tell the narrator
   from the owner in the app; and a voice apart from Obeya's answers in the conversation mode, so

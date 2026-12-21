@@ -122,7 +122,19 @@ export interface Timed {
   speechStart: number;
   sentences: number[];
   words?: number[][];
+  /** How long the narration waited for the app before each sentence, where it did; `words` count without it. */
+  pauses?: number[];
 }
+
+/** A caption of what is said in the app, between the narration's. */
+export interface AppCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** The identifier of the app's cues, by which `narrationCues` tells them from the narration's. */
+const APP_CUE = /^app-\d+$/;
 
 export function vttTime(s: number) {
   const ms = Math.round(s * 1000);
@@ -137,13 +149,17 @@ export function vttTime(s: number) {
  * A track as WebVTT: each sentence of each scene one after the other from its scene's narration on.
  * `spoken`: the track is the narration's own, whose words start where the scene's `words` say: each
  * word after a cue's first gets its start as a timestamp before it, later than the one before and
- * within the cue, as WebVTT asks.
+ * within the cue, as WebVTT asks. `app`: what is said in the app, its cues in between in the order
+ * of their times.
  */
-export function trackVtt(track: Track, scenes: Timed[], spoken = false): string {
-  const vtt = ['WEBVTT', ''];
+export function trackVtt(track: Track, scenes: Timed[], spoken = false, app: AppCue[] = []): string {
+  const cues: (AppCue & { id?: string })[] = app.map((c, i) => ({ ...c, id: `app-${i + 1}` }));
   scenes.forEach((scene, i) => {
     let at = scene.speechStart;
+    let waited = 0;
     (track.scenes[i] ?? []).forEach((text, j) => {
+      waited += scene.pauses?.[j] ?? 0;
+      at += scene.pauses?.[j] ?? 0;
       const seconds = scene.sentences[j] ?? 0;
       const words = wordsOf(text);
       const starts = spoken ? scene.words?.[j] : undefined;
@@ -154,16 +170,19 @@ export function trackVtt(track: Track, scenes: Timed[], spoken = false): string 
           .map((w, k) => {
             if (k === 0) return w;
             // a millisecond kept for each word after it, so the ones heard at the very end stay apart too
-            last = Math.min(at + seconds - 0.001 * (words.length - k), Math.max(last + 0.001, scene.speechStart + starts[k]!));
+            last = Math.min(at + seconds - 0.001 * (words.length - k), Math.max(last + 0.001, scene.speechStart + waited + starts[k]!));
             return `<${vttTime(last)}>${w}`;
           })
           .join(' ');
       }
-      vtt.push(`${vttTime(at)} --> ${vttTime(at + seconds)}`, said, '');
+      // a sentence's time runs to the next one's first word: where the app speaks before that, to there
+      const next = Math.min(...app.map((c) => c.start).filter((t) => t > at + seconds / 2));
+      cues.push({ start: at, end: Math.min(at + seconds, next), text: said });
       at += seconds;
     });
   });
-  return vtt.join('\n');
+  if (app.length) cues.sort((a, b) => a.start - b.start);
+  return ['WEBVTT', '', ...cues.flatMap((c) => [...(c.id ? [c.id] : []), `${vttTime(c.start)} --> ${vttTime(c.end)}`, c.text, ''])].join('\n');
 }
 
 /** A cue's text without its tags: the words as they read, the timestamps of the words left out. */
@@ -171,6 +190,8 @@ export const cueText = (text: string) => text.replace(/<[^>]*>/g, '');
 
 /** A cue of a WebVTT file: from, to (seconds) and its text. */
 export interface Cue {
+  /** Its identifier, where it has one. */
+  id?: string;
   start: number;
   end: number;
   text: string;
@@ -184,9 +205,13 @@ export function cuesOf(vtt: string): Cue[] {
     .split(/\n\s*\n/)
     .flatMap((block) => {
       const c = /^(\d+):(\d{2}):(\d{2})\.(\d{3}) --> (\d+):(\d{2}):(\d{2})\.(\d{3})[^\n]*\n([\s\S]*)$/m.exec(block.trim());
-      return c ? [{ start: time(c[1]!, c[2]!, c[3]!, c[4]!), end: time(c[5]!, c[6]!, c[7]!, c[8]!), text: cueText(c[9]!).trim() }] : [];
+      const id = c && block.trim().slice(0, c.index).trim();
+      return c ? [{ ...(id ? { id } : {}), start: time(c[1]!, c[2]!, c[3]!, c[4]!), end: time(c[5]!, c[6]!, c[7]!, c[8]!), text: cueText(c[9]!).trim() }] : [];
     });
 }
+
+/** The cues of a captions file that the narration has, without those of what is said in the app. */
+export const narrationCues = (vtt: string): Cue[] => cuesOf(vtt).filter((c) => !c.id || !APP_CUE.test(c.id));
 
 /** The file of a track's captions. */
 export const trackFile = (language: string) => `captions.${language}.vtt`;
@@ -201,8 +226,8 @@ const LISTED = /^\uFEFF?WEBVTT[ \t]+-[ \t]+subtitles:[ \t]*([^\r\n]*)/;
  * The narration's captions as `captions.vtt` holds them: `trackVtt` with the words' times, whose first line names the
  * languages of the demo's tracks in their order (`WEBVTT - subtitles: de fr`), or `none`.
  */
-export function narrationVtt(narration: Track, scenes: Timed[], tracks: string[]): string {
-  return trackVtt(narration, scenes, true).replace(/^WEBVTT/, `WEBVTT - subtitles: ${tracks.length ? tracks.join(' ') : 'none'}`);
+export function narrationVtt(narration: Track, scenes: Timed[], tracks: string[], app: AppCue[] = []): string {
+  return trackVtt(narration, scenes, true, app).replace(/^WEBVTT/, `WEBVTT - subtitles: ${tracks.length ? tracks.join(' ') : 'none'}`);
 }
 
 /** The languages of a demo's tracks, in order, as its `captions.vtt` names them; undefined for one from before, which names none and is its only track. */

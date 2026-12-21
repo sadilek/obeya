@@ -12,7 +12,8 @@
 // recorded stays in `.work/revoice/original/`, which every later run reads from. The demo keeps
 // the caption tracks it had, on the new clips' times: a track in the new narration's language takes
 // its sentences, every other keeps its own, a cue per sentence as well. A silent demo (no voice) can
-// be voiced this way too.
+// be voiced this way too. What the app itself says in it (`app-sound.ts`) stays as recorded, as the
+// screen does, with its captions translated; narration that waited for the app waits again.
 //
 // Plain Node with type stripping, like the director.
 
@@ -20,12 +21,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMain } from '../../../lib/process.ts';
-import { assemble, frameListText, framesOf, type Held, holdRenderLock, type Mark, paragraphs, type Report } from './assemble.ts';
+import { captionOf, overlaps, type Sentence, sentenceBounds, sounding, soundNames } from './app-sound.ts';
+import { ASSEMBLED, type Assembled, assemble, frameListText, framesOf, type Held, holdRenderLock, type Mark, paragraphs, type Report, runsOf } from './assemble.ts';
 import { LANGUAGE_NAMES, LANGUAGES, type Language } from './locale.ts';
 import { type Clip, synthesize } from './narration.ts';
+import { readWav } from './owner-voice.ts';
 import { inLanguage, readDemoSettings, silent, withVoice } from './settings.ts';
 import { checkSetup, describeSetup } from './setup.ts';
-import { cuesOf, listedTracks, sentencesOf, spokenTimes, type Track, trackFile, trackLanguage } from './subtitles.ts';
+import { cuesOf, listedTracks, narrationCues, sentencesOf, spokenTimes, type Track, trackFile, trackLanguage } from './subtitles.ts';
 import { AUDIO_TAG } from './timeline.ts';
 
 /** What a demo says, in one language: what is translated. */
@@ -34,6 +37,8 @@ export interface Words {
   title: string;
   /** Per scene, in order: its chapter title and its narration, audio tags and all. */
   scenes: { title: string; say: string }[];
+  /** What is said in the app, clip by clip, as captioned; absent where the app does not speak. */
+  app?: string[];
   report: Report;
 }
 
@@ -114,6 +119,8 @@ export function translationProblems(source: Words, t: Partial<Words>, from?: str
     else if (count(s.say, to) !== count(source.scenes[i]!.say, from))
       problems.push(`scene ${i + 1}: ${count(source.scenes[i]!.say, from)} sentences expected, ${count(s.say, to)} given (one per sentence of the source: each is a caption, shown at the same time as in the other languages)`);
   });
+  const said = source.app?.length ?? 0;
+  if ((t.app?.length ?? 0) !== said || t.app?.some((x) => !x?.trim())) problems.push(`app: ${said} captions expected, ${t.app?.filter((x) => x?.trim()).length ?? 0} given`);
   const r = t.report;
   if (!r?.summary?.trim()) problems.push('report.summary is empty');
   else if (paragraphs(r.summary).length !== paragraphs(source.report.summary).length)
@@ -170,16 +177,21 @@ export async function revoice(dir: string, language: string | undefined) {
     fs.rmSync(original, { recursive: true, force: true });
     fs.mkdirSync(original, { recursive: true });
     for (const f of [...RENDERED, ...fs.readdirSync(dir).filter((f) => trackLanguage(f))]) if (fs.existsSync(path.join(dir, f))) fs.copyFileSync(path.join(dir, f), path.join(original, f));
+    if (fs.existsSync(path.join(work, ASSEMBLED))) fs.copyFileSync(path.join(work, ASSEMBLED), path.join(original, ASSEMBLED));
     fs.copyFileSync(list, keptList);
   }
+  // of a render since 2026-12-21: where its narration waited for the app, and what the app says
+  const made = fs.existsSync(path.join(original, ASSEMBLED)) ? (JSON.parse(read(path.join(original, ASSEMBLED))) as Assembled) : undefined;
+  const { sound } = made ?? {};
   const chapters = cuesOf(read(path.join(original, 'chapters.vtt')));
   const jobs = JSON.parse(read(path.join(work, 'jobs.json'))) as { text: string }[];
   if (chapters.length !== jobs.length) throw new Error(`the render does not add up: ${jobs.length} scenes in .work/jobs.json, ${chapters.length} chapters`);
   const says = jobs.map((j) => j.text);
-  const sceneCues = cuesByScene(cuesOf(read(path.join(original, 'captions.vtt'))), says, page.language);
+  const sceneCues = cuesByScene(narrationCues(read(path.join(original, 'captions.vtt'))), says, page.language);
   // each scene's narrated stretch: from its first sentence's cue to its last's
   const captions = sceneCues.map((c, i) => (c.length ? { start: c[0]!.start, end: c.at(-1)!.end } : { start: chapters[i]!.start, end: chapters[i]!.start }));
-  const source: Words = { title: page.title, scenes: jobs.map((j, i) => ({ title: chapters[i]!.text, say: j.text })), report: page.report };
+  const app = sound?.said.map((s) => captionOf(s, sound.spec, page.language ?? made!.narration.language));
+  const source: Words = { title: page.title, scenes: jobs.map((j, i) => ({ title: chapters[i]!.text, say: j.text })), ...(app?.length ? { app } : {}), report: page.report };
   fs.writeFileSync(path.join(here, 'source.json'), `${JSON.stringify({ language: page.language, ...source }, null, 2)}\n`);
 
   const file = path.join(here, `${to}.json`);
@@ -198,31 +210,69 @@ export async function revoice(dir: string, language: string | undefined) {
   if (setup.items.some((i) => i.state === 'missing')) throw new Error(`cannot re-voice yet:\n${describeSetup(setup)}`);
   const clips: Clip[] = synthesize(words.scenes.map((s) => s.say), here, settings);
 
-  // Each scene's narrated stretch takes as long as its new clip; lead, gaps, what follows the words and the cuts' flashes stay as recorded.
-  const stretches = captions.map((c, i) => ({ from: c.start, to: c.end, ratio: clips[i]!.seconds / Math.max(0.1, c.end - c.start) }));
-  const at = stretched(stretches);
+  const narration: Track = { language: to, scenes: words.scenes.map((s) => sentencesOf(s.say, to)) };
+  // Each narrated stretch takes as long as in the new clip; lead, gaps, what follows the words and the cuts' flashes stay as recorded.
+  // A scene's narration is one stretch, or one between each two waits for the app: the new clip is split before the same sentences.
+  const spoken = captions.map((c, i) => {
+    const { seconds, timed, file } = clips[i]!;
+    const times = spokenTimes(seconds, narration.scenes[i]!, timed);
+    const mark = made?.marks[i];
+    const runs = runsOf(mark?.pauses ? mark : { speechStart: c.start, speechEnd: c.end, sentences: [] });
+    const bounds = runs.length > 1 ? sentenceBounds(readWav(file), times.sentences, !!timed?.length) : [0, seconds];
+    const stretches = runs.map((r) => {
+      const length = runs.length > 1 ? bounds[r.last + 1]! - bounds[r.first]! : seconds;
+      return { from: r.at, to: r.at + r.to - r.from, ratio: length / Math.max(0.1, r.to - r.from) };
+    });
+    return { times, runs, bounds, stretches };
+  });
+  const at = stretched(spoken.flatMap((s) => s.stretches));
   const frames = framesOf(read(list));
   const total = frames.reduce((t, f) => t + (f.seconds ?? 0), 0);
   const newList = path.join(here, 'frames.txt');
   fs.writeFileSync(newList, frameListText(retimed(frames, at), work, here));
   // the new narration's sentences on its clips' times as heard back; every track keeps a cue per sentence on the same times
-  const narration: Track = { language: to, scenes: words.scenes.map((s) => sentencesOf(s.say, to)) };
-  const marks: Mark[] = captions.map((c, i) => ({
-    title: words.scenes[i]!.title,
-    start: at(chapters[i]!.start),
-    speechStart: at(c.start),
-    speechEnd: at(c.start) + clips[i]!.seconds,
-    ...spokenTimes(clips[i]!.seconds, narration.scenes[i]!, clips[i]!.timed),
-  }));
+  const marks: Mark[] = captions.map((c, i) => {
+    const { times, runs, bounds } = spoken[i]!;
+    const starts = runs.map((r) => at(r.at));
+    const lengthTo = (k: number) => bounds[runs[k]!.last + 1]! - bounds[runs[k]!.first]!;
+    const mark = { title: words.scenes[i]!.title, start: at(chapters[i]!.start), speechStart: starts[0]!, speechEnd: starts.at(-1)! + (runs.length > 1 ? lengthTo(runs.length - 1) : clips[i]!.seconds), ...times };
+    if (runs.length === 1) return { ...mark, speechStart: at(c.start), speechEnd: at(c.start) + clips[i]!.seconds };
+    const pauses = times.sentences.map((_, j) => {
+      const k = runs.findIndex((r) => r.first === j);
+      return k > 0 ? starts[k]! - starts[k - 1]! - lengthTo(k - 1) : 0;
+    });
+    return { ...mark, pauses, bounds };
+  });
+  const said = sound?.said.map((s, i) => ({ ...s, file: path.join(work, 'sound', path.basename(s.file)), text: s.text ?? `clip ${i + 1}`, pieces: s.pieces.map((p) => ({ ...p, at: at(p.at) })) }));
+  if (sound && said) {
+    const sentences: Sentence[] = marks.flatMap((m, i) => {
+      const pcm = readWav(clips[i]!.file);
+      return runsOf(m).flatMap((r) => {
+        const heard = sounding(pcm, r.from, r.to);
+        return heard ? [{ scene: i + 1, title: m.title, text: narration.scenes[i]!.slice(r.first, r.last + 1).join(' '), from: r.at + heard.from - r.from, to: r.at + heard.to - r.from }] : [];
+      });
+    });
+    const clash = overlaps(sentences, said, soundNames(sound.spec, to));
+    if (clash) throw new Error(clash);
+  }
   const { viewport, sharp } = renderOf(path.join(original, 'demo.mp4'));
-  assemble({ outDir: dir, work: here, list: newList, clips, marks, total: at(total), viewport, sharp, title: words.title, narration, tracks: keptTracks(original, page.language, says, narration), report: words.report, language: to });
+  assemble({ outDir: dir, work: here, list: newList, clips, marks, total: at(total), viewport, sharp, title: words.title, narration, tracks: keptTracks(original, page.language, says, narration), report: words.report, language: to,
+    ...(sound && said ? { sound: { said, spec: { ...sound.spec, captions: translated(sound, said.map((s) => s.text), made!, words.app ?? [], to) } } } : {}) });
 
   console.log(`\nre-voiced in ${LANGUAGE_NAMES[to]}; the narration per scene:`);
-  stretches.forEach((s, i) => {
+  spoken.forEach(({ stretches }, i) => {
+    const [before, after] = [stretches.reduce((t, x) => t + x.to - x.from, 0), clips[i]!.seconds];
+    const s = { ratio: after / Math.max(0.1, before), before };
     const pace = Math.abs(s.ratio - 1) > PACE_WARN ? `  ← its picture runs ${s.ratio > 1 ? 'slower' : 'faster'}: check its stills` : '';
-    console.log(`  ${String(i + 1).padStart(2)}  ${(s.to - s.from).toFixed(1).padStart(5)} s → ${clips[i]!.seconds.toFixed(1).padStart(5)} s (×${s.ratio.toFixed(2)})${pace}`);
+    console.log(`  ${String(i + 1).padStart(2)}  ${s.before.toFixed(1).padStart(5)} s → ${clips[i]!.seconds.toFixed(1).padStart(5)} s (×${s.ratio.toFixed(2)})${pace}`);
   });
   console.log(`the demo as recorded: ${original}`);
+}
+
+/** The captions of what is said in the app (`texts`, clip by clip): as recorded in each track the demo had, and in `to` as `given`. */
+function translated(sound: NonNullable<Assembled['sound']>, texts: string[], made: Assembled, given: string[], to: string) {
+  const languages = new Set([made.narration.language, ...made.tracks.map((t) => t.language)]);
+  return Object.fromEntries(texts.map((text, i) => [text, { ...Object.fromEntries([...languages].map((l) => [l, captionOf(sound.said[i]!, sound.spec, l)])), [to]: given[i]! }]));
 }
 
 /**
@@ -236,7 +286,7 @@ export function keptTracks(original: string, from: string | undefined, says: str
   if (!listed) return [narration];
   return [narration, ...listed.filter((language) => language !== narration.language).map((language) => {
     if (language === from) return { language, scenes: says.map((say) => sentencesOf(say, from)) };
-    return { language, scenes: cuesByScene(cuesOf(read(path.join(original, trackFile(language)))), says, from).map((cues) => cues.map((c) => c.text)) };
+    return { language, scenes: cuesByScene(narrationCues(read(path.join(original, trackFile(language)))), says, from).map((cues) => cues.map((c) => c.text)) };
   })];
 }
 
@@ -250,6 +300,7 @@ function translationBrief(dir: string, file: string, to: Language) {
     `- say: written as it should sound in ${name}, in the same person; its audio tags ([short pause] …) stay where they stand, and it has as many sentences as the source's, each a caption.`,
     `- The screen keeps its language: quote a label as it appears on screen, with its meaning in ${name} after it: in a say as an aside („Teilen“, share, …), which the voice speaks more reliably than parentheses; elsewhere „Teilen“ (Share).`,
     `  ${path.join(dir, 'review')} holds a still from the middle and the end of each scene, to read the labels from.`,
+    '- app (where there is one): the captions of what is said in the app itself, clip by clip; its sound stays as recorded.',
     '- report and title: the report page; meta: its keys and values, branch names and commits as they are.',
   ].join('\n');
 }

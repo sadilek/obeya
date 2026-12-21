@@ -165,6 +165,7 @@ page is dimmed; a ring on a hidden element or on one the scene rings already fai
 saying why), `untilSpoken(fraction)` to time an action to the narration,
 `pdfFrom(button, name)` (PDF from a new-tab button → PNG pages; needs `pdftoppm` from poppler),
 `showImage(png, top, caption)`, `panImage(top)`, `hideImage`, `skip(fn, { quiet? })` (see above),
+`ownerSays`, `interlude` and `untilQuiet` where the app speaks (below),
 `wait`, `evaluate(fn, arg?)` (`page.evaluate` that fails once the page has not answered for 20 s),
 and `d.page` for raw Playwright. Keep the recording on the app's own pages: other material (a
 results page, a report) goes on screen with `showImage`, since a `goto` to another origin and back
@@ -178,6 +179,29 @@ heard of each line. The voice is a fixed male Kokoro voice, another than the nar
 the app's own answers, so a viewer tells narrator, owner and app apart. A line it reports heard
 otherwise is reworded: the app hears it the same way. Clips are cached, so it runs on every take.
 
+Where the app itself speaks (a conversation, a read-out), the spec says so with
+`sound: { app: 'Obeya' }`, the app's name before its captions. The director then records what the
+page plays through Web Audio, `<audio>` and `<video>`, gives it a stand-in for a microphone, and the
+render puts both sides on the sound track, with a caption per clip:
+
+- `await d.ownerSays(voice.ask)` speaks a line of `ownerLines` into the microphone, to its end.
+- `await d.interlude(async () => { … })` holds the narration while the app speaks: the sentence being
+  said ends first, and the next one starts once `fn` is done and the app has said everything. An
+  exchange goes in there whole, the owner's line and the wait for the end of the answer, since
+  nothing sounds while the app thinks.
+- `await d.untilQuiet()` waits until nothing has sounded for a moment.
+- Without an `interlude`, a sentence that comes due while the app sounds waits for it, and so do
+  `untilSpoken` and the next scene. Where the app starts in the middle of a sentence, the render
+  fails and names the scene, the sentence and both times: move what makes the app speak.
+- What sounds before the first scene or inside a `d.skip` (a greeting) is not in the video; wait for
+  its end there with `untilQuiet`.
+- The render lists what is said with its times. A caption is the owner's line, the words the page
+  gave (`window.__sound.says(<WAV as base64, or address>, <text>)`, before the clip plays), or what
+  Obeya's speech recognition heard. Another wording, or a translation where the app speaks another
+  language than the captions, goes into `sound.captions`, by the words said (one text, or one per
+  language: `{ 'Was wartet?': 'Was wartet? (What is waiting?)' }`); `node demo.ts --captions` then
+  writes the captions of the last render anew, without another take.
+
 ## 5. Render
 
 ```bash
@@ -185,6 +209,7 @@ cd <demos>/<repo-dir>-<slug> && node demo.ts --narration       # only the narrat
 cd <demos>/<repo-dir>-<slug> && node demo.ts --dry              # only the scenes, no video
 cd <demos>/<repo-dir>-<slug> && node demo.ts                    # the voice of the settings
 cd <demos>/<repo-dir>-<slug> && DEMO_VOICE=say node demo.ts     # another voice, into say/
+cd <demos>/<repo-dir>-<slug> && node demo.ts --captions         # only the captions of what the app says
 ```
 
 Start the narration as soon as the `say` texts are written, while you still script the scenes

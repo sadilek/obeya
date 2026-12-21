@@ -8,11 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { runBackgroundSync } from '../../../lib/priority.ts';
 import { holdPidLock } from '../../../lib/process.ts';
+import { captionOf, type Said, soundNames, type SoundSpec } from './app-sound.ts';
 import { languageName, preferredTrack } from './locale.ts';
 import { type Clip, heardNotes, printHeard } from './narration.ts';
 import type { NarrationLanguage } from './settings.ts';
 import { crfFor, tvRange } from './range.ts';
-import { narrationVtt, type Track, trackFile, trackLanguage, trackVtt, vttTime } from './subtitles.ts';
+import { type AppCue, narrationVtt, type Track, trackFile, trackLanguage, trackVtt, vttTime } from './subtitles.ts';
 import { CLOCK, type Cut, type Frame, frameDurations, mmss } from './timeline.ts';
 
 export interface Report {
@@ -102,7 +103,46 @@ export interface Mark {
   speechEnd: number;
   sentences: number[];
   words?: number[][];
+  /**
+   * Where the narration waited for the app: how long before each sentence, and where the clip is split
+   * for it (its start, each further sentence, its end). Absent where the clip plays in one go.
+   */
+  pauses?: number[];
+  bounds?: number[];
 }
+
+/** A stretch of a scene's clip played in one go: which of its sentences (`first` to `last`), which seconds of it, and where in the video. */
+export interface Run {
+  first: number;
+  last: number;
+  from: number;
+  to: number;
+  at: number;
+}
+
+/** The runs a scene's clip is played in: all of it, or what lies between two waits. */
+export function runsOf(m: Pick<Mark, 'speechStart' | 'speechEnd' | 'sentences' | 'pauses' | 'bounds'>): Run[] {
+  if (!m.pauses || !m.bounds) return [{ first: 0, last: Math.max(0, m.sentences.length - 1), from: 0, to: m.speechEnd - m.speechStart, at: m.speechStart }];
+  const runs: Run[] = [];
+  let waited = 0;
+  m.pauses.forEach((pause, i) => {
+    const [from, to] = [m.bounds![i]!, m.bounds![i + 1]!];
+    waited += pause;
+    if (i && pause <= 0.001) Object.assign(runs.at(-1)!, { last: i, to });
+    else runs.push({ first: i, last: i, from, to, at: m.speechStart + from + waited });
+  });
+  return runs;
+}
+
+/** The app's own sound in a take: what is said in it, and how the spec names and captions it. */
+export interface TakeSound {
+  said: Said[];
+  spec: SoundSpec;
+}
+
+/** What `demo.mp4` was made from, as far as its captions go, in the demo's work directory: `--captions` and re-voicing read it. */
+export const ASSEMBLED = 'assembled.json';
+export interface Assembled extends Pick<Take, 'marks' | 'narration' | 'tracks' | 'sound'> {}
 
 /** What a take is made into: its frames (`list`, an ffconcat list), its clips and where each scene and clip sits. */
 export interface Take {
@@ -114,6 +154,8 @@ export interface Take {
   /** The narration's clips; none for a silent demo, which gets no audio track. */
   clips?: Clip[];
   marks: Mark[];
+  /** What the app and the owner say in it, for a demo in which the app speaks. */
+  sound?: TakeSound;
   /** The video's length, in seconds. */
   total: number;
   viewport: { width: number; height: number };
@@ -131,22 +173,34 @@ export interface Take {
 /**
  * Makes the take into `demo.mp4` with its narration (none for a silent demo), a caption file per
  * track and `captions.vtt` (the narration's, naming the tracks: `narrationVtt`), `chapters.vtt`, a
- * still from the middle and the end of each scene, the poster and the report page; prints the review table.
+ * still from the middle and the end of each scene, the poster and the report page; prints the review
+ * table and what is said in the app.
  */
-export function assemble({ outDir, work, list, clips, marks, total, viewport, sharp, title, narration: spoken, tracks, report, language }: Take) {
+export function assemble({ outDir, work, list, clips, marks, total, viewport, sharp, title, narration: spoken, tracks, report, language, sound }: Take) {
   const scale = sharp ? 2 : 1;
   /** Where scene `i` ends: where the next starts, or the video does. */
   const sceneEnd = (i: number) => (i + 1 < marks.length ? marks[i + 1]!.start : total);
-  // Narration track: every clip at its scene's offset, levelled once as a whole.
+  // Narration track: every clip at its scene's offset (in parts where it waited for the app), levelled
+  // once as a whole; then what the app and the owner say, levelled clip by clip already. A silent
+  // demo has no sound track, so the app's words stand in its captions alone.
   const narration = path.join(work, 'narration.wav');
   if (clips) {
-    const inputs = clips.flatMap((c) => ['-i', c.file]);
-    const delays = clips.map((_, i) => {
-      const ms = Math.round(marks[i]!.speechStart * 1000);
-      return `[${i}:a]adelay=${ms}:all=1[a${i}]`;
+    const placed = (parts: { file: string; from: number; to: number; at: number; rate?: number }[], first: number, name: string) => ({
+      inputs: parts.flatMap((p) => ['-i', p.file]),
+      filters: parts.map((p, i) => {
+        const pace = p.rate && Math.abs(p.rate - 1) > 0.001 ? `atempo=${p.rate.toFixed(4)},` : '';
+        return `[${first + i}:a]atrim=${p.from.toFixed(4)}:${p.to.toFixed(4)},asetpts=PTS-STARTPTS,${pace}aresample=48000,aformat=channel_layouts=mono,adelay=${Math.round(p.at * 1000)}:all=1[${name}${i}]`;
+      }),
+      names: parts.map((_, i) => `[${name}${i}]`).join(''),
+      count: parts.length,
     });
-    const mix = `${clips.map((_, i) => `[a${i}]`).join('')}amix=inputs=${clips.length}:normalize=0,apad,atrim=0:${total.toFixed(3)},loudnorm=I=-16:TP=-1.5[out]`;
-    run('ffmpeg', ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', [...delays, mix].join(';'), '-map', '[out]', '-ar', '48000', narration]);
+    const spokenParts = placed(clips.flatMap((c, i) => runsOf(marks[i]!).map((r) => ({ file: c.file, from: r.from, to: r.to, at: r.at }))), 0, 'n');
+    const appParts = placed((sound?.said ?? []).flatMap((s) => s.pieces.map((p) => ({ file: s.file, from: p.offset, to: p.offset + p.seconds * p.rate, at: p.at, rate: p.rate }))), spokenParts.count, 'a');
+    const whole = `${spokenParts.names}amix=inputs=${spokenParts.count}:normalize=0,apad,atrim=0:${total.toFixed(3)},loudnorm=I=-16:TP=-1.5`;
+    const mix = appParts.count
+      ? [`${whole},aresample=48000,aformat=channel_layouts=mono[n]`, `[n]${appParts.names}amix=inputs=${appParts.count + 1}:normalize=0:duration=first,alimiter=limit=0.9:level=false[out]`]
+      : [`${whole}[out]`];
+    run('ffmpeg', ['-y', '-loglevel', 'error', ...spokenParts.inputs, ...appParts.inputs, '-filter_complex', [...spokenParts.filters, ...appParts.filters, ...mix].join(';'), '-map', '[out]', '-ar', '48000', narration]);
   }
 
   const video = path.join(outDir, 'demo.mp4');
@@ -167,8 +221,10 @@ export function assemble({ outDir, work, list, clips, marks, total, viewport, sh
 
   // a track of an earlier render in a language no longer among them goes
   for (const f of fs.readdirSync(outDir)) if (trackLanguage(f) && !tracks.some((t) => trackFile(t.language) === f)) fs.rmSync(path.join(outDir, f));
-  for (const t of tracks) fs.writeFileSync(path.join(outDir, trackFile(t.language)), trackVtt(t, marks, t.language === spoken.language));
-  fs.writeFileSync(path.join(outDir, 'captions.vtt'), narrationVtt(spoken, marks, tracks.map((t) => t.language)));
+  const made: Assembled = { marks, narration: spoken, tracks, ...(sound ? { sound } : {}) };
+  writeCaptions(outDir, made);
+  fs.mkdirSync(path.join(outDir, '.work'), { recursive: true });
+  fs.writeFileSync(path.join(outDir, '.work', ASSEMBLED), `${JSON.stringify(made, null, 1)}\n`);
   // The scenes as chapters, for a player outside Obeya (the hero video on obeya.si reads them).
   const chapters = ['WEBVTT', ''];
   marks.forEach((m, i) => chapters.push(`${vttTime(m.start)} --> ${vttTime(sceneEnd(i))}`, m.title, ''));
@@ -192,15 +248,61 @@ export function assemble({ outDir, work, list, clips, marks, total, viewport, sh
   console.log(`\n${Math.round(total)} s video → ${path.join(outDir, 'index.html')}`);
   console.log('\nreview:');
   const heard = heardNotes(clips ?? []);
+  const pieces = (sound?.said ?? []).flatMap((s) => s.pieces);
   marks.forEach((m, i) => {
     const end = sceneEnd(i);
-    const silent = end - m.speechEnd - GAP_SECONDS;
+    // what the app says is no silence, nor is a wait of the narration for it
+    const app = pieces.reduce((t, p) => t + Math.max(0, Math.min(end, p.at + p.seconds) - Math.max(m.speechEnd, p.at)), 0);
+    const silent = end - m.speechEnd - GAP_SECONDS - app;
     const idle = silent > SILENCE_WARN ? `  ← ${Math.round(silent)} s without narration: cut it with d.skip where it only waits, else let the narration say what happens` : '';
     console.log(`  ${String(i + 1).padStart(2)}  ${mmss(m.start)}  ${m.title.padEnd(32).slice(0, 32)}${idle}`.trimEnd());
     for (const line of heard.stumbled[i] ?? []) console.log(`               ${line}`);
   });
   printHeard(heard);
+  if (sound) printSaid(sound, tracks.length ? tracks.map((t) => t.language) : [language]);
   console.log(`stills → ${reviewDir}: NN-mid.jpg (middle of each scene), NN.jpg (its end)`);
+}
+
+/** The demo's caption files: one per track, and `captions.vtt` with the narration, naming the tracks. */
+function writeCaptions(outDir: string, { marks, narration, tracks, sound }: Assembled) {
+  const app = (language: string) => (sound ? appCues(sound, language) : []);
+  for (const t of tracks) fs.writeFileSync(path.join(outDir, trackFile(t.language)), trackVtt(t, marks, t.language === narration.language, app(t.language)));
+  fs.writeFileSync(path.join(outDir, 'captions.vtt'), narrationVtt(narration, marks, tracks.map((t) => t.language), app(narration.language)));
+}
+
+/** A caption per clip of what is said in the app, in `language`, each until the next one at the latest. */
+function appCues({ said, spec }: TakeSound, language: string): AppCue[] {
+  const names = soundNames(spec, language);
+  return said.map((s, i) => {
+    const last = s.pieces.at(-1)!;
+    const next = said[i + 1]?.pieces[0]!.at ?? Infinity;
+    const start = s.pieces[0]!.at;
+    return { start, end: Math.max(start + 0.001, Math.min(last.at + last.seconds, next)), text: `${names[s.who]}: ${captionOf(s, spec, language)}` };
+  });
+}
+
+/** What is said in the app, clip by clip as captioned, to read against the video. */
+function printSaid(sound: TakeSound, languages: string[]) {
+  console.log('said in the app, as captioned (another wording or a translation: `sound.captions` in the spec, then `node demo.ts --captions`):');
+  const cues = languages.map((l) => appCues(sound, l));
+  sound.said.forEach((s, i) => {
+    const notes = [
+      !s.text ? 'its words are unknown: window.__sound.says(…) in the page names them' : s.recognised ? 'as speech recognition heard it' : '',
+      s.cut ? 'part of it is cut out (d.skip): let it end first with d.untilQuiet()' : '',
+    ].filter(Boolean);
+    console.log(`  ${mmss(cues[0]![i]!.start)}  ${[...new Set(cues.map((c) => c[i]!.text))].join(' / ')}${notes.length ? `  ← ${notes.join('; ')}` : ''}`);
+  });
+}
+
+/** `--captions`: the captions of the demo as it was rendered, written anew with `spec`'s captions for what is said in the app. */
+export function recaption(outDir: string, spec: SoundSpec | undefined) {
+  const file = path.join(outDir, '.work', ASSEMBLED);
+  const made = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Assembled) : undefined;
+  if (!made?.sound || !spec) throw new Error(`${outDir} holds no render in which the app speaks (\`sound\` in the spec): nothing to caption anew`);
+  made.sound.spec = spec;
+  writeCaptions(outDir, made);
+  fs.writeFileSync(file, `${JSON.stringify(made, null, 1)}\n`);
+  printSaid(made.sound, made.tracks.length ? made.tracks.map((t) => t.language) : [made.narration.language]);
 }
 
 /** The paragraphs of a report's summary, separated by a blank line. */

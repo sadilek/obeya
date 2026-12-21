@@ -6,19 +6,22 @@
 // A demo file default-exports nothing; it calls `runDemo(spec, import.meta.dirname)` and is run
 // with plain `node demo.ts`. Everything lands in the demo file's directory. `node demo.ts --dry`
 // only plays the scenes against the app, to find a scene that fails before a render does;
-// `node demo.ts --revoice en` narrates the rendered demo anew in another language (`revoice.ts`).
+// `node demo.ts --revoice en` narrates the rendered demo anew in another language (`revoice.ts`);
+// `node demo.ts --captions` writes its captions anew after a change to `sound.captions`.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Browser, Locator, Page } from 'playwright-core';
-import { assemble, frameList, GAP_SECONDS, holdRenderLock, type Mark, type Report, run } from './assemble.ts';
+import { AppSound, hearWords, overlaps, type Sentence, sentenceBounds, sentenceStarts, sounding, type SoundSpec, soundNames, type Span } from './app-sound.ts';
+import { ASSEMBLED, assemble, frameList, GAP_SECONDS, holdRenderLock, type Mark, type Report, recaption, run } from './assemble.ts';
 import { type Clip, heardNotes, printHeard, synthesize, writeJobs } from './narration.ts';
+import { type OwnerLine, readWav } from './owner-voice.ts';
 import { revoice } from './revoice.ts';
 import { answered, frameWidth, now, prioritize, Stillness, startScreencast, stayAwake } from './screencast.ts';
 import { type DemoSettings, demoSettingsHere, type NarrationLanguage, silent, subtitleLanguages, withVoice } from './settings.ts';
 import { checkSetup, describeSetup } from './setup.ts';
 import { narrationTrack, readingTimes, sentencesOf, spokenTimes, subtitleTracks } from './subtitles.ts';
-import { type Cut, cutBetween, cutsKeeping, laterLabel, videoTime } from './timeline.ts';
+import { type Cut, cutsKeeping, laterLabel, videoTime } from './timeline.ts';
 
 export type { Report } from './assemble.ts';
 
@@ -39,6 +42,12 @@ export interface DemoSpec {
    * Retina screen, nearly lossless frames, and gentle compression. About ten times the file size.
    */
   sharp?: boolean;
+  /**
+   * The app speaks in this demo (a conversation, a read-out): what the page plays goes on the video's
+   * sound track with a caption per clip, the narration waits for it, and a take in which the two
+   * speak at once fails. The page's microphone is a stand-in for `Director.ownerSays`.
+   */
+  sound?: SoundSpec;
   /** Runs once in an unrecorded context; its cookies and storage carry into the recording. */
   login?: (page: Page) => Promise<void>;
   /** Brings the recorded page to the opening shot. Not part of the video. */
@@ -49,6 +58,8 @@ export interface DemoSpec {
 
 /** Narration starts this long after its scene, so the eye lands before the voice does. */
 const LEAD_SECONDS = 0.35;
+/** How long `untilSpoken` waits for a narration held without end (`interlude`). */
+const HELD_LIMIT = 200;
 /** A wait shorter than this stays in the video rather than being cut (`Director.skip`). */
 const MIN_CUT_SECONDS = 5;
 /** The viewport of a demo that names none. */
@@ -68,7 +79,12 @@ export class Director {
   /** A dry run (`--dry`) has no narration, so `untilSpoken` does not wait. */
   readonly #paced: boolean;
   #sceneStart = 0;
-  #sceneSpeech = 0;
+  /** Where the scene's clip may be split for the narration to wait (`sentenceBounds`): its start, each further sentence, its end. */
+  #bounds = [0, 0];
+  /** What the page plays (`DemoSpec.sound`). */
+  readonly #sound?: AppSound;
+  /** The stretches in which the script holds the narration (`interlude`), wall clock. */
+  readonly #holds: Span[] = [];
   /**
    * Stretches `skip` cut out (two per jump: before and after its fade), in order and none
    * overlapping another: a skip inside a skip cuts its seconds once, and none cuts into the jump
@@ -81,12 +97,13 @@ export class Director {
   readonly #shown: Cut[] = [];
 
   // No parameter properties: Node runs this file by type stripping, which does not transform them.
-  constructor(page: Page, baseUrl: string, workDir: string, language: NarrationLanguage, paced = true) {
+  constructor(page: Page, baseUrl: string, workDir: string, language: NarrationLanguage, paced = true, sound?: AppSound) {
     this.page = page;
     this.baseUrl = baseUrl;
     this.workDir = workDir;
     this.#language = language;
     this.#paced = paced;
+    this.#sound = sound;
   }
 
   /** `page.evaluate`, failing once the page has not answered for `PAGE_TIMEOUT_SECONDS`. */
@@ -104,14 +121,82 @@ export class Director {
     return this.page.waitForTimeout(ms);
   }
 
-  /** Waits until `fraction` of this scene's narration has been spoken. */
+  /**
+   * Waits until `fraction` of this scene's narration has been spoken. Its sentences wait for the app:
+   * one due while the page speaks (`DemoSpec.sound`) or in an `interlude` starts once that is over.
+   */
   async untilSpoken(fraction = 1) {
     if (!this.#paced) return;
-    // A cut stops the clock of the video, not of the narration: what was cut is added on.
-    const t = now();
-    const due = this.#sceneStart + LEAD_SECONDS + this.#sceneSpeech * fraction + cutBetween(this.#sceneStart, t, this.cuts);
-    const left = due - t;
-    if (left > 0) await this.wait(left * 1000);
+    const clip = this.#bounds.at(-1)! * fraction;
+    for (let held: number | undefined; ; ) {
+      // the narration's clock is the video's: what a cut took out is not in it
+      const t = videoTime(now(), this.#sceneStart, this.cuts);
+      const left = spokenAt(clip, this.#bounds, this.narrated()) - t;
+      if (left <= 0) return;
+      if (left < Infinity) held = undefined;
+      else if (t - (held ??= t) > HELD_LIMIT)
+        throw new Error(`the narration has been held for ${HELD_LIMIT} s: an interlude does not end, or waits itself for narration that comes after it (untilSpoken(${fraction}))`);
+      // what the page plays in the meantime moves the sentences still to come
+      await this.wait(Math.min(left, this.#sound ? 0.1 : Infinity) * 1000);
+    }
+  }
+
+  /** Where the scene's sentences start, in seconds of the video from the scene's start, as far as is known now. */
+  narrated(): number[] {
+    const at = (t: number) => (t === Infinity ? t : videoTime(t, this.#sceneStart, this.cuts));
+    const busy = [...(this.#sound?.spans() ?? []), ...this.#holds].map((s) => ({ from: at(s.from), to: at(s.to) }));
+    return sentenceStarts(this.#bounds.slice(1).map((b, i) => b - this.#bounds[i]!), LEAD_SECONDS, busy);
+  }
+
+  /**
+   * Runs `fn`, in which the app speaks (the owner asks, the app answers), between two sentences of
+   * the narration: the one being said is said to its end first, and the next one starts once `fn` is
+   * done and the app has said everything. The pauses in between, while the app thinks, stay free of
+   * narration too.
+   */
+  async interlude<T>(fn: () => Promise<T>): Promise<T> {
+    const sound = this.#sounds('interlude');
+    if (this.#holds.at(-1)?.to === Infinity) return fn();
+    const hold = { from: now(), to: Infinity };
+    this.#holds.push(hold);
+    try {
+      if (this.#paced) {
+        const starts = this.narrated();
+        const last = starts.findLastIndex((s) => s < Infinity);
+        const over = last < 0 ? 0 : starts[last]! + this.#bounds[last + 1]! - this.#bounds[last]!;
+        const left = over - videoTime(now(), this.#sceneStart, this.cuts);
+        if (left > 0) await this.wait(left * 1000);
+      }
+      const result = await fn();
+      await sound.quiet((ms) => this.wait(ms));
+      return result;
+    } finally {
+      hold.to = now();
+    }
+  }
+
+  /**
+   * Speaks a line as the owner (`ownerLines`) into the app's microphone, to its end; a sentence of the
+   * narration being said is said to its end first. Where the app answers and more narration of the
+   * scene follows, both belong in an `interlude`: between line and answer nothing sounds.
+   */
+  async ownerSays(line: Pick<OwnerLine, 'text' | 'file'>) {
+    const sound = this.#sounds('ownerSays');
+    await this.interlude(async () => {
+      const wav = fs.readFileSync(line.file);
+      const n = sound.line(line.text, wav);
+      await this.page.evaluate(([w, i]) => window.__sound.speak(w, i), [wav.toString('base64'), n] as const);
+    });
+  }
+
+  /** Waits until the app has said everything: nothing has sounded for a moment. */
+  untilQuiet() {
+    return this.#sounds('untilQuiet').quiet((ms) => this.wait(ms));
+  }
+
+  #sounds(helper: string): AppSound {
+    if (!this.#sound) throw new Error(`d.${helper} is for a demo in which the app speaks: name the app in the spec, sound: { app: '…' }`);
+    return this.#sound;
   }
 
   /**
@@ -295,9 +380,11 @@ export class Director {
       .map((f) => path.join(this.workDir, f));
   }
 
-  beginScene(speechSeconds: number) {
+  /** Starts a scene whose clip may be split at `bounds` (`sentenceBounds`): one of `[0, length]` is spoken in one go. */
+  beginScene(bounds: number[]) {
     this.#sceneStart = now();
-    this.#sceneSpeech = speechSeconds;
+    this.#bounds = bounds;
+    this.#holds.length = 0;
     return this.#sceneStart;
   }
 }
@@ -307,7 +394,16 @@ declare global {
     // Defined by overlay.js.
     // biome-ignore lint: the overlay is untyped browser script
     __demo: any;
+    // Defined by app-sound.js, in a demo with `sound`.
+    // biome-ignore lint: untyped browser script
+    __sound: any;
   }
+}
+
+/** When `clip` seconds of a scene's clip have been said, its sentences (split at `bounds`) starting at `starts`. */
+function spokenAt(clip: number, bounds: number[], starts: number[]) {
+  const i = Math.max(0, bounds.slice(1).findIndex((b) => clip <= b + 1e-6));
+  return starts[i]! + clip - bounds[i]!;
 }
 
 async function center(target: Locator) {
@@ -435,15 +531,17 @@ async function openPage({ spec, viewport, work, settings }: Render, paced: boole
   const browser = await launch(viewport, scale);
   const ctx = await newContext(browser, { viewport, storageState, deviceScaleFactor: scale });
   await ctx.addInitScript({ path: path.join(import.meta.dirname, 'overlay.js') });
+  const sound = spec.sound && new AppSound();
+  await sound?.listen(ctx);
   const page = await ctx.newPage();
-  const d = new Director(page, spec.baseUrl, work, settings.language, paced);
+  const d = new Director(page, spec.baseUrl, work, settings.language, paced, sound);
   try {
     await spec.open(d);
   } catch (error) {
     throw await failure('open', page, work, error, stillness);
   }
   await d.evaluate(() => window.__demo.moveTo(window.innerWidth * 0.6, window.innerHeight * 0.55));
-  return { browser, ctx, page, d, stillness, scale };
+  return { browser, ctx, page, d, sound, stillness, scale };
 }
 
 /**
@@ -496,9 +594,10 @@ function prepare({ spec, work, settings }: Render) {
     process.exitCode = 2;
     return undefined;
   }
-  // the frames of the take before go only now, and before the narration that replaces theirs: a
-  // render that stops before recording keeps them for re-voicing, with the narration they were taken with
-  fs.rmSync(path.join(work, 'frames'), { recursive: true, force: true });
+  // all of the take before goes, and only now, before the narration that replaces its own: a render
+  // that stops before recording keeps it for re-voicing, with the narration it was taken with, and one
+  // that stops later leaves nothing of it to be taken for its own
+  for (const f of ['frames', 'frames.txt', 'sound', ASSEMBLED]) fs.rmSync(path.join(work, f), { recursive: true, force: true });
   const { tracks } = subtitles;
   const narration = narrationTrack(source);
   const says = spec.scenes.map((s) => s.say);
@@ -506,20 +605,44 @@ function prepare({ spec, work, settings }: Render) {
   const clips: Clip[] | undefined = silent(settings) ? undefined : synthesize(says, work, settings);
   // each sentence's time: from its first word as the clip was heard back, or as long as it takes to read in the slowest of the subtitles' languages
   const timings = spec.scenes.map((_, i) => (clips ? spokenTimes(clips[i]!.seconds, narration.scenes[i]!, clips[i]!.timed) : { sentences: readingTimes(tracks.map((t) => t.scenes[i]!)) }));
-  return { tracks, narration, clips, timings };
+  return { tracks, narration, clips, scenes: spec.scenes.map((s, i) => spokenScene(s.title, narration.scenes[i]!, timings[i]!, clips?.[i], !!spec.sound)) };
+}
+
+/** A scene's narration as a take needs it: its sentences, how long each is, and where its clip may wait (`bounds`). */
+interface Spoken {
+  title: string;
+  text: string[];
+  timing: { sentences: number[]; words?: number[][] };
+  bounds: number[];
+  /** Where each sentence sounds in the clip, without the silence around it. */
+  sounds: (Span | undefined)[];
+}
+
+/** `waits`: the app speaks in the demo, so the narration may have to wait between any two sentences. */
+function spokenScene(title: string, text: string[], timing: Spoken['timing'], clip: Clip | undefined, waits: boolean): Spoken {
+  const { sentences } = timing;
+  const whole = [0, sentences.reduce((a, b) => a + b, 0)];
+  if (!waits || !sentences.length) return { title, text, timing, bounds: whole, sounds: [] };
+  if (!clip) {
+    // read, not heard: each sentence for as long as its caption stands
+    const bounds = sentences.reduce((at, s) => [...at, at.at(-1)! + s], [0]);
+    return { title, text, timing, bounds, sounds: sentences.map((_, i) => ({ from: bounds[i]!, to: bounds[i + 1]! })) };
+  }
+  const pcm = readWav(clip.file);
+  const bounds = sentenceBounds(pcm, sentences, !!clip.timed?.length);
+  return { title, text, timing, bounds, sounds: sentences.map((_, i) => sounding(pcm, bounds[i]!, bounds[i + 1]!)) };
 }
 
 /**
  * Records the scenes: the frames in `.work/frames`, held as long as the take shows them (`frames.txt`,
  * less what `skip` cut), and where each scene sits in the video.
  */
-async function take(r: Render, timings: { sentences: number[]; words?: number[][] }[]) {
+async function take(r: Render, scenes: Spoken[]) {
   const { spec, viewport, work } = r;
-  const speech = timings.map((t) => t.sentences.reduce((a, b) => a + b, 0));
   const framesDir = path.join(work, 'frames');
   fs.mkdirSync(framesDir, { recursive: true });
 
-  const { browser, ctx, page, d, stillness, scale } = await openPage(r, true);
+  const { browser, ctx, page, d, sound, stillness, scale } = await openPage(r, true);
   // this take's cuts, none so far (`Director.#cut`): after the login, which may stage a playback of
   // the take before, and without those of `open`, which is no part of the video
   d.forgetCuts();
@@ -531,9 +654,12 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
   } catch (error) {
     throw await failure('the start of the take', page, work, error, stillness);
   }
+  // what the app said while it opened is no part of the video, its last words included
+  await sound?.quiet((ms) => d.wait(ms));
   await d.wait(500);
   const t0 = now();
   const marks: Mark[] = [];
+  const sentences: Sentence[] = [];
   for (const [i, scene] of spec.scenes.entries()) {
     let start = 0;
     console.log(sceneName(i, spec));
@@ -542,9 +668,10 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
       // shows as a screencast without frames.
       const played = (async () => {
         await d.clearHighlights();
-        start = d.beginScene(speech[i]!);
+        start = d.beginScene(scenes[i]!.bounds);
         await scene.run?.(d);
         await d.untilSpoken(1);
+        if (sound?.since(start)) await d.untilQuiet();
         await d.wait(GAP_SECONDS * 1000);
       })();
       await Promise.race([played, cast.stalled]);
@@ -553,7 +680,20 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
     }
     // In video time: what `skip` cut out is gone from the scenes after it.
     const at = videoTime(start, t0, d.cuts);
-    marks.push({ title: scene.title, start: at, speechStart: at + LEAD_SECONDS, speechEnd: at + LEAD_SECONDS + speech[i]!, ...timings[i]! });
+    const { bounds, sounds, text, timing } = scenes[i]!;
+    const starts = d.narrated().map((s) => at + s);
+    const pauses = starts.map((s, k) => (k ? s - starts[k - 1]! - (bounds[k]! - bounds[k - 1]!) : 0));
+    marks.push({
+      title: scene.title, start: at, speechStart: starts[0]!, speechEnd: starts.at(-1)! + bounds.at(-1)! - bounds.at(-2)!, ...timing,
+      ...(pauses.some((p) => p > 0.001) ? { pauses, bounds } : {}),
+    });
+    sounds.forEach((s, k) => s && sentences.push({ scene: i + 1, title: scene.title, text: text[k]!, from: starts[k]! + s.from - bounds[k]!, to: starts[k]! + s.to - bounds[k]! }));
+    // at once rather than after the whole take; the frames without their list are no demo to re-voice
+    const clash = sound && overlaps(sentences, sound.placed(t0, now(), d.cuts), soundNames(spec.sound!, r.settings.language));
+    if (clash) {
+      await closeBrowser(browser);
+      throw new Error(clash);
+    }
   }
   const tEnd = now() + 0.8;
   try {
@@ -562,6 +702,8 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
   } catch (error) {
     throw await failure('the end of the take', page, work, error, stillness);
   }
+  // its sound may still be on its way from the page, or from the app
+  const said = await sound?.said(t0, tEnd, d.cuts, path.join(work, 'sound'), (wav) => hearWords(wav, r.settings.language));
   await closeBrowser(browser);
   // restore the director's priority from before the take (below normal under a worker); ffmpeg itself runs with background priority
   await prioritize(null, cast.before);
@@ -572,7 +714,7 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
 
   const list = path.join(work, 'frames.txt');
   frameList(cast.frames, t0, tEnd, d.cuts, list);
-  return { list, marks, total: videoTime(tEnd, t0, d.cuts), cuts: d.cuts };
+  return { list, marks, said, total: videoTime(tEnd, t0, d.cuts), cuts: d.cuts };
 }
 
 export async function runDemo(spec: DemoSpec, demoDir: string) {
@@ -591,6 +733,7 @@ export async function runDemo(spec: DemoSpec, demoDir: string) {
   const work = path.join(outDir, '.work');
   fs.mkdirSync(work, { recursive: true });
   holdRenderLock(work);
+  if (process.argv.includes('--captions')) return recaption(outDir, spec.sound);
   const r: Render = { spec, viewport: spec.viewport ?? DEFAULT_VIEWPORT, work, settings: withVoice(saved, override) };
   if (mode === 'dry') return dryRun(r);
   // Everything the render needs is there before it starts, or it stops with the whole list.
@@ -599,10 +742,11 @@ export async function runDemo(spec: DemoSpec, demoDir: string) {
   if (mode === 'narration') return narrateOnly(r);
   const prepared = prepare(r);
   if (!prepared) return;
-  const { list, marks, total, cuts } = await take(r, prepared.timings);
+  const { list, marks, said, total, cuts } = await take(r, prepared.scenes);
   assemble({
     outDir, work, list, clips: prepared.clips, marks, total, viewport: r.viewport, sharp: !!spec.sharp,
     title: spec.title, narration: prepared.narration, tracks: prepared.tracks, report: spec.report, language: r.settings.language,
+    ...(said && spec.sound ? { sound: { said, spec: spec.sound } } : {}),
   });
   if (cuts.length) console.log(`cut ${Math.round(cuts.reduce((s, c) => s + c.to - c.from, 0))} s of waiting`);
 }
