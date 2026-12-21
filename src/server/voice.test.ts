@@ -235,7 +235,8 @@ test.skipIf(!Bun.which('uv'))('the recognition sidecar names ffmpeg when a recor
     writeFileSync(join(dir, 'clip.wav'), silentWav(1, 24000));
     const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
     const path = (process.env[key] ?? '').split(delimiter).filter((d) => !Bun.which('ffmpeg', { PATH: d }));
-    const p = Bun.spawn(['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py'), '--backend', 'mlx'], {
+    // uv by its path: it may share a directory with ffmpeg (Homebrew's), which leaves the PATH
+    const p = Bun.spawn([Bun.which('uv')!, 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py'), '--backend', 'mlx'], {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'ignore',
