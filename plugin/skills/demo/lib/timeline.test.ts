@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CLOCK, cutUnion, frameDurations, laterLabel, onPaintTime, readClock, videoTime } from './timeline.ts';
+import { CLOCK, cutsKeeping, cutUnion, frameDurations, laterLabel, onPaintTime, readClock, videoTime } from './timeline.ts';
 
 const frame = (t: number) => ({ file: `f${t}`, t, width: 1440, height: 900 });
 
@@ -20,6 +20,18 @@ describe('the video timeline', () => {
       { from: 110, to: 140 },
       { from: 145, to: 148 },
     ]);
+  });
+
+  test("what a jump shows stays, whatever cut spans it", () => {
+    // a scene's skip from 100 to 108, fading 105 to 105.3; a quiet skip inside it from 104 to 107
+    const asked = [{ from: 100, to: 105 }, { from: 105.3, to: 108 }, { from: 104, to: 107 }];
+    expect(cutsKeeping(asked, [{ from: 105, to: 105.3 }])).toEqual([
+      { from: 100, to: 105 },
+      { from: 105.3, to: 108 },
+    ]);
+    // a jump still fading (open-ended) keeps everything after its start until it is through
+    expect(cutsKeeping([{ from: 104, to: 107 }], [{ from: 105, to: Infinity }])).toEqual([{ from: 104, to: 105 }]);
+    expect(cutsKeeping([{ from: 110, to: 112 }], [{ from: 105, to: 105.3 }])).toEqual([{ from: 110, to: 112 }]);
   });
 
   test('a cut before the video starts takes nothing from it', () => {

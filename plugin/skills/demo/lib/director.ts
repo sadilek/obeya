@@ -18,7 +18,7 @@ import { answered, frameWidth, now, prioritize, Stillness, startScreencast, stay
 import { type DemoSettings, demoSettingsHere, type NarrationLanguage, silent, subtitleLanguages, withVoice } from './settings.ts';
 import { checkSetup, describeSetup } from './setup.ts';
 import { narrationTrack, readingTimes, sentencesOf, spokenTimes, subtitleTracks } from './subtitles.ts';
-import { type Cut, cutBetween, cutUnion, laterLabel, videoTime } from './timeline.ts';
+import { type Cut, cutBetween, cutsKeeping, laterLabel, videoTime } from './timeline.ts';
 
 export type { Report } from './assemble.ts';
 
@@ -71,9 +71,14 @@ export class Director {
   #sceneSpeech = 0;
   /**
    * Stretches `skip` cut out (two per jump: before and after its fade), in order and none
-   * overlapping another: a skip inside a skip cuts its seconds once.
+   * overlapping another: a skip inside a skip cuts its seconds once, and none cuts into the jump
+   * of another (`#shown`).
    */
   readonly cuts: Cut[] = [];
+  /** What each `skip` asked to cut, merged into `cuts`. */
+  readonly #asked: Cut[] = [];
+  /** What each jump shows (its fade to white; how much later it is and the fade back): never cut. */
+  readonly #shown: Cut[] = [];
 
   // No parameter properties: Node runs this file by type stripping, which does not transform them.
   constructor(page: Page, baseUrl: string, workDir: string, language: NarrationLanguage, paced = true) {
@@ -129,17 +134,31 @@ export class Director {
     const done = fn().then(() => true);
     if (await Promise.race([done, this.wait(MIN_CUT_SECONDS * 1000).then(() => false)])) return;
     // Long enough: what was waited so far goes without a trace, the rest falls into the white.
-    const fadeFrom = now();
+    // The fade stays in the video, also where a skip inside `fn` (a helper's quiet one) still runs:
+    // open-ended until the fade is through, as that skip may end within it.
+    const fade = { from: now(), to: Infinity };
+    this.#shown.push(fade);
     await this.evaluate(() => window.__demo.whiteOut());
     await this.wait(300);
-    const cutFrom = now();
+    fade.to = now();
     await done;
     const to = now();
-    this.#cut({ from, to: fadeFrom }, { from: cutFrom, to });
+    const back = { from: to, to: Infinity };
+    this.#shown.push(back);
+    this.#cut({ from, to: fade.from }, { from: fade.to, to });
     await this.evaluate((l) => window.__demo.timeJump(l), laterLabel(to - from, this.#language));
     await this.wait(1100);
     await this.evaluate(() => window.__demo.whiteIn());
     await this.wait(450);
+    back.to = now();
+    this.#cut();
+  }
+
+  /** Starts the take's cuts afresh: what `open` cut is no part of the video. */
+  forgetCuts() {
+    this.#asked.length = 0;
+    this.#shown.length = 0;
+    this.#cut();
   }
 
   /**
@@ -147,7 +166,8 @@ export class Director {
    * that plays this take's agents back (`--replay`): what was cut goes by in a moment there.
    */
   #cut(...cuts: Cut[]) {
-    this.cuts.splice(0, this.cuts.length, ...cutUnion([...this.cuts, ...cuts]));
+    this.#asked.push(...cuts);
+    this.cuts.splice(0, this.cuts.length, ...cutsKeeping(this.#asked, this.#shown));
     fs.writeFileSync(path.join(this.workDir, 'cuts.json'), JSON.stringify(this.cuts));
   }
 
@@ -502,8 +522,7 @@ async function take(r: Render, timings: { sentences: number[]; words?: number[][
   const { browser, ctx, page, d, stillness, scale } = await openPage(r, true);
   // this take's cuts, none so far (`Director.#cut`): after the login, which may stage a playback of
   // the take before, and without those of `open`, which is no part of the video
-  d.cuts.length = 0;
-  fs.writeFileSync(path.join(work, 'cuts.json'), '[]');
+  d.forgetCuts();
   const cast = await startScreencast(ctx, page, framesDir, viewport, scale, stillness);
   // The take starts once a frame has come: at twice the pixels the first one took seconds, and what
   // the page showed until then was missing from the video.

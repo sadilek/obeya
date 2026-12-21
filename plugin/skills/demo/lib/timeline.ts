@@ -26,6 +26,23 @@ export function cutUnion(cuts: Cut[]): Cut[] {
   return out;
 }
 
+/**
+ * `cuts` as `cutUnion` makes them, less the stretches in `kept`: what a skip shows of its jump (the
+ * fade to white, how much later it is, the fade back) stays in the video, whatever another skip
+ * cuts. A helper's quiet skip still running inside a scene's skip when that one fades cut across
+ * the fade, and the merged cut jumped hard from the page to white.
+ */
+export function cutsKeeping(cuts: Cut[], kept: Cut[]): Cut[] {
+  let out = cutUnion(cuts);
+  for (const k of kept)
+    out = out.flatMap((c) =>
+      c.to <= k.from || c.from >= k.to
+        ? [c]
+        : [...(c.from < k.from ? [{ from: c.from, to: k.from }] : []), ...(c.to > k.to ? [{ from: k.to, to: c.to }] : [])],
+    );
+  return out;
+}
+
 /** How much of the stretch from `from` to `to` (real time) `cuts` take out, each second once. */
 export function cutBetween(from: number, to: number, cuts: Cut[]) {
   return cutUnion(cuts).reduce((sum, c) => sum + Math.max(0, Math.min(to, c.to) - Math.max(from, c.from)), 0);

@@ -383,9 +383,10 @@ across it, so a skip belongs after the scene's narration, and the next scene say
 after"). The first five seconds of a wait are cut without a trace, only the rest falls into the
 white. A wait that is only the app's latency is cut whole without flash or label (`quiet`). The
 review table flags a scene with more than 5 s without narration. A skip inside another (a helper
-that waits in a quiet skip, called within the scene's own skip) or beside it cuts each second once,
-and one while the demo opens takes nothing from the video. Each take keeps its cuts (wall clock,
-merged where they overlap) in its work directory, for a playback of its agents.
+that waits in a quiet skip, called within the scene's own skip) or beside it cuts each second once
+and never cuts into what a jump shows (its fade to white, the label, the fade back), and one while
+the demo opens takes nothing from the video. Each take keeps its cuts (wall clock, merged where they
+overlap) in its work directory, for a playback of its agents.
 
 #### Agents played back
 
@@ -973,6 +974,11 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   skips took those seconds out twice; the frames there fell away instead of giving the time back, so
   the picture ran 9 s behind narration, captions and chapters by the end of 106 s, and the last
   scene was cut off. The more the machine was loaded, the longer the waits and the larger the drift.
+- **A jump's fade outlasts any cut across it** (2026-12-21): a helper's quiet skip still running
+  when the scene's skip began to fade cut across the fade, and the video jumped hard from the page
+  to white. So what other skips cut stops at each jump's transition. Rejected: letting only the
+  outermost skip cut, the inner ones only waiting: a quiet skip inside a scene's skip too short to
+  cut (under 5 s) lost its cut, and two skips run side by side would pass for nested.
 - **Frames are timed by a clock painted into the page** (2026-10-08): on a busy machine the
   screencast handed frames over 1 to 5 s after they were painted, stamped with the hand-over, so the
   picture trailed the narration.
