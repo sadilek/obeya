@@ -59,7 +59,9 @@ Harnesses, models and effort in Agents and workspaces), with the aliases as "Age
 names them ("Claude Code · Opus"). On the phone, whose conversation is a panel over the card's page,
 the page says it in a line under the card's state, so it shows without opening the conversation;
 the panel says it under its title while it covers the page (a card with a question opens so), not
-while the page shows above it. The line keeps its height while the models' names load.
+while the page shows above it. The line keeps its height while the models' names load. The browser
+keeps the names once heard: the harnesses are asked anew every ten minutes and after a restart of
+Obeya, which takes seconds, and the line would stand empty meanwhile.
 
 Claude login errors offer "Reauthenticate" in the conversation, or, when a failed start's
 explanation above it shows the error, there alone: one error gets one button.

@@ -19,5 +19,14 @@ test("on the phone a card's page names what its agent runs on under the state, a
 
 test('the line keeps its place while the names of the models are on their way, and is empty where no agent runs', () => {
   expect(phone({ ...card, runsOn: { harness: 'codex', model: 'gpt-6.1-sol' } })).toContain('<span class="runs-on">\u00a0</span>');
+  // a name heard before stands at once
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => (k === 'obeya-model-name/codex/gpt-6.1-sol' ? 'GPT-6.1-Sol' : null) } });
+  try {
+    expect(phone({ ...card, runsOn: { harness: 'codex', model: 'gpt-6.1-sol' } })).toContain('>Codex · GPT-6.1-Sol</span>');
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  }
   expect(phone({ ...card, state: 'planned', runsOn: undefined })).toContain('<div class="ph-agent"></div>');
 });

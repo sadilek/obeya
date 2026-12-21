@@ -13,6 +13,7 @@ import { usePoll } from './act';
 import { useAsked } from './asked';
 import { phoneView } from './phone';
 import { onThisMachine } from './reauthenticate';
+import { local, read, write } from './stored';
 import { t } from './strings';
 
 /** The harnesses and the workers' group as last heard, shown at once by the next card while it asks again. */
@@ -528,6 +529,13 @@ export const Check = ({ on }: { on: boolean }) => (
 );
 
 /**
+ * Where this browser keeps the name a harness gave a model: the server asks the harnesses for theirs
+ * anew every ten minutes and after a restart, which takes seconds, and a card opened meanwhile names
+ * its model all the same.
+ */
+const nameKey = (harness: Harness, model: string) => `obeya-model-name/${harness}/${model}`;
+
+/**
  * Beside the conversation's heading (on the phone in `AgentLine`): the harness, model and effort the card's agent session runs on;
  * once the card is started and before that session is there (Obeya checks it, it waits in the queue,
  * its workspace is made ready), what it will run on: the card's choice over the workers' setting. Not on a card whose buttons start its
@@ -547,6 +555,11 @@ export function RunsOn({ item }: { item: Item }) {
     agentsView().then((v) => live && setView(v), () => {});
     return () => void (live = false);
   }, [starting, codex]);
+  const ran = item.runsOn;
+  const listedName = ran && view?.harnesses.find((h) => h.id === ran.harness)?.models.find((m) => m.id === ran.model)?.name;
+  useEffect(() => {
+    if (ran && codex && listedName) write(local, nameKey(ran.harness, ran.model), listedName);
+  }, [listedName, codex]);
   if (among) return null;
   // on another machine than Obeya's: its name; until it has a workspace, the one the owner chose
   const on = item.workspace ?? item.keptIn;
@@ -558,10 +571,11 @@ export function RunsOn({ item }: { item: Item }) {
   const comes = <span className="runs-on">{'\u00a0'}</span>;
   if (item.runsOn) {
     const { harness, model, effort } = item.runsOn;
+    const kept = codex ? read(local, nameKey(harness, model)) : null;
     // not the id first and the name a moment later
-    if (codex && !view) return comes;
-    const listed = view?.harnesses.find((h) => h.id === harness)?.models.find((m) => m.id === model);
-    const name = harness === 'opencode' ? modelLabel(harness, { value: model, ...(listed?.name ? { name: listed.name } : {}) }) : codex ? (listed?.name ?? model) : modelName(model);
+    if (codex && !view && !kept) return comes;
+    const given = listedName ?? kept;
+    const name = harness === 'opencode' ? modelLabel(harness, { value: model, ...(given ? { name: given } : {}) }) : codex ? (given ?? model) : modelName(model);
     return (
       <span className="runs-on" title={where(t.talk.runsOn(t.harnesses[harness], model, effort && efforts[effort]))}>
         {/* Gemini's models carry their harness's name already (Gemini 4 Neon) */}
