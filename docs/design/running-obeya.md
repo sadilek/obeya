@@ -686,7 +686,8 @@ what lay there under that name from an earlier file goes as the new one is taken
   `sameAs` (`card`, `title`, `why`) Obeya holds it for the same as that card, with `overlaps` (the
   same fields) it shares a part with that card.
 - failed: `error`, and `canvases`, each with its `name` and `folders` (its repositories' paths), for
-  the agent to ask its user which canvas is meant and write the file again with `canvas`.
+  the agent to ask its user which canvas is meant and write the file again under the same name
+  with `canvas`; taking a file clears the `done/` and `failed/` ones of its name.
 
 Without `canvas`, the card goes to the canvas whose folders hold `folder`: a repository's checkout,
 its read tree or one of its workspaces, git or not, the closest one where several do, compared

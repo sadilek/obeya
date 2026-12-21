@@ -111,7 +111,7 @@ The file lies outside your working directory, so your tool may ask the user to a
 About five seconds later, look for the file of the same name:
 
 - In \`inbox/done/\`: its \`result\` names the proposed card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there. With \`sameAs\`, Obeya holds it for the same as that card on the canvas (\`sameAs.why\`); with \`overlaps\`, it shares a part with that card. Tell the user that too: they decide on the proposal.
-- In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas, ask the user which canvas the card goes on and write the file again with \`canvas\` set to its name.
+- In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas, ask the user which canvas the card goes on and write the file again under the same name, with \`canvas\` set to its name: Obeya then clears the failed one.
 - In \`inbox/checking/\`: Obeya compares it with the cards on the canvas, which takes up to two minutes. Look again.
 - Still in \`inbox/\`: if Obeya's home has no \`server.json\`, or the process with the \`pid\` named there is not running (\`kill -0 <pid>\`; on Windows \`tasklist /FI "PID eq <pid>"\`), tell the user: "Obeya isn't running. The card will appear the next time it starts." Otherwise look again a few seconds later.
 `;
