@@ -327,7 +327,10 @@
         'position:absolute;inset:0;background:#fff;display:grid;place-items:center;' +
         'color:#57534e;font:600 30px/1.2 system-ui,sans-serif;opacity:0;transition:opacity 250ms ease-in;';
       root.appendChild(veil);
-      requestAnimationFrame(() => (veil.style.opacity = '1'));
+      // Its opacity 0 computed first: set to 1 in the frame that first styled it (a callback of
+      // requestAnimationFrame), the veil had nothing to fade from and the page turned white at once.
+      getComputedStyle(veil).opacity;
+      veil.style.opacity = '1';
     },
     timeJump(label) {
       // A page that reloaded while it was white has lost its veil: it comes back without a fade.
