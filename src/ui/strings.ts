@@ -325,6 +325,10 @@ const de = {
     free: 'kostenlos',
     more: (n: number) => `${n} weitere`,
     none: 'Kein Modell passt.',
+    /** In the menu, under a harness (or alone, before anything is known): its models are still on their way; those of OpenCode on a host; and they did not come. */
+    loading: 'Modelle werden geladen …',
+    loadingOn: (host: string) => `Modelle auf ${host} werden geladen …`,
+    failed: 'Die Modelle ließen sich nicht laden.',
   },
   /** Beside the chip, where a repository's tasks work on several machines: the one this card's agent works on. */
   machinePick: {
@@ -3017,6 +3021,9 @@ const en: Strings = {
     free: 'free',
     more: (n: number) => `${n} more`,
     none: 'No model matches.',
+    loading: 'Loading models …',
+    loadingOn: (host: string) => `Loading the models on ${host} …`,
+    failed: 'The models could not be loaded.',
   },
   machinePick: {
     head: (idea: boolean) => (idea ? 'Where its task is built' : 'Where the agent works'),

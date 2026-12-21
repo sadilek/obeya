@@ -175,7 +175,7 @@ export function agentSetting(home: string, role: AgentRole, fallback: Harness = 
   return { harness, model, effort: chosen.effort ?? preset.effort, ...(instead ? { fallback: instead } : {}) };
 }
 
-/** Each group's setting, with the harnesses this machine has (`Harnesses.view`). */
+/** Each group's setting, with the harnesses this machine has (`Harnesses.now`). */
 export function agentsView(home: string, harnesses: HarnessView[] = [], fallback?: Harness): AgentsView {
   const agents = Object.fromEntries(AGENT_ROLES.map((r) => [r, agentSetting(home, r, fallback)])) as Record<AgentRole, AgentSetting>;
   return { file: join(home, SETTINGS_FILE), agents, harnesses, preset: fallback ?? 'claude', withoutSandbox: machinesWithoutSandbox(home) };

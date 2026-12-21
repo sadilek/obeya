@@ -12,7 +12,7 @@ import { diffLength } from '../core/diff';
 import { parseTagLines, tagLines } from '../core/page-tags';
 import { knownLanguage, LANGUAGES } from '../core/locale';
 import { AccessSection } from './access';
-import { HarnessUpdate, ModelMenu, ModelPicker, onModelLabel } from './agentPick';
+import { HarnessUpdate, ModelMenu, ModelPicker, onModelLabel, usePendingModels } from './agentPick';
 import { api, ApiError, reload, type SiteHow, failText } from './api';
 import { useAct, useLoaded, usePoll } from './act';
 import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, type LeaveChoice, reconciled, restartsAgents, withClones, withoutDeleted } from './configDraft';
@@ -993,11 +993,12 @@ function ToggleSetting({ on, load, save, text }: { on: boolean; load: () => Prom
  */
 function AgentsBlock({ on }: { on: boolean }) {
   const [view, setView] = useLoaded(on, api.agents);
+  usePendingModels(view, setView);
   const { status, busy, act } = useAct();
   if (!view) return null;
   const a = t.config.agents;
   const choose = (role: AgentRole, choice: Parameters<typeof api.saveAgents>[1]) => act(async () => setView(await api.saveAgents(role, choice)));
-  const unready = view.harnesses.filter((h) => !h.ready);
+  const unready = view.harnesses.filter((h) => !h.ready && !h.loading);
   const onOpenCode = AGENT_ROLES.some((r) => view.agents[r].harness === 'opencode' || view.agents[r].fallback?.harness === 'opencode');
   return (
     <>

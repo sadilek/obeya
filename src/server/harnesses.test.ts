@@ -1,5 +1,5 @@
 import { expect, setSystemTime, test } from 'bun:test';
-import type { HarnessHost } from '../core/agents';
+import type { HarnessHost, HarnessModel } from '../core/agents';
 import { aliasesOf, type HostHarness, type ClaudeListed, Harnesses } from './harnesses';
 import { heard, until } from './testing';
 
@@ -43,6 +43,86 @@ test("the configuration's harnesses: Claude Code's aliases, Codex's models witho
   // asked once for a while
   await h.view();
   expect(asked).toBe(1);
+});
+
+test('the menus wait for no harness: one still asked for its models is loading, with the others there to choose from', async () => {
+  let look = (_: { version: string; loggedIn: boolean } | null) => {};
+  let list = (_: HarnessModel[]) => {};
+  let asked = 0;
+  const h = new Harnesses({
+    cwd: '/tmp',
+    claude: async () => ({ version: '2.1.338', loggedIn: true }),
+    codex: () => new Promise((done) => (look = done)),
+    codexModels: () => (asked++, new Promise((done) => (list = done))),
+    gemini: async () => ({ version: '1.5.14', loggedIn: true }),
+    geminiModels: async () => [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+    opencode: async () => null,
+  });
+  // Codex has not even been looked at
+  const looked = h.refresh();
+  const before = await h.now();
+  expect([before[0]!.ready, before[0]!.loading, before[0]!.models.length]).toEqual([true, undefined, 4]);
+  expect(before[1]).toEqual({ id: 'codex', ready: false, models: [], loading: true, pending: true });
+  look({ version: '0.167.0', loggedIn: true });
+  await looked;
+  await heard();
+  const [, codex, gemini] = await h.now();
+  expect(codex).toEqual({ id: 'codex', ready: true, version: '0.167.0', models: [], loading: true, pending: true });
+  expect(gemini).toEqual({ id: 'gemini', ready: true, version: '1.5.14', models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }] });
+  list([{ id: 'gpt-6.1-sol' }]);
+  await heard();
+  expect((await h.now())[1]).toEqual({ id: 'codex', ready: true, version: '0.167.0', models: [{ id: 'gpt-6.1-sol' }] });
+  // ten minutes on, the models heard stay there while they are asked again
+  setSystemTime(new Date(Date.now() + 11 * 60_000));
+  try {
+    h.set({ codex: { version: '0.167.0', loggedIn: true } });
+    const again = (await h.now())[1]!;
+    expect([again.models, again.loading, again.pending, asked]).toEqual([[{ id: 'gpt-6.1-sol' }], undefined, true, 2]);
+    list([{ id: 'gpt-6.2-sol' }]);
+    await heard();
+    expect((await h.now())[1]!.models).toEqual([{ id: 'gpt-6.2-sol' }]);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test('a harness that did not list its models says so, and is asked again a while later', async () => {
+  let asked = 0;
+  const h = new Harnesses({
+    cwd: '/tmp',
+    codexModels: async () => {
+      if (!asked++) throw new Error('no network');
+      return [{ id: 'gpt-6.1-sol' }];
+    },
+  });
+  h.set({ codex: { version: '0.167.0', loggedIn: true } });
+  await heard();
+  // a page that asks while it waits does not start the next try
+  for (let i = 0; i < 2; i++) expect((await h.now())[1]).toEqual({ id: 'codex', ready: true, version: '0.167.0', models: [], failed: true });
+  expect(asked).toBe(1);
+  setSystemTime(new Date(Date.now() + 25_000));
+  try {
+    expect((await h.now())[1]!.loading).toBe(true);
+    await heard();
+    expect((await h.now())[1]!.models).toEqual([{ id: 'gpt-6.1-sol' }]);
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("OpenCode's models on a host are loading until the host has listed them", async () => {
+  let list = (_: HarnessModel[]) => {};
+  const box: HostHarness = { name: 'box', harness: 'opencode', reachable: () => true, look: async () => ({ version: '1.2.0', sandboxed: true }), catalog: () => new Promise((done) => (list = done)) };
+  const h = new Harnesses({ cwd: '/tmp', opencodeModels: async () => [{ id: 'zen/free' }], sandbox: async () => true, hosts: () => [box] });
+  h.set({ opencode: { version: '1.2.0', loggedIn: true } });
+  await h.now();
+  await heard();
+  const opencode = (await h.now())[3]!;
+  expect([opencode.models, opencode.loading, opencode.pending, opencode.hosts]).toEqual([[{ id: 'zen/free' }], undefined, true, [{ name: 'box', version: '1.2.0', sandboxed: true, loading: true }]]);
+  list([{ id: 'ollama/qwen', provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434', host: 'box' } }]);
+  await heard();
+  const after = (await h.now())[3]!;
+  expect([after.models.map((m) => m.id), after.pending, after.hosts]).toEqual([['zen/free', 'ollama/qwen'], undefined, [{ name: 'box', version: '1.2.0', sandboxed: true }]]);
 });
 
 test("Claude Code's aliases go with the model each stands for, asked in the background and again once Claude Code changed", async () => {

@@ -401,9 +401,15 @@ machine is then given that model's id instead of the alias where the two differ,
 Fable 5.2; one on a host likewise by what that host's Claude Code lists (see Updating Claude Code, Codex and Gemini),
 the alias as it is until it has said. Claude Code is asked by an idle session of its own
 as Obeya starts, again after ten minutes or once its version changed, in the background: until it
-has answered, the aliases show without a version and go to Claude Code as they are, and no menu
-waits for it. Which version runs shows on a started card's conversation heading, as Claude Code's
-does (Codex · GPT-6.1-Sol).
+has answered, the aliases show without a version and go to Claude Code as they are. No menu waits
+for any harness: Codex, Gemini and OpenCode take seconds each to list their models, so they are asked
+in the background too, and the menus have what is known by then. A harness that has not listed its
+models yet (or that Obeya is still looking for) shows "Loading models …" under its name, OpenCode on
+a host "Loading the models on gpu-box …", while the other harnesses' models can be chosen already; an
+open page asks again each second until the rest is there. A list heard before stays in the menu while
+it is asked for again. A harness that failed to list its models says so there, and is asked again once
+a menu asks 20 seconds later or more. Which version runs shows on a started card's conversation
+heading, as Claude Code's does (Codex · GPT-6.1-Sol).
 A family is the model id with its version number taken out (`gpt-6.1-sol` and `gpt-5.6-sol` are both `gpt-#-sol`;
 an id without a number is a family of its own), so families with other names (`gpt-#-codex`, `o#`)
 work alike. Claude Code's default is no entry of its own; Codex's needs none. A family the catalog no
@@ -492,7 +498,9 @@ stored with it, and holds for every agent that works on it: an idea's exploratio
 who builds or plans it, a prototype of the idea and a task split off it (which start with it); what
 it leaves out is each agent's group's. Among the buttons of every card whose buttons start an agent
 or hand one work (a planned task, a proposal, a Question card, an idea), after those that start one,
-stands one small button with a chip icon. It holds whichever of those buttons starts the agent
+stands one small button with a chip icon. It is there as soon as the card's other buttons are,
+whatever is still loading (before Obeya has answered at all, too): that shows in the menu it opens.
+It holds whichever of those buttons starts the agent
 ("Start agent", "Discuss as an idea", "Plan as a project", "Build it like this", "Split off a task",
 "Have a prototype built", "Accept and start", "Start as task"): on hover it names what the agent
 will run on, the card's choice over the group's setting, with the version ("Runs on Claude Code ·
@@ -1395,6 +1403,9 @@ server's context), and what the repository's work needs.
   host serves could not be chosen); a model stored with its machine (the card's machine is a choice
   of its own, see Choosing the machine); reaching the host's server from OpenCode here through a tunnel
   (the agent's commands must run where its workspace is).
+- **The model button is always there, loading shows in its menu** (owner, 2026-12-21): a button that
+  appears only once every harness has listed its models (over ten seconds after a start) looks like
+  one that is missing. What is there can be chosen; rejected: a menu that waits for the slowest harness.
 - **Every model OpenCode lists in the menus, by provider, with a search** (owner, 2026-12-04): what
   the owner set up in OpenCode is what they want to run on. Rejected: a short list Obeya picks
   (whichever it leaves out is someone's model); families as for Codex (OpenCode's ids name no

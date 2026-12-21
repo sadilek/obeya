@@ -424,11 +424,11 @@ function ownerSettingsRoutes(x: Routing) {
         return view;
       }),
     },
-    // the harness, model and effort of each group of agents, read whenever one starts
+    // the harness, model and effort of each group of agents, read whenever one starts; with the harnesses as far as they are known, since a menu of models waits for none
     '/api/agents': {
-      GET: needs(config, async (c) => agentsView(c.home, (await harnesses?.view()) ?? [], harnesses?.preferred())),
+      GET: needs(config, async (c) => agentsView(c.home, (await harnesses?.now()) ?? [], harnesses?.preferred())),
       PUT: needs(config, async (c, req) => {
-        const view = saveAgents(c.home, await req.json(), (await harnesses?.view()) ?? [], harnesses?.preferred());
+        const view = saveAgents(c.home, await req.json(), (await harnesses?.now()) ?? [], harnesses?.preferred());
         // a fallback set now takes over for the agents that wait for the limit
         limits?.changed();
         return view;
@@ -438,7 +438,7 @@ function ownerSettingsRoutes(x: Routing) {
     '/api/agents/without-sandbox': {
       PUT: needs(config, async (c, req) => {
         saveWithoutSandbox(c.home, await req.json());
-        return agentsView(c.home, (await harnesses?.view()) ?? [], harnesses?.preferred());
+        return agentsView(c.home, (await harnesses?.now()) ?? [], harnesses?.preferred());
       }),
     },
     // a harness (`{ harness }`, Claude Code where none is named) brought up to date in the background, here or on the host named (`{ host }`), at the owner's click; the view says how far it got
@@ -446,7 +446,7 @@ function ownerSettingsRoutes(x: Routing) {
       POST: needs(config, async (c, req) => {
         const { harness, host } = await someFields(req);
         harnesses?.update(HARNESSES.find((h) => h === harness) ?? 'claude', typeof host === 'string' ? host : undefined);
-        return agentsView(c.home, (await harnesses?.view()) ?? [], harnesses?.preferred());
+        return agentsView(c.home, (await harnesses?.now()) ?? [], harnesses?.preferred());
       }),
     },
   });

@@ -58,12 +58,13 @@ export const chosenLabel = (view: AgentsView | null, agent: CardAgent | undefine
  * The card's choice as a menu of `role` shows and changes it: what it runs on (the card's choice over
  * the group's setting), and picks that save the card's choice through `act`. What equals the group's
  * setting is no choice of the card's: it follows that setting. `saving` while a pick is on its way.
+ * Without a view yet there is nothing to pick from.
  */
 function useCardChoice(item: Item, role: CardRole, act: (a: CardAction) => Promise<void>) {
   const [view, setView] = useAgentsView();
   // a start while the choice is still on its way would run on the one before
   const [saving, setSaving] = useState(false);
-  if (!view) return null;
+  if (!view) return { view, setView, saving };
   const group = view.agents[role];
   const own = item.agent ?? {};
   const listed = (h: Harness) => view.harnesses.find((x) => x.id === h);
@@ -99,7 +100,7 @@ const firstRole = (item: Item): CardRole => (item.state === 'idea' || (item.stat
  * an idea", "Plan as a project", "Build it like this"; where the other role's setting differs, that
  * too), and opens the menu of harnesses, models and efforts that changes the card's choice in this
  * one place. Only while the card has a choice of its own does it name it, with a × back to the
- * settings.
+ * settings. It is there from the start: what is still loading shows in the menu.
  */
 export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) => Promise<void> }) {
   const role = firstRole(item);
@@ -109,24 +110,30 @@ export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) =>
   const menu = useRef<HTMLDivElement>(null);
   usePlaced(open, menu, () => box.current!.getBoundingClientRect());
   useMenuClose(open, [box, menu], () => setOpen(false), true);
-  if (!pick || item.kind === 'project') return null;
-  const { view, setView, on, pickModel, pickEffort, saving } = pick;
+  if (item.kind === 'project') return null;
+  const { setView, saving } = pick;
   const p = t.agentPick;
   const own = item.agent ?? {};
-  // the other role runs on its own setting where the card chose no harness and model, with the card's effort where it chose one
-  const other: CardRole = role === 'explorer' ? 'worker' : 'explorer';
-  const group = view.agents[other];
-  const second: OnModel = own.harness && own.model ? on : { harness: group.harness, model: group.model, effort: own.effort ?? group.effort };
-  const differs = second.harness !== on.harness || second.model !== on.model || second.effort !== on.effort;
-  const label = onModelLabel(view, on);
-  const says = [`${p.runsOn} ${label}`, differs ? p.other[other](onModelLabel(view, second)) : ''].filter(Boolean).join(', ');
   const chosen = !!item.agent;
+  // before the first answer only the card's own choice is known
+  let label = chosenLabel(null, item.agent);
+  let says = label && `${p.runsOn} ${label}`;
+  if (pick.view) {
+    const { view, on } = pick;
+    // the other role runs on its own setting where the card chose no harness and model, with the card's effort where it chose one
+    const other: CardRole = role === 'explorer' ? 'worker' : 'explorer';
+    const group = view.agents[other];
+    const second: OnModel = own.harness && own.model ? on : { harness: group.harness, model: group.model, effort: own.effort ?? group.effort };
+    const differs = second.harness !== on.harness || second.model !== on.model || second.effort !== on.effort;
+    label = onModelLabel(view, on);
+    says = [`${p.runsOn} ${label}`, differs ? p.other[other](onModelLabel(view, second)) : ''].filter(Boolean).join(', ');
+  }
   return (
     <span className={['agent-choice', chosen && 'chosen', saving && 'saving'].filter(Boolean).join(' ')} ref={box}>
       <button
         className="btn agent-choice-btn"
-        title={`${says}. ${p.hint}`}
-        aria-label={says}
+        title={says ? `${says}. ${p.hint}` : p.hint}
+        aria-label={says || p.hint}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
@@ -136,7 +143,7 @@ export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) =>
       >
         <ChipIcon />
         {/* Claude Code goes without saying beside its models' names; Codex is named */}
-        {chosen && <span className="agent-choice-label">{on.harness === 'claude' ? label.replace(`${t.harnesses.claude} · `, '') : label}</span>}
+        {chosen && <span className="agent-choice-label">{label.replace(`${t.harnesses.claude} · `, '')}</span>}
       </button>
       {chosen && (
         <button className="btn agent-choice-reset" title={p.reset} aria-label={p.reset} onClick={() => void act({ action: 'agent', agent: null }).catch(() => {})}>
@@ -146,8 +153,8 @@ export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) =>
       {open &&
         createPortal(
           <div className="snooze-menu agent-menu" role="menu" ref={menu}>
-            <div className="snooze-h agent-runs-on">{says}</div>
-            <ModelMenu view={view} onView={setView} harnesses={HARNESSES} on={on} onModel={pickModel} onEffort={pickEffort} />
+            {says && <div className="snooze-h agent-runs-on">{says}</div>}
+            {pick.view ? <ModelMenu view={pick.view} onView={setView} harnesses={HARNESSES} on={pick.on} onModel={pick.pickModel} onEffort={pick.pickEffort} /> : <Loading text={p.loading} />}
           </div>,
           document.body,
         )}
@@ -164,7 +171,24 @@ const ChipIcon = () => (
   </svg>
 );
 
-/** The harnesses and the groups' settings, as last heard until asked again. */
+/** A line in a menu for what is still on its way. */
+const Loading = ({ text }: { text: string }) => (
+  <div className="agent-loading" role="status">
+    {text}
+  </div>
+);
+
+/** How long after an answer the harnesses are asked again while more of them is on its way. */
+const PENDING_MS = 1000;
+
+/** Whether the harnesses are to be asked again soon: none heard yet, or one is being asked for its models. */
+export const viewPending = (view: AgentsView | null) => !view || view.harnesses.some((h) => h.pending);
+
+/** Follows the harnesses of `view` while some are being asked for their models. The groups' settings stay as `view` has them, which the owner may be changing. */
+export const usePendingModels = (view: AgentsView | null, onView: (update: (v: AgentsView | null) => AgentsView | null) => void) =>
+  usePoll(!!view && viewPending(view), () => agentsView().then(({ harnesses }) => onView((v) => v && { ...v, harnesses }), () => {}), PENDING_MS);
+
+/** The harnesses and the groups' settings, as last heard until asked again: until there are any, and while one is being asked for its models. */
 export function useAgentsView(): [AgentsView | null, (v: AgentsView) => void] {
   const [view, setView] = useState<AgentsView | null>(last);
   useEffect(() => {
@@ -172,6 +196,7 @@ export function useAgentsView(): [AgentsView | null, (v: AgentsView) => void] {
     agentsView().then((v) => live && setView(v), () => {});
     return () => void (live = false);
   }, []);
+  usePoll(viewPending(view), () => agentsView().then(setView, () => {}), PENDING_MS);
   return [view, setView];
 }
 
@@ -198,20 +223,17 @@ export function ContinueOn({ from, to, onGo }: { from: Harness; to: OnModel; onG
       <button className="btn primary" onClick={() => onGo(on)}>
         {t.moveTo.button(t.harnesses[on.harness])}
       </button>
-      {view && (
-        <span className="agent-choice chosen alone">
-          <button className="btn agent-choice-btn" title={t.moveTo.pickHint} aria-label={`${t.moveTo.pickHint}: ${onModelLabel(view, on)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <ChipIcon />
-            {/* the button beside it names the harness */}
-            <span className="agent-choice-label">{onModelLabel(view, on).replace(`${t.harnesses[on.harness]} · `, '')}</span>
-          </button>
-        </span>
-      )}
+      <span className="agent-choice chosen alone">
+        <button className="btn agent-choice-btn" title={t.moveTo.pickHint} aria-label={`${t.moveTo.pickHint}: ${onModelLabel(view, on)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChipIcon />
+          {/* the button beside it names the harness */}
+          <span className="agent-choice-label">{onModelLabel(view, on).replace(`${t.harnesses[on.harness]} · `, '')}</span>
+        </button>
+      </span>
       {open &&
-        view &&
         createPortal(
           <div className="snooze-menu agent-menu" role="menu" ref={menu}>
-            <ModelMenu view={view} onView={setView} harnesses={HARNESSES.filter((h) => h !== from)} on={on} onModel={pickModel} onEffort={(effort) => setOn({ ...on, effort })} />
+            {view ? <ModelMenu view={view} onView={setView} harnesses={HARNESSES.filter((h) => h !== from)} on={on} onModel={pickModel} onEffort={(effort) => setOn({ ...on, effort })} /> : <Loading text={t.agentPick.loading} />}
           </div>,
           document.body,
         )}
@@ -229,7 +251,7 @@ export interface OnModel {
 /**
  * The content of a menu of models (a card's start button, the Configuration's pickers, "Continue
  * with …"): each harness of `harnesses` with its models as the Configuration lists them (one not set
- * up named as such), "Wait" first where `none` is given, then the efforts the chosen model takes.
+ * up named as such, one whose models are still loading with a line that says so), "Wait" first where `none` is given, then the efforts the chosen model takes.
  * `on`: what is checked; none while "Wait" is.
  */
 export function ModelMenu({
@@ -265,7 +287,9 @@ export function ModelMenu({
       )}
       {harnesses.map((h: Harness) => {
         const found = listed(h);
-        if (!found?.ready)
+        // under the harness's name, whatever of it can be chosen already above it
+        const state = found?.loading ? <Loading text={t.agentPick.loading} /> : found?.failed ? <div className="agent-none">{t.agentPick.failed}</div> : null;
+        if (!found?.ready && !found?.loading)
           return (
             <div key={h} className="snooze-h agent-h">
               {t.config.agents.notReady(t.harnesses[h])}
@@ -275,7 +299,9 @@ export function ModelMenu({
           return (
             <div key={h} className="agent-group" role="group" aria-label={t.harnesses[h]}>
               <div className="snooze-h agent-h">{t.harnesses[h]}</div>
-              <OpencodeModels choices={choices(h)} checked={on?.harness === h ? on.model : undefined} onModel={(m) => onModel(h, m)} />
+              <OpencodeModels choices={choices(h)} partial={!!state} checked={on?.harness === h ? on.model : undefined} onModel={(m) => onModel(h, m)} />
+              {state}
+              {(found.hosts ?? []).filter((on) => on.loading).map((on) => <Loading key={on.name} text={t.agentPick.loadingOn(on.name)} />)}
             </div>
           );
         return (
@@ -291,6 +317,7 @@ export function ModelMenu({
                 </button>
               );
             })}
+            {state}
             <HarnessUpdate harness={h} view={view} onView={onView} />
           </div>
         );
@@ -313,8 +340,8 @@ export function ModelMenu({
 }
 
 /** A harness, model and effort as a picker's button names them: "Codex · Sol 6.1 · effort high"; without the effort for a model that takes none. */
-export function onModelLabel(view: AgentsView, on: OnModel): string {
-  const choice = modelChoices(view.harnesses.find((h) => h.id === on.harness), on.model).find((c) => c.value === on.model);
+export function onModelLabel(view: AgentsView | null, on: OnModel): string {
+  const choice = modelChoices(view?.harnesses.find((h) => h.id === on.harness), on.model).find((c) => c.value === on.model);
   const model = `${modelLabel(on.harness, choice ?? { value: on.model })}${choice?.version ? ` ${choice.version}` : ''}`;
   const effort = !choice || choice.efforts.length ? t.agentPick.chosenEffort(t.config.agents.efforts[on.effort]) : '';
   return [t.harnesses[on.harness], model, effort].filter(Boolean).join(' · ');
@@ -333,9 +360,10 @@ const shortName = (m: ModelChoice) => {
  * OpenCode's part of a menu of models: a search field over every model it lists, and the models by
  * provider (`providerGroups`: those on this machine first, then the free ones before the others),
  * each provider's first few with "N more" for the rest, all of them while a search narrows them. The
- * one checked shows in its group in any case.
+ * one checked shows in its group in any case. `partial`: a line under it says that they are still
+ * loading, or could not be.
  */
-function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[]; checked: string | undefined; onModel: (model: string) => void }) {
+function OpencodeModels({ choices, partial, checked, onModel }: { choices: ModelChoice[]; partial: boolean; checked: string | undefined; onModel: (model: string) => void }) {
   const [query, setQuery] = useState('');
   const [all, setAll] = useState<ReadonlySet<string>>(new Set());
   const field = useRef<HTMLInputElement>(null);
@@ -373,7 +401,7 @@ function OpencodeModels({ choices, checked, onModel }: { choices: ModelChoice[];
           {fallback.version && <span className="agent-version">{fallback.version}</span>}
         </button>
       )}
-      {!groups.length && <div className="agent-none">{p.none}</div>}
+      {!groups.length && !partial && <div className="agent-none">{p.none}</div>}
       {groups.map(({ provider, models }) => {
         const key = providerKey(provider);
         const whole = words.length > 0 || all.has(key) || models.length <= SHOWN + 2;

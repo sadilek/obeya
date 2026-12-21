@@ -306,6 +306,12 @@ export interface HarnessView {
   version?: string;
   /** The models it offers to choose from: Claude Code's aliases; Codex's and Gemini's, of each family the newest; every model OpenCode lists, here and on the hosts. */
   models: HarnessModel[];
+  /** Nothing to offer yet: Obeya still looks whether it is here, or has asked it for its models and never heard them. */
+  loading?: true;
+  /** It did not list its models when asked, and never did before. */
+  failed?: true;
+  /** It is being asked for its models, here or on a host (its first list, or a newer one): the next view may have others. */
+  pending?: true;
   /** Its update on this machine. */
   update?: HarnessUpdate;
   /** It on each other machine of the configuration (hosts) that answered with its version. */
@@ -335,6 +341,8 @@ export interface HarnessHost {
   update?: HarnessUpdate;
   loggedIn?: false;
   sandboxed?: boolean;
+  /** It has been asked for the models it lists there (OpenCode), which are not here yet. */
+  loading?: true;
 }
 
 /** The machines whose OpenCode agents run without a sandbox, which have none: this one (null), and hosts by name. */

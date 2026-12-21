@@ -39,6 +39,8 @@ export interface HarnessFound {
 const MODELS_FOR_MS = 10 * 60_000;
 /** How long a host's look that found its harness not logged in there counts, when a view asks. */
 const LOGIN_LOOK_MS = 20_000;
+/** How long after a harness here failed to list its models a view asks it again. */
+const FAILED_FOR_MS = 20_000;
 /** How long npm's newest version of a harness is kept before it is asked again. */
 const NEWEST_FOR_MS = 60 * 60_000;
 
@@ -83,7 +85,7 @@ class Install {
   channel?: ClaudeChannel;
   /** The models it lists (Claude Code), as last heard. */
   private listed: Kept<ClaudeListed[]> | undefined;
-  /** The models it offers (OpenCode on a host), as last heard. */
+  /** The models it offers (Codex, Gemini and OpenCode here, OpenCode on a host), as last heard. */
   private offered: Kept<HarnessModel[]> | undefined;
   /** The newest version npm has (of its channel), as last heard. */
   private newest: Kept<string | undefined> | undefined;
@@ -101,8 +103,6 @@ class Install {
       update?: () => Promise<void>;
       /** Looks at it again (after an update), which `found` then tells. */
       look: () => Promise<void>;
-      /** Waited for after an update and its look, before the view no longer says it runs (Codex's models). */
-      settle?: () => Promise<unknown>;
       /** Whether it can be asked for its models now (installed, logged in). */
       ready: () => boolean;
       changed: () => void;
@@ -112,7 +112,7 @@ class Install {
     if (models)
       this.listed = new Kept(models, { forMs: MODELS_FOR_MS, failed: (e) => console.warn(`Obeya: ${this.named} did not list its models: ${messageOf(e)}`) });
     if (catalog)
-      this.offered = new Kept(catalog, { forMs: MODELS_FOR_MS, failed: (e) => console.warn(`Obeya: ${this.named} did not list its models: ${messageOf(e)}`) });
+      this.offered = new Kept(catalog, { forMs: MODELS_FOR_MS, ...(o.host ? {} : { againMs: FAILED_FOR_MS }), failed: (e) => console.warn(`Obeya: ${this.named} did not list its models: ${messageOf(e)}`) });
     if (newest)
       this.newest = new Kept(() => newest(this.channel), {
         forMs: NEWEST_FOR_MS,
@@ -126,6 +126,8 @@ class Install {
       this.listed?.expire();
       this.offered?.expire();
     }
+    // another login may be offered other models
+    if (!this.o.ready()) this.offered?.forget();
     if (channel !== this.channel) this.newest?.expire();
     this.version = version;
     this.channel = channel;
@@ -182,8 +184,7 @@ class Install {
         // the models of the version it is at now, which the look had it asked for
         this.models();
         this.catalog();
-        await this.listed?.fresh();
-        if (this.o.settle && this.o.ready()) await this.o.settle();
+        await Promise.all([this.listed?.fresh(), this.offered?.fresh()]);
       } catch {}
       this.updating = error ? { running: false, error } : undefined;
       this.o.changed();
@@ -208,17 +209,35 @@ class Install {
     return (this.o.ready() ? this.listed?.get() : this.listed?.last) ?? [];
   }
 
-  /** The models it offers (OpenCode on a host) as last heard, asked again likewise; none where it is not ready. */
+  /** The models it offers (Codex, Gemini and OpenCode here, OpenCode on a host) as last heard, asked again likewise; none where it is not ready. */
   catalog(): HarnessModel[] {
     return (this.o.ready() ? this.offered?.get() : undefined) ?? [];
+  }
+
+  /** The same once an ask under way is through. */
+  async heard(): Promise<HarnessModel[]> {
+    this.catalog();
+    await this.offered?.fresh();
+    return this.catalog();
+  }
+
+  /** How the asks for its models stand (after `models` and `catalog`): under way, and without any heard so far, or failed. */
+  asks(): Pick<HarnessView, 'loading' | 'failed' | 'pending'> {
+    const o = this.offered;
+    const none = o && this.o.ready() && !o.last;
+    return {
+      ...(none && o.pending ? { loading: true as const } : {}),
+      ...(none && !o.pending && o.failed ? { failed: true as const } : {}),
+      ...(o?.pending || this.listed?.pending ? { pending: true as const } : {}),
+    };
   }
 }
 
 export class Harnesses extends Listeners {
   /** By harness, once looked at. */
   private found: Partial<Record<Harness, HarnessFound | null>> = {};
-  /** The models Codex and Gemini list here, as last asked. */
-  private models: Partial<Record<Harness, { at: number; list: Promise<HarnessModel[]> }>> = {};
+  /** While Obeya looks at them for the first time (`refresh`). */
+  private looking = false;
   /** When each harness here was last looked at. */
   private lookedAt: Record<Harness, number> = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
   /** Each harness on this machine. */
@@ -279,6 +298,7 @@ export class Harnesses extends Listeners {
       }),
       codex: new Install({
         harness: 'codex',
+        catalog: () => (o.codexModels ?? codexModels)(o.cwd),
         ...(o.codexNewest ? { newest: () => o.codexNewest!() } : {}),
         ...(o.updateCodex ? { update: o.updateCodex } : {}),
         look: async () => {
@@ -286,14 +306,13 @@ export class Harnesses extends Listeners {
           this.lookedAt.codex = Date.now();
           this.set({ codex });
         },
-        // the menus have the new version's models once the line goes
-        settle: () => this.listed('codex'),
         ready: () => this.ready('codex'),
         changed,
       }),
       // agy updates itself: no newest version to offer, nor an update to run
       gemini: new Install({
         harness: 'gemini',
+        catalog: () => (o.geminiModels ?? geminiModels)(),
         look: async () => {
           const gemini = await (this.o.gemini ?? findGemini)();
           this.lookedAt.gemini = Date.now();
@@ -304,6 +323,7 @@ export class Harnesses extends Listeners {
       }),
       opencode: new Install({
         harness: 'opencode',
+        catalog: () => (o.opencodeModels ?? (() => opencodeModels(o.opencodeDir ?? join(tmpdir(), 'obeya-opencode'))))(),
         look: async () => {
           const opencode = await (this.o.opencode ?? findOpencode)();
           this.lookedAt.opencode = Date.now();
@@ -318,8 +338,13 @@ export class Harnesses extends Listeners {
   /** Looks at the harnesses again. */
   async refresh(): Promise<void> {
     this.lookedAt = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
-    const [claude, codex, gemini, opencode] = await Promise.all([this.o.claude?.(), (this.o.codex ?? findCodex)(), (this.o.gemini ?? findGemini)(), (this.o.opencode ?? findOpencode)()]);
-    this.set({ ...(claude !== undefined ? { claude } : {}), codex, gemini, opencode });
+    this.looking = true;
+    try {
+      const [claude, codex, gemini, opencode] = await Promise.all([this.o.claude?.(), (this.o.codex ?? findCodex)(), (this.o.gemini ?? findGemini)(), (this.o.opencode ?? findOpencode)()]);
+      this.set({ ...(claude !== undefined ? { claude } : {}), codex, gemini, opencode });
+    } finally {
+      this.looking = false;
+    }
   }
 
   /** What a look found (null: not installed). */
@@ -327,8 +352,6 @@ export class Harnesses extends Listeners {
     const before = this.found;
     this.found = { ...this.found, ...found };
     if (JSON.stringify(this.found) === JSON.stringify(before)) return;
-    // another Codex or Gemini may list other models
-    for (const h of ['codex', 'gemini', 'opencode'] as const) if (!this.ready(h) || this.found[h]?.version !== before[h]?.version) delete this.models[h];
     this.here.claude.found(this.found.claude?.version);
     this.here.codex.found(this.found.codex?.version);
     this.here.gemini.found(this.found.gemini?.version);
@@ -405,8 +428,17 @@ export class Harnesses extends Listeners {
     return this.ready('codex') ? 'codex' : this.ready('gemini') ? 'gemini' : this.ready('opencode') ? 'opencode' : 'claude';
   }
 
-  /** Each harness with what it offers, for the Configuration. */
+  /** Each harness with what it offers, once those asked for their models have answered (Claude Code aside), for the Coordinator. */
   async view(): Promise<HarnessView[]> {
+    await Promise.all((['codex', 'gemini', 'opencode'] as const).map((h) => this.here[h].heard()));
+    return this.now();
+  }
+
+  /**
+   * Each harness with what it offers as far as it is known now, for the menus of models, which wait
+   * for none: one that has not answered yet is `loading`, and while any is `pending` the page asks again.
+   */
+  async now(): Promise<HarnessView[]> {
     // a harness updated on the command line meanwhile: the next view has it
     for (const h of HARNESSES) {
       if (Date.now() - this.lookedAt[h] <= MODELS_FOR_MS || (h === 'claude' && !this.o.claude)) continue;
@@ -421,16 +453,26 @@ export class Harnesses extends Listeners {
       ready: this.ready('claude'),
       ...this.version('claude'),
       models: AGENT_MODELS.filter((id) => id !== 'default').map((id) => ({ id, ...(resolved[id] ? { resolved: resolved[id] } : {}) })),
+      ...this.asks('claude'),
       ...this.updates('claude'),
     };
-    const [codexListed, geminiListed, opencodeListed] = await Promise.all((['codex', 'gemini', 'opencode'] as const).map((h) => (this.ready(h) ? this.listed(h) : [])));
-    const codex: HarnessView = { id: 'codex', ready: this.ready('codex'), ...this.version('codex'), models: newestOfFamilies(codexListed!), ...this.updates('codex') };
-    const gemini: HarnessView = { id: 'gemini', ready: this.ready('gemini'), ...this.version('gemini'), models: newestOfFamilies(geminiListed!), ...this.updates('gemini') };
+    const [codexListed, geminiListed, opencodeListed] = (['codex', 'gemini', 'opencode'] as const).map((h) => this.here[h].catalog());
+    const codex: HarnessView = { id: 'codex', ready: this.ready('codex'), ...this.version('codex'), models: newestOfFamilies(codexListed!), ...this.asks('codex'), ...this.updates('codex') };
+    const gemini: HarnessView = { id: 'gemini', ready: this.ready('gemini'), ...this.version('gemini'), models: newestOfFamilies(geminiListed!), ...this.asks('gemini'), ...this.updates('gemini') };
     // every model OpenCode lists, not the newest of each family: its models are chosen one by one; and
     // those it lists on each host, where a card may run (a local server there, its own providers)
     const onHosts = [...this.there.values()].filter((on) => on.host.harness === 'opencode').map((on) => on.install.catalog());
-    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.updates('opencode'), sandboxed: await (this.o.sandbox ?? osSandbox.available)() };
+    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.asks('opencode'), ...this.updates('opencode'), sandboxed: await (this.o.sandbox ?? osSandbox.available)() };
     return [claude, codex, gemini, opencode];
+  }
+
+  /** How the asks for a harness's models stand, here and on the hosts, or the first look at it. */
+  private asks(h: Harness): Pick<HarnessView, 'loading' | 'failed' | 'pending'> {
+    if (this.looking && this.found[h] === undefined) return { ...(this.ready(h) ? {} : { loading: true as const }), pending: true };
+    const asks = this.here[h].asks();
+    // what Claude Code lists on a host no menu shows
+    const there = h === 'opencode' && [...this.there.values()].some((on) => on.host.harness === h && on.install.asks().pending);
+    return { ...asks, ...(there ? { pending: true as const } : {}) };
   }
 
   private version(h: Harness) {
@@ -446,7 +488,7 @@ export class Harnesses extends Listeners {
       const version = on.install.version;
       if (on.host.harness !== h || !version) continue;
       const offer = on.install.offer();
-      hosts.push({ name: on.host.name, version, ...(offer ? { update: offer } : {}), ...(on.loggedIn === false ? { loggedIn: false as const } : {}), ...(on.sandboxed === undefined ? {} : { sandboxed: on.sandboxed }) });
+      hosts.push({ name: on.host.name, version, ...(offer ? { update: offer } : {}), ...(on.loggedIn === false ? { loggedIn: false as const } : {}), ...(on.sandboxed === undefined ? {} : { sandboxed: on.sandboxed }), ...(on.install.asks().loading ? { loading: true as const } : {}) });
     }
     return { ...(update ? { update } : {}), ...(hosts.length ? { hosts } : {}) };
   }
@@ -469,20 +511,6 @@ export class Harnesses extends Listeners {
    */
   update(harness: Harness, host?: string): void {
     (host === undefined ? this.here[harness] : this.there.get(`${harness} ${host}`)?.install)?.update();
-  }
-
-  /** The models Codex, Gemini or OpenCode lists here, asked again once they are ten minutes old. */
-  private async listed(h: 'codex' | 'gemini' | 'opencode'): Promise<HarnessModel[]> {
-    const kept = this.models[h];
-    if (kept && Date.now() - kept.at <= MODELS_FOR_MS) return kept.list;
-    const ask = h === 'codex' ? () => (this.o.codexModels ?? codexModels)(this.o.cwd) : h === 'opencode' ? () => (this.o.opencodeModels ?? (() => opencodeModels(this.o.opencodeDir ?? join(tmpdir(), 'obeya-opencode'))))() : () => (this.o.geminiModels ?? geminiModels)();
-    const list = ask().catch((e) => {
-      console.warn(`Obeya: ${NAMES[h]} did not list its models: ${messageOf(e)}`);
-      delete this.models[h];
-      return [];
-    });
-    this.models[h] = { at: Date.now(), list };
-    return list;
   }
 }
 

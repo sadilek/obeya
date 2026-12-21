@@ -135,7 +135,7 @@ describe('what Obeya needs on this machine', () => {
   test("Codex with its login is enough without Claude Code; its login opens a terminal like Claude's", async () => {
     fake('codex', 'case "$1" in --version) echo "codex-cli 0.159.2";; login) echo "Logged in using ChatGPT" >&2;; esac');
     fake('git', 'case "$1" in --version) echo "git version 2.45.0";; config) echo "Ada";; esac');
-    const harnesses = new Harnesses({ cwd: home });
+    const harnesses = new Harnesses({ cwd: home, codexModels: async () => [] });
     const machine = new MachineSetup({ home, config: config(), env: { PATH: bin, OBEYA_CLAUDE: join(dir, 'none', 'claude') }, platform: 'linux', arch: 'x64', compiled: true, harnesses });
     const needed = section(await machine.view(), 'needed').items;
     expect(needed.slice(0, 4)).toEqual([
