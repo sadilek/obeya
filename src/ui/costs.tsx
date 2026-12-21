@@ -20,7 +20,7 @@ export function setCostsShown(on: boolean) {
 }
 
 /** Whether the page shows what the agents cost. */
-export const useCostsShown = () => useSyncExternalStore(changed.on, () => shown);
+export const useCostsShown = () => useSyncExternalStore(changed.on, () => shown, () => shown);
 
 /** A cost as the page writes it: "≈ $1.23", below a cent "< $0.01". */
 export const costLabel = (usd: number) => (usd < 0.005 ? t.costs.under(money(0.01)) : t.costs.about(money(usd)));

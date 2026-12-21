@@ -279,6 +279,18 @@ export function Conversation({
   );
 }
 
+/**
+ * On the phone, whose conversation has no heading: what stands beside it on the canvas, what the
+ * card's agent runs on and what it cost, in a line of its own (under the card's state, and at the
+ * top of the conversation's panel while that covers the page).
+ */
+export const AgentLine = ({ item }: { item: Item }) => (
+  <div className="ph-agent">
+    <RunsOn item={item} />
+    <Spent item={item} />
+  </div>
+);
+
 /** The conversation is a Question card's: its look-up agent's messages are the card's agent's (`shownAuthor`). */
 const QuestionCard = createContext(false);
 

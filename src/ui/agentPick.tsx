@@ -528,7 +528,7 @@ export const Check = ({ on }: { on: boolean }) => (
 );
 
 /**
- * Beside the conversation's heading: the harness, model and effort the card's agent session runs on;
+ * Beside the conversation's heading (on the phone in `AgentLine`): the harness, model and effort the card's agent session runs on;
  * once the card is started and before that session is there (Obeya checks it, it waits in the queue,
  * its workspace is made ready), what it will run on: the card's choice over the workers' setting. Not on a card whose buttons start its
  * agent, which names that among them, unless it is an idea whose exploration agent has a session already: that one's model shows.
@@ -554,10 +554,12 @@ export function RunsOn({ item }: { item: Item }) {
   const where = (says: string) => (host ? `${says}. ${t.machinePick.says(host, false)}` : says);
   const there = host && ` · ${host}`;
   const efforts = t.config.agents.efforts;
+  // holds the line's place until the names are there, so nothing below it moves
+  const comes = <span className="runs-on">{'\u00a0'}</span>;
   if (item.runsOn) {
     const { harness, model, effort } = item.runsOn;
     // not the id first and the name a moment later
-    if (codex && !view) return null;
+    if (codex && !view) return comes;
     const listed = view?.harnesses.find((h) => h.id === harness)?.models.find((m) => m.id === model);
     const name = harness === 'opencode' ? modelLabel(harness, { value: model, ...(listed?.name ? { name: listed.name } : {}) }) : codex ? (listed?.name ?? model) : modelName(model);
     return (
@@ -569,7 +571,8 @@ export function RunsOn({ item }: { item: Item }) {
       </span>
     );
   }
-  if (!starting || !view) return null;
+  if (!starting) return null;
+  if (!view) return comes;
   const group = view.agents.worker;
   const own = item.agent ?? {};
   const runs = own.harness && own.model ? { harness: own.harness, model: own.model } : group;

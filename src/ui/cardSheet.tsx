@@ -11,6 +11,7 @@ import { Body, Inline, plain } from './markdown';
 import { Cards } from './message';
 import { shownTitle } from './parts';
 import { AgentChoice, ContinueOn } from './agentPick';
+import { AgentLine, TalkElsewhere } from './conversation';
 import { MachineChoice } from './machinePick';
 import { useFitHeight } from './fitHeight';
 import { contributorChoice, SnoozeMenu } from './snooze';
@@ -51,9 +52,11 @@ export function CardHead({ item, kind, onEdit }: { item: Item; kind: string; onE
 
 /**
  * An open card's state line: its state (or `label`), what its kind adds (`children`), the usage
- * limit its agent waits for, and when it went into the archive. `paused`: it stands still.
+ * limit its agent waits for, and when it went into the archive; on the phone, under it, what its
+ * agent runs on. `paused`: it stands still.
  */
 export function StateLine({ item, label, paused, children }: { item: Item; label?: string; paused?: boolean; children?: ReactNode }) {
+  const onPhone = useContext(TalkElsewhere);
   return (
     <div className={['p-state', finishingUp(item) && 'finishing', paused && 'paused'].filter(Boolean).join(' ')}>
       ● {label ?? stateLabel(item)}
@@ -61,6 +64,7 @@ export function StateLine({ item, label, paused, children }: { item: Item; label
       {/* its agent (not its worker, which says so in its status line) waits for the usage limit or an outage, until when */}
       {item.limitedUntil && <span className="p-status"> · {(item.limitedByOutage ? t.unreachableUntil : t.limitedUntil)(time(item.limitedUntil))}</span>}
       {item.archivedAt && <span className="p-status"> · {t.archive.when(new Date(item.archivedAt))}</span>}
+      {onPhone && <AgentLine item={item} />}
     </div>
   );
 }

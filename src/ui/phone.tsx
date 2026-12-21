@@ -18,7 +18,7 @@ import { FoldArrow, toggleFolded, useFolded } from './fold';
 import { asideMark, changeAside, forgotten, loadAside, onAsideElsewhere, type SetAside, staysAside } from './setAside';
 import { CardId } from './cardNumber';
 import type { ActDone, Pending } from './cardSheet';
-import { CardLog, TalkElsewhere, useCardLog } from './conversation';
+import { AgentLine, CardLog, TalkElsewhere, useCardLog } from './conversation';
 import { Detail } from './detail';
 import { cardDraft, fieldOrMic, focusedDraft, keepDrafts, obeyaDraft } from './draft';
 import { CoordinatorTalk } from './coordinator';
@@ -728,7 +728,7 @@ function PhoneCardPage({
         </div>
       </div>
       {talk && i && (
-        <TalkPanel title={plain(i.title)} label={t.phone.cardTalk} banner={banner} half={half} leaving={panel.leaving} onLeave={panel.leaveTalk} focus={wantFocus}>
+        <TalkPanel title={plain(i.title)} under={<AgentLine item={i} />} label={t.phone.cardTalk} banner={banner} half={half} leaving={panel.leaving} onLeave={panel.leaveTalk} focus={wantFocus}>
           <div id="ph-card-talk" className="ph-talk split-talk" ref={setTalkEl} />
         </TalkPanel>
       )}
@@ -1078,6 +1078,7 @@ function CardTalkButton({ item, open, shown, onClick }: { item: Item; open: bool
  */
 function TalkPanel({
   title,
+  under,
   label,
   banner,
   half = false,
@@ -1087,6 +1088,8 @@ function TalkPanel({
   children,
 }: {
   title: string;
+  /** Under the title while the panel covers the page, which says it otherwise. */
+  under?: React.ReactNode;
   label: string;
   banner: React.ReactNode;
   half?: boolean;
@@ -1218,14 +1221,17 @@ function TalkPanel({
   return (
     <div
       id="ph-talk"
-      className={['ph-view ph-panel', half && 'half', (height ?? 1) < 1 && 'part', leaving && 'leaving', dragging && 'dragging'].filter(Boolean).join(' ')}
+      className={['ph-view ph-panel', half && height === null && 'half', (height ?? 1) < 1 && 'part', leaving && 'leaving', dragging && 'dragging'].filter(Boolean).join(' ')}
       ref={panel}
       style={style as React.CSSProperties}
       role="dialog"
       aria-label={label}
     >
       <header className="ph-bar ph-grip" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-        <span className="ph-word">{title}</span>
+        <div className="ph-named">
+          <span className="ph-word">{title}</span>
+          {under}
+        </div>
       </header>
       {banner}
       {children}

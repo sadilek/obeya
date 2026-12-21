@@ -56,8 +56,10 @@ done, and a new session (the card started afresh) names its own. From the start 
 is there (the Coordinator checks the card, it waits in the queue, its workspace is made ready), the
 same place names what the agent will run on: the card's own choice over the workers' setting (see
 Harnesses, models and effort in Agents and workspaces), with the aliases as "Agents and models"
-names them ("Claude Code · Opus"). The phone, whose conversation panel has no
-heading, leaves it out.
+names them ("Claude Code · Opus"). On the phone, whose conversation is a panel over the card's page,
+the page says it in a line under the card's state, so it shows without opening the conversation;
+the panel says it under its title while it covers the page (a card with a question opens so), not
+while the page shows above it. The line keeps its height while the models' names load.
 
 Claude login errors offer "Reauthenticate" in the conversation, or, when a failed start's
 explanation above it shows the error, there alone: one error gets one button.
@@ -576,7 +578,10 @@ image.
 - **Agent words kept long** (2026-10-09). Rejected: a 600-character cut.
 - **The model named once, beside the conversation's heading** (owner, 2026-11-04): what the
   session reports, not what the settings asked for, since an alias (`opus`) or Codex's default
-  only becomes a model there. Rejected: naming it on each of the agent's messages.
+  only becomes a model there. Rejected: naming it on each of the agent's messages. **On the phone
+  under the card's state** (owner, 2026-12-21, who found it nowhere there). Rejected: in the
+  conversation's panel alone, which most cards open without; on the cards in the lists, which the
+  canvas's cards do not name it on either.
 - **Replies to one message** (2026-10-09; sheet 2026-10-15), the quote part of the draft.
 - **Quoting marked text into the field** (owner, 2026-10-22): the owner often answers single
   sentences or parts of them and did so by copy, paste, quotation marks and " - " by hand. The quote

@@ -602,7 +602,8 @@ it runs on ("≈ $2.47"; below a cent "< $0.01"), a project's in its sheet under
 project agent's and its workstreams', archived ones included) with each workstream's in its line,
 and the canvas's in the bar (see The bar). Each says on hover that it is an estimate at API list
 prices, which on a subscription is what the same work would have cost through the API, not what is
-billed. The phone view shows a card's figure as the desktop does; its bar has none.
+billed. The phone view shows a card's figure too, after what the card runs on (under its state); its bar
+has none.
 
 ### Workspaces
 

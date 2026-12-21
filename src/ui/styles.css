@@ -2591,6 +2591,14 @@ button.link:hover { text-decoration: underline; }
 .ph-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; padding-top: 12px; }
 .ph-talk > .talk { flex: 0 1 auto; min-height: 0; max-height: none; max-width: none; }
 .ph-talk > .composer { max-width: none; margin-top: 10px; flex: none; }
+/* what a card's agent runs on: under its state, and under the title of its conversation's panel while that covers the page */
+.ph-named { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ph-agent { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 3px; font-size: 13px; line-height: 1.35; font-weight: 400; color: var(--muted); }
+.ph-agent:empty { display: none; }
+.ph-agent .spent { font-variant-numeric: tabular-nums; }
+.ph-grip .ph-agent { flex-wrap: nowrap; margin: 0; white-space: nowrap; }
+.ph-grip .ph-agent .runs-on { overflow: hidden; text-overflow: ellipsis; }
+.ph-panel:is(.half, .part) .ph-agent { display: none; }
 /* a card's conversation: the panel's top names the card, no heading above the conversation */
 #ph-card-talk > .p-h { display: none; }
 /* while the keyboard is up the field has its own microphone: the field stands right above the keyboard */
@@ -2671,9 +2679,10 @@ button.link:hover { text-decoration: underline; }
   .pill.ph-talk-open { bottom: calc(14px + env(safe-area-inset-bottom)); }
   .pill.ph-canvas-pick { top: 52px; bottom: auto; max-width: 104px; }
   /* the panel needs no room under the field: the microphone stands beside it */
-  .ph-grip { padding-top: 10px; }
+  .ph-grip { padding-top: 13px; }
   /* half of 400 px leaves no room for a conversation, and the video does not fit above it anyway */
   .ph-panel.half { --ph-h: 1; }
+  .ph-panel.half .ph-agent:not(:empty) { display: flex; }
   .ph-view:has(~ .ph-panel) { padding-bottom: max(calc(24px + env(safe-area-inset-bottom)), calc(var(--ph-panel, 0px) + 20px)); }
   /* while the keyboard is up the strip is empty (the field has its own microphone): the field takes its width */
   .ph-kb .ph-panel { padding-right: max(14px, env(safe-area-inset-right)); }
