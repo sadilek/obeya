@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { ListenBackend } from '../core/types';
@@ -254,6 +254,49 @@ test.skipIf(!Bun.which('uv'))('the recognition sidecar names ffmpeg when a recor
     await removeDir(dir);
   }
 }, 60_000);
+
+test('the speech recognition starts anew once ffmpeg is there, and hears back with it', async () => {
+  // a stand-in for the sidecar: it reads files with ffmpeg only if there was one as it started
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-sidecar-ffmpeg-'));
+  try {
+    const script = join(dir, 'sidecar.ts');
+    const there = join(dir, 'ffmpeg-there');
+    const starts = join(dir, 'starts');
+    writeFileSync(
+      script,
+      `
+      import { appendFileSync, existsSync } from 'node:fs';
+      appendFileSync(${JSON.stringify(starts)}, 'x');
+      const ffmpeg = existsSync(${JSON.stringify(there)});
+      console.log(JSON.stringify({ ready: true }));
+      for await (const line of console) {
+        if (!line.trim()) continue;
+        const job = JSON.parse(line);
+        console.log(JSON.stringify(ffmpeg ? { id: job.id, text: 'Hi', timed: [[' Hi', 0.1]] } : { id: job.id, error: 'ffmpeg is not on the PATH, and only 16 kHz mono 16-bit WAV is read without it' }));
+      }
+      `,
+    );
+    let installed = false;
+    const local = new LocalTranscriber('parakeet', { cmd: () => [process.execPath, script], ffmpeg: async () => installed });
+    try {
+      const started = () => readFileSync(starts, 'utf8').length;
+      // none installed: the reason goes to the render as it is
+      await expect(local.timed(join(dir, 'clip.wav'), 'en', { background: true })).rejects.toThrow('ffmpeg is not on the PATH');
+      expect(started()).toBe(1);
+      // installed meanwhile (by Obeya or by hand): a new sidecar hears the clip back
+      writeFileSync(there, '');
+      installed = true;
+      expect(await local.timed(join(dir, 'clip.wav'), 'en', { background: true })).toEqual([[' Hi', 0.1]]);
+      expect(started()).toBe(2);
+      expect((await local.transcribe(join(dir, 'speech.webm'), '')).text).toBe('Hi');
+      expect(started()).toBe(2);
+    } finally {
+      local.stop();
+    }
+  } finally {
+    await removeDir(dir);
+  }
+});
 
 test("a scratch Obeya's voice in loads the recognition only once the owner speaks, not when the cursor goes into Obeya's field", () => {
   const home = mkdtempSync(join(tmpdir(), 'obeya-voice-lazy-'));

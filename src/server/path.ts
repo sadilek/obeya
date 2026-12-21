@@ -4,7 +4,7 @@
 // or one the owner ran by hand), which only a new process would get from the registry. And a path
 // as the file system resolves it.
 
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -44,36 +44,12 @@ export function addToPath(env: Env, dirs: string[]) {
 }
 
 /**
- * Where winget installed ffmpeg on Windows (`Packages/<package>/<version>/bin`): winget links the
- * programs of a portable package into its `Links` directory, which is on the PATH, but not always
- * (Gyan.FFmpeg.Essentials on the owner's machine had no link), and then no process finds it by name.
- * The newest version first.
- */
-export function wingetFfmpeg(env: Env): string[] {
-  if (!env.LOCALAPPDATA) return [];
-  const packages = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
-  const newestFirst = (dir: string) => {
-    try {
-      return readdirSync(dir).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-    } catch {
-      return [];
-    }
-  };
-  return newestFirst(packages)
-    .filter((p) => /ffmpeg/i.test(p))
-    .flatMap((p) => newestFirst(join(packages, p)).map((v) => join(packages, p, v, 'bin')))
-    .filter((bin) => existsSync(join(bin, 'ffmpeg.exe')));
-}
-
-/**
  * Puts the directories on the PATH that the programs Obeya checks and starts are installed in but
- * a process started from the desktop may lack: the official installers' `~/.local/bin`,
- * Homebrew's on a Mac, and on Windows ffmpeg's where winget left it off the PATH (`wingetFfmpeg`),
- * which the speech recognition needs to hear back a demo's narration and the renders to cut.
+ * a process started from the desktop may lack: the official installers' `~/.local/bin`, and
+ * Homebrew's on a Mac.
  */
 export function extendPath(env: Env = process.env, platform: string = process.platform) {
   addToPath(env, [localBin(), ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [])].filter((d) => existsSync(d)));
-  if (platform === 'win32' && !which('ffmpeg', env)) addToPath(env, wingetFfmpeg(env).slice(0, 1));
 }
 
 /** Puts the directories first on the PATH of `env`, in their order, each once; the others follow as they were. */

@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { codexExecutable } from './codex';
-import { addToPath, extendPath, freshPath, loginShellPath, putFirst, terminalPath, which, wingetFfmpeg } from './path';
+import { addToPath, freshPath, loginShellPath, putFirst, terminalPath, which } from './path';
 
 const dir = mkdtempSync(join(tmpdir(), 'obeya-path-'));
 const bin = join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex');
@@ -43,47 +43,6 @@ describe('program lookup in copied environments', () => {
     const env = { PATH: dir };
     addToPath(env, [dir, 'extra', 'extra']);
     expect(env.PATH).toBe([dir, 'extra'].join(delimiter));
-  });
-});
-
-describe('ffmpeg that winget left off the PATH', () => {
-  // winget's package directory as it holds Gyan's builds, one of them twice
-  const local = join(dir, 'winget-local');
-  const packages = join(local, 'Microsoft', 'WinGet', 'Packages');
-  const build = (pkg: string, version: string, ffmpeg = true) => {
-    const bin = join(packages, pkg, version, 'bin');
-    mkdirSync(bin, { recursive: true });
-    if (ffmpeg) writeFileSync(join(bin, 'ffmpeg.exe'), '');
-    return bin;
-  };
-  const older = build('Gyan.FFmpeg.Essentials_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ffmpeg-6.1.1-essentials_build');
-  const newer = build('Gyan.FFmpeg.Essentials_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ffmpeg-10.0-essentials_build');
-  build('Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ffmpeg-8.0-full_build', false);
-  build('oschwartz10612.Poppler_Microsoft.Winget.Source_8wekyb3d8bbwe', 'poppler-26.09.0');
-
-  test('is found in its package directory, the newest version first', () => {
-    expect(wingetFfmpeg({ LOCALAPPDATA: local })).toEqual([newer, older]);
-    expect(wingetFfmpeg({})).toEqual([]);
-    expect(wingetFfmpeg({ LOCALAPPDATA: join(dir, 'no-winget') })).toEqual([]);
-  });
-
-  test('goes on the PATH on Windows, so the speech recognition finds it to hear back a narration clip', () => {
-    const env: Record<string, string> = { LOCALAPPDATA: local, PATH: dir };
-    extendPath(env, 'win32');
-    expect(env.PATH!.split(delimiter)).toContain(newer);
-    expect(env.PATH!.split(delimiter)).not.toContain(older);
-  });
-
-  test('stays off the PATH where an ffmpeg is on it already, and on other platforms', () => {
-    const elsewhere = join(dir, 'ffmpeg-elsewhere');
-    mkdirSync(elsewhere, { recursive: true });
-    writeFileSync(join(elsewhere, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'), '', { mode: 0o755 });
-    const found: Record<string, string> = { LOCALAPPDATA: local, PATH: elsewhere };
-    extendPath(found, 'win32');
-    expect(found.PATH!.split(delimiter)).not.toContain(newer);
-    const mac: Record<string, string> = { LOCALAPPDATA: local, PATH: dir };
-    extendPath(mac, 'darwin');
-    expect(mac.PATH!.split(delimiter)).not.toContain(newer);
   });
 });
 

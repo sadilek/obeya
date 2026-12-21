@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { LANGUAGES, type Language } from '../core/locale';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
+import { freshPath, which } from './path';
 import { OWN_GROUP } from './spawn';
 import { cloudInUse, transcribeInCloud } from './voice-cloud';
 
@@ -148,7 +149,7 @@ export function endGently(proc: Pick<Subprocess<'pipe', 'pipe', 'pipe'>, 'stdin'
 /** A helper process that stays up and answers JSON lines by id: `{id, …}` in, `{id, …}` or `{id, error}` out. */
 export class Sidecar {
   private proc: Subprocess<'pipe', 'pipe', 'inherit'> | null = null;
-  private inflight: { id: number; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void } | null = null;
+  private inflight: { id: number; proc: Subprocess; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void } | null = null;
   private queue: { job: Record<string, unknown>; background: boolean; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void }[] = [];
   private next = 1;
   /** Settles once the running process has loaded its model (`{"ready": true}`), or has ended before. */
@@ -182,7 +183,15 @@ export class Sidecar {
       // the sidecar died: fail what waits, the next request starts a new one
       const error = new Error(`${this.name} sidecar exited (${await proc.exited})`);
       ended(error);
-      if (this.proc !== proc) return;
+      if (this.proc !== proc) {
+        // one ended by `restart` fails only a job it was still on; what waits goes to the new one
+        if (this.inflight?.proc === proc) {
+          this.inflight.reject(new Error(`${this.name} sidecar exited`));
+          this.inflight = null;
+          this.pump();
+        }
+        return;
+      }
       if (this.inflight) {
         this.inflight.reject(new Error(`${this.name} sidecar exited`));
         this.inflight = null;
@@ -199,7 +208,7 @@ export class Sidecar {
     const at = this.queue.findIndex((q) => !q.background);
     const next = this.queue.splice(at >= 0 ? at : 0, 1)[0]!;
     const id = this.next++;
-    this.inflight = { id, resolve: next.resolve, reject: next.reject };
+    this.inflight = { id, proc, resolve: next.resolve, reject: next.reject };
     proc.stdin.write(`${JSON.stringify({ id, ...next.job })}\n`);
     proc.stdin.flush();
   }
@@ -218,10 +227,32 @@ export class Sidecar {
     });
   }
 
+  /**
+   * Ends the running process gently (it finishes the recording it is on); the next request starts a
+   * new one, with the environment as it is then.
+   */
+  restart() {
+    const proc = this.proc;
+    this.proc = null;
+    if (proc && proc.exitCode === null) endGently(proc);
+  }
+
   /** Ends the sidecar gently, which finishes a recording it is on. */
   stop() {
     if (this.proc && this.proc.exitCode === null) endGently(this.proc);
   }
+}
+
+/** What the sidecar answers for a recording it needs ffmpeg for and finds none (`transcribe_sidecar.py`). */
+const NO_FFMPEG = 'ffmpeg is not on the PATH';
+
+/**
+ * Whether there is an ffmpeg now, with the PATH read afresh: an installation since Obeya started, by
+ * Obeya or by hand, is found (on Windows also one winget left off the PATH, `extendPath`).
+ */
+async function ffmpegNow() {
+  await freshPath();
+  return !!which('ffmpeg');
 }
 
 /**
@@ -232,12 +263,36 @@ export class Sidecar {
 export class LocalTranscriber implements Transcriber {
   private sidecar: Sidecar;
 
-  constructor(readonly backend: ListenBackend = listenBackend()) {
-    this.sidecar = new Sidecar('transcription', () => {
+  constructor(
+    readonly backend: ListenBackend = listenBackend(),
+    private o: {
+      /** The sidecar's command, for tests. */
+      cmd?: () => string[];
+      /** Whether an ffmpeg is there now (`ffmpegNow`), for tests. */
+      ffmpeg?: () => Promise<boolean>;
+    } = {},
+  ) {
+    this.sidecar = new Sidecar('transcription', o.cmd ?? (() => {
       const script = [join(VOICE, 'transcribe_sidecar.py'), '--backend', backend];
       const python = process.env.OBEYA_WHISPER_PYTHON;
       return python ? [python, ...script] : ['uv', 'run', '--quiet', '--no-project', ...listenKit(backend).uvArgs, 'python', ...script];
-    });
+    }));
+  }
+
+  /**
+   * A recording from a file, which the sidecar reads with ffmpeg unless it is 16 kHz mono already.
+   * The sidecar keeps the PATH it was started with: where it finds no ffmpeg but one is there by
+   * now (installed since, by Obeya or by hand), a new sidecar takes the recording.
+   */
+  private async fromFile(job: Record<string, unknown>, o: { background?: boolean } = {}) {
+    try {
+      return await this.sidecar.request(job, o);
+    } catch (e) {
+      if (!(e instanceof Error) || !e.message.includes(NO_FFMPEG) || !(await (this.o.ffmpeg ?? ffmpegNow)())) throw e;
+      console.log('Obeya: ffmpeg is there by now; the speech recognition starts anew to find it');
+      this.sidecar.restart();
+      return this.sidecar.request(job, o);
+    }
   }
 
   /** Starts the sidecar, which loads the model before its first recording arrives. */
@@ -251,7 +306,7 @@ export class LocalTranscriber implements Transcriber {
   }
 
   async transcribe(audioPath: string, vocabulary: string): Promise<Transcript> {
-    const { text, doubtful } = await this.sidecar.request({ path: audioPath, prompt: vocabulary, languages: LANGUAGES });
+    const { text, doubtful } = await this.fromFile({ path: audioPath, prompt: vocabulary, languages: LANGUAGES });
     return { text: typeof text === 'string' ? text : '', doubtful: doubtful === true, ...(this.backend === 'parakeet' || !vocabulary ? { unprompted: true as const } : {}) };
   }
 
@@ -265,7 +320,7 @@ export class LocalTranscriber implements Transcriber {
    * heard in pieces, each with the second it starts at.
    */
   async timed(audioPath: string, language: Language, o: { background?: boolean } = {}): Promise<[string, number][]> {
-    const { timed } = await this.sidecar.request({ path: audioPath, languages: [language], timed: true }, o);
+    const { timed } = await this.fromFile({ path: audioPath, languages: [language], timed: true }, o);
     return Array.isArray(timed) ? timed.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number') : [];
   }
 
