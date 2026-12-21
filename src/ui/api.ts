@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ConverseSignal, Spoken } from '../core/converse';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
-import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView } from '../core/types';
+import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView, OutsideSkillView } from '../core/types';
 import type { Waiting } from '../core/card';
 import type { AgentFallback, AgentRole, AgentSetting, Harness, AgentsView } from '../core/agents';
 import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigChecked, PersonalSiteView, SiteSetupJob, TagProposalJob, RepoTrust, SettingsShared } from '../core/config';
@@ -212,6 +212,10 @@ export const api = {
   /** Updates Claude Code in the background, here or on the host named; the view says how far it got. */
   /** Lets agents on OpenCode run without a sandbox on a machine that has none (host null: this one), or no longer. */
   allowWithoutSandbox: (host: string | null, allowed: boolean) => call<AgentsView>('PUT', '/api/agents/without-sandbox', { host, allowed }),
+  /** Whether the harnesses on this machine have the skill for agents outside Obeya. */
+  outsideSkill: () => call<OutsideSkillView>('GET', '/api/outside-skill'),
+  /** Installs it, or brings it up to date, where it is missing or older. */
+  installOutsideSkill: () => call<OutsideSkillView>('POST', '/api/outside-skill/install'),
   updateHarness: (harness: Harness, host?: string) => call<AgentsView>('POST', '/api/agents/update', host === undefined ? { harness } : { harness, host }),
   /** The setup assistant's list: what Obeya needs on this machine. */
   setup: () => call<MachineView>('GET', '/api/setup'),

@@ -189,7 +189,11 @@ export function CardFace({ item, where, underway, since, chip, inButton }: { ite
     item.label ??
     (item.entry && !item.contribution ? t.entries.kind(item.entry) : item.contribution ? t.review.kind(item.contribution.number, item.contribution.author) : item.parent ? t.kind.workstream : kindLabel(item));
   // a plain task says nothing of its kind: that it is one shows
-  const label = entry ? `✦ ${[where, kind].filter(Boolean).join(' · ')}` : [item.state === 'proposal' && t.proposalMark, where, kind].filter(Boolean).join(' · ');
+  // one from an agent outside Obeya names that agent and its folder last, the part a narrow card cuts
+  const outside = item.state === 'proposal' && item.outside;
+  const label = entry
+    ? `✦ ${[where, kind].filter(Boolean).join(' · ')}`
+    : [item.state === 'proposal' && (outside ? t.outsideMark : t.proposalMark), where, kind, outside && t.outsideOrigin(outside)].filter(Boolean).join(' · ');
   // a card whose agent finishes after the landing, opens its PR or takes in the owner's words on its handover shows its line like one at work: the usage limit it waits on, its reports
   // a review card waiting for the contributor says so in its state; what its review found shows while it waits for the owner
   const results = item.contribution?.results && handedOver(item) && !answering(item) ? item.contribution.results : undefined;

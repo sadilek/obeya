@@ -15,7 +15,7 @@ import { cardNumbersIn, cardTag } from '../core/card-number';
 import { type Language, talkedIn } from '../core/locale';
 import { MESSAGES, type Messages, snoozeTerm } from '../core/messages';
 import { allTicked, type OtherDoc, type PlanDoc, type Workstream } from '../core/plan-doc';
-import { type CanvasInfo, type Addendum, type CanvasSnapshot, type Overlap, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
+import { type CanvasInfo, type Addendum, type CanvasSnapshot, type Overlap, type Outside, type CardEvent, type CardMachine, type CardPatch, machineOf, type ClonePool, type Decision, type DemoKind, type ErrorCode, type Group, type Snooze, type Woke, type Item, type NewCard, type NewRepo, type TalkCard, type TalkMoved, type PreferenceState, type ProposedSetting, type SettingProposal, type SettingProposalState, type ProjectHistory, type Proposal, type Superseded, type CardState, type Revising, type Question, type PlanDir, type Queue, STATES, type Notice, type WorkerTurn } from '../core/types';
 import { TurnClock } from './turn-clock';
 import { archivedWithDone, archiveRefusal, type ArchiveRefusal, finished, formatQuestion, LOG_PAGE, MARKABLE_STATES, needsYou, openIdea, pausableNow, plannedToStart } from '../core/card';
 import { type CardAgent, AGENT_EFFORTS, type AgentEffort, type Harness, HARNESSES, modelFits, storedModel } from '../core/agents';
@@ -719,17 +719,18 @@ export class Board {
   }
 
   /**
-   * An agent's proposal from card `fromId`: in the repository it names (`p.repo`), else in that card's,
-   * placed below that card, or at the nearest free spot; its text for the agent that takes it on, and
+   * An agent's proposal from card `fromId`, or from an agent outside Obeya (`fromId` null, `p.outside`):
+   * in the repository it names (`p.repo`), else in that card's, placed below that card, or at the
+   * nearest free spot; its text for the agent that takes it on, and
    * apart from it why and what the owner has to decide; `overlaps`, the card there already it shares
    * a part with.
    */
-  propose(fromId: string, p: { title: string; task: string; reason?: string; idea?: boolean; questions?: Question[]; startAt?: string; repo?: string; overlaps?: Overlap }): Item {
+  propose(fromId: string | null, p: { title: string; task: string; reason?: string; idea?: boolean; questions?: Question[]; startAt?: string; repo?: string; overlaps?: Overlap; outside?: Outside }): Item {
     if (p.repo !== undefined) this.checkRepo(p.repo);
     const items = this.items();
-    const from = items.find((i) => i.id === fromId);
+    const from = fromId === null ? undefined : items.find((i) => i.id === fromId);
     const at = from ? this.nearFree(items, below(boundsOf(from, items))) : this.freeSpot();
-    const proposal: Proposal = { ...proposalOf(p), ...(p.overlaps ? { overlaps: p.overlaps } : {}) };
+    const proposal: Proposal = { ...proposalOf(p), ...(p.overlaps ? { overlaps: p.overlaps } : {}), ...(p.outside ? { outside: p.outside } : {}) };
     const [row] = this.store.insert([
       {
         canvas_id: this.canvas.id,
@@ -814,14 +815,14 @@ export class Board {
    * A card that reported it before, or whose agent proposed this one, is noted again only with something to add.
    * Returns the addendum's id, or nothing where none was made.
    */
-  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text'>): string | undefined {
+  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text' | 'outside'>): string | undefined {
     const row = this.own(id);
     const all = fromJson(row.addenda) ?? [];
     if (!a.text && (row.from_id === a.from.id || all.some((x) => x.from.id === a.from.id && !x.gone))) return undefined;
     const working = row.state === 'working' || row.state === 'waiting';
     const addendum: StoredAddendum = { id: crypto.randomUUID(), ...a, at: new Date().toISOString(), ...(working ? { noted: true } : {}) };
     this.work(id, { addenda: toJson([...all, addendum]), ...(working && a.text ? { unheard: toJson([...(fromJson(row.unheard) ?? []), { said: [], text: addendumNote(addendum), images: [] }]) } : {}) });
-    if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), { created: [a.from] });
+    if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), a.outside ? {} : { created: [a.from] });
     return addendum.id;
   }
 
@@ -1257,7 +1258,7 @@ export class Board {
     // the task keeps the issue it came from, whose author's words it has; under the note it is no more
     const { under: _, picked: __, ...entry } = fromJson(row.entry) ?? ({} as StoredEntry);
     // an agent's proposal keeps that it was one: its task is not the owner's words; Obeya's setup card is as if the owner made it
-    const kept = proposal && !proposal.setup && !row.entry && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), ...(proposal.overlaps ? { overlaps: proposal.overlaps } : {}), questions: [] });
+    const kept = proposal && !proposal.setup && !row.entry && toJson<Proposal>({ ...(proposal.idea ? { idea: true } : {}), ...(proposal.overlaps ? { overlaps: proposal.overlaps } : {}), ...(proposal.outside ? { outside: proposal.outside } : {}), questions: [] });
     const questions = proposal?.questions ?? [];
     this.store.update(id, { state: asIdea ? 'idea' : 'planned', body: withQuestions(row.body ?? '', questions, validPicks(questions, picks), this.t), proposal: kept || null, ...(row.entry ? { entry: toJson<StoredEntry>(entry) } : {}) });
     this.pickedAlong(id, questions, picks);
@@ -1391,7 +1392,7 @@ export class Board {
     // what the owner said meanwhile is the next rework's
     const next = done?.next?.length ? { revising: merged(done.next) } : {};
     // when it starts is the owner's to change, not the reviser's
-    const proposal: Proposal = p ? { ...proposalOf({ ...p, startAt: was.startAt }), ...(was.acceptAfterRevision ? { acceptAfterRevision: was.acceptAfterRevision } : {}), ...(was.setup ? { setup: was.setup } : {}), ...(was.overlaps ? { overlaps: was.overlaps } : {}) } : was;
+    const proposal: Proposal = p ? { ...proposalOf({ ...p, startAt: was.startAt }), ...(was.acceptAfterRevision ? { acceptAfterRevision: was.acceptAfterRevision } : {}), ...(was.setup ? { setup: was.setup } : {}), ...(was.overlaps ? { overlaps: was.overlaps } : {}), ...(was.outside ? { outside: was.outside } : {}) } : was;
     this.setProposal(
       id,
       { ...proposal, ...next },
@@ -1767,13 +1768,13 @@ export class Board {
 
   /** The cards that a card's addenda came from, and the one it overlaps with, as they stand now (`resolveCreated`). */
   private withLinks(items: Item[]): Item[] {
-    const ids = items.flatMap((i) => [...(i.addenda ?? []).map((a) => a.from.id), ...(i.overlaps ? [i.overlaps.card.id] : [])]);
+    const ids = items.flatMap((i) => [...(i.addenda ?? []).flatMap((a) => (a.outside ? [] : [a.from.id])), ...(i.overlaps ? [i.overlaps.card.id] : [])]);
     if (!ids.length) return items;
     const locs = this.store.cardLocations([...new Set(ids)]);
     const now = (c: TalkCard) => this.resolveCreated([c], locs)[0]!;
     return items.map((i) =>
       i.addenda || i.overlaps
-        ? { ...i, ...(i.addenda ? { addenda: i.addenda.map((a) => ({ ...a, from: now(a.from) })) } : {}), ...(i.overlaps ? { overlaps: { ...i.overlaps, card: now(i.overlaps.card) } } : {}) }
+        ? { ...i, ...(i.addenda ? { addenda: i.addenda.map((a) => (a.outside ? a : { ...a, from: now(a.from) })) } : {}), ...(i.overlaps ? { overlaps: { ...i.overlaps, card: now(i.overlaps.card) } } : {}) }
         : i,
     );
   }

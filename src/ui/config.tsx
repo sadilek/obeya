@@ -578,6 +578,7 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
           </section>
           <section className="cfg-sec" hidden={section !== 'agents'}>
             <AgentsBlock on={on} />
+            <OutsideSkillBlock on={on} />
             <ToggleSetting on={on} load={api.usageMeter} save={api.saveUsageMeter} text={t.usage.setting} />
             <ToggleSetting on={on} load={api.costs} save={api.saveCosts} text={t.costs.setting} />
           </section>
@@ -1070,6 +1071,41 @@ function AgentsBlock({ on }: { on: boolean }) {
           </label>
         </div>
       ))}
+      {status && <p className="hint c-status">{status}</p>}
+    </>
+  );
+}
+
+/**
+ * Agents outside Obeya: whether each harness on this machine has the skill with which its agents
+ * propose cards from any folder, and the button that installs it where it is missing or older.
+ */
+function OutsideSkillBlock({ on }: { on: boolean }) {
+  const [view, setView] = useLoaded(on, api.outsideSkill);
+  const { status, busy, act } = useAct();
+  if (!view) return null;
+  const o = t.config.outside;
+  const due = view.harnesses.some((h) => h.state !== 'installed');
+  return (
+    <>
+      <Head sub title={o.title} hint={o.hint} />
+      {view.harnesses.length ? (
+        <div className="cfg-outside">
+          {view.harnesses.map((h) => (
+            <div key={h.id} className="cfg-outside-row" title={h.file}>
+              <span>{t.harnesses[h.id]}</span>
+              <span className={h.state === 'installed' ? 'cfg-outside-on' : 'hint'}>{h.state === 'installed' ? (h.through ? o.through(t.harnesses[h.through]) : o.installed) : o[h.state]}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="hint">{o.none}</p>
+      )}
+      {due && (
+        <button className="btn small" disabled={busy} onClick={() => act(async () => setView(await api.installOutsideSkill()))}>
+          {view.harnesses.some((h) => h.state === 'missing') ? o.install : o.update}
+        </button>
+      )}
       {status && <p className="hint c-status">{status}</p>}
     </>
   );

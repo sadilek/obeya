@@ -415,7 +415,7 @@ closes, but where saving shows problems the dialog stays open on them; "Discard 
 drafts and closes; "Stay", Esc or a press beside it returns. A step that leaves the dialog for
 something else (Obeya's conversation, connecting a phone) keeps the draft without asking. Its sections, listed on the left and shown one at a time (the last one chosen per tab):
 Canvases, a heading with each canvas indented under it as a section of its own and "+ Canvas"
-last (see Canvases), Agents and models (also the usage limits in the bar and the costs), Voice input, Demos,
+last (see Canvases), Agents and models (also the usage limits in the bar, the costs and agents outside Obeya), Voice input, Demos,
 Other devices (see Other devices) and General (languages, light or dark, the server); below them "Check setup" and "Report a wish or
 a bug" (see Wishes for Obeya's makers). Each canvas in the list marks its unsaved changes and
 counts its problems in red; the heading counts the problems of no one canvas (none at all, say). The file a

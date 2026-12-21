@@ -454,6 +454,8 @@ const de = {
     notTheSame: (title: string, card: string, why: string, takenBack: boolean) => `„${title}“ ist doch etwas anderes als „${card}“: ${why}${takenBack ? ' Der Nachtrag dort ist zurückgenommen.' : ''}`,
     /** On a card whose agent is at work: another card's agent reported the same. */
     alsoReported: (by: string, text?: string) => `Auch gemeldet von „${by}“.${text ? ` Nachtrag: ${text}` : ''}`,
+    /** An agent outside Obeya that proposed a card through the inbox: which, and in which folder (`Outside`). */
+    outsideOrigin: (o: { from?: string; folder?: string }) => `${o.from?.trim() || 'Ein Agent'}${o.folder ? ` in ${o.folder}` : ''}`,
     reportTakenBack: (by: string) => `Die Meldung von „${by}“ gehört doch nicht zu dieser Karte.`,
     /** The agent's own earlier proposal, withdrawn or replaced (`by`: the proposal that takes its place). */
     withdrewProposal: (title: string, why?: string, by?: string) =>
@@ -1128,6 +1130,7 @@ const en: Messages = {
       `No new card for “${title}”: ${how === 'dismissed' ? `you dismissed “${card}”.` : how === 'covered' ? `the work of “${card}” covers it.` : `“${card}” is there already${how === 'adds' ? ' and gets the addendum' : ''}.`}${why ? ` ${why}` : ''}`,
     notTheSame: (title: string, card: string, why: string, takenBack: boolean) => `“${title}” is something else than “${card}” after all: ${why}${takenBack ? ' The addendum there is taken back.' : ''}`,
     alsoReported: (by: string, text?: string) => `Also reported by “${by}”.${text ? ` Addendum: ${text}` : ''}`,
+    outsideOrigin: (o: { from?: string; folder?: string }) => `${o.from?.trim() || 'An agent'}${o.folder ? ` in ${o.folder}` : ''}`,
     reportTakenBack: (by: string) => `What “${by}” reported does not belong to this card after all.`,
     withdrewProposal: (title: string, why?: string, by?: string) =>
       by ? `Replaces the proposal “${title}” by “${by}”${why ? `: ${why}` : '.'}` : `Withdraws the proposal “${title}”${why ? `: ${why}` : '.'}`,

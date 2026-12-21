@@ -256,6 +256,12 @@ function ProposalView({ item, all, from, act, listener, onTell, editable, repo, 
                 </a>
               </p>
             )}
+            {item.outside && (
+              <p className="hint">
+                {t.proposedOutside(t.outsideOrigin(item.outside))}
+                {item.proposal?.reason && <> {item.proposal.reason}</>}
+              </p>
+            )}
             {item.retro && <p className="hint">{t.proposedByRetro(item.retro)}</p>}
             {item.proposal?.setup && item.proposal.reason && <p className="hint">{item.proposal.reason}</p>}
           </>

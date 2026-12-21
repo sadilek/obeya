@@ -36,7 +36,7 @@ touches, and keep those current in the same change.
   discussion, the brief, prototypes, deciding what becomes of it, building it in a new repository,
   waiting for something outside the idea (its agent snoozes it), while the agent replies.
 - [Card lifecycle](design/card-lifecycle.md) — a card's states from proposal to done: proposals
-  (later starts, taking back, reworking by words), at work, waiting for approval (the handover
+  (from outside Obeya, later starts, taking back, reworking by words), at work, waiting for approval (the handover
   report), approval and landing, taking back an approval, live and done, archive (cards marked to
   check by hand stay out of it), how projects end.
 - [Communication](design/communication.md) — how workers and Obeya exchange messages: a worker's
@@ -83,7 +83,8 @@ touches, and keep those current in the same change.
   (deleting a canvas, asking before closing with changes not saved), live configuration, language.
 - [Running Obeya](design/running-obeya.md) — the server (who may talk to it, other devices, the
   phone view, notifications on the phone, stalls), setup assistant, setting up git in a folder,
-  self-update (waiting for workers and the owner, pulling from the upstream), stopping.
+  self-update (waiting for workers and the owner, pulling from the upstream), cards from outside
+  (the inbox in Obeya's home, its file format, the skill for agents outside Obeya), stopping.
 - [Distribution](design/distribution.md) — how Obeya gets to people: one file, the app, builds
   (signing, making a release), app updates, the site, the hero video.
 - [Data](design/data.md) — what Obeya stores in SQLite and under `~/.obeya/`, and what it derives.

@@ -22,6 +22,21 @@ Obeya proposes cards of its own too ("Proposed by Obeya"): the work retrospectiv
 that fills in the settings of a repository that has none (see Canvases). Where the owner turned it
 on, new issues and pull requests come as proposals too (see Proposals from the forge in The canvas).
 
+#### Proposals from outside
+
+An agent outside Obeya proposes a card through the inbox in Obeya's home (see Cards from outside in
+Running Obeya): a task or an idea, with a reason and a start time where it gives them, no questions.
+It is placed at a free spot of its canvas and reads "✦ Proposal from outside · Claude Code in
+~/Documents" on its face (the agent as it named itself, else "An agent"; the folder it worked in,
+the home as `~`), and its panel "Proposed by Claude Code in ~/Documents, outside Obeya." with the
+reason. It is checked against the cards there like a worker's (see A proposal another card is about
+already): where a card is about the same, that card gets what it adds under "Also reported by", the
+agent and its folder named with "(outside Obeya)" instead of a link, and its worker reads that the
+report came from an agent outside Obeya. The file says what became of it, in place of a proposing
+card's conversation. Accepting it is the same as a worker's proposal; the card keeps where it came
+from. That a file only ever becomes a proposal is what keeps an agent outside, talked into it by
+content it read, from starting agents: only the owner's "Accept" plans the card.
+
 A proposed idea ("✦ Proposal · Idea") is for something to think through first: "Accept and
 discuss" makes it an open idea whose exploration agent opens the discussion with the text and its
 questions; "Accept as a task" plans it as a task. "Discuss as an idea" on a proposed task
@@ -61,7 +76,7 @@ Withdrawing a proposal that became an addendum takes the addendum back.
 Proposals for one repository are checked one after the other, so that of several made at once the
 later ones meet the first. A check that takes more than 90 seconds, the wait for those before it
 included, fails, or meets the usage limit lets the card appear unchecked. The owner's own cards, and
-proposals from the forge and of Obeya's, are not checked.
+proposals from the forge and of Obeya's, are not checked; those from outside are.
 
 #### A proposal that starts later
 

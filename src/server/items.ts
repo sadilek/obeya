@@ -68,6 +68,7 @@ export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?:
         ...(r.retro ? { retro: r.retro } : {}),
         ...(r.proposal ? (r.state === 'proposal' ? { proposal: fromJson(r.proposal)! } : { proposed: true as const, ...supersededOf(r) }) : {}),
         ...overlapsOf(r),
+        ...outsideOf(r),
         ...(r.entry ? { entry: entryOf(r) } : {}),
         ...(r.group_id ? { group: r.group_id } : {}),
         ...(r.check_note !== null && r.check_note !== undefined ? { check: r.check_note } : {}),
@@ -300,6 +301,12 @@ const supersededOf = (r: CardRow): { superseded?: Superseded } => {
 const overlapsOf = (r: CardRow): Pick<Item, 'overlaps'> => {
   const overlaps = fromJson(r.proposal)?.overlaps;
   return overlaps ? { overlaps } : {};
+};
+
+/** Where a proposal from outside Obeya came from, also once it was accepted. */
+const outsideOf = (r: CardRow): Pick<Item, 'outside'> => {
+  const outside = fromJson(r.proposal)?.outside;
+  return outside ? { outside } : {};
 };
 
 /** What other cards' agents reported of the card's matter, without what was taken back and what Obeya notes for itself. */

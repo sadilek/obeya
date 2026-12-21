@@ -104,10 +104,11 @@ export function Addenda({ item }: { item: Item }) {
   if (!addenda?.length) return null;
   return (
     <div className="addenda">
-      <b>{t.addenda.by(new Set(addenda.map((a) => a.from.id)).size)}</b>
+      {/* reports of agents outside Obeya are no cards: the heading counts none, each names its agent */}
+      <b>{addenda.some((a) => a.outside) ? t.addenda.byAny : t.addenda.by(new Set(addenda.map((a) => a.from.id)).size)}</b>
       {addenda.map((a) => (
         <div key={a.id}>
-          <CreatedCardLink entry={a.from} card={items.find((x) => x.id === a.from.id)} />
+          {a.outside ? `${plain(a.from.title)} ${t.addenda.outside}` : <CreatedCardLink entry={a.from} card={items.find((x) => x.id === a.from.id)} />}
           {/* a list, a heading or a code block starts on a line of its own */}
           {a.text && <Body md={`${t.addenda.text}${/^(?:[-*+#>|]|\d+[.)]|```)/.test(a.text) ? '\n\n' : ' '}${a.text}`} />}
         </div>

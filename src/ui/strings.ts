@@ -56,6 +56,11 @@ const de = {
   followingUpDone: 'Erledigt · Agent antwortet',
   followingUpLong: 'Der Agent ist für deine Nachfrage zurück und antwortet hier; danach endet seine Sitzung wieder.',
   proposalMark: '✦ Vorschlag',
+  /** On a proposal an agent outside Obeya made, before who it was and where (`outsideOrigin`). */
+  outsideMark: '✦ Vorschlag von außen',
+  /** That agent, and the folder it worked in, home as ~. */
+  outsideOrigin: MESSAGES.de.worker.outsideOrigin,
+  proposedOutside: (origin: string) => `Vorgeschlagen von ${origin}, außerhalb von Obeya.`,
   progress: (live: number, all: number) => `${live} von ${all} live`,
   newCard: 'Neue Aufgabe',
   /** What the button for a new task says until the owner has double-clicked a task into being once. */
@@ -719,6 +724,10 @@ const de = {
   /** What other cards' agents reported of the same matter, and the card there already a proposal shares a part with. */
   addenda: {
     by: (n: number) => (n === 1 ? 'Auch gemeldet von 1 Karte' : `Auch gemeldet von ${n} Karten`),
+    /** Over reports from agents outside Obeya too, each named below. */
+    byAny: 'Auch gemeldet von',
+    /** After such an agent and its folder. */
+    outside: '(außerhalb von Obeya)',
     text: 'Nachtrag:',
     overlaps: (title: string) => `Überschneidet sich mit „${title}“:`,
     objected: (title: string) => `Obeya hielt das für dasselbe wie „${title}“. Der Agent widerspricht:`,
@@ -1706,6 +1715,19 @@ const de = {
       } satisfies Record<AgentRole, { name: string; hint: string }>,
       models: { default: 'Claude Code Standard', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' } satisfies Record<AgentModel, string>,
       efforts: { low: 'niedrig', medium: 'mittel', high: 'hoch', xhigh: 'sehr hoch', max: 'maximal' } satisfies Record<AgentEffort, string>,
+    },
+    /** The skill for agents outside Obeya (outside-skill.ts), in each harness on this machine. */
+    outside: {
+      title: 'Agenten außerhalb von Obeya',
+      hint: 'Lass Agenten in jedem Ordner Karten vorschlagen: Claude Code, Codex, Gemini oder OpenCode im Terminal oder Editor legen mit dem Skill „obeya-card“ einen Vorschlag auf die Leinwand, zu der ihr Ordner gehört, auch ohne Git. Er startet erst, wenn du ihn annimmst; läuft Obeya gerade nicht, erscheint er beim nächsten Start.',
+      installed: '✓',
+      outdated: 'ältere Version',
+      missing: 'fehlt',
+      /** OpenCode, which reads the skill folder of that harness. */
+      through: (name: string) => `✓ über ${name}`,
+      install: 'Skill installieren',
+      update: 'Skill aktualisieren',
+      none: 'Auf diesem Rechner ist weder Claude Code noch Codex, Gemini oder OpenCode installiert.',
     },
     canvas: (n: number) => `Leinwand ${n}`,
     name: 'Name',
@@ -2778,6 +2800,9 @@ const en: Strings = {
   followingUpDone: 'Done · agent answering',
   followingUpLong: 'The agent is back for your follow-up question and answers here; then its session ends again.',
   proposalMark: '✦ Proposal',
+  outsideMark: '✦ Proposal from outside',
+  outsideOrigin: MESSAGES.en.worker.outsideOrigin,
+  proposedOutside: (origin: string) => `Proposed by ${origin}, outside Obeya.`,
   progress: (live: number, all: number) => `${live} of ${all} live`,
   newCard: 'New task',
   newCardHint: { text: 'To create a task, double-click on the canvas where it should go. After the first time, this button goes away.' },
@@ -3358,6 +3383,8 @@ const en: Strings = {
   dismissed: 'Proposal dismissed.',
   addenda: {
     by: (n: number) => (n === 1 ? 'Also reported by 1 card' : `Also reported by ${n} cards`),
+    byAny: 'Also reported by',
+    outside: '(outside Obeya)',
     text: 'Addendum:',
     overlaps: (title: string) => `Overlaps with “${title}”:`,
     objected: (title: string) => `Obeya held this for the same as “${title}”. The agent objects:`,
@@ -4264,6 +4291,17 @@ const en: Strings = {
       },
       models: { default: 'Claude Code default', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' },
       efforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'very high', max: 'maximum' },
+    },
+    outside: {
+      title: 'Agents outside Obeya',
+      hint: 'Let agents in any folder propose cards: Claude Code, Codex, Gemini or OpenCode in a terminal or an editor put a proposal with the skill “obeya-card” on the canvas their folder belongs to, git or not. It starts only once you accept it; if Obeya is not running, it appears at the next start.',
+      installed: '✓',
+      outdated: 'older version',
+      missing: 'missing',
+      through: (name: string) => `✓ through ${name}`,
+      install: 'Install skill',
+      update: 'Update skill',
+      none: 'Neither Claude Code nor Codex, Gemini or OpenCode is installed on this machine.',
     },
     canvas: (n: number) => `Canvas ${n}`,
     name: 'Name',

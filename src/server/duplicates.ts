@@ -54,6 +54,8 @@ export interface ProposedCard {
   startAt?: string;
   /** The card whose agent proposes it. */
   from?: { title: string; body: string };
+  /** Proposed by an agent outside Obeya, not by a card's: which, and in which folder. */
+  outside?: string;
   /** The proposal of the same agent's it takes the place of. */
   replaces?: string;
 }
@@ -280,6 +282,7 @@ function brief(p: ProposedCard, cards: Compared[], cut: Map<string, number>): st
     p.reason?.trim() ? `Why its agent proposes it: ${p.reason.trim()}` : '',
     p.startAt ? `It is to start only at ${p.startAt}.` : '',
     p.from ? `Its agent works on the card “${p.from.title}”${p.from.body.trim() ? `, whose task is:\n${clip(p.from.body.trim(), 1500)}` : '.'}` : '',
+    p.outside ? `It comes from an agent outside Obeya: ${p.outside}.` : '',
     p.replaces ? `It takes the place of an earlier proposal of the same agent, “${p.replaces}”, which is not in the list.` : '',
     `It is ${new Date().toISOString()} now.`,
   ]

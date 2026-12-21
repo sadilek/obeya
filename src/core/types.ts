@@ -205,6 +205,8 @@ export interface Item {
   addenda?: Addendum[];
   /** An agent's proposal that shares a part with a card there already: which, and what the two have in common. */
   overlaps?: Overlap;
+  /** A proposal from an agent outside Obeya (the inbox in Obeya's home), also once accepted: which agent, in which folder. */
+  outside?: Outside;
   /** The repository the card belongs to (an id from the canvas's `repos`). */
   repo: string;
   /**
@@ -484,6 +486,27 @@ export interface Proposal {
   setup?: true;
   /** A card there already it shares a part with (`Item.overlaps`); it stays with the card once accepted. */
   overlaps?: Overlap;
+  /** It came from an agent outside Obeya (`Item.outside`); it stays with the card once accepted. */
+  outside?: Outside;
+}
+
+/**
+ * The skill for agents outside Obeya, for each harness on this machine (the settings' "Agents outside
+ * Obeya"): there as Obeya writes it now, there in an older version, or not there; `file`: where it
+ * goes; `through`: OpenCode, which reads the skill folder of that harness.
+ */
+export interface OutsideSkillView {
+  harnesses: { id: Harness; state: 'installed' | 'outdated' | 'missing'; file: string; through?: Harness }[];
+}
+
+/**
+ * Where a proposal from outside Obeya came from: an agent in a terminal or an editor wrote it into
+ * the inbox in Obeya's home. `from`: the agent as it names itself ("Claude Code"); `folder`: the
+ * folder it worked in, as it gave it.
+ */
+export interface Outside {
+  from?: string;
+  folder?: string;
 }
 
 /**
@@ -501,6 +524,8 @@ export interface Addendum {
   at: string;
   /** The card's worker was at work already: its conversation shows the report where it came in. */
   noted?: true;
+  /** Reported by an agent outside Obeya, not by a card's: `from.title` says which and where (`outsideOrigin`). */
+  outside?: true;
 }
 
 /** A card an agent's proposal shares a part with. */

@@ -416,6 +416,11 @@ export class Harnesses extends Listeners {
     }
   }
 
+  /** The harnesses installed on this machine, logged in or not; Claude Code until a look says otherwise. */
+  onMachine(): Harness[] {
+    return HARNESSES.filter((h) => (this.found[h] === undefined ? h === 'claude' : this.found[h] !== null));
+  }
+
   /** Installed and logged in. Claude Code counts as ready until a look says otherwise, Codex and Gemini once one says so. */
   ready(h: Harness): boolean {
     const f = this.found[h];

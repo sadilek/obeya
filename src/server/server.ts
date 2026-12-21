@@ -44,6 +44,7 @@ import { parseTagLines, tagLines } from '../core/page-tags';
 import { expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
 import type { UsageMeters } from './usage';
 import type { Harnesses } from './harnesses';
+import { installOutsideSkill, outsideSkillView, skillHome } from './outside-skill';
 import type { HarnessLimits } from './limits';
 import { VERSION } from './resources';
 import { footerOf } from './wish';
@@ -448,6 +449,13 @@ function ownerSettingsRoutes(x: Routing) {
         harnesses?.update(HARNESSES.find((h) => h === harness) ?? 'claude', typeof host === 'string' ? host : undefined);
         return agentsView(c.home, (await harnesses?.now()) ?? [], harnesses?.preferred());
       }),
+    },
+    // the skill for agents outside Obeya (outside-skill.ts): whether each harness here has it, and installing it at the owner's click
+    '/api/outside-skill': {
+      GET: needs(config, () => outsideSkillView(harnesses?.onMachine() ?? [], skillHome())),
+    },
+    '/api/outside-skill/install': {
+      POST: needs(config, () => installOutsideSkill(harnesses?.onMachine() ?? [], skillHome())),
     },
   });
 }

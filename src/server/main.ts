@@ -99,6 +99,8 @@ import { agentSetting, conversationLanguage, ownerLanguage, switchView, withoutS
 import { loginLink } from './owner';
 import { Stalls } from './stalls';
 import { hideConsoleWindows, oneStartAtATime } from './spawn';
+import { Inbox } from './inbox';
+import { installOutsideSkill, skillHome } from './outside-skill';
 
 // before anything starts a program: git and the rest flash no window on Windows, and start one at a time there
 hideConsoleWindows();
@@ -229,6 +231,7 @@ const own = process.env.OBEYA_SUPERVISED ? ownCheckout() : null;
 // the commit this server's code came from: what changed since decides what to install before a restart
 const ranFrom = own && headOf(own);
 let canvases: Canvases | undefined;
+let inbox: Inbox | undefined;
 let server: ReturnType<typeof serve> | undefined;
 let exitCode = RESTART;
 const live = () => canvases?.all() ?? [];
@@ -376,6 +379,7 @@ canvases = await Canvases.start(
     limits,
     ready: (h) => harnesses.ready(h),
     harnesses: () => harnesses.view(),
+    installOutsideSkill: () => void installOutsideSkill(harnesses.onMachine(), skillHome()),
     settings: (path) => config.repoSettings(path),
   },
   // the canvas the setup assistant created gets a first card that says what to try
@@ -437,6 +441,7 @@ const awake = new Awake({ wanted: () => access.awake() === 'always' || (access.a
 const stalls = new Stalls({ home }).start();
 /** Ends everything started above and exits; a declaration, so `leave` near the top may call it. */
 function shutdown(code: number) {
+  inbox?.stop();
   canvases?.shutdown();
   usage.stop();
   demoSpace.stop();
@@ -509,6 +514,8 @@ server = serve(canvases, Number(values.port), {
 });
 scratch?.start();
 claim(home, { pid: process.env.OBEYA_SUPERVISED ? process.ppid : process.pid, port: server.port!, url: `http://127.0.0.1:${server.port}`, version: VERSION, ...(process.env.OBEYA_FROM_APP ? { app: true } : {}) });
+// cards proposed from outside Obeya, by agents that wrote them into the inbox in its home (inbox.ts)
+inbox = new Inbox({ home, canvases: live, url: () => `http://127.0.0.1:${server?.port}`, userHome: skillHome(), log: (line) => console.log(line) }).start();
 // the address as a one-time link that signs a browser in (owner.ts)
 const link = access.owner.link(`http://127.0.0.1:${server.port}`);
 console.log(`Obeya ${own ? `from ${own}` : VERSION} on ${link} (${source === 'file' ? configFile : 'canvases from the command line'}), agents on ${claudeExecutable() ?? 'the Claude Code the Agent SDK brings'}`);

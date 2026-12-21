@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Item } from '../core/types';
 import { CardFace, Minimap } from './parts';
+import { setLanguage } from './strings';
 
 const ws: Item = { id: 'w', number: 7, kind: 'task', state: 'live', title: 'Cart model', body: '', x: 0, y: 0, parent: 'p', source: 'plan', repo: 'shop', label: 'W1' };
 const face = (item: Item, chip?: boolean) => renderToStaticMarkup(createElement(CardFace, { item, chip }));
@@ -40,4 +41,14 @@ test("a handed-over card's face says what its agent said last: the handover's st
   expect(face({ ...card, summary: 'Goals are editable now.' })).toContain('<div class="meta">Goals are editable now.</div>');
   // without a summary, the task's text as before
   expect(face({ ...card, summary: undefined })).toContain('<div class="meta">Make the parser cache bounded.</div>');
+});
+
+test('a proposal from an agent outside Obeya names that agent and its folder on its face', () => {
+  setLanguage('en', []);
+  const card: Item = { id: 'o', number: 4, kind: 'task', state: 'proposal', title: 'Check the tax notice', body: '', x: 0, y: 0, source: 'manual', repo: 'docs', proposal: { questions: [] }, outside: { from: 'Claude Code', folder: '~/Documents' } };
+  expect(face(card)).toContain('✦ Proposal from outside · Claude Code in ~/Documents');
+  // without a name, an agent
+  expect(face({ ...card, outside: { folder: '~/Documents' } })).toContain('✦ Proposal from outside · An agent in ~/Documents');
+  // accepted, the face is a planned card's
+  expect(face({ ...card, state: 'planned', proposal: undefined, proposed: true })).not.toContain('✦');
 });
