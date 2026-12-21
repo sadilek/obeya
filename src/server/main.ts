@@ -379,7 +379,7 @@ canvases = await Canvases.start(
     limits,
     ready: (h) => harnesses.ready(h),
     harnesses: () => harnesses.view(),
-    installOutsideSkill: () => void installOutsideSkill(harnesses.onMachine(), skillHome()),
+    installOutsideSkill: () => void installOutsideSkill(harnesses.onMachine(), skillHome()).catch((e) => console.error(`Obeya: installing the skill for agents outside Obeya failed: ${messageOf(e)}`)),
     settings: (path) => config.repoSettings(path),
   },
   // the canvas the setup assistant created gets a first card that says what to try

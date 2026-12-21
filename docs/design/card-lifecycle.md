@@ -30,10 +30,11 @@ It is placed at a free spot of its canvas and reads "✦ Proposal from outside �
 ~/Documents" on its face (the agent as it named itself, else "An agent"; the folder it worked in,
 the home as `~`), and its panel "Proposed by Claude Code in ~/Documents, outside Obeya." with the
 reason. It is checked against the cards there like a worker's (see A proposal another card is about
-already): where a card is about the same, that card gets what it adds under "Also reported by", the
-agent and its folder named with "(outside Obeya)" instead of a link, and its worker reads that the
-report came from an agent outside Obeya. The file says what became of it, in place of a proposing
-card's conversation. Accepting it is the same as a worker's proposal; the card keeps where it came
+already), but whatever the check finds, it appears: where a card is about the same, the proposal
+says "Obeya holds this for the same as “…”:" with that card's link and why, and the card there gets
+nothing of it, since an addendum would reach its worker without the owner; the owner dismisses the
+proposal or takes it on. One that shares a part names that card as a worker's does. The file says
+what became of it, in place of a proposing card's conversation. Accepting it is the same as a worker's proposal; the card keeps where it came
 from. That a file only ever becomes a proposal is what keeps an agent outside, talked into it by
 content it read, from starting agents: only the owner's "Accept" plans the card.
 

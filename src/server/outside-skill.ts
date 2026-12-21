@@ -4,9 +4,10 @@
 // folder of each harness it finds on this machine, at the owner's click in the settings or on their
 // word to Obeya; the app and the checkout install the same file.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { HARNESSES, type Harness } from '../core/agents';
 import type { OutsideSkillView } from '../core/types';
 
@@ -42,23 +43,26 @@ export function skillTargets(found: Harness[], home = homedir()): { harness: Har
   });
 }
 
-/** Whether the skill is there for each harness found, as it is now, older, or not at all. */
-export function outsideSkillView(found: Harness[], home = homedir()): OutsideSkillView {
+/** Whether the skill is there for each harness found, as it is now, older, or not at all (or not readable). */
+export async function outsideSkillView(found: Harness[], home = homedir()): Promise<OutsideSkillView> {
   return {
-    harnesses: skillTargets(found, home).map(({ harness, file, through }) => {
-      const there = existsSync(file) ? (readFileSync(file, 'utf8') === OUTSIDE_SKILL_MD ? 'installed' : 'outdated') : 'missing';
-      return { id: harness, state: there, file, ...(through ? { through } : {}) };
-    }),
+    harnesses: await Promise.all(
+      skillTargets(found, home).map(async ({ harness, file, through }) => {
+        const there = await readFile(file, 'utf8').catch(() => null);
+        return { id: harness, state: there === null ? 'missing' : there === OUTSIDE_SKILL_MD ? 'installed' : 'outdated', file, ...(through ? { through } : {}) } as const;
+      }),
+    ),
   };
 }
 
 /** Writes the skill for each harness found where it is missing or older; returns the view after. */
-export function installOutsideSkill(found: Harness[], home = homedir()): OutsideSkillView {
+export async function installOutsideSkill(found: Harness[], home = homedir()): Promise<OutsideSkillView> {
   for (const { file } of skillTargets(found, home)) {
-    if (existsSync(file) && readFileSync(file, 'utf8') === OUTSIDE_SKILL_MD) continue;
-    mkdirSync(join(file, '..'), { recursive: true });
-    writeFileSync(`${file}.tmp`, OUTSIDE_SKILL_MD);
-    renameSync(`${file}.tmp`, file);
+    if ((await readFile(file, 'utf8').catch(() => null)) === OUTSIDE_SKILL_MD) continue;
+    await mkdir(dirname(file), { recursive: true });
+    const tmp = join(dirname(file), `.${randomUUID()}.tmp`);
+    await writeFile(tmp, OUTSIDE_SKILL_MD);
+    await rename(tmp, file);
   }
   return outsideSkillView(found, home);
 }
@@ -106,9 +110,7 @@ The file lies outside your working directory, so your tool may ask the user to a
 
 About five seconds later, look for the file of the same name:
 
-- In \`inbox/done/\`: its \`result\` names the card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there.
-  - With \`duplicate\`, Obeya made no new card: card \`card\` is about the same already (\`duplicate.why\`), and what yours adds went to it. Tell the user. If they say it is something else after all, write the file again with \`"distinct": {"card": "K42", "why": "..."}\`.
-  - With \`overlaps\`, the new card shares a part with that card.
+- In \`inbox/done/\`: its \`result\` names the proposed card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there. With \`sameAs\`, Obeya holds it for the same as that card on the canvas (\`sameAs.why\`); with \`overlaps\`, it shares a part with that card. Tell the user that too: they decide on the proposal.
 - In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas, ask the user which canvas the card goes on and write the file again with \`canvas\` set to its name.
 - In \`inbox/checking/\`: Obeya compares it with the cards on the canvas, which takes up to two minutes. Look again.
 - Still in \`inbox/\`: if Obeya's home has no \`server.json\`, or the process with the \`pid\` named there is not running (\`kill -0 <pid>\`; on Windows \`tasklist /FI "PID eq <pid>"\`), tell the user: "Obeya isn't running. The card will appear the next time it starts." Otherwise look again a few seconds later.

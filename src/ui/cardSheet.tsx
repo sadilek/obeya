@@ -104,11 +104,10 @@ export function Addenda({ item }: { item: Item }) {
   if (!addenda?.length) return null;
   return (
     <div className="addenda">
-      {/* reports of agents outside Obeya are no cards: the heading counts none, each names its agent */}
-      <b>{addenda.some((a) => a.outside) ? t.addenda.byAny : t.addenda.by(new Set(addenda.map((a) => a.from.id)).size)}</b>
+      <b>{t.addenda.by(new Set(addenda.map((a) => a.from.id)).size)}</b>
       {addenda.map((a) => (
         <div key={a.id}>
-          {a.outside ? `${plain(a.from.title)} ${t.addenda.outside}` : <CreatedCardLink entry={a.from} card={items.find((x) => x.id === a.from.id)} />}
+          <CreatedCardLink entry={a.from} card={items.find((x) => x.id === a.from.id)} />
           {/* a list, a heading or a code block starts on a line of its own */}
           {a.text && <Body md={`${t.addenda.text}${/^(?:[-*+#>|]|\d+[.)]|```)/.test(a.text) ? '\n\n' : ' '}${a.text}`} />}
         </div>
@@ -122,7 +121,7 @@ export function OverlapHint({ item }: { item: Item }) {
   const { items } = useContext(Cards);
   const o = item.overlaps;
   if (!o) return null;
-  const [before, after] = (o.objected ? t.addenda.objected : t.addenda.overlaps)('\u0000').split('\u0000');
+  const [before, after] = (o.same ? t.addenda.same : o.objected ? t.addenda.objected : t.addenda.overlaps)('\u0000').split('\u0000');
   return (
     <p className="overlap-hint">
       {before}

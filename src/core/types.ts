@@ -524,8 +524,6 @@ export interface Addendum {
   at: string;
   /** The card's worker was at work already: its conversation shows the report where it came in. */
   noted?: true;
-  /** Reported by an agent outside Obeya, not by a card's: `from.title` says which and where (`outsideOrigin`). */
-  outside?: true;
 }
 
 /** A card an agent's proposal shares a part with. */
@@ -535,6 +533,12 @@ export interface Overlap {
   why: string;
   /** Obeya held the two for the same; the proposing agent objected, `why` its reason. */
   objected?: true;
+  /**
+   * Obeya holds the two for the same, `why` its reason: a proposal from outside Obeya, which gives
+   * the card there nothing of its own, since what an agent outside writes reaches no worker unless
+   * the owner accepts it.
+   */
+  same?: true;
 }
 
 /**

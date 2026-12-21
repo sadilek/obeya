@@ -815,14 +815,14 @@ export class Board {
    * A card that reported it before, or whose agent proposed this one, is noted again only with something to add.
    * Returns the addendum's id, or nothing where none was made.
    */
-  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text' | 'outside'>): string | undefined {
+  addAddendum(id: string, a: Pick<Addendum, 'from' | 'title' | 'text'>): string | undefined {
     const row = this.own(id);
     const all = fromJson(row.addenda) ?? [];
     if (!a.text && (row.from_id === a.from.id || all.some((x) => x.from.id === a.from.id && !x.gone))) return undefined;
     const working = row.state === 'working' || row.state === 'waiting';
     const addendum: StoredAddendum = { id: crypto.randomUUID(), ...a, at: new Date().toISOString(), ...(working ? { noted: true } : {}) };
     this.work(id, { addenda: toJson([...all, addendum]), ...(working && a.text ? { unheard: toJson([...(fromJson(row.unheard) ?? []), { said: [], text: addendumNote(addendum), images: [] }]) } : {}) });
-    if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), a.outside ? {} : { created: [a.from] });
+    if (working) this.log(id, 'state', 'obeya', this.t.worker.alsoReported(a.from.title, a.text), { created: [a.from] });
     return addendum.id;
   }
 
@@ -1768,13 +1768,13 @@ export class Board {
 
   /** The cards that a card's addenda came from, and the one it overlaps with, as they stand now (`resolveCreated`). */
   private withLinks(items: Item[]): Item[] {
-    const ids = items.flatMap((i) => [...(i.addenda ?? []).flatMap((a) => (a.outside ? [] : [a.from.id])), ...(i.overlaps ? [i.overlaps.card.id] : [])]);
+    const ids = items.flatMap((i) => [...(i.addenda ?? []).map((a) => a.from.id), ...(i.overlaps ? [i.overlaps.card.id] : [])]);
     if (!ids.length) return items;
     const locs = this.store.cardLocations([...new Set(ids)]);
     const now = (c: TalkCard) => this.resolveCreated([c], locs)[0]!;
     return items.map((i) =>
       i.addenda || i.overlaps
-        ? { ...i, ...(i.addenda ? { addenda: i.addenda.map((a) => (a.outside ? a : { ...a, from: now(a.from) })) } : {}), ...(i.overlaps ? { overlaps: { ...i.overlaps, card: now(i.overlaps.card) } } : {}) }
+        ? { ...i, ...(i.addenda ? { addenda: i.addenda.map((a) => ({ ...a, from: now(a.from) })) } : {}), ...(i.overlaps ? { overlaps: { ...i.overlaps, card: now(i.overlaps.card) } } : {}) }
         : i,
     );
   }

@@ -5,14 +5,16 @@
 // folders hold the folder the agent works in, checked against the cards there as a worker's is. What
 // became of it goes into the file, which moves on to `done/` or `failed/`; while it is checked, it
 // lies in `checking/`. No port, no key: a file only ever becomes a proposal, which the owner accepts
-// or not.
+// or not. One about the same as a card there already becomes a proposal too, marked so, and gives
+// that card nothing: what an agent outside writes reaches no worker without the owner.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { laterTime } from '../core/card';
-import { cardNumbersIn, cardTag } from '../core/card-number';
+import { cardTag } from '../core/card-number';
 import { clip, messageOf } from '../core/text';
 import type { Item, Outside, Overlap } from '../core/types';
 import type { CanvasRuntime } from './canvas';
@@ -28,6 +30,8 @@ const FAILED = 'failed';
 export const INBOX_POLL_MS = 3000;
 /** How long a file that is no JSON yet counts as still being written. */
 const WRITING_MS = 10_000;
+/** The largest file Obeya reads: a card's text is far smaller. */
+const FILE_MAX = 1_000_000;
 const TITLE_MAX = 200;
 const TEXT_MAX = 20_000;
 const NOTE_MAX = 2000;
@@ -43,10 +47,8 @@ export const INBOX_FILE = z
     folder: z.string().optional(),
     canvas: z.string().optional(),
     from: z.string().optional(),
-    distinct: z.object({ card: z.string(), why: z.string() }).optional(),
   })
   .passthrough();
-type InboxFile = z.infer<typeof INBOX_FILE>;
 
 /** A canvas as a refused file lists it, for the agent to ask its user which one is meant. */
 interface Listed {
@@ -54,18 +56,15 @@ interface Listed {
   folders: string[];
 }
 
-/** What Obeya writes into a file as it moves on: the card, or why there is none. */
-export type InboxResult =
-  | {
-      canvas: string;
-      card: string;
-      url?: string;
-      /** No new card: this one, there already, is about the same (and got what the proposal adds). */
-      duplicate?: { title: string; state: string; why: string };
-      /** The new card shares a part with this one there already. */
-      overlaps?: { card: string; title: string; why: string };
-    }
-  | { error: string; canvases: Listed[] };
+/** A card there already that the proposal shares a part with, or is about the same as. */
+interface Other {
+  card: string;
+  title: string;
+  why: string;
+}
+
+/** What Obeya writes into a file as it moves on: the proposal, or why there is none. */
+export type InboxResult = { canvas: string; card: string; url: string; overlaps?: Other; sameAs?: Other } | { error: string; canvases: Listed[] };
 
 /**
  * Reads the inbox in `home` and makes proposals of its files on `canvases`. `url`: where Obeya
@@ -73,7 +72,7 @@ export type InboxResult =
  */
 export class Inbox {
   private timer?: ReturnType<typeof setInterval>;
-  /** The files being taken, by name. */
+  /** The files being taken, by name as the file system compares names. */
   private taking = new Set<string>();
   private readonly dir: string;
   private readonly userHome: string;
@@ -94,12 +93,9 @@ export class Inbox {
 
   start(): this {
     // there from the start, for an agent whose tool writes no folder of its own
-    try {
-      mkdirSync(this.dir, { recursive: true });
-    } catch (e) {
-      this.o.log?.(`Obeya: the inbox ${this.dir} cannot be made: ${messageOf(e)}`);
-    }
-    void this.look();
+    void mkdir(this.dir, { recursive: true })
+      .catch((e) => this.o.log?.(`Obeya: the inbox ${this.dir} cannot be made: ${messageOf(e)}`))
+      .then(() => this.look());
     this.timer = setInterval(() => void this.look(), this.o.pollMs ?? INBOX_POLL_MS);
     return this;
   }
@@ -113,85 +109,100 @@ export class Inbox {
    * being checked when Obeya stopped). Resolves once each of them is settled.
    */
   async look(): Promise<void> {
-    const files = [...this.list(this.dir), ...this.list(join(this.dir, CHECKING))].filter((f) => !this.taking.has(f.name));
-    await Promise.all(files.map((f) => this.take(f.path, f.name)));
+    const [waiting, checking] = await Promise.all([this.list(this.dir), this.list(join(this.dir, CHECKING))]);
+    // one of the same name being checked goes first: moving the new one there would put it in its place
+    const files = [...checking, ...waiting.filter((w) => !checking.some((c) => c.key === w.key))].filter((f) => !this.taking.has(f.key));
+    await Promise.all(files.map((f) => this.take(f)));
   }
 
-  private list(dir: string): { path: string; name: string }[] {
+  private async list(dir: string): Promise<{ path: string; name: string; key: string }[]> {
     try {
-      return readdirSync(dir, { withFileTypes: true })
+      return (await readdir(dir, { withFileTypes: true }))
         .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.json'))
-        .map((e) => ({ path: join(dir, e.name), name: e.name }));
+        .map((e) => ({ path: join(dir, e.name), name: e.name, key: fold(e.name) }));
     } catch {
       return [];
     }
   }
 
-  private async take(path: string, name: string) {
-    this.taking.add(name);
+  private async take({ path, name, key }: { path: string; name: string; key: string }) {
+    this.taking.add(key);
     try {
       let json: unknown;
       try {
-        json = JSON.parse(readFileSync(path, 'utf8'));
+        const { size } = await stat(path);
+        if (size > FILE_MAX) return await this.settle(path, name, {}, this.refused(`larger than ${FILE_MAX} bytes`));
+        json = JSON.parse(await readFile(path, 'utf8'));
       } catch (e) {
         // written by a tool that writes in parts: the next look finds it whole
-        if (!existsSync(path) || Date.now() - statSync(path).mtimeMs < WRITING_MS) return;
-        return this.settle(path, name, {}, { error: `not JSON: ${messageOf(e)}`, canvases: this.listed() });
+        const at = await stat(path).catch(() => null);
+        if (!at || Date.now() - at.mtimeMs < WRITING_MS) return;
+        return await this.settle(path, name, {}, this.refused(`not JSON: ${messageOf(e)}`));
       }
       const checking = join(this.dir, CHECKING, name);
       if (path !== checking) {
-        mkdirSync(join(this.dir, CHECKING), { recursive: true });
-        renameSync(path, checking);
+        await mkdir(join(this.dir, CHECKING), { recursive: true });
+        await rename(path, checking);
+        // what became of a file of this name before is not what becomes of this one
+        await Promise.all([DONE, FAILED].map((d) => rm(join(this.dir, d, name), { force: true })));
       }
       const result = await this.proposal(json);
       // Obeya stops during the check: the file stays in `checking/`, and is taken again at the next start
-      if (result) this.settle(checking, name, json, result);
+      if (result) await this.settle(checking, name, json, result);
     } catch (e) {
       this.o.log?.(`Obeya: the inbox's ${name} was not taken: ${messageOf(e)}`);
     } finally {
-      this.taking.delete(name);
+      this.taking.delete(key);
     }
   }
 
-  /** Writes what became of the file into it, in `done/` or `failed/` (a file of the same name there before is replaced), and removes it from where it lay. */
-  private settle(from: string, name: string, json: unknown, result: InboxResult) {
+  /**
+   * Writes what became of the file into it, in `done/` or `failed/`, and removes it from where it
+   * lay. Where that cannot be written, the file still leaves, to `failed/` as it was, so it does not
+   * become a second proposal at the next look.
+   */
+  private async settle(from: string, name: string, json: unknown, result: InboxResult) {
     const to = join(this.dir, 'error' in result ? FAILED : DONE);
-    mkdirSync(to, { recursive: true });
-    const file = join(to, name);
-    const fields = json && typeof json === 'object' && !Array.isArray(json) ? json : { content: json };
-    // whole or not at all: the agent reads it as soon as it is there
-    writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...fields, result }, null, 2)}\n`);
-    renameSync(`${file}.tmp`, file);
-    rmSync(from, { force: true });
-    this.o.log?.(`Obeya: the inbox's ${name}: ${'error' in result ? `refused, ${result.error}` : result.duplicate ? `no new card, ${result.card} is about the same` : `proposed as ${result.card} on ${result.canvas}`}`);
+    const fields = json && typeof json === 'object' && !Array.isArray(json) ? json : {};
+    try {
+      await mkdir(to, { recursive: true });
+      // whole or not at all: the agent reads it as soon as it is there
+      const tmp = join(to, `.${randomUUID()}.tmp`);
+      await writeFile(tmp, `${JSON.stringify({ ...fields, result }, null, 2)}\n`);
+      await rename(tmp, join(to, name));
+      await rm(from, { force: true });
+    } catch (e) {
+      this.o.log?.(`Obeya: what became of the inbox's ${name} could not be written: ${messageOf(e)}`);
+      await mkdir(join(this.dir, FAILED), { recursive: true }).then(() => rename(from, join(this.dir, FAILED, name)));
+      return;
+    }
+    this.o.log?.(`Obeya: the inbox's ${name}: ${'error' in result ? `refused, ${result.error}` : `proposed as ${result.card} on ${result.canvas}${result.sameAs ? `, the same as ${result.sameAs.card}` : ''}`}`);
   }
 
-  /** The canvases with their folders, for a file that names none of them. */
-  private listed(): Listed[] {
-    return this.o.canvases().map((c) => ({ name: c.board.canvas.name, folders: c.folders().map((f) => f.dirs[0]!) }));
+  /** Why a file makes no card, with the canvases and their folders for a file that names none of them. */
+  private refused(error: string): InboxResult {
+    return { error, canvases: this.o.canvases().map((c) => ({ name: c.board.canvas.name, folders: c.folders().map((f) => f.dirs[0]!) })) };
   }
 
   /** The proposal a file asks for, made; undefined where Obeya stops during its check. */
   private async proposal(json: unknown): Promise<InboxResult | undefined> {
     const parsed = INBOX_FILE.safeParse(json);
-    const refuse = (error: string): InboxResult => ({ error, canvases: this.listed() });
-    if (!parsed.success) return refuse(`not a card: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'the file'}: ${i.message}`).join('; ')}`);
+    if (!parsed.success) return this.refused(`not a card: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'the file'}: ${i.message}`).join('; ')}`);
     const f = parsed.data;
     const startAt = f.startAt?.trim() ? Date.parse(f.startAt.trim()) : undefined;
     if (startAt !== undefined) {
       const when = laterTime(startAt);
-      if (when === 'none') return refuse('startAt is no time: give it as ISO 8601 with the timezone offset (2026-11-04T08:00:00+01:00)');
-      if (when === 'past') return refuse(`startAt has passed (it is ${new Date().toISOString()} now)`);
-      if (when === 'far') return refuse('startAt lies more than a year ahead');
+      if (when === 'none') return this.refused('startAt is no time: give it as ISO 8601 with the timezone offset (2026-11-04T08:00:00+01:00)');
+      if (when === 'past') return this.refused(`startAt has passed (it is ${new Date().toISOString()} now)`);
+      if (when === 'far') return this.refused('startAt lies more than a year ahead');
     }
-    const found = this.where(f);
-    if (typeof found === 'string') return refuse(found);
+    const folder = f.folder?.trim() ? this.expanded(f.folder.trim()) : undefined;
+    if (folder && !isAbsolute(folder)) return this.refused(`the folder ${folder} is no absolute path`);
+    const found = await this.where(f.canvas?.trim(), folder);
+    if (typeof found === 'string') return this.refused(found);
     const { canvas, repo } = found;
     const board = canvas.board;
-    const outside: Outside = { ...(f.from?.trim() ? { from: clip(f.from.trim(), 60) } : {}), ...(f.folder?.trim() ? { folder: this.shown(f.folder.trim()) } : {}) };
-    const origin = board.t.worker.outsideOrigin(outside);
-    // the reports of one agent in one folder, as the cards they went to keep them (`Addendum.from`)
-    const reporter = { id: `outside:${origin}`, title: origin };
+    const outside: Outside = { ...(f.from?.trim() ? { from: clip(f.from.trim(), 60) } : {}), ...(folder ? { folder: await this.shown(folder) } : {}) };
     const p = {
       title: clip(f.title.trim(), TITLE_MAX),
       task: clip(f.text?.trim() ?? '', TEXT_MAX),
@@ -201,38 +212,20 @@ export class Inbox {
       repo,
       outside,
     };
-    const made = (overlaps?: Overlap): InboxResult => {
-      const item = board.propose(null, { ...p, ...(overlaps ? { overlaps } : {}) });
-      const o = overlaps && board.item(overlaps.card.id);
-      return { ...this.cardOf(canvas, item), ...(overlaps ? { overlaps: { card: o ? cardTag(o.number) : '', title: overlaps.card.title, why: overlaps.why } } : {}) };
-    };
-    if (f.distinct) {
-      const why = clip(f.distinct.why.trim(), 1000);
-      const other = board.numbered(cardNumbersIn(f.distinct.card)[0] ?? -1)?.row;
-      if (!why) return refuse('distinct: say in why the two are not the same');
-      if (!other || other.canvas_id !== board.canvas.id || other.deleted_at) return refuse(`distinct: there is no card ${f.distinct.card} on the canvas “${board.canvas.name}”; give the number the earlier result named (K12)`);
-      const title = board.item(other.id)?.title ?? other.title ?? '';
-      board.takeBackAddendum(other.id, reporter.id, p.title);
-      return made({ card: { id: other.id, title }, why, objected: true });
-    }
     let result: InboxResult | undefined;
+    // a card about the same matter gets nothing from it: the proposal appears with that card named, for the owner to decide
     const settle = (found?: Found): string => {
-      if (found?.result !== 'duplicate') {
-        result = made(found && { card: { id: found.card.id, title: found.card.title }, why: found.why });
-        return '';
-      }
-      const { card, why, addendum } = found;
-      if (card.fate === 'takes') board.addAddendum(card.id, { from: reporter, title: p.title, outside: true, ...(addendum ? { text: addendum } : {}) });
-      const item = board.item(card.id);
-      result = { canvas: board.canvas.name, card: cardTag(card.number), ...(item ? { url: this.urlOf(canvas, item) } : {}), duplicate: { title: card.title, state: card.state, why } };
+      const overlaps: Overlap | undefined = found && { card: { id: found.card.id, title: found.card.title }, why: found.why, ...(found.result === 'duplicate' ? { same: true as const } : {}) };
+      const item = board.propose(null, { ...p, ...(overlaps ? { overlaps } : {}) });
+      const other = found && { card: cardTag(found.card.number), title: found.card.title, why: found.why };
+      result = { canvas: board.canvas.name, card: cardTag(item.number), url: this.urlOf(canvas, item), ...(other ? (found.result === 'duplicate' ? { sameAs: other } : { overlaps: other }) : {}) };
       return '';
     };
     await canvas.duplicates.check(
       {
         repo,
-        proposal: { title: p.title, task: p.task, ...(p.reason ? { reason: p.reason } : {}), ...(p.idea ? { idea: true } : {}), ...(p.startAt ? { startAt: p.startAt } : {}), outside: origin },
+        proposal: { title: p.title, task: p.task, ...(p.reason ? { reason: p.reason } : {}), ...(p.idea ? { idea: true } : {}), ...(p.startAt ? { startAt: p.startAt } : {}), outside: board.t.worker.outsideOrigin(outside) },
         but: [],
-        instead: { from: reporter.id, title: p.title },
       },
       settle,
     );
@@ -240,28 +233,26 @@ export class Inbox {
   }
 
   /** The canvas and repository a file goes to: the canvas it names, else the one whose folders hold its folder; else why none. */
-  private where(f: InboxFile): { canvas: CanvasRuntime; repo: string } | string {
+  private async where(name: string | undefined, folder: string | undefined): Promise<{ canvas: CanvasRuntime; repo: string } | string> {
     const all = this.o.canvases();
-    if (f.canvas?.trim()) {
-      const name = f.canvas.trim().toLowerCase();
-      const canvas = all.find((c) => c.board.canvas.name.toLowerCase() === name) ?? all.find((c) => c.id.toLowerCase() === name);
-      if (!canvas) return `no canvas is called “${f.canvas.trim()}”`;
+    if (name) {
+      const canvas = all.find((c) => c.board.canvas.name.toLowerCase() === name.toLowerCase()) ?? all.find((c) => c.id.toLowerCase() === name.toLowerCase());
+      if (!canvas) return `no canvas is called “${name}”`;
       // its repository the folder lies in, else its home repository
-      return { canvas, repo: this.deepest([canvas], f.folder)?.repo ?? canvas.board.home };
+      return { canvas, repo: (await this.deepest([canvas], folder))?.repo ?? canvas.board.home };
     }
-    if (!f.folder?.trim()) return 'neither canvas nor folder is given';
-    const hit = this.deepest(all, f.folder);
-    return hit ?? `the folder ${f.folder.trim()} belongs to no canvas`;
+    if (!folder) return 'neither canvas nor folder is given';
+    return (await this.deepest(all, folder)) ?? `the folder ${folder} belongs to no canvas`;
   }
 
   /** Of `canvases`, the repository whose folders hold `folder` most closely. */
-  private deepest(canvases: CanvasRuntime[], folder: string | undefined): { canvas: CanvasRuntime; repo: string } | undefined {
-    if (!folder?.trim()) return undefined;
-    const paths = variants(this.expanded(folder.trim()));
+  private async deepest(canvases: CanvasRuntime[], folder: string | undefined): Promise<{ canvas: CanvasRuntime; repo: string } | undefined> {
+    if (!folder) return undefined;
+    const paths = await variants(folder);
     let best: { canvas: CanvasRuntime; repo: string; depth: number } | undefined;
     for (const canvas of canvases)
       for (const { repo, dirs } of canvas.folders())
-        for (const dir of dirs.flatMap(variants)) {
+        for (const dir of (await Promise.all(dirs.map(variants))).flat()) {
           if (!paths.some((p) => within(p, dir)) || (best && best.depth >= dir.length)) continue;
           best = { canvas, repo, depth: dir.length };
         }
@@ -273,15 +264,12 @@ export class Inbox {
     return path === '~' ? this.userHome : path.startsWith('~/') || path.startsWith('~\\') ? join(this.userHome, path.slice(2)) : path;
   }
 
-  /** A folder as the card shows it: under the user's home with `~`. */
-  private shown(folder: string): string {
-    const path = resolve(this.expanded(folder));
-    const home = resolve(this.userHome);
-    return within(fold(path), fold(home)) ? `~${path.slice(home.length)}` : path;
-  }
-
-  private cardOf(canvas: CanvasRuntime, item: Item): InboxResult {
-    return { canvas: canvas.board.canvas.name, card: cardTag(item.number), url: this.urlOf(canvas, item) };
+  /** A folder as the card shows it: under the user's home with `~`, as given or with links resolved. */
+  private async shown(folder: string): Promise<string> {
+    const path = resolve(folder);
+    for (const at of [path, await real(path)])
+      for (const home of [resolve(this.userHome), await real(this.userHome)]) if (within(fold(at), fold(home))) return `~${at.slice(home.length)}`;
+    return path;
   }
 
   private urlOf(canvas: CanvasRuntime, item: Item): string {
@@ -290,20 +278,14 @@ export class Inbox {
   }
 }
 
-/** Paths compare without regard to case where the file system does so by default. */
+/** Paths and names compare without regard to case where the file system does so by default. */
 const fold = (path: string) => (process.platform === 'win32' || process.platform === 'darwin' ? path.toLowerCase() : path);
 
-/** A folder as given and as it really is (a link resolved), each as compared. */
-function variants(path: string): string[] {
-  const given = resolve(path);
-  let real = given;
-  try {
-    real = realpathSync(given);
-  } catch {
-    // a folder that is not there (any more) is compared as given
-  }
-  return [...new Set([given, real].map(fold))];
-}
+/** A path as it really is, its links resolved; one that is not there (any more) as given. */
+const real = (path: string): Promise<string> => realpath(resolve(path)).catch(() => resolve(path));
+
+/** A folder as given and as it really is, each as compared. */
+const variants = async (path: string): Promise<string[]> => [...new Set([resolve(path), await real(path)].map(fold))];
 
 /** Whether `path` is `dir` or lies in it. */
 const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);

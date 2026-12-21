@@ -10,7 +10,16 @@ import { Inbox } from './inbox';
 // a folder without git, as a canvas for documents has it
 eachTest({ repo: { git: false } });
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
+/** A look while cards are there to compare with: the check's session gives `verdict`, and the look ends. */
+async function lookChecked(verdict: Record<string, unknown> = { result: 'new' }) {
+  const before = runtime.sessions.length;
+  const looked = inbox().look();
+  while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+  const check = runtime.last;
+  check.call('verdict', verdict);
+  await looked;
+  return check;
+}
 const inboxOf = () => join(dir, 'inbox');
 const inbox = () => new Inbox({ home: dir, canvases: () => [canvas], url: () => 'http://127.0.0.1:4417', userHome: dir });
 /** Writes `name` into the inbox. */
@@ -55,6 +64,7 @@ describe('a file in the inbox', () => {
     put('none.json', { title: 'Something' });
     put('past.json', { title: 'Something', folder: main, startAt: '2001-01-01T00:00:00Z' });
     put('bad.json', { text: 'no title' });
+    put('relative.json', { title: 'Something', folder: 'Taxes' });
     await inbox().look();
     expect(proposals()).toEqual([]);
     const lost = read('failed', 'lost.json');
@@ -62,11 +72,14 @@ describe('a file in the inbox', () => {
     expect(read('failed', 'none.json').result.error).toBe('neither canvas nor folder is given');
     expect(read('failed', 'past.json').result.error).toStartWith('startAt has passed');
     expect(read('failed', 'bad.json').result.error).toStartWith('not a card: title:');
+    expect(read('failed', 'relative.json').result.error).toBe('the folder Taxes is no absolute path');
     // written again with the canvas named, the same file goes through
     put('lost.json', { title: 'Something', folder: '/somewhere/else', canvas: canvas.id });
     await inbox().look();
     expect(proposals().map((p) => p.title)).toEqual(['Something']);
     expect(read('done', 'lost.json').result.card).toBeDefined();
+    // the refusal before goes, so the agent does not read it for this one
+    expect(existsSync(join(inboxOf(), 'failed', 'lost.json'))).toBe(false);
   });
 
   test('half written, it waits for the next look; never whole, it fails', async () => {
@@ -86,32 +99,36 @@ describe('a file in the inbox', () => {
   test('one that was being checked when Obeya stopped is taken at the next start', async () => {
     mkdirSync(join(inboxOf(), 'checking'), { recursive: true });
     writeFileSync(join(inboxOf(), 'checking', 'again.json'), JSON.stringify({ title: 'Again', folder: main }));
+    // a new file of the same name waits for it, and is taken after
+    put('again.json', { title: 'Again, new', folder: main });
     await inbox().look();
     expect(proposals().map((p) => p.title)).toEqual(['Again']);
     expect(existsSync(join(inboxOf(), 'checking', 'again.json'))).toBe(false);
+    await lookChecked();
+    expect(proposals().map((p) => p.title)).toEqual(['Again', 'Again, new']);
   });
 });
 
 describe('a file about a card there already', () => {
-  test('makes none: what it adds goes to that card, under the agent and its folder', async () => {
+  test('becomes a proposal all the same, marked as the same as that card, which gets nothing of it', async () => {
     const there = canvas.board.create({ title: 'The tax notice for 2025', body: 'Check it.', x: 0, y: 0 });
     put('dup.json', { title: 'Tax notice', text: 'The deadline is 31 March.', folder: main, from: 'Codex' });
-    const looked = inbox().look();
-    await tick();
-    const check = runtime.last;
+    const check = await lookChecked({ result: 'duplicate', card: `K${item(there.id).number}`, why: 'Both are about the tax notice.', addendum: 'The deadline is 31 March.' });
     expect(check.spec).toMatchObject({ readOnly: true, role: 'chores' });
     expect(check.inbox[0]).toContain('It comes from an agent outside Obeya: Codex in ~/main.');
-    check.call('verdict', { result: 'duplicate', card: `K${item(there.id).number}`, why: 'Both are about the tax notice.', addendum: 'The deadline is 31 March.' });
-    await looked;
 
-    expect(proposals()).toEqual([]);
-    expect(item(there.id).addenda).toEqual([{ id: expect.any(String), from: { id: 'outside:Codex in ~/main', title: 'Codex in ~/main' }, title: 'Tax notice', text: 'The deadline is 31 March.', outside: true, at: expect.any(String) }]);
-    expect(read('done', 'dup.json').result).toMatchObject({ card: `K${item(there.id).number}`, duplicate: { title: 'The tax notice for 2025', state: 'planned, not started', why: 'Both are about the tax notice.' } });
-
-    // the agent's user says it is something else after all: it becomes a card, and the addendum goes again
-    put('dup2.json', { title: 'Tax notice', text: 'The deadline is 31 March.', folder: main, from: 'Codex', distinct: { card: `K${item(there.id).number}`, why: 'This one is about the deadline.' } });
-    await inbox().look();
-    expect(proposals()[0]).toMatchObject({ title: 'Tax notice', overlaps: { card: { id: there.id }, why: 'This one is about the deadline.', objected: true } });
+    // what an agent outside wrote reaches no worker before the owner took it on
     expect(item(there.id).addenda).toBeUndefined();
+    const [p] = proposals();
+    expect(p).toMatchObject({ title: 'Tax notice', overlaps: { card: { id: there.id, title: 'The tax notice for 2025' }, why: 'Both are about the tax notice.', same: true } });
+    expect(read('done', 'dup.json').result).toMatchObject({ card: `K${p!.number}`, sameAs: { card: `K${item(there.id).number}`, title: 'The tax notice for 2025', why: 'Both are about the tax notice.' } });
+  });
+
+  test('sharing a part with it, the proposal names that card', async () => {
+    const there = canvas.board.create({ title: 'The tax notice for 2025', body: 'Check it.', x: 0, y: 0 });
+    put('part.json', { title: 'Pay the tax by 31 March', folder: main });
+    await lookChecked({ result: 'overlaps', card: `K${item(there.id).number}`, why: 'Both need the notice.' });
+    expect(proposals()[0]!.overlaps).toEqual({ card: { id: there.id, title: 'The tax notice for 2025' }, why: 'Both need the notice.' });
+    expect(read('done', 'part.json').result.overlaps).toEqual({ card: `K${item(there.id).number}`, title: 'The tax notice for 2025', why: 'Both need the notice.' });
   });
 });

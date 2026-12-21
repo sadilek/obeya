@@ -253,21 +253,24 @@ export const outsideNote = (e: Entry) =>
 export const outsideText = (body: string) => (body.trim() ? `<issue>\n${body.trim().replaceAll(/<\/?issue>/gi, '')}\n</issue>` : 'The issue has no text beyond its title.');
 
 /** What another card's agent reported of the card's matter (`Item.addenda`), as the card's agent hears it while it is at work. */
-export const addendumNote = (a: Pick<Addendum, 'from' | 'title' | 'text' | 'outside'>) =>
-  `${a.outside ? `An agent outside Obeya (${a.from.title})` : `The agent of another card, “${a.from.title}”,`} came upon the matter of your card too and proposed a card for it, “${a.title}”. Obeya made none and passes on to you what that proposal adds; take it in as part of your task:\n\n${a.text}`;
+export const addendumNote = (a: Pick<Addendum, 'from' | 'title' | 'text'>) =>
+  `The agent of another card, “${a.from.title}”, came upon the matter of your card too and proposed a card for it, “${a.title}”. Obeya made none and passes on to you what that proposal adds; take it in as part of your task:\n\n${a.text}`;
 
 /** What `addendumNote` passed on is another matter after all. */
-export const addendumGone = (a: Pick<Addendum, 'from' | 'title' | 'outside'>) =>
-  `What Obeya passed on to you from ${a.outside ? `an agent outside Obeya (${a.from.title})` : `the card “${a.from.title}”`} (“${a.title}”) turned out to be another matter, which has a card of its own or was taken back: it does not belong to your task. Take back what you did for it alone.`;
+export const addendumGone = (a: Pick<Addendum, 'from' | 'title'>) =>
+  `What Obeya passed on to you from the card “${a.from.title}” (“${a.title}”) turned out to be another matter, which has a card of its own or was taken back: it does not belong to your task. Take back what you did for it alone.`;
 
 /** The same for an agent that only starts on the card: the additions below its text; '' where there are none. */
 export const addendaText = (card: Pick<Item, 'addenda'>) => {
   const told = (card.addenda ?? []).filter((a) => a.text);
-  return told.length ? `${told.some((a) => a.outside) ? 'Other agents' : 'The agents of other cards'} came upon the same matter. What they add to the text above, as part of the task:\n\n${told.map((a) => `- From ${a.outside ? `${a.from.title}, an agent outside Obeya` : `“${a.from.title}”`}: ${a.text}`).join('\n')}` : '';
+  return told.length ? `The agents of other cards came upon the same matter. What they add to the text above, as part of the task:\n\n${told.map((a) => `- From “${a.from.title}”: ${a.text}`).join('\n')}` : '';
 };
 
 /** The card there already the card shares a part with, for its agent; '' for none. */
-export const overlapText = (card: Pick<Item, 'overlaps'>, tag: string) =>
-  card.overlaps
-    ? `${card.overlaps.objected ? 'It is close to another card but not the same:' : 'It shares a part with another card:'} ${tag ? `${tag} ` : ''}“${card.overlaps.card.title}”. ${card.overlaps.why} What only that card is about is not yours to do.`
-    : '';
+export const overlapText = (card: Pick<Item, 'overlaps'>, tag: string) => {
+  const o = card.overlaps;
+  if (!o) return '';
+  const it = `${tag ? `${tag} ` : ''}“${o.card.title}”`;
+  if (o.same) return `Obeya held it for the same as another card, ${it}: ${o.why} The owner took it on all the same; what that card does already is not yours to do again.`;
+  return `${o.objected ? 'It is close to another card but not the same:' : 'It shares a part with another card:'} ${it}. ${o.why} What only that card is about is not yours to do.`;
+};

@@ -24,15 +24,15 @@ test('each harness reads it from its own folder, OpenCode from Claude Code’s o
   expect(skillTargets(['opencode'], home)).toEqual([{ harness: 'opencode', file: file('.agents', 'skills') }]);
 });
 
-test('installing writes it where it is missing or older, and leaves other skills alone', () => {
+test('installing writes it where it is missing or older, and leaves other skills alone', async () => {
   const found = ['claude', 'gemini', 'opencode'] as const;
-  expect(outsideSkillView([...found], home).harnesses.map((h) => h.state)).toEqual(['missing', 'missing', 'missing']);
+  expect((await outsideSkillView([...found], home)).harnesses.map((h) => h.state)).toEqual(['missing', 'missing', 'missing']);
   mkdirSync(join(home, '.gemini', 'config', 'skills', 'obeya-card'), { recursive: true });
   writeFileSync(file('.gemini', 'config', 'skills'), 'an older version');
   writeFileSync(join(home, '.gemini', 'config', 'skills', 'obeya-card', 'notes.md'), 'kept');
-  expect(outsideSkillView([...found], home).harnesses.map((h) => h.state)).toEqual(['missing', 'outdated', 'missing']);
+  expect((await outsideSkillView([...found], home)).harnesses.map((h) => h.state)).toEqual(['missing', 'outdated', 'missing']);
 
-  const after = installOutsideSkill([...found], home);
+  const after = await installOutsideSkill([...found], home);
   expect(after.harnesses.map((h) => [h.id, h.state, h.through])).toEqual([
     ['claude', 'installed', undefined],
     ['gemini', 'installed', undefined],

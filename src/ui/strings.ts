@@ -724,13 +724,11 @@ const de = {
   /** What other cards' agents reported of the same matter, and the card there already a proposal shares a part with. */
   addenda: {
     by: (n: number) => (n === 1 ? 'Auch gemeldet von 1 Karte' : `Auch gemeldet von ${n} Karten`),
-    /** Over reports from agents outside Obeya too, each named below. */
-    byAny: 'Auch gemeldet von',
-    /** After such an agent and its folder. */
-    outside: '(außerhalb von Obeya)',
     text: 'Nachtrag:',
     overlaps: (title: string) => `Überschneidet sich mit „${title}“:`,
     objected: (title: string) => `Obeya hielt das für dasselbe wie „${title}“. Der Agent widerspricht:`,
+    /** On a proposal from outside Obeya that Obeya holds for the same as that card. */
+    same: (title: string) => `Obeya hält das für dasselbe wie „${title}“:`,
   },
   superseded: {
     by: (title: string) => `Der vorschlagende Agent hat diese Karte ersetzt durch „${title}“.`,
@@ -3383,11 +3381,10 @@ const en: Strings = {
   dismissed: 'Proposal dismissed.',
   addenda: {
     by: (n: number) => (n === 1 ? 'Also reported by 1 card' : `Also reported by ${n} cards`),
-    byAny: 'Also reported by',
-    outside: '(outside Obeya)',
     text: 'Addendum:',
     overlaps: (title: string) => `Overlaps with “${title}”:`,
     objected: (title: string) => `Obeya held this for the same as “${title}”. The agent objects:`,
+    same: (title: string) => `Obeya holds this for the same as “${title}”:`,
   },
   superseded: {
     by: (title: string) => `The agent that proposed this card replaced it by “${title}”.`,
