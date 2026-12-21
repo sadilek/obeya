@@ -406,7 +406,8 @@ for any harness: Codex, Gemini and OpenCode take seconds each to list their mode
 in the background too, and the menus have what is known by then. A harness that has not listed its
 models yet (or that Obeya is still looking for) shows "Loading models …" under its name, OpenCode on
 a host "Loading the models on gpu-box …", while the other harnesses' models can be chosen already; an
-open page asks again each second until the rest is there. A list heard before stays in the menu while
+open page asks again each second until the rest is there, and the open menu stays where it is as it
+grows, so nothing moves from under a finger about to pick. A list heard before stays in the menu while
 it is asked for again. A harness that failed to list its models says so there, and is asked again once
 a menu asks 20 seconds later or more. Which version runs shows on a started card's conversation
 heading, as Claude Code's does (Codex · GPT-6.1-Sol).

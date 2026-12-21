@@ -38,14 +38,36 @@ export function placeOnScreen(menu: HTMLElement, button: DOMRect) {
   menu.style.left = `${Math.max(EDGE, left)}px`;
 }
 
-/** Keeps the fixed menu `menu` on the screen beside what `anchor` measures while `on`, as the page scrolls and resizes and the menu grows. */
-export function usePlaced(on: boolean, menu: RefObject<HTMLElement | null>, anchor: () => DOMRect) {
+/**
+ * Whether a menu `top` pixels down the screen stays there when it has come to hold `height` pixels,
+ * scrolling within itself where it no longer fits: while more than half the screen is left for it.
+ */
+export const staysPut = (top: number, height: number, screen: number) => screen - EDGE - top >= Math.min(height, screen / 2);
+
+/**
+ * Keeps the fixed menu `menu` on the screen beside what `anchor` measures while `on`, as the page
+ * scrolls and resizes and the menu grows. `still`: a menu whose list goes on loading while the owner
+ * picks from it stays where it opened (`staysPut`), so nothing moves from under the pointer.
+ */
+export function usePlaced(on: boolean, menu: RefObject<HTMLElement | null>, anchor: () => DOMRect, still = false) {
   useLayoutEffect(() => {
     if (!on) return;
-    const place = () => menu.current && placeOnScreen(menu.current, anchor());
+    const place = (e?: Event) => {
+      const m = menu.current;
+      // the menu's own list scrolls: it stays
+      if (!m || (still && e?.target instanceof Node && m.contains(e.target))) return;
+      if (still) m.style.maxHeight = '';
+      placeOnScreen(m, anchor());
+    };
+    const grow = () => {
+      const m = menu.current;
+      const top = m?.getBoundingClientRect().top ?? 0;
+      if (!m || !still || !staysPut(top, m.scrollHeight, innerHeight)) return place();
+      m.style.maxHeight = `${innerHeight - EDGE - top}px`;
+    };
     place();
     // what the menu holds can change while it is open (the field to pick a date and time, a list that loads)
-    const grown = new ResizeObserver(place);
+    const grown = new ResizeObserver(grow);
     if (menu.current) grown.observe(menu.current);
     addEventListener('scroll', place, true);
     addEventListener('resize', place);

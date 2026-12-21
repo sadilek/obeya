@@ -108,7 +108,7 @@ export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) =>
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  usePlaced(open, menu, () => box.current!.getBoundingClientRect());
+  usePlaced(open, menu, () => box.current!.getBoundingClientRect(), true);
   useMenuClose(open, [box, menu], () => setOpen(false), true);
   if (item.kind === 'project') return null;
   const { setView, saving } = pick;
@@ -212,7 +212,7 @@ export function ContinueOn({ from, to, onGo }: { from: Harness; to: OnModel; onG
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  usePlaced(open, menu, () => box.current!.getBoundingClientRect());
+  usePlaced(open, menu, () => box.current!.getBoundingClientRect(), true);
   useMenuClose(open, [box, menu], () => setOpen(false), true);
   const pickModel = (harness: Harness, model: string) => {
     const takes = view ? effortsOf(modelChoices(view.harnesses.find((h) => h.id === harness), model), model) : AGENT_EFFORTS;
@@ -439,7 +439,7 @@ export function ModelPicker({ label, name, className, disabled, menu }: { label:
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  usePlaced(open, list, () => box.current!.getBoundingClientRect());
+  usePlaced(open, list, () => box.current!.getBoundingClientRect(), true);
   useMenuClose(open, [box, list], () => setOpen(false), true);
   return (
     <span className={['model-picker', className].filter(Boolean).join(' ')} ref={box}>
