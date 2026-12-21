@@ -17,12 +17,12 @@
     "@tauri-apps/cli": "^2.13.1",
     "@types/bun": "latest",
     "@types/d3-contour": "^3.0.6",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.352",
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@ricky0123/vad-web": "0.0.31",
     "d3-contour": "^4.0.3",

@@ -8,7 +8,6 @@ import vad from '@ricky0123/vad-web/dist/bundle.min.js' with { type: 'file' };
 import worklet from '@ricky0123/vad-web/dist/vad.worklet.bundle.min.js' with { type: 'file' };
 import model from '@ricky0123/vad-web/dist/silero_vad_v6.onnx' with { type: 'file' };
 // by path: the package does not export its classic script, which the bundle above expects as `ort`
-// @ts-expect-error a script without types
 import ort from '../../node_modules/onnxruntime-web/dist/ort.wasm.min.js' with { type: 'file' };
 import loader from 'onnxruntime-web/ort-wasm-simd-threaded.mjs' with { type: 'file' };
 import wasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm' with { type: 'file' };
