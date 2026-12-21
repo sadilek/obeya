@@ -9,11 +9,34 @@ export interface Cut {
   to: number;
 }
 
-/** Where real time `t` lands in a video that starts at `t0` with `cuts` (all after `t0`) left out. */
+/**
+ * `cuts` as stretches that neither overlap nor touch, in order. A `skip` inside another one (a
+ * helper that waits in a quiet skip, called from a scene's own skip), or two run side by side, cut
+ * the same seconds twice: subtracted twice, the timeline ran backwards inside them, the frames
+ * there were dropped instead of taking the time back, and the picture fell behind narration,
+ * captions and chapters by the sum of the overlaps, 9 s by the end of a 106 s film (2026-12-20).
+ */
+export function cutUnion(cuts: Cut[]): Cut[] {
+  const out: Cut[] = [];
+  for (const c of [...cuts].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && c.from <= last.to) last.to = Math.max(last.to, c.to);
+    else if (c.to > c.from) out.push({ ...c });
+  }
+  return out;
+}
+
+/** How much of the stretch from `from` to `to` (real time) `cuts` take out, each second once. */
+export function cutBetween(from: number, to: number, cuts: Cut[]) {
+  return cutUnion(cuts).reduce((sum, c) => sum + Math.max(0, Math.min(to, c.to) - Math.max(from, c.from)), 0);
+}
+
+/**
+ * Where real time `t` lands in a video that starts at `t0` with `cuts` left out; a cut before `t0`
+ * (a skip while the demo opens) takes nothing from it.
+ */
 export function videoTime(t: number, t0: number, cuts: Cut[]) {
-  let v = t - t0;
-  for (const c of cuts) v -= Math.max(0, Math.min(t, c.to) - c.from);
-  return v;
+  return t - t0 - cutBetween(t0, t, cuts);
 }
 
 export interface Frame {
@@ -99,7 +122,8 @@ export function onPaintTime(frames: Frame[], times: (number | null)[]): Frame[] 
  * whole video.
  */
 export function frameDurations(frames: Frame[], t0: number, tEnd: number, cuts: Cut[]) {
-  const at = (t: number) => videoTime(Math.max(t, t0), t0, cuts);
+  const union = cutUnion(cuts);
+  const at = (t: number) => videoTime(Math.max(t, t0), t0, union);
   const firstIdx = Math.max(0, frames.findLastIndex((f) => f.t <= t0));
   const used = frames.slice(firstIdx).filter((f) => f.t < tEnd);
   const held = used.map((f, i) => ({ file: f.file, seconds: (i + 1 < used.length ? at(used[i + 1]!.t) : at(tEnd)) - (i === 0 ? 0 : at(f.t)) }));

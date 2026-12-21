@@ -381,8 +381,10 @@ comes out of frames, narration, chapters and captions alike; a clip the cut fall
 across it, so a skip belongs after the scene's narration, and the next scene says the jump ("Shortly
 after"). The first five seconds of a wait are cut without a trace, only the rest falls into the
 white. A wait that is only the app's latency is cut whole without flash or label (`quiet`). The
-review table flags a scene with more than 5 s without narration. Each take keeps its cuts (wall
-clock) in its work directory, for a playback of its agents.
+review table flags a scene with more than 5 s without narration. A skip inside another (a helper
+that waits in a quiet skip, called within the scene's own skip) or beside it cuts each second once,
+and one while the demo opens takes nothing from the video. Each take keeps its cuts (wall clock,
+merged where they overlap) in its work directory, for a playback of its agents.
 
 #### Agents played back
 
@@ -966,6 +968,10 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   happened, and a flash for "2 seconds later" disturbed more than the wait. A wait that is only
   the app's latency gets no label (2026-10-14): "5 seconds later" over Obeya reading a command made
   its replies look slow.
+- **Overlapping cuts count once** (2026-12-20): a film whose helpers skipped inside the scene's own
+  skips took those seconds out twice; the frames there fell away instead of giving the time back, so
+  the picture ran 9 s behind narration, captions and chapters by the end of 106 s, and the last
+  scene was cut off. The more the machine was loaded, the longer the waits and the larger the drift.
 - **Frames are timed by a clock painted into the page** (2026-10-08): on a busy machine the
   screencast handed frames over 1 to 5 s after they were painted, stamped with the hand-over, so the
   picture trailed the narration.
