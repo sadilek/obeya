@@ -116,6 +116,18 @@
     return { left, top, width: right - left, height: bottom - top };
   }
 
+  // Starts the transition of an element just inserted, from the style it was inserted with to
+  // `to`. That style is computed first: set in a callback of requestAnimationFrame, `to` came in
+  // the frame that first styled the element, which had nothing to move from and showed its end
+  // state at once. Rings and the dimming faded all the same, as a ring's tracking computes styles
+  // before that callback, and so did everything once the mouse had been over the page. Until a
+  // film's first click, an image that took longer than a frame to load stood there at once, and
+  // the first click itself showed its ripple, which ends invisible, in 6 of 20 films (2026-12-21).
+  function animate(el, to) {
+    getComputedStyle(el).opacity;
+    Object.assign(el.style, to);
+  }
+
   // One layer dims the page for all rings together, with a hole in its clip for each ring: a
   // dimming shadow on every ring would lay itself over the other rings' elements. A clip path, not
   // an SVG mask: the mask's full-page layer stalled the page for about 0.27 s each time it went
@@ -125,7 +137,7 @@
     const el = document.createElement('div');
     el.style.cssText = 'position:absolute;inset:0;background:rgba(15,23,42,.18);opacity:0;transition:opacity 300ms ease;';
     root.insertBefore(el, root.firstChild);
-    requestAnimationFrame(() => (el.style.opacity = '1'));
+    animate(el, { opacity: '1' });
     dim = { el, path: '' };
     return dim;
   }
@@ -235,10 +247,7 @@
         `border-radius:50%;background:${ACCENT};opacity:.55;transform:scale(.2);` +
         'transition:transform 450ms ease-out,opacity 450ms ease-out;';
       root.insertBefore(dot, cursor);
-      requestAnimationFrame(() => {
-        dot.style.transform = 'scale(1)';
-        dot.style.opacity = '0';
-      });
+      animate(dot, { transform: 'scale(1)', opacity: '0' });
       setTimeout(() => dot.remove(), 600);
     },
     // Rings the elements, unless a ring has just these already: then it returns that ring's label
@@ -267,9 +276,7 @@
       root.insertBefore(box, cursor);
       ensureDim();
       rings.push({ box, elements, tag, hole: null });
-      requestAnimationFrame(() => {
-        box.style.opacity = '1';
-      });
+      animate(box, { opacity: '1' });
     },
     clearHighlights() {
       for (const ring of rings) ring.box.remove();
@@ -306,7 +313,7 @@
         this.panImage(top);
       };
       img.complete ? place() : (img.onload = place);
-      requestAnimationFrame(() => (stage.style.opacity = '1'));
+      animate(stage, { opacity: '1' });
     },
     panImage(top) {
       if (!stage) return;

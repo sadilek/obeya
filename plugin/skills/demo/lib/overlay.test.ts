@@ -57,6 +57,8 @@ describe('the demo overlay', () => {
           ? html('<p id="inside">inside</p>')
           : new URL(req.url).pathname === '/shadow'
             ? html(SHADOW)
+            : new URL(req.url).pathname === '/late.png'
+              ? Bun.sleep(1000).then(() => new Response(null, { status: 404 }))
             : new URL(req.url).pathname === '/wide'
               ? html('<div style="width:808px;height:2000px;background:linear-gradient(#fff,#ddd)">wide</div>')
             : html('<p id="under">behind the sheet</p><div id="sheet" style="position:fixed;left:0;top:0;right:0;height:40px;background:#eee"></div><button id="b">Go</button><button id="edge" style="position:fixed;right:4px;top:2px">Send</button><iframe src="/frame"></iframe><iframe sandbox="allow-scripts" src="/frame"></iframe>'),
@@ -158,6 +160,46 @@ describe('the demo overlay', () => {
       return { pointer: !!document.querySelector('svg path'), label: text.includes('Here'), caption: text.includes('An image'), image: !!document.querySelector('img') };
     }, button);
     expect(shown).toEqual({ pointer: true, label: true, caption: true, image: true });
+  });
+
+  // Each was set to its end state in a callback of requestAnimationFrame, the frame that first
+  // styled it: it had nothing to move from and showed that state at once, unless something else had
+  // computed its style by then (a ring's tracking, the image's load, the mouse over the page). So on
+  // a page no mouse has been over: a click alone, and an image that has not loaded yet.
+  test("a click's ripple, the image stage, a ring and the dimming start their transitions", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    await ctx.addInitScript({ path: path.join(import.meta.dirname, 'overlay.js') });
+    try {
+      const fresh = await ctx.newPage();
+      await fresh.goto(server.url.href);
+      const button = await fresh.locator('#b').elementHandle();
+      /** The properties whose transitions `effect` started, once two frames have gone by. */
+      const started = (effect: string) =>
+        fresh.evaluate(
+          async ([name, b, late]) => {
+            const runs: string[] = [];
+            const note = (e: TransitionEvent) => runs.push(e.propertyName);
+            document.addEventListener('transitionrun', note);
+            // biome-ignore lint: the overlay is untyped browser script
+            const demo = (window as any).__demo;
+            if (name === 'ripple') demo.ripple();
+            if (name === 'image') demo.showImage(late, 0, 'An image');
+            if (name === 'ring') demo.highlight([b], 'Here');
+            for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(done));
+            document.removeEventListener('transitionrun', note);
+            return runs.sort();
+          },
+          [effect, button, new URL('/late.png', server.url).href] as const,
+        );
+      expect(await started('ripple')).toEqual(['opacity', 'transform']);
+      expect(await started('image')).toEqual(['opacity']);
+      // biome-ignore lint: the overlay is untyped browser script
+      await fresh.evaluate(() => (window as any).__demo.hideImage());
+      // the ring and the dimming layer
+      expect(await started('ring')).toEqual(['opacity', 'opacity']);
+    } finally {
+      await ctx.close();
+    }
   });
 
   test('tells an element hidden behind another part of the page from one that shows', async () => {
