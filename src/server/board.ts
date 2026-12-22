@@ -582,6 +582,15 @@ export class Board {
     return { row, ...(item ? { item } : {}), ...(row.canvas_id !== this.canvas.id ? { canvasName: this.store.canvasName(row.canvas_id) ?? row.canvas_id } : {}) };
   }
 
+  /**
+   * Whether an agent outside Obeya wrote card `id` and the owner has not accepted it, dismissed
+   * included, wherever the card is: no worker reads a word of it.
+   */
+  unaccepted(id: string): boolean {
+    const row = this.store.card(id);
+    return row?.state === 'proposal' && !!fromJson(row.proposal)?.outside;
+  }
+
   /** The card's number as its tag (`K42`), wherever the card is; '' for none. */
   tagOf(id: string): string {
     const row = this.store.card(id);

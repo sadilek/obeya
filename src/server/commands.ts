@@ -2102,6 +2102,7 @@ function cardLine(i: Item, c: LineContext): string {
   const p = i.proposal;
   if (p) {
     parts.push(` — proposed ${p.idea ? 'idea' : 'task'}`);
+    if (i.outside && i.state === 'proposal') parts.push(` by an agent outside Obeya (${[i.outside.from, i.outside.folder].filter(Boolean).join(' in ') || 'unnamed'})`);
     if (p.startAt && i.state === 'proposal') parts.push(`, to start ${when(p.startAt)} once accepted (it waits until then)`);
     if (p.revising)
       parts.push(`, being reworked by what the owner said${p.acceptAfterRevision ? `; accepted${p.acceptAfterRevision === 'idea' ? ' as an idea' : ''} once the new text is there, unless it asks questions` : ''}`);

@@ -89,7 +89,7 @@ export async function installOutsideSkill(found: Harness[], places = skillPlaces
 /** The skill. Its format, the inbox file's, is one Obeya reads for good (design: Cards from outside). */
 export const OUTSIDE_SKILL_MD = `---
 name: ${OUTSIDE_SKILL}
-description: Put a card on the user's Obeya canvas from here, in any folder - a task for one of Obeya's coding agents, or an idea to think through, optionally to start at a later date. Use when the user asks for a card, task or idea in Obeya or on the canvas, or wants Obeya to do or check something (later). An agent that works for Obeya itself proposes cards with its propose_card tool.
+description: Put a card on the user's Obeya canvas from here, in any folder - a task for one of Obeya's coding agents, now or from a later date on, or an idea to think through. Use when the user asks for a card, task or idea in Obeya or on the canvas, or wants Obeya to do or check something (later). An agent that works for Obeya itself proposes cards with its propose_card tool.
 ---
 
 # A card on Obeya's canvas
@@ -131,6 +131,6 @@ About five seconds later, look for the file of the same name:
 
 - In \`inbox/done/\`: its \`result\` names the proposed card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there. With \`sameAs\`, Obeya holds it for the same as that card on the canvas (\`sameAs.why\`; \`sameAs.state\` says where that card stands, the user may have dismissed it); with \`overlaps\`, it shares a part with that card. Tell the user that too: they decide on the proposal.
 - In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas or to several, ask the user which canvas the card goes on and write the file again under the same name, with \`canvas\` set to its name: Obeya then clears the failed one.
-- In none of these: Obeya has it in hand and compares it with the cards on the canvas, which takes up to two minutes. Look again. Still in neither folder after that, its canvas does not run right now: tell the user the card appears once it does.
 - Still in \`inbox/\`: if Obeya's home has no \`server.json\`, or the process with the \`pid\` named there is not running (\`kill -0 <pid>\`; on Windows \`tasklist /FI "PID eq <pid>"\`), tell the user: "Obeya isn't running. The card will appear the next time it starts." It does so only if this folder belongs to one of the user's canvases, which nobody can ask about then: if you do not know that it does, ask the user which canvas the card goes on, and add \`canvas\` to the file. Otherwise look again a few seconds later.
+- In none of the three folders: Obeya has it in hand and compares it with the cards on the canvas, which takes up to two minutes. Look again. Still in none of them after that, its canvas does not run right now: tell the user the card appears once it does.
 `;

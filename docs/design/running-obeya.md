@@ -677,18 +677,19 @@ The file, a format Obeya reads for good, is a JSON object:
   `canvas`: a canvas's name or id; `from`: the agent as it names itself ("Claude Code").
 
 A field that is `null` counts as left out, and fields Obeya does not know stay in the file. It is
-UTF-8, with or without a byte order mark, or UTF-16 with one, as Windows PowerShell writes it, and at
-most a megabyte. Only names ending in `.json` are read: one that is not JSON yet waits ten seconds
-for its writer to finish, so a tool that writes in parts, or a `*.tmp` renamed when whole, both work.
+UTF-8, with or without a byte order mark, or UTF-16 with one, as Windows PowerShell writes it, and
+at most a megabyte. Only names ending in `.json`, up to 200 bytes long, are read: one that is not
+JSON yet waits ten seconds for its writer to finish, so a tool that writes in parts, or a `*.tmp`
+renamed when whole, both work.
 
-No file is lost and none makes two cards, whenever Obeya or the disk stops. Obeya first moves it to
-`inbox/checking/` under an id of its own (`<uuid>-<name>`), out of reach of a writer that uses the
-name again, and reads it there; then it compares it with the canvas's cards, and stores the card
-and, under that id, what becomes of the file in one transaction. Only after that it goes to
-`inbox/done/` or `inbox/failed/` under its own name, with a `result` added. What is found in
-`checking/` goes on from where it was: with its card made, only the result is written. A new file of
-the same name waits for the one before, and what lay in `done/` and `failed/` under its name goes as
-it is taken.
+No file is lost and none makes two cards, also where Obeya ends or the disk is full in between.
+Obeya first moves it to `inbox/checking/` under an id of its own (`<uuid>-<name>`), out of reach of
+a writer that uses the name again, and reads it there; then it compares it with the canvas's cards,
+and stores the card and, under that id, what becomes of the file in one transaction. Only after that
+it goes to `inbox/done/` or `inbox/failed/` under its own name, with a `result` added; the record
+stays in the database. What is found in `checking/` goes on from where it was: with its card made,
+only the result is written. A new file of the same name waits for the one before (unless that waits
+for its canvas, below), and what lay in `done/` and `failed/` under its name goes as it is taken.
 
 - done: `canvas`, `card` (the proposal's number) and `url` (its address on this machine); with
   `sameAs` (`card`, `title`, `why`, and `state`, where that card stands: dismissed, say) Obeya holds
@@ -700,15 +701,15 @@ it is taken.
 
 Without `canvas`, the card goes to the canvas whose folders hold `folder`: a repository's checkout,
 its read tree or one of its workspaces, git or not, the closest one where several do, compared
-without case on macOS and Windows and with links resolved; the card belongs to that repository. With
-`canvas`, it goes to that canvas, in the repository `folder` lies in, else its home repository. A
-file that names neither, a folder no canvas has or that is no absolute path, a folder that is on
-several canvases (`canvases` lists those), an unknown canvas, a start time unreadable, more than a
-year ahead or past already when the file was written fails. One whose start time passed since, while
-Obeya did not run, is proposed and starts at once when accepted. One for a canvas or repository of
-the configuration that does not run now (its drive is not there, say) waits in `checking/` until it
-does. What becomes of a file is always a proposal (see Proposals from outside in Card lifecycle),
-never a planned or started card.
+without case on macOS and Windows and as they really are, with links resolved; the card belongs to
+that repository. With `canvas`, it goes to that canvas, in the repository `folder` lies in, else its
+home repository. A file that names neither, a folder no canvas has or that is no absolute path, a
+folder that is on several canvases (`canvases` lists those), an unknown canvas, a start time
+unreadable, more than a year ahead or past already when the file was written fails. One whose start
+time passed since, while Obeya did not run, is proposed and starts at once when accepted. One for a
+canvas or repository of the configuration that does not run now (its drive is not there, say) waits
+in `checking/` until it does. What becomes of a file is always a proposal (see Proposals from
+outside in Card lifecycle), never a planned or started card.
 
 #### The skill
 

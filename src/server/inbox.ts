@@ -11,14 +11,14 @@
 // outside writes reaches no worker without the owner.
 
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve, sep } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { laterTime } from '../core/card';
 import { cardTag } from '../core/card-number';
 import type { CanvasConfig } from '../core/config';
-import { clip, messageOf } from '../core/text';
+import { clip, messageOf, oneLine } from '../core/text';
 import type { Item, Outside, Overlap } from '../core/types';
 import type { CanvasRuntime } from './canvas';
 import type { Store } from './db';
@@ -80,7 +80,7 @@ export type InboxResult = { canvas: string; card: string; url: string; overlaps?
 interface Filed {
   path: string;
   name: string;
-  /** The name as the file system compares names. */
+  /** The name as the file system compares names, of which one is in hand at a time; the id of one that waits for its canvas. */
   key: string;
   id?: string;
 }
@@ -101,6 +101,8 @@ export class Inbox {
   private stopped = false;
   /** The files in hand, by `Filed.key`. */
   private taking = new Set<string>();
+  /** The ids of files that wait in `checking/` for a canvas that does not run: another of the same name goes ahead. */
+  private parked = new Set<string>();
   /** What the log last said of a file that stays where it is, by `Filed.key`: each look would say it again. */
   private said = new Map<string, string>();
   private readonly dir: string;
@@ -158,7 +160,7 @@ export class Inbox {
         .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.json'))
         .flatMap((e) => {
           const [, id, name] = claimed ? (CLAIMED.exec(e.name) ?? []) : ['', undefined, e.name];
-          return name ? [{ path: join(dir, e.name), name, key: fold(name), ...(id ? { id } : {}) }] : [];
+          return name ? [{ path: join(dir, e.name), name, key: id && this.parked.has(id) ? id : fold(name), ...(id ? { id } : {}) }] : [];
         });
     } catch {
       return [];
@@ -168,23 +170,21 @@ export class Inbox {
   private async take(f: Filed) {
     this.taking.add(f.key);
     try {
-      if (!f.id) {
-        // written by a tool that writes in parts: a later look finds it whole; gone, one before took it
-        const now = await readCard(f.path).catch((e) => (e.code === 'ENOENT' ? undefined : Promise.reject(e)));
-        if (!now || now.writing) return;
-      }
+      const gone = (e: { code?: string }) => (e.code === 'ENOENT' ? undefined : Promise.reject(e));
+      // gone since it was listed: a look before this one took it, or settled it
+      const now = await readCard(f.path).catch(gone);
+      // written by a tool that writes in parts: a later look finds it whole
+      if (!now || now.writing) return;
       const { path, id } = f.id ? { path: f.path, id: f.id } : await this.claim(f);
-      // what became of a file of this name before is not what becomes of this one
-      await Promise.all([join(DONE, f.name), join(FAILED, f.name), join(FAILED, `${f.name}${ORIGINAL}`)].map((old) => rm(join(this.dir, old), { force: true })));
       // its card is made already, and only the word of it did not get into the file
       const made = this.o.store.inboxResult(id);
-      // read where nobody else writes it: another may have been put in its place since the look above
-      const read = await readCard(path);
+      // read anew where its writer does not reach it: another may have come in its place meanwhile
+      const read = f.id ? now : await readCard(path);
       if (read.writing) return;
       const result = made ? (JSON.parse(made) as InboxResult) : 'error' in read ? this.refused(read.error) : await this.proposal(id, read.json, read.at);
       if (!result) return;
       await this.settle(path, f.name, 'json' in read ? read.json : undefined, result);
-      this.o.store.inboxSettled(id);
+      this.parked.delete(id);
       this.said.delete(f.key);
     } catch (e) {
       this.say(f.key, `Obeya: the inbox's ${f.name} stays for the next look: ${messageOf(e)}`);
@@ -199,7 +199,13 @@ export class Inbox {
     const path = join(this.dir, CHECKING, `${id}-${f.name}`);
     await mkdir(join(this.dir, CHECKING), { recursive: true });
     await rename(f.path, path);
+    await this.clear(f.name);
     return { path, id };
+  }
+
+  /** What became of a file of this name before is not what becomes of the one in hand. */
+  private clear(name: string) {
+    return Promise.all([join(DONE, name), join(FAILED, name), join(FAILED, `${name}${ORIGINAL}`)].map((old) => rm(join(this.dir, old), { force: true })));
   }
 
   private say(key: string, line: string) {
@@ -216,10 +222,17 @@ export class Inbox {
   private async settle(from: string, name: string, json: unknown, result: InboxResult) {
     const to = join(this.dir, 'error' in result ? FAILED : DONE);
     const fields = json && typeof json === 'object' && !Array.isArray(json) ? json : undefined;
+    await this.clear(name);
     await mkdir(to, { recursive: true });
-    // whole or not at all: the agent reads it as soon as it is there
+    // whole or not at all: the agent reads it as soon as it is there, and the file it came in goes only once it is on the disk
     const tmp = join(to, `.${randomUUID()}.tmp`);
-    await writeFile(tmp, `${JSON.stringify({ ...fields, result }, null, 2)}\n`);
+    const out = await open(tmp, 'w');
+    try {
+      await out.writeFile(`${JSON.stringify({ ...fields, result }, null, 2)}\n`);
+      await out.sync();
+    } finally {
+      await out.close();
+    }
     await rename(tmp, join(to, name));
     if (fields) await rm(from, { force: true });
     else await rename(from, join(to, `${name}${ORIGINAL}`));
@@ -253,15 +266,16 @@ export class Inbox {
     if (folder && !isAbsolute(folder)) return this.refused(`the folder ${folder} is no absolute path`);
     const found = await this.where(f.canvas?.trim(), folder);
     if (found === 'down') {
+      this.parked.add(id);
       this.say(fold(id), `Obeya: a card from outside (“${clip(f.title.trim(), 60)}”) waits for its canvas, which does not run now`);
       return undefined;
     }
     if ('error' in found) return found;
     const { canvas, repo } = found;
     const board = canvas.board;
-    const outside: Outside = { ...(f.from?.trim() ? { from: clip(f.from.trim(), 60) } : {}), ...(folder ? { folder: await this.shown(folder) } : {}) };
+    const outside: Outside = { ...(f.from?.trim() ? { from: clip(oneLine(f.from), 60) } : {}), ...(folder ? { folder: await this.shown(folder) } : {}) };
     const p = {
-      title: clip(f.title.trim(), TITLE_MAX),
+      title: clip(oneLine(f.title), TITLE_MAX),
       task: clip(f.text?.trim() ?? '', TEXT_MAX),
       ...(f.reason?.trim() ? { reason: clip(f.reason.trim(), NOTE_MAX) } : {}),
       ...(f.idea ? { idea: true } : {}),
@@ -309,23 +323,31 @@ export class Inbox {
     const all = this.o.canvases();
     const refuse = (error: string, canvases?: CanvasRuntime[]) => this.refused(error, canvases) as Extract<InboxResult, { error: string }>;
     const running = (canvases: CanvasRuntime[]): Place[] => canvases.flatMap((canvas) => canvas.folders().flatMap(({ repo, dirs }) => dirs.map((dir) => ({ dir, canvas, repo }))));
+    const configured = this.o.configured?.() ?? [];
+    const places = (canvases: CanvasConfig[]) => canvases.flatMap((c) => c.repos.map((r): Place => ({ dir: expandHome(r.path), repo: '' })));
     if (name) {
       const is = (x: string | undefined) => x?.toLowerCase() === name.toLowerCase();
       const canvas = all.find((c) => is(c.board.canvas.name)) ?? all.find((c) => is(c.id));
+      if (!canvas) {
+        // one that ran before is known by the name it went by then, whatever the configuration calls it
+        const down = configured.some((c) => is(c.name) || is(c.id)) || (configured.length > all.length && this.o.store.knowsCanvas(name));
+        return down ? 'down' : refuse(`no canvas is called “${name}”`);
+      }
       // its repository the folder lies in, else its home repository
-      if (canvas) return { canvas, repo: (await closest(running([canvas]), folder))[0]?.repo ?? canvas.board.home };
-      return (this.o.configured?.() ?? []).some((c) => is(c.name ?? basename(c.repos[0]?.path ?? '')) || is(c.id)) ? 'down' : refuse(`no canvas is called “${name}”`);
+      const as = configured.filter((c) => c.id === canvas.id || c.name === canvas.board.canvas.name || (!c.name && !c.id && c.repos.some((r) => resolve(expandHome(r.path)) === canvas.folders()[0]!.dirs[0])));
+      const found = await closest([...running([canvas]), ...places(as)], folder);
+      const at = found.find((p) => p.canvas);
+      return found.length && !at ? 'down' : { canvas, repo: at?.repo ?? canvas.board.home };
     }
     if (!folder) return refuse('neither canvas nor folder is given');
-    const configured = (this.o.configured?.() ?? []).flatMap((c) => c.repos.map((r): Place => ({ dir: expandHome(r.path), repo: '' })));
-    const found = await closest([...running(all), ...configured], folder);
+    const found = await closest([...running(all), ...places(configured)], folder);
     if (!found.length) return refuse(`the folder ${folder} belongs to no canvas`);
     // a repository that runs is in the configuration too
-    const places = found.filter((p) => p.canvas);
-    if (!places.length) return 'down';
-    const canvases = [...new Set(places.map((p) => p.canvas!))];
+    const at = found.filter((p) => p.canvas);
+    if (!at.length) return 'down';
+    const canvases = [...new Set(at.map((p) => p.canvas!))];
     if (canvases.length > 1) return refuse(`the folder ${folder} belongs to several canvases`, canvases);
-    return { canvas: canvases[0]!, repo: places[0]!.repo };
+    return { canvas: canvases[0]!, repo: at[0]!.repo };
   }
 
   /** `~` at the start as the user's home. */
@@ -348,7 +370,7 @@ export class Inbox {
 }
 
 /** A name in `checking/`: the file's id, then its own name. */
-const CLAIMED = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-(.+)$/;
+const CLAIMED = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-([^]+)$/;
 
 /**
  * What a file holds and when it was written (`at`): its JSON, or why it cannot be read as such, or
@@ -371,18 +393,18 @@ function decoded(bytes: Uint8Array): string {
   return new TextDecoder(utf16 ?? 'utf-8').decode(bytes);
 }
 
-/** Those of `places` that hold `folder` most closely, compared as the folders really are, their links resolved. */
+/** Those of `places` that hold `folder` most closely: as the folders really are, their links resolved, else as they are given. */
 async function closest<P extends { dir: string }>(places: P[], folder: string | undefined): Promise<P[]> {
   if (!folder) return [];
-  const paths = await variants(folder);
-  const holding = await Promise.all(
-    places.map(async (p) => {
-      const dirs = await variants(p.dir);
-      return dirs.some((d) => paths.some((path) => within(path, d))) ? { p, depth: dirs.at(-1)!.length } : undefined;
-    }),
-  );
-  const most = Math.max(...holding.map((h) => h?.depth ?? -1));
-  return holding.flatMap((h) => (h && h.depth === most ? [h.p] : []));
+  const path = await variants(folder);
+  const dirs = await Promise.all(places.map(async (p) => ({ p, dir: await variants(p.dir) })));
+  const most = (holding: { p: P; dir: string[] }[]) => {
+    const depth = Math.max(...holding.map((h) => h.dir[1]!.length));
+    return holding.filter((h) => h.dir[1]!.length === depth).map((h) => h.p);
+  };
+  const really = dirs.filter((d) => within(path[1]!, d.dir[1]!));
+  // a folder that is gone has no links to resolve
+  return most(really.length ? really : dirs.filter((d) => d.dir.some((dir) => path.some((p) => within(p, dir)))));
 }
 
 /** Paths and names compare without regard to case where the file system does so by default. */
@@ -391,8 +413,8 @@ const fold = (path: string) => (process.platform === 'win32' || process.platform
 /** A path as it really is, its links resolved; one that is not there (any more) as given. */
 const real = (path: string): Promise<string> => realpath(resolve(path)).catch(() => resolve(path));
 
-/** A folder as given and, last, as it really is, each as compared. */
-const variants = async (path: string): Promise<string[]> => [...new Set([resolve(path), await real(path)].map(fold))];
+/** A folder as given and as it really is, each as compared. */
+const variants = async (path: string): Promise<[string, string]> => [fold(resolve(path)), fold(await real(path))];
 
 /** Whether `path` is `dir` or lies in it. */
 const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : `${dir}${sep}`);

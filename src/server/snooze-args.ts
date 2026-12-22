@@ -5,6 +5,7 @@
 import { AWAITED_STATES, type Item, type Snooze } from '../core/types';
 import { awaited, finished, laterTime } from '../core/card';
 import { type Board, titleKey } from './board';
+import { unaccepted } from './duplicates';
 
 export interface SnoozeArgs {
   until?: unknown;
@@ -37,10 +38,11 @@ export function snoozeTarget(board: Board, cardId: string, { until, card: title,
 
 /**
  * The card of the canvas an agent means by `title`, to wait on: the one by that title (the open
- * one, of several), else the one whose title holds it, if only one does; else why there is none.
+ * one, of several), else the one whose title holds it, if only one does; else why there is none. A
+ * proposal from outside Obeya the owner has not accepted is none: the agent reads nothing of it.
  */
 function cardTitled(board: Board, cardId: string, title: string): Item | string {
-  const items = board.items().filter((i) => i.id !== cardId && i.kind !== 'project');
+  const items = board.items().filter((i) => i.id !== cardId && i.kind !== 'project' && !unaccepted(i));
   const key = titleKey(title);
   const exact = items.filter((i) => titleKey(i.title) === key);
   const pick = (of: Item[]) => of.findLast((i) => !i.archivedAt && !finished(i.state)) ?? of.at(-1)!;

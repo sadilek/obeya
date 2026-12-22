@@ -46,7 +46,8 @@ worker's proposal; the card keeps where it came from. That a file only ever beco
 what keeps an agent outside, talked into it by content it read, from starting agents: only the
 owner's "Accept" plans the card. For the same reason a worker whose own proposal is about the same
 as one from outside that is not accepted, or shares a part with it, hears that card's number only,
-not its title or what the two have in common.
+not its title or what the two have in common, and so does the agent of a card that names one; none
+can snooze until it.
 
 #### A proposal another card is about already
 

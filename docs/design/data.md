@@ -44,8 +44,8 @@ Persistent (SQLite):
 - the browsers signed in on this machine (hashes of the session and of its link key, name, when signed
   in and last seen);
 - each repository's commands as the owner last trusted them;
-- the files of the inbox whose card is made, by the id Obeya gave them, until they say so (see Cards
-  from outside in Running Obeya);
+- the files of the inbox whose card is made, by the id Obeya gave them, with what it wrote into them
+  (see Cards from outside in Running Obeya);
 - the decision log, preferences, the friction noted on each card's runs and the settings changes
   the work retrospective proposed from it.
 

@@ -718,7 +718,8 @@ export const MIGRATIONS = [
    UPDATE cards SET session_host = CASE WHEN COALESCE(workspace, kept_in) LIKE 'ssh://%' THEN substr(COALESCE(workspace, kept_in), 7, instr(substr(COALESCE(workspace, kept_in), 7), '/') - 1) ELSE '' END WHERE session_id IS NOT NULL AND COALESCE(workspace, kept_in) IS NOT NULL;`,
   // an exchange of the conversation mode (`Talk.aloud`)
   'ALTER TABLE talk ADD COLUMN aloud TEXT;',
-  // files of the inbox whose card is made (inbox.ts), with what is to be written into them, until it is
+  // files of the inbox whose card is made (inbox.ts), with what is written into them; they stay, so
+  // nobody still at a file makes its card again
   'CREATE TABLE inbox_made (id TEXT PRIMARY KEY, result TEXT NOT NULL);',
 ];
 
@@ -874,9 +875,9 @@ export class Store {
     return (this.db.query('SELECT result FROM inbox_made WHERE id = $id').get({ id }) as { result: string } | null)?.result;
   }
 
-  /** The inbox's file `id` says what became of it and is gone from `checking/`. */
-  inboxSettled(id: string) {
-    this.db.query('DELETE FROM inbox_made WHERE id = $id').run({ id });
+  /** Whether a canvas has run here under this name or id. */
+  knowsCanvas(name: string): boolean {
+    return (this.db.query('SELECT id, name FROM canvases').all() as { id: string; name: string }[]).some((c) => [c.id, c.name].some((x) => x.toLowerCase() === name.toLowerCase()));
   }
 
   /** A canvas's name as last stored; none for a canvas this database has never seen. */

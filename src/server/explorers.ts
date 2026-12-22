@@ -691,7 +691,7 @@ export class Explorers {
       card.entry && outsideNote(card.entry),
       card.body.trim() && (card.entry ? outsideText(card.body) : `${card.body.trim()}${this.o.board.numbersNote(card.body, card.id)}`),
       addendaText(card),
-      overlapText(card, card.overlaps ? this.o.board.tagOf(card.overlaps.card.id) : ''),
+      overlapText(card, this.o.board),
       shots.length ? `The owner attached ${shots.length === 1 ? 'a screenshot' : `${shots.length} screenshots`} to the card (shown with this message; files: ${shots.join(', ')}).` : '',
       `Decisions on cards without a project so far:\n${decisionLog(this.o.board.decisions(null))}`,
       this.standing(card, said),

@@ -183,6 +183,20 @@ describe('a file in the inbox', () => {
     expect(readdirSync(join(inboxOf(), 'failed')).filter((f) => f.startsWith('list'))).toEqual([]);
   });
 
+  test('settled by one look is left alone by another that had listed it before', async () => {
+    put('slow.json', { title: 'Slow', folder: main });
+    const it = inbox();
+    // both list the folder before either has taken the file
+    await Promise.all([it.look(), it.look()]);
+    await it.look();
+    expect(proposals()).toHaveLength(1);
+    expect(read('done', 'slow.json').result.card).toBeDefined();
+    // the same through what a look listed in `checking/` and only comes to once the file is settled
+    const stale = { path: join(inboxOf(), 'checking', `${randomUUID()}-slow.json`), name: 'slow.json', key: 'slow.json', id: randomUUID() };
+    await (it as unknown as { take(f: typeof stale): Promise<void> }).take(stale);
+    expect(read('done', 'slow.json').result.card).toBeDefined();
+  });
+
   test('whose start passed while Obeya did not run is proposed; an idea takes none', async () => {
     const startAt = new Date(Date.now() - 60 * 60_000).toISOString();
     put('late.json', { title: 'Late', folder: main, startAt });
@@ -211,6 +225,14 @@ describe('the canvas a file goes to', () => {
     expect(inner.board.items().map((i) => i.title)).toEqual(['Near']);
   });
 
+  test('is the one whose folder it really is, not the one a link to it lies in', async () => {
+    const other = await second(join(dir, 'o'), 'Other');
+    symlinkSync(join(dir, 'o'), join(main, 'link'), 'junction');
+    put('linked.json', { title: 'Linked', folder: join(main, 'link') });
+    await inbox({ canvases: () => [canvas, other] }).look();
+    expect(read('done', 'linked.json').result.canvas).toBe('Other');
+  });
+
   test('is asked for where several have the folder', async () => {
     const other = await second(main);
     const third = await second(join(dir, 'third'), 'Third');
@@ -230,6 +252,14 @@ describe('the canvas a file goes to', () => {
     await inbox(o).look();
     expect(inHand()).toHaveLength(2);
     expect(readdirSync(join(inboxOf(), 'failed'))).toEqual(['lost.json']);
+    // written again for a canvas that runs, it does not wait for that one
+    const again = inbox(o);
+    await again.look();
+    put('named.json', { title: 'By name, here', canvas: canvas.id });
+    await again.look();
+    expect(proposals().map((p) => p.title)).toEqual(['By name, here']);
+    expect(inHand()).toHaveLength(2);
+    expect(read('done', 'named.json').title).toBe('By name, here');
     const drive = await second(path, 'Drive');
     const looked = inbox({ ...o, canvases: () => [canvas, drive] }).look();
     // the second of the two is compared with the first
@@ -265,7 +295,7 @@ describe('a file about a card there already', () => {
     const [p] = proposals();
     expect(p!.overlaps).toMatchObject({ same: true, dismissed: true });
     expect(read('done', 'dup.json').result.sameAs.state).toStartWith('dismissed by the owner on');
-    expect(overlapText(p!, `K${number}`)).toContain('its task is yours in full');
+    expect(overlapText(p!, canvas.board)).toContain('its task is yours in full');
   });
 
   test('sharing a part with it, the proposal names that card', async () => {
@@ -275,6 +305,23 @@ describe('a file about a card there already', () => {
     expect(proposals()[0]!.overlaps).toEqual({ card: { id: there.id, title: 'The tax notice for 2025' }, why: 'Both need the notice.' });
     expect(read('done', 'part.json').result.overlaps).toEqual({ card: `K${item(there.id).number}`, title: 'The tax notice for 2025', state: 'planned, not started', why: 'Both need the notice.' });
   });
+});
+
+test('a repository of the named canvas that does not run is waited for too; a canvas that ran is known by its name', async () => {
+  const path = join(dir, 'drive');
+  const configured = () => [{ repos: [{ path: main }, { path }] }];
+  put('repo.json', { title: 'On the drive', canvas: canvas.id, folder: join(path, 'photos') });
+  await inbox({ configured }).look();
+  expect(inHand()).toHaveLength(1);
+  // elsewhere, the home repository takes it
+  put('home.json', { title: 'At home', canvas: canvas.id, folder: elsewhere });
+  await inbox({ configured }).look();
+  expect(proposals().map((p) => p.title)).toEqual(['At home']);
+  // the canvas itself is down, by the name its repository gave it
+  put('down.json', { title: 'Down', canvas: canvas.board.canvas.name });
+  await inbox({ configured, canvases: () => [] }).look();
+  expect(inHand()).toHaveLength(2);
+  expect(existsSync(join(inboxOf(), 'failed'))).toBe(false);
 });
 
 test('the skill installed on the owner’s word to Obeya: what did not work reaches them', async () => {

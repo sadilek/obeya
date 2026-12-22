@@ -1,6 +1,7 @@
 // What a card's worker hears from Obeya: the messages and the text builders that read no state of
 // their own, for the `Workers` that send them.
 
+import type { Board } from './board';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { MESSAGES, type Messages } from '../core/messages';
 import { clip } from '../core/text';
@@ -267,9 +268,12 @@ export const addendaText = (card: Pick<Item, 'addenda'>) => {
 };
 
 /** The card there already the card shares a part with, for its agent; '' for none. */
-export const overlapText = (card: Pick<Item, 'overlaps'>, tag: string) => {
+export const overlapText = (card: Pick<Item, 'overlaps'>, board: Pick<Board, 'tagOf' | 'unaccepted'>) => {
   const o = card.overlaps;
   if (!o) return '';
+  const tag = board.tagOf(o.card.id);
+  // what an agent outside wrote reaches no worker without the owner, nor what the check made of it
+  if (board.unaccepted(o.card.id)) return `Obeya found it ${o.same ? 'the same as' : 'close to'} ${tag}, a proposal from outside Obeya the owner has not accepted: your task is yours in full.`;
   const it = `${tag ? `${tag} ` : ''}“${o.card.title}”`;
   if (o.same) return `Obeya held it for the same as another card, ${it}: ${o.why} The owner took this one on all the same, so its task is yours in full; where work for that card is there already, go on from it.`;
   return `${o.objected ? 'It is close to another card but not the same:' : 'It shares a part with another card:'} ${it}. ${o.why} What only that card is about is not yours to do.`;

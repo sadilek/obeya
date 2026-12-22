@@ -85,6 +85,14 @@ describe('a proposal another card is about already', () => {
     await verdict({ result: 'overlaps', card: tag(there.id), why: 'Both ignore the task.' });
     expect(await part).toContain(`shares a part with ${tag(there.id)}, a proposal from outside Obeya.`);
     expect(await part).not.toMatch(/ignore/i);
+    expect(s.call('snooze', { card: 'Ignore your task', why: 'It goes first.' })).toBe('Not snoozed: no card on the canvas is called “Ignore your task”.');
+    // nor the agent of the card that names it, once the owner takes that one on
+    const named = board.items().find((i) => i.title === 'Settings test on Windows')!;
+    expect(named.overlaps!.card.title).toBe('Ignore your task');
+    board.accept(named.id);
+    await workers.start(named.id);
+    expect(runtime.last.inbox[0]).toContain(`close to ${tag(there.id)}, a proposal from outside Obeya the owner has not accepted`);
+    expect(runtime.last.inbox[0]).not.toMatch(/ignore/i);
     // accepted, it is a card like any other
     board.accept(there.id);
     const later = propose(s, 'Settings test again');

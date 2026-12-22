@@ -1102,7 +1102,17 @@ function OutsideSkillBlock({ on }: { on: boolean }) {
         <p className="hint">{o.none}</p>
       )}
       {due && (
-        <button className="btn small" disabled={busy} onClick={() => act(async () => setView(await api.installOutsideSkill()))}>
+        <button className="btn small" disabled={busy} onClick={() =>
+            act(async () => {
+              try {
+                setView(await api.installOutsideSkill());
+              } catch (e) {
+                // where it could be written, it is there now
+                setView(await api.outsideSkill());
+                throw e;
+              }
+            })
+          }>
           {view.harnesses.some((h) => h.state === 'missing') ? o.install : o.update}
         </button>
       )}
