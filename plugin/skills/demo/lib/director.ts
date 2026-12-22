@@ -540,7 +540,8 @@ async function openPage({ spec, viewport, work, settings }: Render, paced: boole
   } catch (error) {
     throw await failure('open', page, work, error, stillness);
   }
-  await d.evaluate(() => window.__demo.moveTo(window.innerWidth * 0.6, window.innerHeight * 0.55));
+  // at once: a glide from the window's centre would still run when the take starts
+  await d.evaluate(() => window.__demo.moveTo(window.innerWidth * 0.6, window.innerHeight * 0.55, true));
   return { browser, ctx, page, d, sound, stillness, scale };
 }
 

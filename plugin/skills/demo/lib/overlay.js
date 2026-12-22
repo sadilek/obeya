@@ -30,6 +30,8 @@
       pen.fillStyle = (code >> (CLOCK.bits - 1 - i)) & 1 ? '#000' : '#fff';
       pen.fillRect(i * CLOCK.cell, 0, CLOCK.cell, CLOCK.cell);
     }
+    // after the strip, so the pointer's layer lies over it as one made later does
+    if (pointer && document.documentElement) ensureRoot();
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
@@ -42,10 +44,34 @@
   let dim = null;
   let stage = null;
   let veil = null;
-  let pointer = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  // Where the pointer stands; null as long as the film has shown none.
+  let pointer = null;
+  // A navigation gives the next page an overlay of its own: it shows the pointer from its first
+  // frame on where the page before had it, and the next move glides from there. Kept in the
+  // session storage only from one page to the next, so the app neither finds it there nor clears
+  // it. A page of another origin, or one without storage (a sandboxed one), starts without it.
+  const POINTER_KEY = '__demo-pointer';
+  try {
+    pointer = JSON.parse(sessionStorage.getItem(POINTER_KEY));
+    sessionStorage.removeItem(POINTER_KEY);
+  } catch {}
+  window.addEventListener('pagehide', () => {
+    try {
+      if (pointer) sessionStorage.setItem(POINTER_KEY, JSON.stringify(pointer));
+    } catch {}
+  });
+
+  const GLIDE = 'transform 700ms cubic-bezier(.45,0,.2,1)';
+  // the pointer's tip, not the corner of its image, at the place it points at
+  const at = ({ x, y }) => `translate(${x - 3}px,${y - 2}px)`;
 
   function ensureRoot() {
-    if (root && root.isConnected) return root;
+    if (root) {
+      // an app that builds its whole document anew has thrown the overlay out with the old one
+      if (!root.isConnected) document.documentElement.appendChild(root);
+      return root;
+    }
+    pointer ??= { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     root = document.createElement('div');
     root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     cursor = document.createElement('div');
@@ -53,8 +79,8 @@
       '<svg width="26" height="30" viewBox="0 0 26 30"><path d="M3 2 L3 24 L9 18.5 L13.5 28 L17.5 26.2 L13 17 L21 17 Z" fill="#111" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
     cursor.style.cssText =
       'position:absolute;left:0;top:0;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));' +
-      'transition:transform 700ms cubic-bezier(.45,0,.2,1);will-change:transform;';
-    cursor.style.transform = `translate(${pointer.x}px,${pointer.y}px)`;
+      `transition:${GLIDE};will-change:transform;`;
+    cursor.style.transform = at(pointer);
     root.appendChild(cursor);
     document.documentElement.appendChild(root);
     requestAnimationFrame(track);
@@ -236,8 +262,7 @@
       ensureRoot();
       pointer = { x, y };
       // a drag moves the pointer in small steps, each of which it follows at once
-      cursor.style.transition = instant ? 'none' : 'transform 700ms cubic-bezier(.45,0,.2,1)';
-      cursor.style.transform = `translate(${x - 3}px,${y - 2}px)`;
+      animate(cursor, { transition: instant ? 'none' : GLIDE, transform: at(pointer) });
     },
     ripple() {
       ensureRoot();

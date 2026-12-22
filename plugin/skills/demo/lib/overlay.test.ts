@@ -202,6 +202,88 @@ describe('the demo overlay', () => {
     }
   });
 
+  // The new page's overlay had no pointer until its next call, which inserted it and set its target
+  // in one go: nothing to glide from, so it stood there at once.
+  test('after a navigation the pointer stands where it was, and its first move glides from there', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    await ctx.addInitScript({ path: path.join(import.meta.dirname, 'overlay.js') });
+    try {
+      const film = await ctx.newPage();
+      /** The pointer's place on the page, once its first frame is due; null without a pointer. */
+      const pointer = () =>
+        film.evaluate(async () => {
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const r = document.querySelector('svg:has(path)')?.getBoundingClientRect();
+          return r ? { x: r.left, y: r.top } : null;
+        });
+      /** Moves the pointer: whether it glides there. */
+      const move = (x: number, y: number) =>
+        film.evaluate(
+          async ([x, y]) => {
+            let glides = false;
+            const note = (e: TransitionEvent) => (glides ||= e.propertyName === 'transform');
+            document.addEventListener('transitionrun', note);
+            // biome-ignore lint: the overlay is untyped browser script
+            (window as any).__demo.moveTo(x, y);
+            for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(done));
+            document.removeEventListener('transitionrun', note);
+            return glides;
+          },
+          [x, y] as const,
+        );
+      await film.goto(server.url.href);
+      // no pointer before the film shows one
+      expect(await pointer()).toBeNull();
+      // biome-ignore lint: the overlay is untyped browser script
+      await film.evaluate(() => (window as any).__demo.moveTo(600, 400, true));
+      const stood = await pointer();
+      expect(stood).toEqual({ x: 597, y: 398 });
+
+      const link = () =>
+        Promise.all([
+          film.waitForURL('**/wide'),
+          film.evaluate(() => {
+            // as an app does that signs out
+            sessionStorage.clear();
+            location.href = '/wide';
+          }),
+        ]);
+      for (const navigate of [() => film.goto(new URL('/shadow', server.url).href), link, () => film.reload()]) {
+        await navigate();
+        expect(await pointer()).toEqual(stood);
+        expect(await film.evaluate(() => sessionStorage.length)).toBe(0);
+      }
+      expect(await move(100, 100)).toBe(true);
+      // a page left in the middle of a glide hands on where the pointer was going
+      await film.goto(server.url.href);
+      expect(await pointer()).toEqual({ x: 97, y: 98 });
+      expect(await move(300, 200)).toBe(true);
+    } finally {
+      await ctx.close();
+    }
+  }, 30_000);
+
+  test('an app that builds its document anew keeps the pointer', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    await ctx.addInitScript({ path: path.join(import.meta.dirname, 'overlay.js') });
+    try {
+      const app = await ctx.newPage();
+      await app.goto(server.url.href);
+      const pointers = await app.evaluate(async () => {
+        // biome-ignore lint: the overlay is untyped browser script
+        (window as any).__demo.moveTo(600, 400);
+        const html = document.createElement('html');
+        html.innerHTML = '<body>anew</body>';
+        document.documentElement.replaceWith(html);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return document.querySelectorAll('svg path').length;
+      });
+      expect(pointers).toBe(1);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test('tells an element hidden behind another part of the page from one that shows', async () => {
     const els = await Promise.all(['#under', '#b'].map((s) => page.locator(s).elementHandle()));
     // biome-ignore lint: the overlay is untyped browser script
