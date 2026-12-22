@@ -691,7 +691,7 @@ def narrate(voice: Voice, jobs: list[dict], out: Path, language: str) -> None:
         pauses = "\npauses" if not reads_tags and PAUSE_TAG.search(job["text"]) else ""
         return hashlib.sha1(f"{voice.tag}\n{job['text']}{pauses}".encode()).hexdigest()[:16]
 
-    results, unheard = [], set()
+    results, unheard, heard_back = [], set(), 0
     for job in jobs:
         wav = out / f"{key_of(job)}.wav"
         heard_file = wav.with_suffix(".heard.json")
@@ -715,10 +715,13 @@ def narrate(voice: Voice, jobs: list[dict], out: Path, language: str) -> None:
             if isinstance(timed, list):
                 heard["timed"] = timed
                 heard_file.write_text(json.dumps(heard, ensure_ascii=False), encoding="utf-8")
+                heard_back += 1
             elif timed and timed not in unheard:
                 unheard.add(timed)
                 print(f"narration: not heard back, so its captions follow each sentence's length: {timed}", file=sys.stderr, flush=True)
         results.append({"id": job["id"], "file": str(wav), "seconds": seconds, **heard})
+    if heard_back:
+        print(f"narration: {heard_back} {'clip' if heard_back == 1 else 'clips'} heard back by Obeya, so the captions follow the words as spoken", file=sys.stderr, flush=True)
 
     (out / "tts.json").write_text(json.dumps({"clips": results}, ensure_ascii=False, indent=2), encoding="utf-8")
 

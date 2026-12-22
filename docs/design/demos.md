@@ -154,7 +154,8 @@ translations share the cues, without timestamps, since their words are not the o
 heard stays with the cached clip, so a render after a visual fix hears nothing again. A clip that
 cannot be heard back (no Obeya, voice in through a cloud service, which gives no times of words, a
 recognition that fails or takes over 2 minutes) is shared out over its sentences by their length,
-without timestamps, and the render says why once. With the voice
+without timestamps, and the render says why once; where it lacks a program (ffmpeg, which converts
+a clip that is not already 16 kHz mono for the recognition), the reason names it. With the voice
 `none` there is no synthesis, no audio track and nothing to install: each sentence stays as long as
 it takes to read in the slowest to read of its tracks' languages (15 characters a second, a wide character as in
 Chinese counting twice, at least 2 s), and `untilSpoken` waits for that, so demo scripts are the same
