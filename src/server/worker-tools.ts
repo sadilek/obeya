@@ -18,7 +18,7 @@ import { fromJson, type PrState, type Json, type StoredContribution, type Stored
 import { parsePlanDoc } from '../core/plan-doc';
 import { type Asked, withPick } from './advisor';
 import { cardNumbersIn, cardTag } from '../core/card-number';
-import type { Found } from './duplicates';
+import { cardFor, type Found, unaccepted } from './duplicates';
 import { checkArtifact, readChapters } from './demo';
 import { artifactFiles, keepDemo, videoFacts } from './demo-files';
 import { isPlanDoc, outsidePlanDir, remoteHost } from './repo';
@@ -1116,7 +1116,7 @@ export class WorkerTools {
       const after = (by: Superseded) => (o.replaces ? ` ${old ?? this.retractCard(cardId, o.replaces, by)}` : '');
       if (found?.result !== 'duplicate') {
         const made = make(found && { card: { id: found.card.id, title: found.card.title }, why: found.why });
-        const beside = found ? ` Obeya notes on it that it shares a part with ${cardTag(found.card.number)} “${found.card.title}”: ${found.why}` : '';
+        const beside = found ? ` Obeya notes on it that it shares a part with ${cardFor(found.card)}${found.card.unaccepted ? '.' : `: ${found.why}`}` : '';
         return `Proposed; the owner decides.${beside}${after({ by: made.id, title: made.title })} Continue with your task.`;
       }
       const { card, why, addendum } = found;
@@ -1156,9 +1156,9 @@ export class WorkerTools {
       b
         .reportedFrom(cardId)
         .filter((r) => titleKey(r.title) === titleKey(title))
-        .flatMap((r) => (b.takeBackAddendum(r.card, cardId, title) ? [b.item(r.card)?.title ?? ''] : [])),
+        .flatMap((r) => (b.takeBackAddendum(r.card, cardId, title) ? [b.item(r.card)] : [])),
     );
-    return back.length ? `What “${title}” had added to ${back.map((x) => `“${x}”`).join(', ')} is taken back.` : undefined;
+    return back.length ? `What “${title}” had added to ${back.map((x) => (x && unaccepted(x) ? cardFor({ ...x, unaccepted: true }) : `“${x?.title ?? ''}”`)).join(', ')} is taken back.` : undefined;
   }
 
   /** The worker takes back one of its proposals by title, or marks it replaced (`s.by`): what became of it, as the tool's result. */

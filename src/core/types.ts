@@ -539,6 +539,8 @@ export interface Overlap {
    * the owner accepts it.
    */
   same?: true;
+  /** With `same`: the owner had dismissed that card. */
+  dismissed?: true;
 }
 
 /**

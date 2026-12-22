@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { HARNESSES, type Harness } from '../core/agents';
+import { messageOf } from '../core/text';
 import type { OutsideSkillView } from '../core/types';
 
 /**
@@ -16,6 +17,15 @@ import type { OutsideSkillView } from '../core/types';
  * `OBEYA_SKILL_HOME` names, so a scratch Obeya leaves the owner's skill folders as they are.
  */
 export const skillHome = () => process.env.OBEYA_SKILL_HOME || homedir();
+
+/** Where the skill folders lie: under `home`, Claude Code's in its own folder where that is not `~/.claude`. */
+export interface SkillPlaces {
+  home: string;
+  claude?: string;
+}
+
+/** This machine's: Claude Code reads its skills from `CLAUDE_CONFIG_DIR` where that is set. */
+export const skillPlaces = (): SkillPlaces => ({ home: skillHome(), ...(process.env.CLAUDE_CONFIG_DIR && !process.env.OBEYA_SKILL_HOME ? { claude: process.env.CLAUDE_CONFIG_DIR } : {}) });
 
 /** The skill's name, and its folder's in each skill folder. */
 export const OUTSIDE_SKILL = 'obeya-card';
@@ -33,21 +43,21 @@ const DIRS: Record<Exclude<Harness, 'opencode'>, string[]> = {
 };
 
 /** Where the skill goes for each harness found on this machine: OpenCode through Claude Code's folder or the shared one. */
-export function skillTargets(found: Harness[], home = homedir()): { harness: Harness; file: string; through?: Harness }[] {
-  const at = (h: Exclude<Harness, 'opencode'>) => join(home, ...DIRS[h], OUTSIDE_SKILL, 'SKILL.md');
+export function skillTargets(found: Harness[], { home, claude }: SkillPlaces): { harness: Harness; file: string; through?: Harness }[] {
+  const at = (h: Exclude<Harness, 'opencode'>) => join(...(h === 'claude' && claude ? [claude, 'skills'] : [home, ...DIRS[h]]), OUTSIDE_SKILL, 'SKILL.md');
   return HARNESSES.filter((h) => found.includes(h)).map((h) => {
     if (h !== 'opencode') return { harness: h, file: at(h) };
-    // without Claude Code or Codex here, the shared folder is OpenCode's
-    const through = found.includes('claude') ? 'claude' : found.includes('codex') ? 'codex' : undefined;
+    // without Codex here, or Claude Code in its usual folder, the shared folder is OpenCode's
+    const through = found.includes('claude') && !claude ? 'claude' : found.includes('codex') ? 'codex' : undefined;
     return through ? { harness: h, file: at(through), through } : { harness: h, file: at('codex') };
   });
 }
 
 /** Whether the skill is there for each harness found, as it is now, older, or not at all (or not readable). */
-export async function outsideSkillView(found: Harness[], home = homedir()): Promise<OutsideSkillView> {
+export async function outsideSkillView(found: Harness[], places = skillPlaces()): Promise<OutsideSkillView> {
   return {
     harnesses: await Promise.all(
-      skillTargets(found, home).map(async ({ harness, file, through }) => {
+      skillTargets(found, places).map(async ({ harness, file, through }) => {
         const there = await readFile(file, 'utf8').catch(() => null);
         return { id: harness, state: there === null ? 'missing' : there === OUTSIDE_SKILL_MD ? 'installed' : 'outdated', file, ...(through ? { through } : {}) } as const;
       }),
@@ -55,16 +65,25 @@ export async function outsideSkillView(found: Harness[], home = homedir()): Prom
   };
 }
 
-/** Writes the skill for each harness found where it is missing or older; returns the view after. */
-export async function installOutsideSkill(found: Harness[], home = homedir()): Promise<OutsideSkillView> {
-  for (const { file } of skillTargets(found, home)) {
-    if ((await readFile(file, 'utf8').catch(() => null)) === OUTSIDE_SKILL_MD) continue;
-    await mkdir(dirname(file), { recursive: true });
-    const tmp = join(dirname(file), `.${randomUUID()}.tmp`);
-    await writeFile(tmp, OUTSIDE_SKILL_MD);
-    await rename(tmp, file);
+/**
+ * Writes the skill for each harness found where it is missing or older; returns the view after.
+ * Throws where a folder could not be written, once the others have it.
+ */
+export async function installOutsideSkill(found: Harness[], places = skillPlaces()): Promise<OutsideSkillView> {
+  const failed: string[] = [];
+  for (const { file } of skillTargets(found, places)) {
+    try {
+      if ((await readFile(file, 'utf8').catch(() => null)) === OUTSIDE_SKILL_MD) continue;
+      await mkdir(dirname(file), { recursive: true });
+      const tmp = join(dirname(file), `.${randomUUID()}.tmp`);
+      await writeFile(tmp, OUTSIDE_SKILL_MD);
+      await rename(tmp, file);
+    } catch (e) {
+      failed.push(messageOf(e));
+    }
   }
-  return outsideSkillView(found, home);
+  if (failed.length) throw new Error([...new Set(failed)].join('; '));
+  return outsideSkillView(found, places);
 }
 
 /** The skill. Its format, the inbox file's, is one Obeya reads for good (design: Cards from outside). */
@@ -81,7 +100,7 @@ Obeya is the user's canvas for directing coding agents. A file written into its 
 
 Obeya's home is the folder named by the environment variable \`OBEYA_HOME\`, or else \`.obeya\` in the user's home directory (\`~/.obeya\`; on Windows \`%USERPROFILE%\\.obeya\`). Its inbox is the folder \`inbox\` in it.
 
-Write a new file \`inbox/<name>.json\` there with your file-writing tool, \`<name>\` new and telling (\`2026-12-21-tax-notice\`), as JSON in UTF-8:
+Write a new file \`inbox/<name>.json\` there with your file-writing tool, \`<name>\` new and telling (\`2026-12-21-1432-tax-notice\`: day, time, matter), as JSON in UTF-8:
 
 \`\`\`json
 {
@@ -98,7 +117,7 @@ Write a new file \`inbox/<name>.json\` there with your file-writing tool, \`<nam
 - \`title\`: short and precise.
 - \`text\`: the card's task, written for the agent who will take it on, which has seen neither this conversation nor this folder: what is wrong or wanted, where (files, names), what done looks like.
 - \`idea\`: \`true\` for something to think through with the user before anyone builds it; left out, the card is a task.
-- \`startAt\`: only for a card that is to start later, ISO 8601 with the timezone offset. It counts once the user accepts the proposal.
+- \`startAt\`: only for a card that is to start later, ISO 8601 with the timezone offset. It counts once the user accepts the proposal. An idea takes none.
 - \`reason\`: optional, why the card is proposed, for the user.
 - \`folder\`: the absolute path of the directory you work in. Obeya puts the card on the canvas this folder belongs to.
 - \`canvas\`: only when the user names a canvas, or when Obeya asks for one (below): the canvas's name.
@@ -110,8 +129,8 @@ The file lies outside your working directory, so your tool may ask the user to a
 
 About five seconds later, look for the file of the same name:
 
-- In \`inbox/done/\`: its \`result\` names the proposed card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there. With \`sameAs\`, Obeya holds it for the same as that card on the canvas (\`sameAs.why\`); with \`overlaps\`, it shares a part with that card. Tell the user that too: they decide on the proposal.
-- In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas, ask the user which canvas the card goes on and write the file again under the same name, with \`canvas\` set to its name: Obeya then clears the failed one.
-- In \`inbox/checking/\`: Obeya compares it with the cards on the canvas, which takes up to two minutes. Look again.
-- Still in \`inbox/\`: if Obeya's home has no \`server.json\`, or the process with the \`pid\` named there is not running (\`kill -0 <pid>\`; on Windows \`tasklist /FI "PID eq <pid>"\`), tell the user: "Obeya isn't running. The card will appear the next time it starts." Otherwise look again a few seconds later.
+- In \`inbox/done/\`: its \`result\` names the proposed card (\`card\`, a number like K42), its \`canvas\` and a link to it (\`url\`). Tell the user the proposal waits for them there. With \`sameAs\`, Obeya holds it for the same as that card on the canvas (\`sameAs.why\`; \`sameAs.state\` says where that card stands, the user may have dismissed it); with \`overlaps\`, it shares a part with that card. Tell the user that too: they decide on the proposal.
+- In \`inbox/failed/\`: \`result.error\` says why, and \`result.canvases\` lists the canvases with their folders. If the folder belongs to no canvas or to several, ask the user which canvas the card goes on and write the file again under the same name, with \`canvas\` set to its name: Obeya then clears the failed one.
+- In none of these: Obeya has it in hand and compares it with the cards on the canvas, which takes up to two minutes. Look again. Still in neither folder after that, its canvas does not run right now: tell the user the card appears once it does.
+- Still in \`inbox/\`: if Obeya's home has no \`server.json\`, or the process with the \`pid\` named there is not running (\`kill -0 <pid>\`; on Windows \`tasklist /FI "PID eq <pid>"\`), tell the user: "Obeya isn't running. The card will appear the next time it starts." It does so only if this folder belongs to one of the user's canvases, which nobody can ask about then: if you do not know that it does, ask the user which canvas the card goes on, and add \`canvas\` to the file. Otherwise look again a few seconds later.
 `;

@@ -410,3 +410,13 @@ test("an agent on a host is given the newest of its alias's family that the host
   await until(async () => (await h.view(), h.claudeModel('fable', 'box') !== 'fable'));
   expect([h.claudeModel('fable', 'box'), h.claudeModel('fable', 'old'), h.claudeModel('fable'), h.claudeModel('fable', 'unknown')]).toEqual(['claude-fable-5-2', 'fable', 'fable', 'fable']);
 });
+
+test('what is on this machine is told once the look under way has said so', async () => {
+  let there!: (codex: { version: string; loggedIn: boolean }) => void;
+  const h = new Harnesses({ cwd: '/tmp', claude: async () => null, codex: () => new Promise((r) => (there = r)), gemini: async () => null, opencode: async () => null });
+  const looked = h.refresh();
+  const here = h.onMachine();
+  there({ version: '0.179.0', loggedIn: false });
+  expect(await here).toEqual(['codex']);
+  await looked;
+});

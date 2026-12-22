@@ -43,7 +43,15 @@ export interface Compared {
   addenda?: string[];
   /** What its worker handed over, an idea's brief. */
   more?: string;
+  /** From an agent outside Obeya, and not accepted by the owner: what it says goes to no worker (`cardFor`). */
+  unaccepted?: true;
 }
+
+/** Whether an agent outside Obeya wrote the card and the owner has not accepted it. */
+export const unaccepted = (i: Item): true | undefined => (i.outside && i.state === 'proposal' ? true : undefined);
+
+/** How a worker reads of card `c`: by its title, or without a word of it where the owner has not accepted what an agent outside wrote. */
+export const cardFor = (c: Pick<Compared, 'number' | 'title' | 'unaccepted'>) => (c.unaccepted ? `${cardTag(c.number)}, a proposal from outside Obeya` : `${cardTag(c.number)} “${c.title}”`);
 
 /** A proposal as the check reads it. */
 export interface ProposedCard {
@@ -243,7 +251,7 @@ export class Duplicates {
       const from = i.from ? (items.find((x) => x.id === i.from)?.title ?? i.fromElsewhere?.title) : undefined;
       const more = [i.idea?.brief ?? i.brief, over ? over.summary : board.summary(i.id)].filter((x) => x?.trim()).join('\n\n');
       const addenda = (i.addenda ?? []).flatMap((a) => (a.text && !(a.from.id === instead?.from && titleKey(a.title) === titleKey(instead.title)) ? [a.text] : []));
-      return { id: i.id, number: i.number, title: i.title, body: i.body, ...standing(i, over), ...(from ? { from } : {}), ...(addenda.length ? { addenda } : {}), ...(more ? { more } : {}) };
+      return { id: i.id, number: i.number, title: i.title, body: i.body, ...standing(i, over), ...(unaccepted(i) ? { unaccepted: true as const } : {}), ...(from ? { from } : {}), ...(addenda.length ? { addenda } : {}), ...(more ? { more } : {}) };
     };
     const open = items.filter((i) => i.repo === repo && i.kind === 'task' && !i.prototypeOf && !finished(i.state) && i.idea?.status !== 'dropped' && !i.superseded && i.title.trim());
     const over = board.overSince(repo, new Date(Date.now() - COMPARED_MS).toISOString());

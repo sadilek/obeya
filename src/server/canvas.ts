@@ -137,8 +137,8 @@ export interface CanvasDeps {
   ready?: (h: Harness) => boolean;
   /** The harnesses with the models they offer (`Harnesses.view`), which the Coordinator chooses from for a card. */
   harnesses?: () => Promise<HarnessView[]>;
-  /** Installs the skill for agents outside Obeya into the skill folders of the harnesses on this machine (outside-skill.ts), on the owner's word to the Coordinator. */
-  installOutsideSkill?: () => void;
+  /** Installs the skill for agents outside Obeya into the skill folders of the harnesses on this machine (outside-skill.ts), on the owner's word to the Coordinator; false where none is there. */
+  installOutsideSkill?: () => Promise<boolean>;
   /** How long a restart of a repository's agents waits for them to pause at most; Obeya's patience for a restart when left out. */
   restartPatienceMs?: number;
   /** How often that restart looks whether they paused; every two seconds when left out. */
@@ -2518,7 +2518,13 @@ export class CanvasRuntime {
       case 'workRetro':
         return done(this.workRetro.now(c.repo));
       case 'outsideSkill':
-        return void this.deps.installOutsideSkill?.();
+        // its confirmation said it is done: what did not work has no card to stand on
+        return done(
+          this.deps.installOutsideSkill?.().then(
+            (some) => (some ? undefined : this.board.notify({ text: this.board.t.voice.outsideSkillNone })),
+            (e) => this.board.notify({ text: this.board.t.voice.outsideSkillFailed(messageOf(e)) }),
+          ),
+        );
       case 'group':
         return void this.board.createGroup(c.name, c.cards);
       case 'ungroup':

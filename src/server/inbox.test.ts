@@ -2,10 +2,12 @@
 // on the canvas its folder belongs to, and says what became of it in `done/` or `failed/`.
 
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { canvas, dir, eachTest, item, main, runtime } from './canvas-fixture';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { canvas, dir, eachTest, item, main, restart, runtime, say, settle, start, store } from './canvas-fixture';
 import { Inbox } from './inbox';
+import { overlapText } from './worker-texts';
 
 // a folder without git, as a canvas for documents has it
 eachTest({ repo: { git: false } });
@@ -21,12 +23,21 @@ async function lookChecked(verdict: Record<string, unknown> = { result: 'new' })
   return check;
 }
 const inboxOf = () => join(dir, 'inbox');
-const inbox = () => new Inbox({ home: dir, canvases: () => [canvas], url: () => 'http://127.0.0.1:4417', userHome: dir });
+const inbox = (o: Partial<ConstructorParameters<typeof Inbox>[0]> = {}) => new Inbox({ home: dir, store, canvases: () => [canvas], url: () => 'http://127.0.0.1:4417', userHome: dir, ...o });
 /** Writes `name` into the inbox. */
 const put = (name: string, card: unknown) => {
   mkdirSync(inboxOf(), { recursive: true });
-  writeFileSync(join(inboxOf(), name), typeof card === 'string' ? card : JSON.stringify(card));
+  writeFileSync(join(inboxOf(), name), typeof card === 'string' || card instanceof Uint8Array ? card : JSON.stringify(card));
 };
+/** The file was written `minutes` ago. */
+const aged = (name: string, minutes: number) => {
+  const at = new Date(Date.now() - minutes * 60_000);
+  utimesSync(join(inboxOf(), name), at, at);
+};
+/** What lies in `checking/`. */
+const inHand = () => readdirSync(join(inboxOf(), 'checking'));
+/** A folder no canvas has, as this system writes it. */
+const elsewhere = resolve('/somewhere/else');
 const read = (where: 'done' | 'failed', name: string) => JSON.parse(readFileSync(join(inboxOf(), where, name), 'utf8'));
 const proposals = () => canvas.board.items().filter((i) => i.state === 'proposal');
 
@@ -39,7 +50,7 @@ describe('a file in the inbox', () => {
     await inbox().look();
 
     const [p] = proposals();
-    expect(p).toMatchObject({ title: 'Check the tax notice', body: 'Compare it with the return.', outside: { from: 'Claude Code', folder: '~/main/Taxes' } });
+    expect(p).toMatchObject({ title: 'Check the tax notice', body: 'Compare it with the return.', outside: { from: 'Claude Code', folder: join('~', 'main', 'Taxes') } });
     // its start counts once the owner accepts it, as with a worker's proposal
     expect(p!.proposal).toMatchObject({ reason: 'It is due in March.', startAt: later.toISOString() });
     expect(existsSync(join(inboxOf(), 'tax.json'))).toBe(false);
@@ -49,18 +60,18 @@ describe('a file in the inbox', () => {
 
     // accepted, it keeps where it came from
     canvas.board.accept(p!.id);
-    expect(item(p!.id)).toMatchObject({ state: 'planned', outside: { from: 'Claude Code', folder: '~/main/Taxes' } });
+    expect(item(p!.id)).toMatchObject({ state: 'planned', outside: { from: 'Claude Code', folder: join('~', 'main', 'Taxes') } });
   });
 
   test('naming a canvas goes there whatever its folder; an idea stays one', async () => {
-    put('idea.json', { title: 'Sort the receipts by year', idea: true, folder: '/somewhere/else', canvas: canvas.board.canvas.name.toUpperCase() });
+    put('idea.json', { title: 'Sort the receipts by year', idea: true, folder: elsewhere, canvas: canvas.board.canvas.name.toUpperCase() });
     await inbox().look();
-    expect(proposals()[0]).toMatchObject({ title: 'Sort the receipts by year', proposal: { idea: true }, outside: { folder: '/somewhere/else' } });
+    expect(proposals()[0]).toMatchObject({ title: 'Sort the receipts by year', proposal: { idea: true }, outside: { folder: elsewhere } });
     expect(read('done', 'idea.json').result.card).toBe(`K${proposals()[0]!.number}`);
   });
 
   test('from a folder no canvas has goes to failed, with the canvases and their folders to ask about', async () => {
-    put('lost.json', { title: 'Something', folder: '/somewhere/else' });
+    put('lost.json', { title: 'Something', folder: elsewhere });
     put('none.json', { title: 'Something' });
     put('past.json', { title: 'Something', folder: main, startAt: '2001-01-01T00:00:00Z' });
     put('bad.json', { text: 'no title' });
@@ -68,13 +79,13 @@ describe('a file in the inbox', () => {
     await inbox().look();
     expect(proposals()).toEqual([]);
     const lost = read('failed', 'lost.json');
-    expect(lost.result).toEqual({ error: 'the folder /somewhere/else belongs to no canvas', canvases: [{ name: canvas.board.canvas.name, folders: [main] }] });
+    expect(lost.result).toEqual({ error: `the folder ${elsewhere} belongs to no canvas`, canvases: [{ name: canvas.board.canvas.name, folders: [main] }] });
     expect(read('failed', 'none.json').result.error).toBe('neither canvas nor folder is given');
     expect(read('failed', 'past.json').result.error).toStartWith('startAt has passed');
     expect(read('failed', 'bad.json').result.error).toStartWith('not a card: title:');
     expect(read('failed', 'relative.json').result.error).toBe('the folder Taxes is no absolute path');
     // written again with the canvas named, the same file goes through
-    put('lost.json', { title: 'Something', folder: '/somewhere/else', canvas: canvas.id });
+    put('lost.json', { title: 'Something', folder: elsewhere, canvas: canvas.id });
     await inbox().look();
     expect(proposals().map((p) => p.title)).toEqual(['Something']);
     expect(read('done', 'lost.json').result.card).toBeDefined();
@@ -86,10 +97,12 @@ describe('a file in the inbox', () => {
     put('half.json', '{"title": "Half');
     await inbox().look();
     expect(existsSync(join(inboxOf(), 'half.json'))).toBe(true);
-    const old = new Date(Date.now() - 60_000);
-    utimesSync(join(inboxOf(), 'half.json'), old, old);
+    aged('half.json', 1);
     await inbox().look();
     expect(read('failed', 'half.json').result.error).toStartWith('not JSON');
+    // what its agent wrote is not lost
+    expect(readFileSync(join(inboxOf(), 'failed', 'half.json.original'), 'utf8')).toBe('{"title": "Half');
+    expect(inHand()).toEqual([]);
     // a file still being written under another name is not looked at
     put('next.json.tmp', '{"title": "Next"');
     await inbox().look();
@@ -98,14 +111,133 @@ describe('a file in the inbox', () => {
 
   test('one that was being checked when Obeya stopped is taken at the next start', async () => {
     mkdirSync(join(inboxOf(), 'checking'), { recursive: true });
-    writeFileSync(join(inboxOf(), 'checking', 'again.json'), JSON.stringify({ title: 'Again', folder: main }));
+    writeFileSync(join(inboxOf(), 'checking', `${randomUUID()}-again.json`), JSON.stringify({ title: 'Again', folder: main }));
     // a new file of the same name waits for it, and is taken after
     put('again.json', { title: 'Again, new', folder: main });
     await inbox().look();
     expect(proposals().map((p) => p.title)).toEqual(['Again']);
-    expect(existsSync(join(inboxOf(), 'checking', 'again.json'))).toBe(false);
+    expect(inHand()).toEqual([]);
     await lookChecked();
     expect(proposals().map((p) => p.title)).toEqual(['Again', 'Again, new']);
+  });
+
+  test('whose card is made makes no other, also where the word of it could not be written before Obeya ended', async () => {
+    put('once.json', { title: 'Once', folder: main });
+    // a file in the place of the folder, from the moment the card is made: what became of it cannot be written
+    const said: string[] = [];
+    const first = inbox({ log: (l) => said.push(l), url: () => (writeFileSync(join(inboxOf(), 'done'), ''), 'http://127.0.0.1:4417') });
+    for (let i = 0; i < 4; i++) await first.look();
+    expect(proposals().map((p) => p.title)).toEqual(['Once']);
+    expect(inHand()).toHaveLength(1);
+    // told, but not at every look
+    expect(said.length).toBeLessThan(4);
+    rmSync(join(inboxOf(), 'done'));
+    await inbox().look();
+    expect(proposals()).toHaveLength(1);
+    expect(read('done', 'once.json')).toMatchObject({ title: 'Once', result: { card: `K${proposals()[0]!.number}` } });
+    expect(inHand()).toEqual([]);
+    // written again under that name, it is another card
+    put('once.json', { title: 'Once more', folder: main });
+    await lookChecked();
+    expect(proposals().map((p) => p.title)).toEqual(['Once', 'Once more']);
+  });
+
+  test('stays where Obeya or its canvas stops during the check, and is taken again', async () => {
+    canvas.board.create({ title: 'The tax notice for 2025', body: '', x: 0, y: 0 });
+    put('stop.json', { title: 'Pay the tax', folder: main });
+    const before = runtime.sessions.length;
+    const it = inbox();
+    const looked = it.look();
+    while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+    it.stop();
+    runtime.last.call('verdict', { result: 'new' });
+    await looked;
+    expect(proposals()).toEqual([]);
+    expect(inHand()).toHaveLength(1);
+    await restart();
+    await lookChecked();
+    expect(proposals().map((p) => p.title)).toEqual(['Pay the tax']);
+  });
+
+  test('is read as a Windows shell writes it too, and with fields left out as null', async () => {
+    const card = (title: string) => JSON.stringify({ title, folder: main, canvas: null, startAt: null, idea: null });
+    put('a.json', `\ufeff${card('Marked')}`);
+    await inbox().look();
+    put('b.json', Buffer.from(`\ufeff${card('Wide')}`, 'utf16le'));
+    await lookChecked();
+    expect(proposals().map((p) => p.title)).toEqual(['Marked', 'Wide']);
+  });
+
+  test('that is no card stays beside the refusal as it was written', async () => {
+    put('list.json', ['Pay the tax']);
+    put('big.json', JSON.stringify({ title: 'Big', folder: main, text: 'x'.repeat(1_000_000) }));
+    await inbox().look();
+    expect(proposals()).toEqual([]);
+    expect(read('failed', 'list.json').result.error).toStartWith('not a card');
+    expect(readFileSync(join(inboxOf(), 'failed', 'list.json.original'), 'utf8')).toBe('["Pay the tax"]');
+    expect(read('failed', 'big.json').result.error).toStartWith('larger than');
+    expect(existsSync(join(inboxOf(), 'failed', 'big.json.original'))).toBe(true);
+    // written again as a card, nothing of the refusal is left
+    put('list.json', { title: 'Pay the tax', folder: main });
+    await inbox().look();
+    expect(readdirSync(join(inboxOf(), 'failed')).filter((f) => f.startsWith('list'))).toEqual([]);
+  });
+
+  test('whose start passed while Obeya did not run is proposed; an idea takes none', async () => {
+    const startAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    put('late.json', { title: 'Late', folder: main, startAt });
+    aged('late.json', 120);
+    put('idea.json', { title: 'Idea', idea: true, folder: main, startAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await inbox().look();
+    expect(proposals()).toMatchObject([{ title: 'Late', proposal: { startAt } }]);
+    expect(read('failed', 'idea.json').result.error).toStartWith('an idea takes no startAt');
+  });
+});
+
+describe('the canvas a file goes to', () => {
+  const second = (path: string, name = 'Second') => {
+    mkdirSync(path, { recursive: true });
+    return start({ name, repos: [{ path, git: false }] });
+  };
+
+  test('is the closest one, also through a link with a longer name', async () => {
+    const inner = await second(join(main, 'sub'), 'Inner');
+    const link = join(dir, 'a-far-longer-name-than-the-folder-it-leads-to');
+    symlinkSync(main, link, 'junction');
+    put('near.json', { title: 'Near', folder: join(link, 'sub', 'work') });
+    mkdirSync(join(main, 'sub', 'work'));
+    await inbox({ canvases: () => [canvas, inner] }).look();
+    expect(read('done', 'near.json').result.canvas).toBe('Inner');
+    expect(inner.board.items().map((i) => i.title)).toEqual(['Near']);
+  });
+
+  test('is asked for where several have the folder', async () => {
+    const other = await second(main);
+    const third = await second(join(dir, 'third'), 'Third');
+    put('both.json', { title: 'Both', folder: main });
+    await inbox({ canvases: () => [canvas, other, third] }).look();
+    const { result } = read('failed', 'both.json');
+    expect(result.error).toBe(`the folder ${main} belongs to several canvases`);
+    expect(result.canvases.map((c: { name: string }) => c.name)).toEqual([canvas.board.canvas.name, 'Second']);
+  });
+
+  test('is waited for while it does not run', async () => {
+    const path = join(dir, 'drive');
+    const o = { configured: () => [{ repos: [{ path: main }] }, { name: 'Drive', repos: [{ path }] }] };
+    put('folder.json', { title: 'By folder', folder: join(path, 'photos') });
+    put('named.json', { title: 'By name', canvas: 'drive', folder: main });
+    put('lost.json', { title: 'Lost', folder: elsewhere });
+    await inbox(o).look();
+    expect(inHand()).toHaveLength(2);
+    expect(readdirSync(join(inboxOf(), 'failed'))).toEqual(['lost.json']);
+    const drive = await second(path, 'Drive');
+    const looked = inbox({ ...o, canvases: () => [canvas, drive] }).look();
+    // the second of the two is compared with the first
+    const before = runtime.sessions.length;
+    while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+    runtime.last.call('verdict', { result: 'new' });
+    await looked;
+    expect(drive.board.items().map((i) => i.title).sort()).toEqual(['By folder', 'By name']);
   });
 });
 
@@ -121,7 +253,19 @@ describe('a file about a card there already', () => {
     expect(item(there.id).addenda).toBeUndefined();
     const [p] = proposals();
     expect(p).toMatchObject({ title: 'Tax notice', overlaps: { card: { id: there.id, title: 'The tax notice for 2025' }, why: 'Both are about the tax notice.', same: true } });
-    expect(read('done', 'dup.json').result).toMatchObject({ card: `K${p!.number}`, sameAs: { card: `K${item(there.id).number}`, title: 'The tax notice for 2025', why: 'Both are about the tax notice.' } });
+    expect(read('done', 'dup.json').result).toMatchObject({ card: `K${p!.number}`, sameAs: { card: `K${item(there.id).number}`, title: 'The tax notice for 2025', state: 'planned, not started', why: 'Both are about the tax notice.' } });
+  });
+
+  test('the owner dismissed says so, and its agent is told to do the task all the same', async () => {
+    const there = canvas.board.create({ title: 'The tax notice for 2025', body: 'Check it.', x: 0, y: 0 });
+    const { number } = item(there.id);
+    canvas.board.remove(there.id);
+    put('dup.json', { title: 'Tax notice', folder: main });
+    await lookChecked({ result: 'duplicate', card: `K${number}`, why: 'Both are about the tax notice.' });
+    const [p] = proposals();
+    expect(p!.overlaps).toMatchObject({ same: true, dismissed: true });
+    expect(read('done', 'dup.json').result.sameAs.state).toStartWith('dismissed by the owner on');
+    expect(overlapText(p!, `K${number}`)).toContain('its task is yours in full');
   });
 
   test('sharing a part with it, the proposal names that card', async () => {
@@ -129,6 +273,24 @@ describe('a file about a card there already', () => {
     put('part.json', { title: 'Pay the tax by 31 March', folder: main });
     await lookChecked({ result: 'overlaps', card: `K${item(there.id).number}`, why: 'Both need the notice.' });
     expect(proposals()[0]!.overlaps).toEqual({ card: { id: there.id, title: 'The tax notice for 2025' }, why: 'Both need the notice.' });
-    expect(read('done', 'part.json').result.overlaps).toEqual({ card: `K${item(there.id).number}`, title: 'The tax notice for 2025', why: 'Both need the notice.' });
+    expect(read('done', 'part.json').result.overlaps).toEqual({ card: `K${item(there.id).number}`, title: 'The tax notice for 2025', state: 'planned, not started', why: 'Both need the notice.' });
   });
+});
+
+test('the skill installed on the owner’s word to Obeya: what did not work reaches them', async () => {
+  let found: () => Promise<boolean> = async () => true;
+  await restart({ deps: { installOutsideSkill: () => found() } });
+  const notices: string[] = [];
+  canvas.board.onNotice((n) => notices.push(n.text));
+  const install = async () => {
+    const { heard } = await say('Installier den Skill für Agenten außerhalb von Obeya', {}, 'act', { actions: [{ do: 'outside_skill' }], confirm: 'Ich installiere den Skill.' });
+    canvas.commander.arm(heard.token!);
+    await settle(30);
+    return notices.splice(0).filter((n) => n !== 'Ich installiere den Skill.');
+  };
+  expect(await install()).toEqual([]);
+  found = async () => Promise.reject(new Error('EACCES: ~/.claude/skills'));
+  expect(await install()).toEqual(['Der Skill für Agenten außerhalb von Obeya ließ sich nicht überall installieren (EACCES: ~/.claude/skills).']);
+  found = async () => false;
+  expect((await install())[0]).toStartWith('Der Skill ist nirgends installiert');
 });

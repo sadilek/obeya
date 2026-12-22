@@ -238,6 +238,8 @@ export class Harnesses extends Listeners {
   private found: Partial<Record<Harness, HarnessFound | null>> = {};
   /** While Obeya looks at them for the first time (`refresh`). */
   private looking = false;
+  /** The look under way or the last one (`refresh`). */
+  private looked: Promise<unknown> = Promise.resolve();
   /** When each harness here was last looked at. */
   private lookedAt: Record<Harness, number> = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
   /** Each harness on this machine. */
@@ -336,7 +338,13 @@ export class Harnesses extends Listeners {
   }
 
   /** Looks at the harnesses again. */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    const look = this.lookAgain();
+    this.looked = look.catch(() => {});
+    return look;
+  }
+
+  private async lookAgain(): Promise<void> {
     this.lookedAt = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
     this.looking = true;
     try {
@@ -416,8 +424,9 @@ export class Harnesses extends Listeners {
     }
   }
 
-  /** The harnesses installed on this machine, logged in or not; Claude Code until a look says otherwise. */
-  onMachine(): Harness[] {
+  /** The harnesses installed on this machine, logged in or not, once a look under way has said so. */
+  async onMachine(): Promise<Harness[]> {
+    await this.looked;
     return HARNESSES.filter((h) => (this.found[h] === undefined ? h === 'claude' : this.found[h] !== null));
   }
 

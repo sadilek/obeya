@@ -121,7 +121,7 @@ export function OverlapHint({ item }: { item: Item }) {
   const { items } = useContext(Cards);
   const o = item.overlaps;
   if (!o) return null;
-  const [before, after] = (o.same ? t.addenda.same : o.objected ? t.addenda.objected : t.addenda.overlaps)('\u0000').split('\u0000');
+  const [before, after] = (o.same ? (o.dismissed ? t.addenda.sameDismissed : t.addenda.same) : o.objected ? t.addenda.objected : t.addenda.overlaps)('\u0000').split('\u0000');
   return (
     <p className="overlap-hint">
       {before}

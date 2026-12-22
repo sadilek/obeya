@@ -44,6 +44,8 @@ Persistent (SQLite):
 - the browsers signed in on this machine (hashes of the session and of its link key, name, when signed
   in and last seen);
 - each repository's commands as the owner last trusted them;
+- the files of the inbox whose card is made, by the id Obeya gave them, until they say so (see Cards
+  from outside in Running Obeya);
 - the decision log, preferences, the friction noted on each card's runs and the settings changes
   the work retrospective proposed from it.
 
@@ -56,7 +58,8 @@ the Claude token the owner gave Obeya (`claude-token`), where the running Obeya 
 from the phone (`tailscale-serve-apps.json`), the proxies in front of cards' apps on this machine
 (`app-proxies.json`), the key it signs
 pushes with (`vapid.json`), the app's server log (`app.log`) and its shell's failed rebuilds
-(`app-build.log`), the stalls of the server and its pages (`stalls.log`, see Running Obeya), voices
+(`app-build.log`), the inbox for cards from outside with what became of them (`inbox/`, see Cards from
+outside in Running Obeya), the stalls of the server and its pages (`stalls.log`, see Running Obeya), voices
 and models (`voices/`), the workers' clones and worktrees (`workspaces/`), copies of demos and
 transcripts from SSH hosts (`hosts/<host>/`), the read tree's worktrees (`read/`), the cards' undo
 in folders without git (`undo/`), the files of looked-up answers (`answers/<canvas>/<thread>/`), the

@@ -671,46 +671,62 @@ The file, a format Obeya reads for good, is a JSON object:
 
 - `title` (required), `text` (the card's task, for the agent that takes it on), `idea` (`true`: an
   idea to think through first), `startAt` (ISO 8601 with offset: it starts at that time once
-  accepted, within a year), `reason` (for the owner);
+  accepted, within a year; not on an idea, whose acceptance opens its discussion), `reason` (for the
+  owner);
 - `folder`: the absolute path of the folder the agent works in (`~` for the home is read too);
   `canvas`: a canvas's name or id; `from`: the agent as it names itself ("Claude Code").
 
-Fields Obeya does not know stay in the file; one larger than a megabyte is refused. Only names ending in `.json` are read: one that is not
-JSON yet waits ten seconds for its writer to finish, so a tool that writes in parts, or a
-`*.tmp` renamed when whole, both work. Obeya moves a file it takes to `inbox/checking/` while it
-compares it with the canvas's cards (one found there at a start is taken again before a new file of
-the same name), then to `inbox/done/` or `inbox/failed/` under the same name, with a `result` added;
-what lay there under that name from an earlier file goes as the new one is taken:
+A field that is `null` counts as left out, and fields Obeya does not know stay in the file. It is
+UTF-8, with or without a byte order mark, or UTF-16 with one, as Windows PowerShell writes it, and at
+most a megabyte. Only names ending in `.json` are read: one that is not JSON yet waits ten seconds
+for its writer to finish, so a tool that writes in parts, or a `*.tmp` renamed when whole, both work.
+
+No file is lost and none makes two cards, whenever Obeya or the disk stops. Obeya first moves it to
+`inbox/checking/` under an id of its own (`<uuid>-<name>`), out of reach of a writer that uses the
+name again, and reads it there; then it compares it with the canvas's cards, and stores the card
+and, under that id, what becomes of the file in one transaction. Only after that it goes to
+`inbox/done/` or `inbox/failed/` under its own name, with a `result` added. What is found in
+`checking/` goes on from where it was: with its card made, only the result is written. A new file of
+the same name waits for the one before, and what lay in `done/` and `failed/` under its name goes as
+it is taken.
 
 - done: `canvas`, `card` (the proposal's number) and `url` (its address on this machine); with
-  `sameAs` (`card`, `title`, `why`) Obeya holds it for the same as that card, with `overlaps` (the
-  same fields) it shares a part with that card.
+  `sameAs` (`card`, `title`, `why`, and `state`, where that card stands: dismissed, say) Obeya holds
+  it for the same as that card, with `overlaps` (the same fields) it shares a part with that card.
 - failed: `error`, and `canvases`, each with its `name` and `folders` (its repositories' paths), for
   the agent to ask its user which canvas is meant and write the file again under the same name
-  with `canvas`; taking a file clears the `done/` and `failed/` ones of its name.
+  with `canvas`. A file that is no JSON object, or too large, stays beside it as it was written
+  (`<name>.original`): its agent may be long gone.
 
 Without `canvas`, the card goes to the canvas whose folders hold `folder`: a repository's checkout,
 its read tree or one of its workspaces, git or not, the closest one where several do, compared
 without case on macOS and Windows and with links resolved; the card belongs to that repository. With
 `canvas`, it goes to that canvas, in the repository `folder` lies in, else its home repository. A
-file that names neither, a folder no canvas has or that is no absolute path, an unknown canvas, a
-start time past, unreadable or more than a year ahead fails. What becomes of a file is always a proposal (see Proposals from
-outside in Card lifecycle), never a planned or started card.
+file that names neither, a folder no canvas has or that is no absolute path, a folder that is on
+several canvases (`canvases` lists those), an unknown canvas, a start time unreadable, more than a
+year ahead or past already when the file was written fails. One whose start time passed since, while
+Obeya did not run, is proposed and starts at once when accepted. One for a canvas or repository of
+the configuration that does not run now (its drive is not there, say) waits in `checking/` until it
+does. What becomes of a file is always a proposal (see Proposals from outside in Card lifecycle),
+never a planned or started card.
 
 #### The skill
 
 The configuration's Agents section has "Agents outside Obeya": for each harness installed on this
 machine whether its agents have the skill `obeya-card` ("✓", "older version", "missing"), and "Install
 skill" (or "Update skill"), which writes the skill where it is missing or older; the path shows on
-hovering a row. On the owner's word Obeya's chat does the same. The app and a checkout install the
+hovering a row. It shows once Obeya has looked which harnesses are there. On the owner's word Obeya's
+chat does the same, and tells what could not be written. The app and a checkout install the
 same file. The skill is one `SKILL.md`: it tells the agent where the inbox is, the file's fields, and
 what to do after about five seconds: report the proposal and its link from `done/` (and the card it
 is the same as, or shares a part with), ask the user for a canvas and write the file again after
-`failed/`, wait while it is in `checking/`, and, while the file
-still lies in the inbox and the home has no `server.json` or its pid is not running, say that Obeya
-is not running and the card appears at its next start. It names no key. Where it goes:
+`failed/`, wait while it is in neither, and, while the file still lies in the inbox and the home has
+no `server.json` or its pid is not running, say that Obeya is not running and the card appears at its
+next start, asking for the canvas where it does not know that the folder belongs to one: a refusal
+at that start reaches nobody. It names no key. Where it goes:
 
-- Claude Code: `~/.claude/skills/obeya-card/`;
+- Claude Code: `~/.claude/skills/obeya-card/`, or `skills/` in its `CLAUDE_CONFIG_DIR` where Obeya
+  runs with one (OpenCode does not look there);
 - Codex: `~/.agents/skills/obeya-card/`, Codex's folder for the user's skills, which other harnesses
   read too;
 - Gemini (the Antigravity CLI): `~/.gemini/config/skills/obeya-card/`, which its versions read

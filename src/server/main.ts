@@ -379,7 +379,7 @@ canvases = await Canvases.start(
     limits,
     ready: (h) => harnesses.ready(h),
     harnesses: () => harnesses.view(),
-    installOutsideSkill: () => void installOutsideSkill(harnesses.onMachine(), skillHome()).catch((e) => console.error(`Obeya: installing the skill for agents outside Obeya failed: ${messageOf(e)}`)),
+    installOutsideSkill: async () => (await installOutsideSkill(await harnesses.onMachine())).harnesses.length > 0,
     settings: (path) => config.repoSettings(path),
   },
   // the canvas the setup assistant created gets a first card that says what to try
@@ -515,7 +515,7 @@ server = serve(canvases, Number(values.port), {
 scratch?.start();
 claim(home, { pid: process.env.OBEYA_SUPERVISED ? process.ppid : process.pid, port: server.port!, url: `http://127.0.0.1:${server.port}`, version: VERSION, ...(process.env.OBEYA_FROM_APP ? { app: true } : {}) });
 // cards proposed from outside Obeya, by agents that wrote them into the inbox in its home (inbox.ts)
-inbox = new Inbox({ home, canvases: live, url: () => `http://127.0.0.1:${server?.port}`, userHome: skillHome(), log: (line) => console.log(line) }).start();
+inbox = new Inbox({ home, store, canvases: live, configured: () => config.current(), url: () => `http://127.0.0.1:${server?.port}`, userHome: skillHome(), log: (line) => console.log(line) }).start();
 // the address as a one-time link that signs a browser in (owner.ts)
 const link = access.owner.link(`http://127.0.0.1:${server.port}`);
 console.log(`Obeya ${own ? `from ${own}` : VERSION} on ${link} (${source === 'file' ? configFile : 'canvases from the command line'}), agents on ${claudeExecutable() ?? 'the Claude Code the Agent SDK brings'}`);

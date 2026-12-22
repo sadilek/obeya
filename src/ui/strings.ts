@@ -729,6 +729,7 @@ const de = {
     objected: (title: string) => `Obeya hielt das für dasselbe wie „${title}“. Der Agent widerspricht:`,
     /** On a proposal from outside Obeya that Obeya holds for the same as that card. */
     same: (title: string) => `Obeya hält das für dasselbe wie „${title}“:`,
+    sameDismissed: (title: string) => `Obeya hält das für dasselbe wie „${title}“, das du verworfen hast:`,
   },
   superseded: {
     by: (title: string) => `Der vorschlagende Agent hat diese Karte ersetzt durch „${title}“.`,
@@ -3385,6 +3386,7 @@ const en: Strings = {
     overlaps: (title: string) => `Overlaps with “${title}”:`,
     objected: (title: string) => `Obeya held this for the same as “${title}”. The agent objects:`,
     same: (title: string) => `Obeya holds this for the same as “${title}”:`,
+    sameDismissed: (title: string) => `Obeya holds this for the same as “${title}”, which you dismissed:`,
   },
   superseded: {
     by: (title: string) => `The agent that proposed this card replaced it by “${title}”.`,

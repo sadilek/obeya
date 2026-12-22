@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { toQuestion } from './advisor';
 import { cardTag } from '../core/card-number';
 import type { Retracted } from './board';
-import type { Found } from './duplicates';
+import { cardFor, type Found } from './duplicates';
 
 /** The questions of a proposal (`propose_card`, `revise_proposal`) as the agent gives them. */
 export const PROPOSAL_QUESTIONS = z.array(z.object({ question: z.string(), options: z.array(z.string()).max(4).optional(), multiple: z.boolean().optional() })).max(5);
@@ -49,5 +49,5 @@ export const duplicateText = ({ card, why, addendum }: Found, also: string): str
         : addendum
           ? 'What your proposal adds to it went to that card, for the agent who does it.'
           : 'It says all that yours does; it notes that yours reported it too.';
-  return `No new card: ${tag} “${card.title}” (${card.state}) is about the same. ${why} ${went}${also} If yours is something else after all, call propose_card again as you did, with distinct naming ${tag} and why; its card then appears. Otherwise continue with your task.`;
+  return `No new card: ${cardFor(card)} (${card.state}) is about the same.${card.unaccepted ? '' : ` ${why}`} ${went}${also} If yours is something else after all, call propose_card again as you did, with distinct naming ${tag} and why; its card then appears. Otherwise continue with your task.`;
 };

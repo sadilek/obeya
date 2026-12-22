@@ -22,6 +22,12 @@ Obeya proposes cards of its own too ("Proposed by Obeya"): the work retrospectiv
 that fills in the settings of a repository that has none (see Canvases). Where the owner turned it
 on, new issues and pull requests come as proposals too (see Proposals from the forge in The canvas).
 
+A proposed idea ("✦ Proposal · Idea") is for something to think through first: "Accept and
+discuss" makes it an open idea whose exploration agent opens the discussion with the text and its
+questions; "Accept as a task" plans it as a task. "Discuss as an idea" on a proposed task
+makes it an open idea the same way, whose agent hears that it was proposed to be built and the owner
+wants to think it through first; by voice, „erst als Idee besprechen“.
+
 #### Proposals from outside
 
 An agent outside Obeya proposes a card through the inbox in Obeya's home (see Cards from outside in
@@ -33,16 +39,14 @@ reason. It is checked against the cards there like a worker's (see A proposal an
 already), but whatever the check finds, it appears: where a card is about the same, the proposal
 says "Obeya holds this for the same as “…”:" with that card's link and why, and the card there gets
 nothing of it, since an addendum would reach its worker without the owner; the owner dismisses the
-proposal or takes it on. One that shares a part names that card as a worker's does. The file says
-what became of it, in place of a proposing card's conversation. Accepting it is the same as a worker's proposal; the card keeps where it came
-from. That a file only ever becomes a proposal is what keeps an agent outside, talked into it by
-content it read, from starting agents: only the owner's "Accept" plans the card.
-
-A proposed idea ("✦ Proposal · Idea") is for something to think through first: "Accept and
-discuss" makes it an open idea whose exploration agent opens the discussion with the text and its
-questions; "Accept as a task" plans it as a task. "Discuss as an idea" on a proposed task
-makes it an open idea the same way, whose agent hears that it was proposed to be built and the owner
-wants to think it through first; by voice, „erst als Idee besprechen“.
+proposal or takes it on, and then its task is its agent's in full. Where the owner had dismissed
+that card, the proposal says so. One that shares a part names that card as a worker's does. The file
+says what became of it, in place of a proposing card's conversation. Accepting it is the same as a
+worker's proposal; the card keeps where it came from. That a file only ever becomes a proposal is
+what keeps an agent outside, talked into it by content it read, from starting agents: only the
+owner's "Accept" plans the card. For the same reason a worker whose own proposal is about the same
+as one from outside that is not accepted, or shares a part with it, hears that card's number only,
+not its title or what the two have in common.
 
 #### A proposal another card is about already
 
