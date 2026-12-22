@@ -875,11 +875,6 @@ export class Store {
     return (this.db.query('SELECT result FROM inbox_made WHERE id = $id').get({ id }) as { result: string } | null)?.result;
   }
 
-  /** Whether a canvas has run here under this name or id. */
-  knowsCanvas(name: string): boolean {
-    return (this.db.query('SELECT id, name FROM canvases').all() as { id: string; name: string }[]).some((c) => [c.id, c.name].some((x) => x.toLowerCase() === name.toLowerCase()));
-  }
-
   /** A canvas's name as last stored; none for a canvas this database has never seen. */
   canvasName(id: string): string | null {
     return (this.db.query('SELECT name FROM canvases WHERE id = $id').get({ id }) as { name: string } | null)?.name ?? null;

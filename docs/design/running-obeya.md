@@ -689,7 +689,8 @@ and stores the card and, under that id, what becomes of the file in one transact
 it goes to `inbox/done/` or `inbox/failed/` under its own name, with a `result` added; the record
 stays in the database. What is found in `checking/` goes on from where it was: with its card made,
 only the result is written. A new file of the same name waits for the one before (unless that waits
-for its canvas, below), and what lay in `done/` and `failed/` under its name goes as it is taken.
+for its canvas, see below: its result then goes beside the newer one's, as `<name>-<id>.json`), and
+what lay in `done/` and `failed/` under its name goes as it is taken.
 
 - done: `canvas`, `card` (the proposal's number) and `url` (its address on this machine); with
   `sameAs` (`card`, `title`, `why`, and `state`, where that card stands: dismissed, say) Obeya holds

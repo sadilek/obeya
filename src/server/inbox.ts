@@ -21,6 +21,7 @@ import type { CanvasConfig } from '../core/config';
 import { clip, messageOf, oneLine } from '../core/text';
 import type { Item, Outside, Overlap } from '../core/types';
 import type { CanvasRuntime } from './canvas';
+import { slug } from './canvas-config';
 import type { Store } from './db';
 import type { Found } from './duplicates';
 import { expandHome } from '../../plugin/skills/demo/lib/settings.ts';
@@ -183,7 +184,7 @@ export class Inbox {
       if (read.writing) return;
       const result = made ? (JSON.parse(made) as InboxResult) : 'error' in read ? this.refused(read.error) : await this.proposal(id, read.json, read.at);
       if (!result) return;
-      await this.settle(path, f.name, 'json' in read ? read.json : undefined, result);
+      await this.settle(path, await this.free(id, f.name, result), 'json' in read ? read.json : undefined, result);
       this.parked.delete(id);
       this.said.delete(f.key);
     } catch (e) {
@@ -198,14 +199,23 @@ export class Inbox {
     const id = randomUUID();
     const path = join(this.dir, CHECKING, `${id}-${f.name}`);
     await mkdir(join(this.dir, CHECKING), { recursive: true });
+    // what became of a file of this name before is not what becomes of this one
+    await Promise.all([join(DONE, f.name), join(FAILED, f.name), join(FAILED, `${f.name}${ORIGINAL}`)].map((old) => rm(join(this.dir, old), { force: true })));
     await rename(f.path, path);
-    await this.clear(f.name);
     return { path, id };
   }
 
-  /** What became of a file of this name before is not what becomes of the one in hand. */
-  private clear(name: string) {
-    return Promise.all([join(DONE, name), join(FAILED, name), join(FAILED, `${name}${ORIGINAL}`)].map((old) => rm(join(this.dir, old), { force: true })));
+  /**
+   * The name the file `id` goes under in `done/` or `failed/`: its own, unless what became of another
+   * of that name lies there, a newer one that went ahead while this one waited for its canvas.
+   */
+  private async free(id: string, name: string, result: InboxResult): Promise<string> {
+    for (const dir of [DONE, FAILED]) {
+      const there = await readFile(join(this.dir, dir, name), 'utf8').catch((e) => (e.code === 'ENOENT' ? undefined : Promise.reject(e)));
+      // its own: Obeya ended before the file left `checking/`
+      if (there !== undefined && !same(there, result)) return `${name.slice(0, -'.json'.length)}-${id.slice(0, 8)}.json`;
+    }
+    return name;
   }
 
   private say(key: string, line: string) {
@@ -222,7 +232,6 @@ export class Inbox {
   private async settle(from: string, name: string, json: unknown, result: InboxResult) {
     const to = join(this.dir, 'error' in result ? FAILED : DONE);
     const fields = json && typeof json === 'object' && !Array.isArray(json) ? json : undefined;
-    await this.clear(name);
     await mkdir(to, { recursive: true });
     // whole or not at all: the agent reads it as soon as it is there, and the file it came in goes only once it is on the disk
     const tmp = join(to, `.${randomUUID()}.tmp`);
@@ -329,8 +338,11 @@ export class Inbox {
       const is = (x: string | undefined) => x?.toLowerCase() === name.toLowerCase();
       const canvas = all.find((c) => is(c.board.canvas.name)) ?? all.find((c) => is(c.id));
       if (!canvas) {
-        // one that ran before is known by the name it went by then, whatever the configuration calls it
-        const down = configured.some((c) => is(c.name) || is(c.id)) || (configured.length > all.length && this.o.store.knowsCanvas(name));
+        const down = configured.some((c) => {
+          // the id it has as it runs (`resolveCanvas`), and the name it ran under
+          const id = c.id || c.name ? slug(c.id || c.name!) : c.repos[0] && this.o.store.canvasNamedAfter(resolve(expandHome(c.repos[0].path)));
+          return is(c.name) || (!!id && (is(id) || is(this.o.store.canvasName(id) ?? undefined)));
+        });
         return down ? 'down' : refuse(`no canvas is called “${name}”`);
       }
       // its repository the folder lies in, else its home repository
@@ -384,6 +396,16 @@ async function readCard(path: string): Promise<{ at: number; writing?: true } & 
     return { at, json: JSON.parse(decoded(bytes)) };
   } catch (e) {
     return { at, error: `not JSON: ${messageOf(e)}`, ...(Date.now() - at < WRITING_MS ? { writing: true as const } : {}) };
+  }
+}
+
+/** Whether a file in `done/` or `failed/` says this result. */
+function same(text: string, result: InboxResult): boolean {
+  try {
+    const there = JSON.parse(text).result as InboxResult | undefined;
+    return 'error' in result ? !!there && 'error' in there && there.error === result.error : !!there && 'url' in there && there.card === result.card;
+  } catch {
+    return false;
   }
 }
 

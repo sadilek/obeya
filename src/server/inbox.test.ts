@@ -268,6 +268,10 @@ describe('the canvas a file goes to', () => {
     runtime.last.call('verdict', { result: 'new' });
     await looked;
     expect(drive.board.items().map((i) => i.title).sort()).toEqual(['By folder', 'By name']);
+    // what became of the one that went ahead stays, the other's lies beside it
+    expect(read('done', 'named.json').title).toBe('By name, here');
+    const beside = readdirSync(join(inboxOf(), 'done')).filter((f) => f.startsWith('named-'));
+    expect(beside.map((f) => read('done', f).title)).toEqual(['By name']);
   });
 });
 
@@ -277,7 +281,7 @@ describe('a file about a card there already', () => {
     put('dup.json', { title: 'Tax notice', text: 'The deadline is 31 March.', folder: main, from: 'Codex' });
     const check = await lookChecked({ result: 'duplicate', card: `K${item(there.id).number}`, why: 'Both are about the tax notice.', addendum: 'The deadline is 31 March.' });
     expect(check.spec).toMatchObject({ readOnly: true, role: 'chores' });
-    expect(check.inbox[0]).toContain('It comes from an agent outside Obeya: Codex in ~/main.');
+    expect(check.inbox[0]).toContain(`It comes from an agent outside Obeya: Codex in ${join('~', 'main')}.`);
 
     // what an agent outside wrote reaches no worker before the owner took it on
     expect(item(there.id).addenda).toBeUndefined();
@@ -322,6 +326,10 @@ test('a repository of the named canvas that does not run is waited for too; a ca
   await inbox({ configured, canvases: () => [] }).look();
   expect(inHand()).toHaveLength(2);
   expect(existsSync(join(inboxOf(), 'failed'))).toBe(false);
+  // one that left the configuration is waited for no more, whatever else is down
+  put('left.json', { title: 'Left', canvas: canvas.board.canvas.name });
+  await inbox({ configured: () => [{ name: 'Another', repos: [{ path }] }], canvases: () => [] }).look();
+  expect(read('failed', 'left.json').result.error).toStartWith('no canvas is called');
 });
 
 test('the skill installed on the owner’s word to Obeya: what did not work reaches them', async () => {
