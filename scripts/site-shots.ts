@@ -273,6 +273,8 @@ async function phoneShots(url: string) {
   await page.goto(url);
   await page.locator('.ph-card').first().waitFor();
   await page.waitForTimeout(1500);
+  // the first card nudges aside once to show that it can be swiped: the picture waits until it is back in place
+  await page.locator('.ph-swipe.nudge').evaluateAll((cards) => Promise.all(cards.flatMap((c) => c.getAnimations().map((a) => a.finished))).then(() => undefined));
   await page.screenshot({ path: join(IMG, 'phone.png') });
   console.log('phone.png');
 
