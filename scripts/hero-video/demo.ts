@@ -456,7 +456,7 @@ const scenes: Scene[] = [
       await saying(d, say, 'Like every chat');
       if (await steps.isVisible()) {
         await d.highlight(steps, 'its steps, folded');
-        await saying(d, say, 'folds away');
+        await saying(d, say, 'what the agent does along the way');
         // unfolded without the ring, which would reach past the conversation's edge
         await d.clearHighlights();
         await d.click(steps.locator('summary'));
@@ -468,7 +468,7 @@ const scenes: Scene[] = [
       await d.page.keyboard.press('Escape');
       await d.skip(async () => {
         await until(['waiting'], 'hand over');
-        await d.wait(1500);
+        await d.wait(800);
       });
     },
   },
