@@ -60,17 +60,24 @@ async function endIn(dirs: string[]): Promise<Running[]> {
   });
 }
 
+/** Removes `dir`; whether it could. */
+function removed(dir: string): boolean {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 if (isMain(import.meta.filename)) {
   const dirs = deadRuns();
   try {
     const ended = dirs.length ? await endIn(dirs) : [];
     if (ended.length) console.error(`Ended what test runs that were cut off left running:\n${ended.map((p) => `  ${p.pid} ${p.cmd.replace(/\s+/g, ' ').slice(0, 150)}`).join('\n')}`);
-    for (const dir of dirs)
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // on Windows, one just ended may still hold a file in it: a later run removes it
-      }
+    // on Windows, one just ended holds its directory a moment longer; what it still holds after that, a later run removes
+    const until = Date.now() + (ended.length ? 5000 : 0);
+    for (const dir of dirs) while (!removed(dir) && Date.now() < until) Bun.sleepSync(50);
   } catch (e) {
     // the directories stay: they are what tells a later run which processes these are
     console.error(`What test runs that were cut off left running stays, with their directories: ${e instanceof Error ? e.message : e}`);
