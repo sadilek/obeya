@@ -1343,6 +1343,7 @@ const de = {
       '2026-11-19-artifact-address':
         'Für Suchmaschinen hat das Artefakt eine einzige Adresse (…/artifact/): Sie führen es einmal statt auch unter …/artifact/index.html.',
       '2026-12-04-paused-frame': 'Ein angehaltenes Video, im Fortschrittsbalken oder mit den Pfeiltasten verschoben, zeigt das Bild an der neuen Stelle, auch in Safari, wo das alte Bild stehen blieb.',
+      '2026-12-23-iphone-captions': 'Videos mit englischen Untertiteln spielen auch auf iPhones mit iOS 27, die sie bisher nicht abspielten.',
       theme: 'Theme geändert: Die Datei .obeya/theme.css des Repositorys ist neu, anders oder entfernt.',
     } satisfies Record<OutdatedBy, string>,
     pages: (n: number) => (n === 1 ? 'eine Seite' : `${n} Seiten`),
@@ -3956,6 +3957,7 @@ const en: Strings = {
       '2026-11-09-word-times': 'The caption marks each word the moment it is heard, where the video was rendered with the times of its words.',
       '2026-11-19-artifact-address': 'For search engines, the artifact has one address (…/artifact/): they list it once instead of also under …/artifact/index.html.',
       '2026-12-04-paused-frame': 'A paused video moved on the progress bar or with the arrow keys shows the frame at the new place, in Safari too, where the old frame stayed.',
+      '2026-12-23-iphone-captions': 'Videos with English subtitles play on iPhones with iOS 27 too, which refused to play them.',
       theme: 'Theme changed: the repository’s .obeya/theme.css is new, different or removed.',
     },
     pages: (n: number) => (n === 1 ? 'one page' : `${n} pages`),

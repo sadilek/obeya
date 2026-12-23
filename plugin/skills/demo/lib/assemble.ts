@@ -372,8 +372,10 @@ ${summary}
 <div class="player">
   <video id="v" controls preload="metadata" poster="poster.jpg">
     <source src="demo.mp4" type="video/mp4">
-    ${tracks.map((l, i) => `<track kind="captions" src="${esc(trackFile(l))}" srclang="${esc(l)}" label="${esc(languageName(l, language))}"${silentVideo && i === 0 ? ' default' : ''}>`).join('\n    ')}
   </video>
+  <template id="tracks">
+    ${tracks.map((l, i) => `<track kind="captions" src="${esc(trackFile(l))}" srclang="${esc(l)}" label="${esc(languageName(l, language))}"${silentVideo && i === 0 ? ' default' : ''}>`).join('\n    ')}
+  </template>
   <ol class="chapters">${chapters}</ol>
 </div>
 ${r.question ? `<div class="decision"><h2>${w.question}</h2>${esc(r.question)}</div>` : ''}
@@ -381,10 +383,14 @@ ${r.question ? `<div class="decision"><h2>${w.question}</h2>${esc(r.question)}</
 </main>
 <script>
 const v = document.getElementById('v');
-${silentVideo ? `// silent: the captions in the viewer's language where there is a track in it
-const pick = (${preferredTrack.toString()})(${JSON.stringify(tracks)}, navigator.languages);
-for (const t of v.textTracks) t.mode = t.language === pick ? 'showing' : 'disabled';
-` : ''}
+// the captions once the video has loaded: an iPhone (iOS 27) plays no video that has an English track before
+const addTracks = () => {
+  v.append(document.getElementById('tracks').content);
+${silentVideo ? `  // silent: the captions in the viewer's language where there is a track in it, once the browser has made its own choice
+  const pick = (${preferredTrack.toString()})(${JSON.stringify(tracks)}, navigator.languages);
+  setTimeout(() => { for (const t of v.textTracks) t.mode = t.language === pick ? 'showing' : 'disabled'; });
+` : ''}};
+if (v.readyState) addTracks(); else v.addEventListener('loadedmetadata', addTracks, { once: true });
 const buttons = [...document.querySelectorAll('.chapters button')];
 buttons.forEach(b => b.onclick = () => { v.currentTime = +b.dataset.t; v.play(); });
 v.ontimeupdate = () => {

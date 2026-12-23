@@ -70,8 +70,12 @@
       };
       film.controls = false;
       play.hidden = false;
-      // the player draws the captions under the picture once it stands, never the browser over it
-      if (player) for (const t of film.textTracks) t.mode = 'hidden';
+      // the player loads the captions itself and draws them under the picture: on an iPhone (iOS 27)
+      // a video with an English <track> as it loads does not play
+      const captions = !player ? [] : [...film.querySelectorAll('track')].map((t) => {
+        t.remove();
+        return { language: t.srclang, label: t.label, src: t.src };
+      });
       play.addEventListener('click', start);
       film.addEventListener('play', () => {
         play.hidden = true;
@@ -89,7 +93,7 @@
           const scenes = [...vtt.matchAll(/^([\d:.]+) -->.*\r?\n(.+)$/gm)].map((m) => [sec(m[1]), m[2].trim()]);
           if (player) {
             root.classList.add('dp');
-            player(root, film, scenes);
+            player(root, film, scenes, captions);
           }
           const buttons = scenes.map(([at, title]) => {
             const b = document.createElement('button');

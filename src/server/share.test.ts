@@ -8,7 +8,7 @@ import { EXPORT_HTML_MAX } from '../core/types';
 import type { DemoSite } from '../core/config';
 import { MESSAGES } from '../core/messages';
 import type { Forge } from './forge';
-import { demoPageHtml } from './demo-page';
+import { demoPageHtml, esc } from './demo-page';
 import { DEMO_MARKER, Sharing, withDemoLink } from './share';
 import { SHARE_CWD, siteKey, type SiteOptions } from './site';
 import { missedChanges, PAGE_CHANGES, pagesVersion } from '../core/page-changes';
@@ -1461,9 +1461,9 @@ describe('exporting a demo, where the repository has no demo site', () => {
     for (const german of ['Deutsch', 'Abspielen', 'Demo vom', 'ansehen', 'lang="de"']) expect(html).not.toContain(german);
     // a site's page, with the caption files beside it, names each track in its own language
     const parts = { title: 'CSV export', text: '', chapters: [], pr: null, when: '', tabTitle: '', language: 'de' as const, video: { src: 'demo.mp4' }, tracks: [{ language: 'en', src: 'captions.en.vtt' }, { language: 'fr', src: 'captions.fr.vtt' }] };
-    expect(demoPageHtml({ ...parts, language: 'en' })).toContain('<track kind="captions" src="captions.en.vtt" srclang="en" label="English"><track kind="captions" src="captions.fr.vtt" srclang="fr" label="French">');
+    expect(demoPageHtml({ ...parts, language: 'en' })).toContain(`data-tracks="${esc(JSON.stringify([{ language: 'en', label: 'English', src: 'captions.en.vtt' }, { language: 'fr', label: 'French', src: 'captions.fr.vtt' }]))}"`);
     // without a language the page is German
-    expect(demoPageHtml(parts)).toContain('<track kind="captions" src="captions.fr.vtt" srclang="fr" label="Französisch">');
+    expect(demoPageHtml(parts)).toContain(esc(JSON.stringify({ language: 'fr', label: 'Französisch', src: 'captions.fr.vtt' })));
     // a silent video shows its captions from the start
     expect(demoPageHtml(parts)).not.toContain(' data-silent>');
     expect(demoPageHtml({ ...parts, silent: true })).toContain(' data-silent>');

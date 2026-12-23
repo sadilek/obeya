@@ -8,7 +8,7 @@ import { inScript, inStyle, pagePolicy, sealed, withHeightReport } from '../core
 import { languageName, preferredTrack } from '../../plugin/skills/demo/lib/locale.ts';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { captionPages, cueWords, pageOf, spokenWord } from '../core/caption-pages';
-import { PLAYER_ICONS, PLAYER_KEYS, type PlayerWords, videoPlayer } from '../core/video-player';
+import { PLAYER_ICONS, PLAYER_KEYS, type PlayerTrack, type PlayerWords, videoPlayer } from '../core/video-player';
 import PLAYER_STYLE from '../core/player.css' with { type: 'text' };
 
 /** The languages a page speaks: those a demo is narrated in. */
@@ -193,8 +193,8 @@ interface PageParts {
 
 /**
  * A caption track on a page: its language, and its file's URL or its text in the page: a page
- * opened from disk may not load a `<track>` (Chrome treats `file:` as another origin), so those come
- * as cues from a script.
+ * opened from disk may not load a file beside it (Chrome treats `file:` as another origin), so
+ * those come in a script.
  */
 export type PageTrack = { language: string } & ({ src: string } | { vtt: string });
 
@@ -293,56 +293,44 @@ export const OBEYA_URL = 'https://obeya.si';
 export const credit = (language: PageLanguage) => `<footer class="credit">${PAGE_WORDS[language].recordedWith} <a href="${OBEYA_URL}">Obeya</a></footer>
 `;
 
-// the cues of captions held in the page, for a page opened from disk: a track per script
-const CUES = `
-  const sec = (t) => t.split(':').reduce((a, x) => a * 60 + Number(x), 0);
-  for (const held of document.querySelectorAll('script.captions')) {
-    const track = v.addTextTrack('captions', held.dataset.label, held.dataset.lang);
-    for (const block of held.textContent.replace(/\\r/g, '').split(/\\n\\s*\\n/)) {
-      const lines = block.split('\\n');
-      const at = lines.findIndex((l) => l.includes('-->'));
-      if (at < 0) continue;
-      const [from, to] = lines[at].split('-->').map((s) => sec(s.trim().split(/\\s+/)[0]));
-      track.addCue(new VTTCue(from, to, lines.slice(at + 1).join('\\n')));
-    }
-  }
-`;
-
 /** What the player (src/core/video-player.ts) takes along from the modules it runs beside in Obeya, as a script's object. */
 const PLAYER_LIB = `{ captionPages: ${captionPages}, pageOf: ${pageOf}, cueWords: ${cueWords}, spokenWord: ${spokenWord}, preferredTrack: ${preferredTrack}, keys: ${JSON.stringify(PLAYER_KEYS)}, icons: ${JSON.stringify(PLAYER_ICONS)} }`;
 
 // each video's player (src/core/video-player.ts), its chapters from its `data-chapters`, taking the page's keys; a
-// silent video shows its captions from the start, in the viewer's language where it has a track in it, else the first
+// silent video shows its captions from the start, in the viewer's language where it has a track in it, else the first.
+// Its caption tracks come from its `data-tracks`, or from scripts where the page holds them (`script.captions`, with one video)
 const PLAYERS = (words: PlayerWords) => `
   {
     const lib = ${PLAYER_LIB};
     const words = ${JSON.stringify(words)};
     for (const fig of document.querySelectorAll('figure.dp')) {
       const pv = fig.querySelector('video');
-      (${videoPlayer})(fig, pv, { chapters: JSON.parse(fig.dataset.chapters || '[]'), words, silent: pv.hasAttribute('data-silent'), prefer: navigator.languages, keys: true, fullscreen: true }, lib);
+      const held = [...document.querySelectorAll('script.captions')].map((s) => ({ language: s.dataset.lang, label: s.dataset.label, vtt: s.textContent }));
+      const tracks = fig.dataset.tracks ? JSON.parse(fig.dataset.tracks) : held;
+      (${videoPlayer})(fig, pv, { chapters: JSON.parse(fig.dataset.chapters || '[]'), tracks, words, silent: pv.hasAttribute('data-silent'), prefer: navigator.languages, keys: true, fullscreen: true }, lib);
     }
   }
 `;
 
 /**
  * The same player for obeya.si's hero video (site/index.html), as a script of its own that defines
- * `obeyaPlayer(root, video, chapters)`: the site loads its chapters after the page, and its keys
+ * `obeyaPlayer(root, video, chapters, tracks)`: the site loads its chapters after the page, and its keys
  * stay with the page until a click into the player. `scripts/site-player.ts` writes it.
  */
 export const sitePlayerScript = () => `// The video player of Obeya's cards and demo pages (src/core/video-player.ts), written by scripts/site-player.ts.
-window.obeyaPlayer = (root, video, chapters) => {
+window.obeyaPlayer = (root, video, chapters, tracks) => {
   const lib = ${PLAYER_LIB};
-  return (${videoPlayer})(root, video, { chapters, words: ${JSON.stringify(PAGE_WORDS.en.player)}, prefer: navigator.languages, keys: 'within', fullscreen: true }, lib);
+  return (${videoPlayer})(root, video, { chapters, tracks, words: ${JSON.stringify(PAGE_WORDS.en.player)}, prefer: navigator.languages, keys: 'within', fullscreen: true }, lib);
 };
 `;
 
 /** A video in its player: the picture and the big play button over it until it first plays, the caption and the controls added by `PLAYERS`. */
-const playerTag = (chapters: [number, string][], video: string, play: string) =>
-  `<div class="player"><figure class="dp" data-chapters="${esc(JSON.stringify(chapters))}"><div class="dp-screen">${video}<button class="start" aria-label="${play}"><span><svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg></span></button></div></figure></div>`;
+const playerTag = (chapters: [number, string][], tracks: PlayerTrack[], video: string, play: string) =>
+  `<div class="player"><figure class="dp" data-chapters="${esc(JSON.stringify(chapters))}"${tracks.length ? ` data-tracks="${esc(JSON.stringify(tracks))}"` : ''}><div class="dp-screen">${video}<button class="start" aria-label="${play}"><span><svg viewBox="0 0 24 24"><path d="M6 4l15 8-15 8z"/></svg></span></button></div></figure></div>`;
 
-/** A video's `<track>` elements, each named in the page's language. */
-const trackTags = (tracks: { language: string; src: string }[], language: PageLanguage) =>
-  tracks.map((t) => `<track kind="captions" src="${esc(t.src)}" srclang="${esc(t.language)}" label="${esc(languageName(t.language, language))}">`).join('');
+/** A video's caption tracks for its player, each named in the page's language. */
+const playerTracks = (tracks: { language: string; src: string }[], language: PageLanguage): PlayerTrack[] =>
+  tracks.map((t) => ({ language: t.language, label: languageName(t.language, language), src: t.src }));
 
 /** A video's chapters, each a button that plays from its start, the first one marked; nothing for a video without. */
 const chapterList = (chapters: [number, string][]) =>
@@ -362,7 +350,7 @@ interface PageVideo {
 
 /** A video in its player, its chapters and the link to the change beside it (`VIDEO_WIRING` sets them going). */
 const videoGrid = (v: PageVideo, language: PageLanguage) => `<div class="grid">
-  ${playerTag(v.chapters, `<video preload="metadata"${v.src === undefined ? '' : ` src="${esc(v.src)}"`}${v.poster ? ` poster="${esc(v.poster)}"` : ''}${v.silent ? ' data-silent' : ''}>${trackTags(v.tracks, language)}</video>`, PAGE_WORDS[language].play)}
+  ${playerTag(v.chapters, playerTracks(v.tracks, language), `<video preload="metadata"${v.src === undefined ? '' : ` src="${esc(v.src)}"`}${v.poster ? ` poster="${esc(v.poster)}"` : ''}${v.silent ? ' data-silent' : ''}></video>`, PAGE_WORDS[language].play)}
   <div>${chapterList(v.chapters)}${v.link ? `<div class="pr">${v.link}</div>` : ''}</div>
 </div>`;
 
@@ -418,6 +406,7 @@ const FRAME_HEIGHT = `
 
 // the video's bytes held in the page, played from a blob so it can seek
 const BLOB = `
+  const v = document.querySelector('video');
   const b64 = document.getElementById('video').textContent.trim();
   const bin = atob(b64), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -509,7 +498,7 @@ export function demoPageHtml(p: DemoPageParts): string {
   };
   return `${pageStart(p, { style: VIDEO_STYLE })}${videoGrid(video, language)}
 ${credit(language)}</main>
-${held.map((t) => `<script type="text/vtt" class="captions" data-lang="${esc(t.language)}" data-label="${esc(languageName(t.language, language))}">${inScript(t.vtt)}</script>\n`).join('')}${'base64' in p.video ? `<script type="application/octet-stream" id="video">${p.video.base64}</script>\n` : ''}<script>${VIDEO_WIRING}${'base64' in p.video || held.length ? `  const v = document.querySelector('video');` : ''}${'base64' in p.video ? BLOB : ''}${held.length ? CUES : ''}${inScript(PLAYERS(PAGE_WORDS[language].player))}</script>
+${held.map((t) => `<script type="text/vtt" class="captions" data-lang="${esc(t.language)}" data-label="${esc(languageName(t.language, language))}">${inScript(t.vtt)}</script>\n`).join('')}${'base64' in p.video ? `<script type="application/octet-stream" id="video">${p.video.base64}</script>\n` : ''}<script>${VIDEO_WIRING}${'base64' in p.video ? BLOB : ''}${inScript(PLAYERS(PAGE_WORDS[language].player))}</script>
 </body></html>
 `;
 }

@@ -243,7 +243,11 @@ function DemoPlayer({
     const root = zoom.screen.current;
     const v = video.current;
     if (!root || !v) return;
-    const player = videoPlayer(root, v, { chapters: demo.chapters, words: playerWords(), silent: !!demo.silent, prefer: [uiLanguage()] }, { captionPages, pageOf, cueWords, spokenWord, preferredTrack, keys: PLAYER_KEYS, icons: PLAYER_ICONS });
+    // a track per language, named in the interface's (none: no subtitles); the player picks the one it shows
+    const tracks = demo.tracks
+      ? demo.tracks.map((l) => ({ language: l, label: languageName(l, uiLanguage()), src: src(`captions.${l}.vtt`) }))
+      : [{ language: '', label: t.demo.captions, src: src('captions.vtt') }];
+    const player = videoPlayer(root, v, { chapters: demo.chapters, tracks, words: playerWords(), silent: !!demo.silent, prefer: [uiLanguage()] }, { captionPages, pageOf, cueWords, spokenWord, preferredTrack, keys: PLAYER_KEYS, icons: PLAYER_ICONS });
     setSlot(player.slot);
     // captions switched while zoomed: the zoomed player grows or shrinks to stay in the window, once the caption has
     const refit = () => requestAnimationFrame(() => zoom.refit());
@@ -289,14 +293,7 @@ function DemoPlayer({
                 holdRestart('video', null);
                 watching.ended();
               }}
-            >
-              {demo.tracks ? (
-                // a track per language, named in the interface's (none: no subtitles); the player picks the one it shows
-                demo.tracks.map((l) => <track key={src(`captions.${l}.vtt`)} kind="captions" src={src(`captions.${l}.vtt`)} srcLang={l} label={languageName(l, uiLanguage())} />)
-              ) : (
-                <track key={src('captions.vtt')} kind="captions" src={src('captions.vtt')} label={t.demo.captions} />
-              )}
-            </video>
+            />
             {!started && (
               // a click anywhere on the video starts it, like on a shared page
               <button className="start" aria-label={t.demo.play} onClick={() => video.current?.play().catch(() => {})}>

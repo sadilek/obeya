@@ -471,7 +471,8 @@ nothing before a click; opened from the file, the site shows the poster alone. A
 play button (a real `<button>`) over the poster, and the video plays in the player of a card's demo
 (Demos), built into the site when it is published, so the site shows a demo the way Obeya does:
 the captions under the picture rather than over it, on until the viewer switches them off, and the
-progress bar in a segment per scene. Its keys (Space, the arrows, C) belong to the player only after
+progress bar in a segment per scene. The page's script takes the caption track off the video before
+it loads and hands it to the player (why: Demos). Its keys (Space, the arrows, C) belong to the player only after
 a click into it; elsewhere Space scrolls the page, as on any page. Without JavaScript the browser's
 controls start the video, its captions on. Below, the scenes are listed as on a card's demo (time
 and title), from the chapters file, which also gives the bar its segments: a click plays from that

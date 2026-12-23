@@ -33,7 +33,7 @@ test('a shared page carries the player as source that parses, for a page alone a
     // a chapter title cannot end the script, and every script is valid JavaScript
     for (const s of run) expect(() => new Function(s)).not.toThrow();
   }
-  expect(page).toContain('<figure class="dp" data-chapters="[[0,&quot;Before&quot;],[12.5,&quot;After „quoted“ &lt;/script&gt;&quot;]]">');
+  expect(page).toContain('<figure class="dp" data-chapters="[[0,&quot;Before&quot;],[12.5,&quot;After „quoted“ &lt;/script&gt;&quot;]]"');
 });
 
 test('a shared page hands its player the keys the walkthroughs read, and the icons they draw', () => {
@@ -49,4 +49,14 @@ test("obeya.si's script of the player parses and defines obeyaPlayer, with its k
   expect(script).toContain("keys: 'within'");
   // every helper the player takes from `lib`, as the shared pages pass them
   for (const helper of ['captionPages', 'pageOf', 'cueWords', 'spokenWord', 'preferredTrack']) expect(script).toContain(`${helper}: `);
+});
+
+test('no page has a <track> on its video as it loads: an iPhone (iOS 27) refuses a video with an English one', () => {
+  const parts = { title: 'CSV export', text: '', chapters: [], pr: null, when: '', tabTitle: '', language: 'en' as const };
+  const beside = demoPageHtml({ ...parts, video: { src: 'demo.mp4' }, tracks: [{ language: 'en', src: 'captions.en.vtt' }] });
+  const held = demoPageHtml({ ...parts, video: { base64: '' }, tracks: [{ language: 'en', vtt: 'WEBVTT\n' }] });
+  for (const html of [beside, held]) expect(html.replace(/<script>[\s\S]*?<\/script>/g, '')).not.toContain('<track');
+  // the player gets them instead: from the figure, or from the script holding them
+  expect(beside).toContain('data-tracks="[{&quot;language&quot;:&quot;en&quot;,&quot;label&quot;:&quot;English&quot;,&quot;src&quot;:&quot;captions.en.vtt&quot;}]"');
+  expect(held).toContain('<script type="text/vtt" class="captions" data-lang="en" data-label="English">');
 });

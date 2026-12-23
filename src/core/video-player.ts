@@ -26,9 +26,23 @@ export interface PlayerWords {
   fullscreenOff: string;
 }
 
+/** A caption track: its language (empty where not known), its name in the picker, and its WebVTT, as a file's URL or as text. */
+export interface PlayerTrack {
+  language: string;
+  label: string;
+  src?: string;
+  vtt?: string;
+}
+
 export interface PlayerOptions {
   /** The chapters' start times and titles: a segment of the progress bar each. */
   chapters: [number, string][];
+  /**
+   * The video's caption tracks, the first one the narration's. The player adds them from here; the video has no
+   * `<track>` of its own: iOS 27 plays no video that has an English one as it loads
+   * (https://bugs.webkit.org/show_bug.cgi?id=329193).
+   */
+  tracks: readonly PlayerTrack[];
   words: PlayerWords;
   /** A video without sound: its captions are the narration, always on. */
   silent?: boolean;
@@ -284,15 +298,50 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   });
   on(video, 'emptied', unstill);
 
-  // the captions: one track at a time, in the language picked, drawn under the picture rather than over it
+  // the captions: one track at a time, in the language picked, drawn under the picture rather than over it.
+  // A track added by a script cannot be removed again: a player built anew on the same video takes over those there
   let track: TextTrack | null = null;
-  const tracks = () => [...video.textTracks];
+  const there = [...video.textTracks];
+  const tracks = o.tracks.map(({ language, label }) => {
+    const i = there.findIndex((t) => t.language === language && t.label === label);
+    return i < 0 ? video.addTextTrack('captions', label, language) : there.splice(i, 1)[0]!;
+  });
+  /** A track without its cues, which a disabled one does not give out. */
+  const empty = (t: TextTrack) => {
+    t.mode = 'hidden';
+    while (t.cues?.length) t.removeCue(t.cues[0]!);
+  };
+  const seconds = (time: string) => time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  /** The cues of a caption file as the demo skill writes it: blocks with a line of times, the text after it. */
+  const fill = (t: TextTrack, vtt: string) => {
+    for (const block of vtt.replace(/\r/g, '').split(/\n\s*\n/)) {
+      const lines = block.split('\n');
+      const at = lines.findIndex((l) => l.includes('-->'));
+      if (at < 0) continue;
+      const [from, to] = lines[at]!.split('-->').map((s) => seconds(s.trim().split(/\s+/)[0]!));
+      t.addCue(new VTTCue(from!, to!, lines.slice(at + 1).join('\n')));
+    }
+  };
+  /** Ends the caption files still loading once the player goes. */
+  const loading = new AbortController();
+  const loadTracks = () => {
+    for (const [i, { src, vtt }] of o.tracks.entries()) {
+      const t = tracks[i]!;
+      empty(t);
+      on(t, 'cuechange', render);
+      if (vtt !== undefined) fill(t, vtt);
+      else if (src)
+        fetch(src, { signal: loading.signal })
+          .then((r) => (r.ok ? r.text() : ''))
+          .then((text) => loading.signal.aborted || fill(t, text))
+          .catch(() => {});
+    }
+  };
   const pick = () => {
-    const ts = tracks();
-    const langs = ts.map((t) => t.language);
+    const langs = tracks.map((t) => t.language);
     const kept = stored(LANGUAGE);
     const want = kept && langs.includes(kept) ? kept : o.silent ? lib.preferredTrack(langs, o.prefer) : langs[0];
-    return ts.find((t) => t.language === want) ?? ts[0] ?? null;
+    return tracks.find((t) => t.language === want) ?? tracks[0] ?? null;
   };
   const captionsWanted = () => !!o.silent || stored(CAPTIONS_OFF) !== '1';
   const setCaptions = (show: boolean) => {
@@ -304,7 +353,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   const nativeFull = () => !!(video as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen;
   const setModes = () => {
     const mine: TextTrackMode = nativeFull() && captionsWanted() ? 'showing' : 'hidden';
-    for (const x of tracks()) {
+    for (const x of video.textTracks) {
       const want = x === track ? mine : 'disabled';
       if (x.mode !== want) x.mode = want;
     }
@@ -315,29 +364,27 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     shownKey = null;
     render();
   };
-  // Safari shows a track marked `default` (obeya.si's) by itself once the video's data has loaded,
-  // the iPad over the picture: the player takes that back, except in the browser's full-screen
-  // player, where a pick from its own menu stands
+  // a browser may show a track by itself, over the picture: the player takes that back, except in
+  // the browser's full-screen player, where a pick from its own menu stands
   on(video.textTracks, 'change', () => nativeFull() || setModes());
   on(video, 'webkitbeginfullscreen', setModes);
   on(video, 'webkitendfullscreen', setModes);
   const offerTracks = () => {
-    const ts = tracks();
     language.replaceChildren(
-      ...ts.map((t, k) => {
+      ...tracks.map((t, k) => {
         const opt = document.createElement('option');
         opt.value = String(k);
         opt.textContent = t.label || t.language || '–';
         return opt;
       }),
     );
-    language.hidden = ts.length < 2;
+    language.hidden = tracks.length < 2;
     useTrack(pick());
-    language.value = String(Math.max(0, ts.indexOf(track!)));
+    language.value = String(Math.max(0, tracks.indexOf(track!)));
     showCaptions();
   };
   on(language, 'change', () => {
-    const t = tracks()[Number(language.value)] ?? null;
+    const t = tracks[Number(language.value)] ?? null;
     if (t?.language) store(LANGUAGE, t.language);
     useTrack(t);
   });
@@ -354,8 +401,6 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     setModes();
     showCaptions();
   });
-  on(video.textTracks, 'addtrack', offerTracks);
-  on(video.textTracks, 'removetrack', offerTracks);
 
   // a page of the caption at a time: the words measured in the caption's font, against its width
   const ctx = document.createElement('canvas').getContext('2d');
@@ -397,7 +442,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     const from = pages[page]!;
     const shown = words.slice(from, pages[page + 1] ?? words.length);
     // the pointer only where the words shown are those heard: the narration's track of a video with sound
-    const pointing = !o.silent && !!track && track === tracks()[0] && word >= 0;
+    const pointing = !o.silent && !!track && track === tracks[0] && word >= 0;
     const key = JSON.stringify([shown, pointing ? word - from : -1]);
     if (key === shownKey) return;
     shownKey = key;
@@ -493,13 +538,19 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     });
   }
 
+  loadTracks();
   offerTracks();
   return {
     slot,
     destroy: () => {
       clearInterval(ticking);
       ro.disconnect();
+      loading.abort();
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
+      for (const t of tracks) {
+        empty(t);
+        t.mode = 'disabled';
+      }
       const i = players.indexOf(me);
       if (i >= 0) players.splice(i, 1);
       caption.remove();
