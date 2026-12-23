@@ -1,7 +1,9 @@
 # The tests on each platform Obeya runs on, for a commit that has not landed: started by hand only,
 # mostly by scripts/ci-tests.ts, on a temporary branch it pushes and deletes again. Without inputs
 # the type check and the whole suite; with files only those; with an earlier commit too, how long
-# they take there and now (scripts/test-times.ts).
+# they take there and now (scripts/test-times.ts). With `landing`, what a change needs before it
+# lands: on Linux and Windows the type check, the files it affects, those it adds or edits (`changed`)
+# several times (scripts/test-rounds.ts), and the check of a scratch Obeya.
 name: Tests
 
 on:
@@ -13,8 +15,15 @@ on:
       before:
         description: An earlier commit to compare the files' times with
         type: string
+      landing:
+        description: Check a change before it lands (files and changed as scripts/ci-tests.ts --changed finds them)
+        type: boolean
+        default: false
+      changed:
+        description: Test files the change adds or edits, which run several times
+        type: string
       repeat:
-        description: How often each version runs for that
+        description: How often these run, or each version for the comparison
         type: string
 
 permissions:
@@ -25,9 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # before landing no Mac: GitHub has too few, and the agent's own machine is one
+        os: ${{ fromJSON(inputs.landing && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    # a comparison runs its files several times
+    # a comparison runs its files several times, as does a change to many test files
     timeout-minutes: 60
     defaults:
       run: { shell: bash }
@@ -38,17 +48,38 @@ jobs:
           # the whole history where an earlier commit is needed
           fetch-depth: ${{ inputs.before == '' && 1 || 0 }}
       - uses: ./.github/actions/test-setup
-      - if: inputs.files == ''
+      - if: inputs.files == '' || inputs.landing
         run: bun run typecheck
       - name: Tests
+        # a change may affect no test at all
+        if: ${{ !inputs.landing || inputs.files != '' || inputs.changed != '' }}
         env:
           FILES: ${{ inputs.files }}
+          CHANGED: ${{ inputs.changed }}
           BEFORE: ${{ inputs.before }}
           REPEAT: ${{ inputs.repeat }}
+          LANDING: ${{ inputs.landing }}
         run: |
           read -r -a files <<< "$FILES"
-          if [ -n "$BEFORE" ]; then
+          if [ "$LANDING" = true ]; then
+            bun scripts/test-rounds.ts --changed "$CHANGED" --repeat "${REPEAT:-5}" "${files[@]}"
+          elif [ -n "$BEFORE" ]; then
             bun scripts/test-times.ts --before "$BEFORE" --repeat "${REPEAT:-3}" "${files[@]}"
           else
             bun run test "${files[@]}"
           fi
+
+  # a scratch Obeya stages there, as in a build
+  scratch:
+    if: inputs.landing
+    name: scratch check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/scratch-check

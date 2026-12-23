@@ -15,8 +15,8 @@ export type Ended = { id: string; attempt: number; conclusion: string; ref: stri
 
 /**
  * How many attempts a build gets in all. In the American working day a job finds no runner about
- * every other time, and each of the four to six Mac jobs needs one: ten are as good as certain to
- * do, in three to four hours.
+ * every other time, and each of a tag's six Mac jobs needs one (a push has a single one): ten are
+ * as good as certain to do, in three to four hours.
  */
 export const ATTEMPTS = 10;
 

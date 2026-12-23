@@ -3,8 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { bunProgram, gitClone, gitRepo, until } from '../src/server/testing';
-import { ATTEMPTS, ciTests, type Options, PREFIX, resultIn } from './ci-tests';
+import { ATTEMPTS, ciTests, type Options, PREFIX, resultIn, sinceMain } from './ci-tests';
 import { git, ROOT } from './common';
+import { PASSED as ROUNDS_PASSED } from './test-rounds';
 import { HEADING } from './test-times';
 
 // Real repositories (GitHub is a bare one beside the checkout) and a fake gh, which shows GitHub's
@@ -135,6 +136,38 @@ test('hands files, the earlier commit and the repeats to the workflow, and print
   expect(said).toContain(`\n== ubuntu-latest: passed after 1 min 5 s\n\n${table}`);
 });
 
+test('before landing, what the change affects runs on Linux and Windows, the test files it edits five times, and the scratch check', async () => {
+  const both = state(['success', 'success']);
+  const scratch = { ...both.jobs[0]!, databaseId: 80, name: 'scratch check (windows-latest)' };
+  // a job only another kind of run has is none of this one's
+  const skipped = { ...both.jobs[0]!, databaseId: 81, name: 'elsewhere', conclusion: 'skipped' };
+  const rounds = `${ROUNDS_PASSED}2 test files, 1 of them 5 times`;
+  plan([{ ...both, jobs: [...both.jobs, scratch, skipped] }], { 71: logOf('windows-latest', `${PASSED}\n${rounds}`), 80: logOf('windows-latest', 'ok   it stages') });
+  commit({ 'lib.ts': 'export const x = 1;\n', 'a.test.ts': "import './lib';\n", 'b.test.ts': "import './lib';\n", 'c.test.ts': '1\n' });
+  git(root, 'push', '-q', 'origin', 'main');
+  expect(sinceMain(root, (t) => said.push(t))).toBeUndefined();
+  expect(said.pop()).toBe('Nothing to test: no commit that main does not have.');
+  git(root, 'checkout', '-qb', 'work');
+  commit({ 'README.md': 'More.\n' });
+  expect(sinceMain(root, (t) => said.push(t))).toBeUndefined();
+  expect(said.pop()).toStartWith('Nothing to test: docs or the site alone changed since ');
+  commit({ 'lib.ts': 'export const x = 2;\n', 'a.test.ts': "import './lib';\n2\n" });
+  const affected = sinceMain(root, (t) => said.push(t));
+  expect(affected).toEqual({ files: ['a.test.ts', 'b.test.ts'], changed: ['a.test.ts'], of: 3 });
+  expect(said.pop()).toMatch(/^Changed since [0-9a-f]{8}: 2 files, which affect 2 of 3 test files; 5 runs of the new and edited: a\.test\.ts$/);
+  expect(await run({ affected })).toBe(true);
+  expect(called('workflow', 'run')[0]!.slice(5)).toEqual(['-f', 'landing=true', '-f', 'files=b.test.ts', '-f', 'changed=a.test.ts', '-f', 'repeat=5']);
+  expect(said.slice(-4)).toEqual([
+    `\n== ubuntu-latest: passed after 1 min 5 s\n\n${PASSED}`,
+    `\n== windows-latest: passed after 1 min 5 s\n\n${rounds}`,
+    '\n== windows-latest, scratch check: passed after 1 min 5 s',
+    '\nhttps://github.test/runs/7',
+  ]);
+  // what is not committed yet is no reason to say there is nothing to test
+  writeFileSync(join(root, 'lib.ts'), '');
+  expect(() => sinceMain(root, () => {})).toThrow('commit first');
+});
+
 test('refuses what GitHub could not test, and pushes nothing then', async () => {
   plan([state(['success', 'success', 'success'])]);
   writeFileSync(join(root, 'new.test.ts'), '');
@@ -203,7 +236,7 @@ test('says so when the branch stays', async () => {
 // Windows ends a process on a signal from another outright; Ctrl-C in its console does reach the script
 test.skipIf(process.platform === 'win32')('interrupted, the script deletes the branch and cancels the run', async () => {
   plan([state(['', '', ''])]);
-  for (const file of ['scripts/ci-tests.ts', 'scripts/common.ts', 'scripts/gh.ts', 'scripts/libraries-land.ts', 'scripts/libraries-rest.ts', 'scripts/test-summary.ts', 'scripts/test-times.ts', 'plugin/lib/process.ts']) {
+  for (const file of ['scripts/affected-tests.ts', 'scripts/ci-tests.ts', 'scripts/common.ts', 'scripts/gh.ts', 'scripts/libraries-land.ts', 'scripts/libraries-rest.ts', 'scripts/test-rounds.ts', 'scripts/test-summary.ts', 'scripts/test-times.ts', 'src/core/inert.ts', 'src/server/patience.ts', 'plugin/lib/process.ts']) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     copyFileSync(join(ROOT, file), join(root, file));
   }

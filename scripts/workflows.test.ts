@@ -110,16 +110,43 @@ test('a failed build starts again from the code on main, unless it is the librar
   expect((job.steps[0] as { with?: unknown }).with).toEqual({ 'persist-credentials': false });
 });
 
+/** The systems a job runs on: its matrix, with the expression in it worked out for a `ref` and the inputs of a run by hand. */
+function systems(job: Job, { ref = 'refs/heads/main', inputs = {} }: { ref?: string; inputs?: Record<string, unknown> } = {}): string[] {
+  const { matrix } = job.strategy as { matrix: { os?: string | string[]; include?: { os: string }[] } };
+  if (matrix.include) return matrix.include.map((i) => i.os);
+  if (Array.isArray(matrix.os)) return matrix.os;
+  // GitHub's expressions read as JavaScript as far as these go
+  const expression = /^\$\{\{ (.+) \}\}$/.exec(matrix.os!)![1]!;
+  return new Function('github', 'inputs', 'startsWith', 'fromJSON', `return ${expression}`)({ ref }, inputs, (a: string, b: string) => a.startsWith(b), JSON.parse) as string[];
+}
+
+test('a push needs one Mac with Apple silicon, to build the app; the library update tests on an Intel Mac; a tag checks everything on every system', () => {
+  const on = (ref: string) => Object.fromEntries(['test', 'voices', 'scratch', 'build'].map((name) => [name, systems(build.jobs[name]!, { ref }).filter((s) => s.startsWith('macos'))]));
+  const app = ['macos-latest', 'macos-15-intel'];
+  for (const ref of ['refs/heads/main', 'refs/heads/dependabot/cargo/app/tar-1']) expect(on(ref)).toEqual({ test: [], voices: [], scratch: [], build: app });
+  expect(on(`refs/heads/${BRANCH}`)).toEqual({ test: ['macos-15-intel'], voices: [], scratch: ['macos-15-intel'], build: app });
+  for (const ref of ['refs/tags/v1.2.3', 'refs/tags/v1.2.3-try']) expect(on(ref)).toEqual({ test: ['macos-latest'], voices: ['macos-latest'], scratch: ['macos-latest'], build: app });
+  // Linux and Windows always
+  for (const name of ['test', 'voices', 'scratch']) {
+    for (const ref of ['refs/heads/main', `refs/heads/${BRANCH}`, 'refs/tags/v1.2.3']) expect(systems(build.jobs[name]!, { ref }), `${name}, ${ref}`).toEqual(expect.arrayContaining(['ubuntu-latest', 'windows-latest']));
+  }
+});
+
 test('the Tests workflow starts by hand only, reads only, and takes its inputs through the environment', () => {
   const w = workflow('workflows/tests.yml');
   expect(Object.keys(w.on as object)).toEqual(['workflow_dispatch']);
   expect(w.permissions).toEqual({ contents: 'read' });
   const { steps, ...job } = w.jobs.test!;
   expect(job.permissions).toBeUndefined();
-  expect(job.strategy).toEqual({ 'fail-fast': false, matrix: { os: ['ubuntu-latest', 'windows-latest', 'macos-latest'] } });
+  expect(systems(w.jobs.test!, { inputs: { landing: false } })).toEqual(['ubuntu-latest', 'windows-latest', 'macos-latest']);
+  // before landing on the systems the agent's machine is not, with the scratch check a build runs
+  expect(systems(w.jobs.test!, { inputs: { landing: true } })).toEqual(['ubuntu-latest', 'windows-latest']);
+  expect(systems(w.jobs.scratch!)).toEqual(['ubuntu-latest', 'windows-latest']);
+  expect(w.jobs.scratch!.if).toBe('inputs.landing');
+  expect(w.jobs.scratch!.steps).toEqual(build.jobs.scratch!.steps);
   expect((steps[0] as { with?: Record<string, unknown> }).with?.['persist-credentials']).toBe(false);
   // in a script, an input would run as code
-  for (const { run } of steps) expect(run ?? '').not.toContain('${{');
+  for (const { run } of [...steps, ...w.jobs.scratch!.steps]) expect(run ?? '').not.toContain('${{');
   // set up as the tests of a build are
   const setup = './.github/actions/test-setup';
   expect(steps.map((s) => s.uses)).toContain(setup);

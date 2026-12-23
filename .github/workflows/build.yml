@@ -2,10 +2,13 @@
 # smoke test runs where the build ran). A push to main that changes code (not only docs or the site)
 # builds the unsigned installers, checks the compiled server (scripts/check-binary.ts: a scratch
 # canvas answers, with the version, a repository's own settings, Playwright among the resources and
-# a script run on the binary's Bun), checks that the local demo voices install and speak on Linux, Windows and
-# macOS, that a scratch Obeya stages on each of them (scripts/check-scratch.ts), and runs the tests
-# and the type check on Linux, Windows and macOS; the installers stay a week as the
-# run's artifacts. A tag v<version of package.json> does the same and then makes a draft release
+# a script run on the binary's Bun), checks that the local demo voices install and speak and that a
+# scratch Obeya stages (scripts/check-scratch.ts), and runs the tests and the type check, all of that
+# on Linux and Windows; the installers stay a week as the run's artifacts. On macOS it checks as much
+# only for a tag: GitHub has too few Macs with Apple silicon, so a push needs one of them, to build
+# the app, as the tests ran on a Mac before the change landed. An update of the libraries, which
+# nobody tested before, runs the tests and the scratch check on an Intel Mac, of which there are
+# enough. A tag v<version of package.json> does the same and then makes a draft release
 # with every installer, SHA256SUMS and latest.json for the updater (scripts/release.ts), its notes
 # the commits since the tag before; the owner publishes it, and installed apps then offer it.
 #
@@ -53,13 +56,12 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  # the suite on each platform Obeya runs on (scripts/test.ts fits its parallelism and timeouts
-  # to each)
+  # the suite (scripts/test.ts fits its parallelism and timeouts to each platform)
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/') && '["ubuntu-latest","windows-latest","macos-latest"]' || github.ref == 'refs/heads/libraries' && '["ubuntu-latest","windows-latest","macos-15-intel"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -82,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -95,25 +97,18 @@ jobs:
       - uses: ./.github/actions/ffmpeg
       - run: bun scripts/check-voice.ts
 
-  # a scratch Obeya stages from a stage file alone on each platform, its dir and port claims where
-  # that platform keeps them (scripts/check-scratch.ts)
+  # a scratch Obeya stages (.github/actions/scratch-check)
   scratch:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(startsWith(github.ref, 'refs/tags/') && '["ubuntu-latest","windows-latest","macos-latest"]' || github.ref == 'refs/heads/libraries' && '["ubuntu-latest","windows-latest","macos-15-intel"]' || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with: { bun-version-file: .bun-version }
-      - run: bun install --frozen-lockfile
-      - run: |
-          git config --global user.name CI
-          git config --global user.email ci@example.com
-      - run: bun scripts/check-scratch.ts
+      - uses: ./.github/actions/scratch-check
 
   build:
     strategy:

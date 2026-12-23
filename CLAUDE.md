@@ -18,12 +18,17 @@ into the chapters under `docs/design/` (or the index) and the doc goes.
   summary of the failing files and tests, each file rerun on its own to tell a failure under
   parallel load from one of the change: `bun run test 2>&1 | tail -30` shows it after one run.
   `bun scripts/test-times.ts --before <commit> <test files…>` compares how long test files take at
-  an earlier commit and now. Where a change depends on the system, `bun scripts/ci-tests.ts [test
-  files…]` runs the committed tests on GitHub's Linux, Windows and macOS before landing (with
-  `--before`, that comparison there): workers may push the temporary branch it needs through it, and
-  it removes that again. Its wait, 20 minutes and more for the whole suite, belongs in the background.
+  an earlier commit and now. Every change to the code runs on GitHub's Linux and Windows before it is handed over: once it is
+  committed, `bun scripts/ci-tests.ts --changed`, in the background (up to a quarter of an hour, more
+  for many test files) while the demo is made, say. It runs the test files the change affects, those it adds
+  or edits five times; where one of these fails now and then, its cause is fixed before the handover.
+  `bun scripts/ci-tests.ts [test files…]` runs the suite or single files on macOS there too (with
+  `--before`, that comparison). Workers may push the temporary branch these need, and the script
+  removes it again.
 - `src/core/` is shared by server and UI (types, plan-doc parser, layout); `src/server/` is the
   Bun server with SQLite; `src/ui/` the React canvas; `src/adapters/` what Obeya knows of a repository (its defaults, its settings).
+- A test compares no computing time in CI, where the machines are too uneven for it: it counts steps
+  (rows read, calls made), and checks a clock only where `MEASURES` (`src/server/testing.ts`) says so.
 - Code that drives agents is tested against the fake runtime in `src/server/testing.ts` and real
   git repositories in a temp directory (`gitRepo` there; git calls are what makes tests slow).
   Live runs go against a scratch git repository with a plan doc and a scratch `OBEYA_HOME` (never

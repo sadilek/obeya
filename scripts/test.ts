@@ -43,7 +43,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PATIENCE, patienceAt } from '../src/server/patience';
-import { type Alone, alone as verdict, failures, forRerun, hasOption, namesFiles, summary } from './test-summary';
+import { type Alone, alone as verdict, failures, forRerun, hasOption, namesFiles, printed, summary } from './test-summary';
 
 /** At most this many failing files run again on their own. */
 const RERUN_AT_MOST = 5;
@@ -72,20 +72,7 @@ if (process.platform === 'win32') {
 }
 
 /** Runs `bun test` with `argv`; `echo` passes its output on as it comes. Its exit code and output. */
-async function bunTest(argv: string[], echo: boolean): Promise<{ code: number | null; output: string }> {
-  const child = Bun.spawn([process.execPath, 'test', ...argv], { env, stdin: echo ? 'inherit' : 'ignore', stdout: 'pipe', stderr: 'pipe' });
-  const read = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
-    const decoder = new TextDecoder();
-    let text = '';
-    for await (const chunk of stream) {
-      if (echo) to.write(chunk);
-      text += decoder.decode(chunk, { stream: true });
-    }
-    return text + decoder.decode();
-  };
-  const [out, err] = await Promise.all([read(child.stdout, process.stdout), read(child.stderr, process.stderr)]);
-  return { code: await child.exited, output: `${out}\n${err}` };
-}
+const bunTest = (argv: string[], echo: boolean) => printed([process.execPath, 'test', ...argv], { env, echo });
 
 const run = await bunTest([...parallel, ...timings, ...timeout, ...args], true);
 if (run.code !== 0 && run.code !== null) {

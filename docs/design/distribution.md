@@ -182,9 +182,10 @@ is packed again. `bun scripts/check-app.ts <program>` checks an installed app in
 
 `.github/workflows/build.yml` builds the app on GitHub's runners, each platform on its own (the
 AppImage on Ubuntu 22.04 for its glibc), checks the compiled server there with
-`scripts/check-binary.ts`, and runs typecheck and tests on Linux, Windows and macOS (with uv and
-ffmpeg for the demo voice's tests). `scripts/check-voice.ts` installs the local demo voices (Kokoro, Piper) and the conversation mode's afresh on
-Linux, Windows and macOS and has each speak a sentence through the renders' own path, which makes
+`scripts/check-binary.ts`, and runs typecheck and tests (with uv and ffmpeg for the demo voice's
+tests), the check that a scratch Obeya stages and the voice check, all on Linux and Windows, and for
+a tag on macOS too. `scripts/check-voice.ts` installs the local demo voices (Kokoro, Piper) and the
+conversation mode's afresh and has each speak a sentence through the renders' own path, which makes
 each clip a WAV with ffmpeg, so that job installs ffmpeg too. Kokoro's espeak-ng refused a data path of
 over 150 characters, which only a deep home (a temporary directory) showed (2026-11-06). Under such a path a clip reads a copy of that data in the system's temporary directory, and each clip makes it complete again: macOS deletes files there that were not read for three days but keeps their directories, and a copy reused once its `phontab` was there broke every clip on that Mac (2026-11-12). A run takes about ten minutes. Tauri's DMG script now and then fails on the Intel
 Mac runner where the same commit builds on the next try (2026-11-05 and -06), so a DMG is bundled up
@@ -208,7 +209,11 @@ queued at the same moment, every ten minutes, 44 times. No runner came for 20 on
 (then the same image as `macos-26`), 24 on `macos-26` and 16 on `macos-15`, a difference chance alone
 makes often enough; with four Mac jobs, even `macos-15` would have failed most runs.
 
-So whenever a build ends as failed, the workflow `build-again.yml` looks at it, and when all it lacks
+So a push to `main` needs one of these Macs, to build the app: the tests ran on a Mac before the
+change landed. An update of the libraries (below), which ran nowhere before, runs the tests and the
+scratch check on an Intel Mac. A tag checks everything on Apple silicon.
+
+Whenever a build ends as failed, the workflow `build-again.yml` looks at it, and when all it lacks
 are jobs without a runner, it runs those again, up to ten attempts in all. A build in which anything
 else failed stays red, a cancelled one is left alone, and so is one whose branch has a newer build,
 which it would cancel. The branch of the library update is left out, as that update starts its
@@ -217,9 +222,15 @@ workflow's own token started, which its documentation leaves open: on 16 Decembe
 twice found no runner for one Mac job got its third attempt that way, and that one passed. It takes
 the workflow from the default branch, for tags too.
 
-A commit that has not landed is tested on the three systems without a build: the workflow
-`tests.yml`, started by hand only, runs the type check and the suite, or single test files, or
-compares how long these take at an earlier commit and now. `scripts/ci-tests.ts` starts it on a
+Every change to the code runs on Linux and Windows before it is handed over, without a build:
+`scripts/ci-tests.ts --changed` starts the workflow `tests.yml`, which runs there the type check, the
+scratch check and the tests the change affects, and the test files it adds or edits five times, each
+time beside other affected files. Affected is a test that imports a changed file, through others too,
+or names one in its code, or a program that imports one: what a test reads or starts instead of
+importing it (a workflow, a Python script) `bun test --changed` does not see. A change to what every
+test runs with (the libraries, Bun's version, the preload) runs the whole suite. A change to docs or
+the site needs no run. By hand the same workflow runs the suite or single test files on all three
+systems, or compares how long these take at an earlier commit and now. The script starts it on a
 temporary branch `ci-tests/…`, which starts no build, and deletes that branch again. The workflow
 reads the repository only and sees no key, since it runs code nobody has approved yet.
 
@@ -555,11 +566,24 @@ no list.
   GitHub's own actions only, since anything restored from the shared cache (Bun's, say) the first
   job could have filled. What an update chooses still reaches the build, whose token only reads,
   and `main` once that passes, as before. Rejected: one job with the scripts turned off, as before.
+- **A red run means something is broken, and faults show before landing** (owner, 2026-12-23). From 9
+  December 2026 on, 13 of 20 builds of `main` ended red: 10 with faults that failed without load too
+  and stayed for one to three builds, since Linux and Windows came after landing, 3 with nothing but
+  unsteady tests. So each change to the code runs there first, with its own tests repeated. Five
+  repeats find a test that fails often, not every rare one. Rejected: a run that stays green where a
+  test fails only under load (a real fault may be behind it: so it showed that Obeya on Windows at
+  times did not match an app to its card); collecting unsteady tests for a weekly report; no longer
+  testing on Windows, which colleagues use; the whole suite on all three systems for each card, which
+  finds little more than the affected files and needs the scarce Macs; asking for the run only where
+  a change depends on the system, as before, which agents judged wrong at least twice.
+- **Tests compare no computing time in CI** (owner, 2026-12-23): they count steps there (rows read,
+  statements, synchronous calls, turns of the event loop), and the clock is checked on a developer's
+  machine only. The budgets of such tests had to be set anew at least seven times since November.
 - **A build that only lacked Mac runners starts again, up to ten attempts** (2026-12-15). Nearly
   every other job found none on an afternoon (UTC), so one more try is not enough: at that rate,
-  four Mac jobs have all run after two attempts in 4 of 10 builds, after five in 9 of 10, after ten
-  in 998 of 1000. Rejected: a fixed image, which fared no better when measured (see Builds); Intel Macs, which
-  never lacked a runner but are not what most Macs are; a job that waits for the build and starts it
+  four Mac jobs, as a tag's build has, have all run after two attempts in 4 of 10 builds, after five
+  in 9 of 10, after ten in 998 of 1000. Rejected: a fixed image, which fared no better when measured (see Builds); Intel Macs for the app's
+  build and a tag's checks, which never lacked a runner but are not what most Macs are; a job that waits for the build and starts it
   again, which would hold a runner for hours.
 - **The library update starts jobs without a runner again until its time is up** (2026-12-15),
   apart from the one second try a real failure gets: of 16 such jobs started again, 6 found no runner

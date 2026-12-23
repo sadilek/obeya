@@ -1,0 +1,15 @@
+# Whether a scratch Obeya stages from a stage file alone, its dir and port claims where the platform
+# keeps them (scripts/check-scratch.ts), for build.yml and tests.yml alike. The checkout is the job's.
+name: Scratch check
+description: Stages a scratch Obeya, has a card's agent speak in it, and stops it
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with: { bun-version-file: .bun-version }
+    - shell: bash
+      run: |
+        bun install --frozen-lockfile
+        git config --global user.name CI
+        git config --global user.email ci@example.com
+        bun scripts/check-scratch.ts

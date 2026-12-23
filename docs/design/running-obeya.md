@@ -982,8 +982,9 @@ staging that fails after starting its server stops it before exiting.
   with the same cards and no history (a millisecond and a half on a laptop): before, the brief and
   the learner's look cost over 200 such rebuilds each, a change to a shared card 27, a pass over
   the shared pages 38, a rebuild of the view itself 3; since, a fraction of one for the first two,
-  about 3, 4 and 1. Each round has a budget of a few such rebuilds, so a round that goes over the
-  history again fails it, on any machine, since the unit is measured beside it. Indexes rather
+  about 3, 4 and 1. Each round may read so many rows and go through no table that grows, which holds
+  on any machine, and has a budget of a few such rebuilds, checked on a developer's machine only (see
+  Builds in the distribution chapter), so a round that goes over the history again fails. Indexes rather
   than a canvas column on the events: what an event's card belongs to is one lookup by key, and the
   window of time bounds how many are looked up. The shared cards' log is written by the database
   as the rows are, as the marks of the shared cards and the archive are (2026-11-05), so no write

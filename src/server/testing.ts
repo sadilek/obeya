@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Forge } from './forge';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type PermissionAnswer, stepNews } from './runtime';
-import { PATIENCE } from './patience';
+import { MEASURES, PATIENCE } from './patience';
 import type { Running } from './folder-processes';
 import { runs } from './process-start';
 import { windowsProcesses } from './windows-processes';
@@ -108,7 +108,7 @@ export class FakeRuntime implements AgentRuntime {
 }
 
 /** How much longer a test may take on this machine: `patience.ts`. */
-export { PATIENCE };
+export { MEASURES, PATIENCE };
 
 /**
  * Whether the tests run in a sandbox of the system's (Obeya's own, where a Gemini agent runs them:

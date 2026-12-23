@@ -20,6 +20,22 @@ const RECAP = /^\d+ tests? (?:failed|skipped|todo):$/;
 const RAN_ONE = /^Ran \d+ tests? across 1 file\b/m;
 const COLOUR = /\x1b\[[0-9;]*m/g;
 
+/** Runs `cmd`; its exit code (null where a signal ended it) and what it printed, passed on as it comes with `echo`. */
+export async function printed(cmd: string[], { cwd, env, echo }: { cwd?: string; env: NodeJS.ProcessEnv; echo: boolean }): Promise<{ code: number | null; output: string }> {
+  const child = Bun.spawn(cmd, { cwd, env, stdin: echo ? 'inherit' : 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const read = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const chunk of stream) {
+      if (echo) to.write(chunk);
+      text += decoder.decode(chunk, { stream: true });
+    }
+    return text + decoder.decode();
+  };
+  const [out, err] = await Promise.all([read(child.stdout, process.stdout), read(child.stderr, process.stderr)]);
+  return { code: await child.exited, output: `${out}\n${err}` };
+}
+
 /** The name a summary gives an error outside any test. */
 export const BETWEEN_TESTS = 'an error between tests';
 
@@ -92,8 +108,11 @@ export function alone(code: number | null, output: string): Alone {
   return RAN_ONE.test(output.replace(COLOUR, '')) ? 'fails' : 'not run';
 }
 
-/** The summary that ends a failing run; `skipped` says why the files were not rerun, if they weren't. */
-export function summary(failed: Map<string, string[]>, alone: Map<string, Alone>, skipped?: string): string {
+/**
+ * The summary that ends a failing run; `skipped` says why the files were not rerun, if they weren't,
+ * and `runs` how often a file failed that ran several times.
+ */
+export function summary(failed: Map<string, string[]>, alone: Map<string, Alone>, skipped?: string, runs = new Map<string, string>()): string {
   if (failed.size === 0) return 'The run failed, but its output names no failing test; the cause is in the output above.';
   const lines = [`${failed.size} test file${failed.size === 1 ? '' : 's'} failed:`];
   for (const [file, names] of failed) {
@@ -105,7 +124,9 @@ export function summary(failed: Map<string, string[]>, alone: Map<string, Alone>
           ? ': passes on its own, fails only under parallel load'
           : verdict === 'not run'
             ? ': did not run on its own (bun test ran no file for it), so whether it fails there is unknown'
-            : '';
+            : runs.has(file)
+              ? `: ${runs.get(file)}`
+              : '';
     lines.push('', `${file || '(no file named)'}${said}`, ...names.map((n) => `  (fail) ${n}`));
   }
   if (skipped) lines.push('', `Not rerun on their own: ${skipped}.`);
