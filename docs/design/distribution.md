@@ -582,9 +582,10 @@ no list.
 - **A build that only lacked Mac runners starts again, up to ten attempts** (2026-12-15). Nearly
   every other job found none on an afternoon (UTC), so one more try is not enough: at that rate,
   four Mac jobs, as a tag's build has, have all run after two attempts in 4 of 10 builds, after five
-  in 9 of 10, after ten in 998 of 1000. Rejected: a fixed image, which fared no better when measured (see Builds); Intel Macs for the app's
-  build and a tag's checks, which never lacked a runner but are not what most Macs are; a job that waits for the build and starts it
-  again, which would hold a runner for hours.
+  in 9 of 10, after ten in 998 of 1000. Rejected: a fixed image, which fared no better when measured
+  (see Builds); Intel Macs for the app's build and a tag's checks, which never lacked a runner but
+  are not what most Macs are; a job that waits for the build and starts it again, which would hold a
+  runner for hours.
 - **The library update starts jobs without a runner again until its time is up** (2026-12-15),
   apart from the one second try a real failure gets: of 16 such jobs started again, 6 found no runner
   again, so a single try for both stopped updates that nothing was wrong with. Rejected: fewer Mac
