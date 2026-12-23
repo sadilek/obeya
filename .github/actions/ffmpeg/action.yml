@@ -1,15 +1,15 @@
 # ffmpeg on the runner, where its image has none: tts.py makes every voice's clip a WAV with it, for
 # the tests and the voice check alike. On an Intel Mac Homebrew has no ready-made packages any more
-# and builds ffmpeg with 19 libraries from source, over ten minutes without coming to an end (2026-12-23), so
-# there it is the static build of evermeet.cx, with its ffprobe, checked by SHA-256 too. Windows
-# downloads a pinned release of Gyan's essentials build (with libx264 as the demos need) and checks
-# its SHA-256 before extracting: GyanD/codexffmpeg on GitHub first (which archives every release
-# permanently), with gyan.dev as a mirror of the same file. The Libraries workflow reports a newer
-# release on Mondays (scripts/libraries-rest.ts, which reads `version` and the GitHub address here).
-# BtbN/FFmpeg-Builds (later moved to FFmpeg-Builds/FFmpeg-Builds) dropped its floating "latest"
-# release without notice and expires its dated autobuilds; Chocolatey's feed answered 503 at times
-# and then reported success without ffmpeg. The last step fails the job where ffmpeg or libx264 is
-# missing, rather than tests or voices failing later without naming it.
+# and builds ffmpeg with 19 libraries from source, over ten minutes without coming to an end
+# (2026-12-23), so there it is the static build of evermeet.cx, with its ffprobe, checked by SHA-256
+# too. Windows downloads a pinned release of Gyan's essentials build (with libx264 as the demos
+# need) and checks its SHA-256 before extracting: GyanD/codexffmpeg on GitHub first (which archives
+# every release permanently), with gyan.dev as a mirror of the same file. The Libraries workflow
+# reports a newer release on Mondays (scripts/libraries-rest.ts, which reads `version` and the
+# GitHub address here). BtbN/FFmpeg-Builds (later moved to FFmpeg-Builds/FFmpeg-Builds) dropped its
+# floating "latest" release without notice and expires its dated autobuilds; Chocolatey's feed
+# answered 503 at times and then reported success without ffmpeg. The last step fails the job where
+# ffmpeg or libx264 is missing, rather than tests or voices failing later without naming it.
 name: ffmpeg
 description: Installs ffmpeg unless the runner has it
 runs:
