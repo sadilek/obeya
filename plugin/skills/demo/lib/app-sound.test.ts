@@ -309,7 +309,8 @@ await runDemo({
     );
     const p = Bun.spawn(['node', demo, ...args], { cwd: dir, env: { ...process.env, OBEYA_HOME: path.join(dir, 'home'), OBEYA_URL: '', OBEYA_DEMO_LANGUAGE: '', DEMO_VOICE: undefined }, stdout: 'pipe', stderr: 'pipe' });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    return { out: out + err, code };
+    // Node writes an error nothing caught with \r\n on Windows
+    return { out: (out + err).replaceAll('\r\n', '\n'), code };
   }
   let captions: Record<string, string> = {};
   const video = () => {
