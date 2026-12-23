@@ -7,8 +7,9 @@ description: "A headless browser of this session's own, driven from the shell: l
 
 `${CLAUDE_SKILL_DIR}/lib/browser.ts` starts a headless Chromium for this session and drives it over
 the Chrome DevTools Protocol. It runs with plain Node (22.18 or newer) on macOS, Linux and Windows,
-on the browser the demo skill records with: Chrome where it is installed, else Edge, else
-Playwright's own Chromium (`DEMO_CHROME` names another).
+on the browser the demo skill records with: on a Mac Chrome for Testing, which the first launch
+fetches in the background, then Chrome where it is installed, else Edge, else Playwright's own
+Chromium (`DEMO_CHROME` names another).
 
 The browser belongs to this session: other sessions on the machine have their own, and it closes by
 itself when this session ends. It is always muted, so a page's videos and narration stay silent, and its `speechSynthesis` speaks
@@ -118,6 +119,9 @@ await page.goto('http://127.0.0.1:4480/');
 console.log(await page.evaluate(() => getSelection()?.toString()));
 await browser.close();
 ```
+
+On a Mac `chromium.launch()` without a `channel` takes this skill's browser: Chrome for Testing leaves
+the user's own Chrome free to open.
 
 A browser that is not installed yet comes with `node $B playwright install webkit` (a download, once
 per machine; on Linux `install --with-deps webkit` also brings the system libraries it needs). A

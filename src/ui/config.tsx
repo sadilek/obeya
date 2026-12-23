@@ -1671,7 +1671,7 @@ function SetupBlock({ draft, installing }: { draft: DemoSettings; installing: bo
     <div className="c-setup">
       <Head sub title={s.title} hint={s.hint(platformName(setup))} />
       <SetupList items={items} name={(i) => s.names[i.id]} state={demoState} />
-      {!items.some((i) => i.state === 'missing') && <p className="hint">{s.ready}</p>}
+      {!items.some((i) => i.state === 'missing') && <p className="hint">{items.some((i) => i.state === 'later') ? s.readyLater : s.ready}</p>}
       <p className="hint">
         {s.guide} <code>docs/demo-setup.md</code>
       </p>

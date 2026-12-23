@@ -6,14 +6,38 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { chromium, type Browser, type LaunchOptions } from 'playwright-core';
+import { fetchTesting, installedBrowser, keepTesting, TESTING_MB, testingReady } from './browsers.ts';
 
 /** The init script every page of it gets: its `speechSynthesis` speaks nothing (`silent-speech.js`). */
 export const SILENT_SPEECH = join(import.meta.dirname, 'silent-speech.js');
 
 /**
- * Chromium launched by Playwright: `DEMO_CHROME` when set (the path of any Chromium-based browser),
- * else Chrome where it is installed, else Edge (on every Windows), else Playwright's own Chromium
- * (on Linux on ARM, where there is no Chrome). It shows scrollbars as the machine's browser does
+ * The browser to launch on a Mac: `DEMO_CHROME` when set, else Chrome for Testing (`browsers.ts` says
+ * why not the installed Chrome). Not there yet (the first launch ever, a new Playwright), it is
+ * fetched in the background, and Chrome or Edge stands in until it is there; without either, this
+ * waits for it. An attempt that failed (offline) is made again by a later launch.
+ */
+export async function macBrowser(): Promise<Pick<LaunchOptions, 'channel' | 'executablePath'>> {
+  if (process.env.DEMO_CHROME) return { executablePath: process.env.DEMO_CHROME };
+  const testing = chromium.executablePath();
+  if (!testingReady(testing)) {
+    const installed = installedBrowser();
+    if (installed) {
+      void fetchTesting(testing);
+      return { channel: installed.channel };
+    }
+    console.error(`No Chrome or Edge on this Mac: downloading Chrome for Testing first (about ${TESTING_MB} MB)`);
+    await fetchTesting(testing, { watched: true });
+    if (!testingReady(testing)) throw new Error('no browser: Chrome for Testing could not be downloaded. Start again once it can be, or install Google Chrome, or set DEMO_CHROME to a Chromium-based browser');
+  }
+  keepTesting(testing);
+  return { channel: 'chromium' };
+}
+
+/**
+ * Chromium launched by Playwright: on a Mac `macBrowser`'s; elsewhere `DEMO_CHROME` when set (the
+ * path of any Chromium-based browser), else Chrome where it is installed, else Edge (on every
+ * Windows), else Playwright's own Chromium (on Linux on ARM, where there is no Chrome). It shows scrollbars as the machine's browser does
  * (Playwright's headless launch hid them): classic ones on Windows and Linux, on a Mac set to
  * overlay scrollbars a bar that shows while a box scrolls and fades a second later. Its `close`
  * returns within seconds (`closingQuickly`, which gets `graceMs`).
@@ -21,6 +45,7 @@ export const SILENT_SPEECH = join(import.meta.dirname, 'silent-speech.js');
 export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
   const ignored = Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : [];
   if (options.ignoreDefaultArgs !== true) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
+  if (process.platform === 'darwin') return closingQuickly(await chromium.launch({ ...options, ...(await macBrowser()) }), graceMs);
   if (process.env.DEMO_CHROME) return closingQuickly(await chromium.launch({ ...options, executablePath: process.env.DEMO_CHROME }), graceMs);
   const missing: string[] = [];
   for (const channel of ['chrome', 'msedge', undefined]) {

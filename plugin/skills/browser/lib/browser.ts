@@ -15,6 +15,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installedBrowser } from '../../../lib/browsers.ts';
 import { alive, isMain } from '../../../lib/process.ts';
 
 const fail = (msg: string): never => {
@@ -558,6 +559,8 @@ async function start(args: string[]) {
   // the app is looked up here: the process holding the browser is detached, its parent gone soon
   const app = fakeMic && process.platform === 'darwin' ? responsibleApp() : undefined;
   const spec: ServeSpec = { state: file, owner: sessionPid(), windowSize, ...(fakeMic ? { fakeMic: path.resolve(fakeMic) } : {}), ...(app ? { app } : {}) };
+  // a Mac without Chrome and Edge downloads its browser first, which the time below is not meant for
+  if (process.platform === 'darwin' && !installedBrowser()) await (await import('../../../lib/chromium.ts')).macBrowser();
   const out = fs.openSync(log, 'w');
   const child = spawn(process.execPath, [...process.execArgv, import.meta.filename, 'serve', JSON.stringify(spec)], {
     detached: true,

@@ -3,11 +3,11 @@
 // the canvas (`site/img/canvas.png`), in the site's palette and type. GitHub's API cannot set it: the
 // owner uploads the PNG under the repository's Settings → General → Social preview.
 //
-//   bun scripts/social-preview.ts [out.png]     (default dist/social-preview.png; needs Google Chrome)
+//   bun scripts/social-preview.ts [out.png]     (default dist/social-preview.png)
 
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchChromium } from '../plugin/lib/chromium.ts';
 
 const SITE = join(import.meta.dirname, '..', 'site');
 const out = resolve(process.argv[2] ?? join(import.meta.dirname, '..', 'dist', 'social-preview.png'));
@@ -41,7 +41,7 @@ const server = Bun.serve({
     return file.exists().then((found) => (found ? new Response(file) : new Response(null, { status: 404 })));
   },
 });
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchChromium();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
   await page.goto(server.url.href, { waitUntil: 'load' });

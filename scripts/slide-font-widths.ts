@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchChromium } from '../plugin/lib/chromium.ts';
 import { CHARS, FACES } from '../src/server/slide-checks';
 
 const fonts = join(import.meta.dir, '../src/ui/fonts');
@@ -18,7 +18,7 @@ ${face('Bricolage Grotesque', 'bricolage-grotesque-latin-wght-normal.woff2', '20
 span { white-space: pre; font-size: 100px; font-kerning: none; }
 </style><body></body>`;
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await launchChromium();
 try {
   const tab = await browser.newPage();
   await tab.setContent(page);

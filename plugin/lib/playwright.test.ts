@@ -59,7 +59,8 @@ describe.skipIf(!existsSync(webkit.executablePath()) || IN_SANDBOX)('WebKit thro
 
 describe('Chromium through the plugin’s Playwright', () => {
   test('starts muted, and Web Audio reaches the speakers only through a gain of zero', async () => {
-    const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
+    // on a Mac the plugin picks one; elsewhere Playwright takes its own, which need not be installed
+    const browser = process.platform === 'darwin' ? await chromium.launch() : await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
     open.push(browser);
     if (process.platform !== 'win32') {
       const cdp = await browser.newBrowserCDPSession();

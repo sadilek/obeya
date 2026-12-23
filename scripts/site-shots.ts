@@ -23,7 +23,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Page } from 'playwright-core';
+import type { Page } from 'playwright-core';
+import { launchChromium } from '../plugin/lib/chromium.ts';
 import { demoDirectory } from '../plugin/skills/demo/lib/settings.ts';
 import { rereadChapters } from '../src/server/demo';
 import { ownerHeaders } from '../src/server/owner';
@@ -168,8 +169,8 @@ while (Date.now() < settled) {
 
 if (options['stage-only']) process.exit(0);
 
-// a fake microphone, so that holding Space lights it as it does for the owner
-const browser = await chromium.launch({ channel: 'chrome', args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+// a fake microphone, so that holding Space lights it as it does for the owner; the pictures show no scrollbars
+const browser = await launchChromium({ args: ['--hide-scrollbars', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 813 }, deviceScaleFactor: 1 });
   await page.context().grantPermissions(['microphone'], { origin: base });

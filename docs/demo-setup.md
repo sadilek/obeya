@@ -22,14 +22,20 @@ opened after the installation (on Windows, `winget` changes the PATH only for ne
 |---|---|---|---|---|
 | Node.js 22.18 or newer | runs the demo script and the director (TypeScript without a build) | `brew install node` | [nodejs.org](https://nodejs.org/en/download); distribution packages are often older | `winget install OpenJS.NodeJS` |
 | Playwright | drives the browser | `bun install` in the Obeya checkout | same | same |
-| A Chromium browser | the recording | Chrome: `brew install --cask google-chrome` | Chrome on x64 ([google.com/chrome](https://www.google.com/chrome/)); on ARM, where there is no Chrome: `npx playwright-core install --with-deps chromium` in the Obeya checkout | Edge comes with Windows; Chrome (`winget install Google.Chrome`) is used when present |
+| A Chromium browser | the recording | Obeya fetches it: Chrome for Testing, about 202 MB, on first use | Chrome on x64 ([google.com/chrome](https://www.google.com/chrome/)); on ARM, where there is no Chrome: `npx playwright-core install --with-deps chromium` in the Obeya checkout | Edge comes with Windows; Chrome (`winget install Google.Chrome`) is used when present |
 | ffmpeg with libx264 | cutting the video, converting the narration | `brew install ffmpeg` | Debian, Ubuntu: `sudo apt install ffmpeg`; Fedora: the `ffmpeg` of [RPM Fusion](https://rpmfusion.org/Configuration) (Fedora's own `ffmpeg-free` has no libx264); Arch: `sudo pacman -S ffmpeg` | `winget install Gyan.FFmpeg` |
 | uv | runs the Python parts (narration) in environments of their own; it fetches Python itself; not needed for silent demos | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install --id=astral-sh.uv -e` |
 | A voice | speaking the narration; not needed for silent demos | see below | see below | see below |
 | poppler (`pdftoppm`) | only for demos that show a PDF (`d.pdfFrom`) | `brew install poppler` | `sudo apt install poppler-utils` | `winget install oschwartz10612.Poppler` |
 
-The browser is looked for in this order: `DEMO_CHROME` (the path of any Chromium-based browser),
-Chrome, Edge, Playwright's own Chromium.
+The browser is looked for in this order: `DEMO_CHROME` (the path of any Chromium-based browser), on
+a Mac Chrome for Testing, then Chrome, Edge, and off the Mac Playwright's own Chromium.
+
+Chrome for Testing is Google's Chrome for automation, an app of its own beside your Chrome, so your
+Chrome opens from the Dock as usual while a demo records. It is downloaded in the background into
+Playwright's cache (`~/Library/Caches/ms-playwright`, about 376 MB there) with the first launch and
+again when Obeya brings a new Playwright; until it is there, the installed Chrome or Edge records.
+On a Mac with neither, the first recording waits for the download.
 
 ## Voices
 

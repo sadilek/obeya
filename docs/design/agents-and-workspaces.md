@@ -324,7 +324,7 @@ What tools need inside it, each measured (2026-12-09):
 - Commits are signed through the agent's socket, SSH keys without more. GnuPG's agent cannot be
   started inside, so where the repository signs with GnuPG, Obeya has it run before.
 - On macOS the runtime's profile stops headless Chrome (its processes find each other by Mach
-  names, and it ends without reading system values), file watching (FSEvents), `ps`, and Go
+  names, which begin with the browser's app ID, Chrome for Testing's among them, and it ends without reading system values), file watching (FSEvents), `ps`, and Go
   programs' certificate checks (`trustd`). The runtime has settings for some of it; for the rest (registering
   Chrome's names, `sysctl`, `ps`) Obeya adds rules to the profile it writes, and fails the start
   where that profile is not the one it knows. Chrome itself has to run with `--no-sandbox`, as

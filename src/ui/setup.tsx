@@ -306,6 +306,7 @@ export function ConverseCloudDetail({ converse, groqKey, changed }: { converse?:
 export function demoState(i: SetupItem | MachineItem) {
   const s = t.config.setup;
   if (i.state === 'missing') return i.found && i.need ? s.needs(i.found, i.need) : s.missing;
+  if (i.state === 'later') return s.later(fileSize((i.mb ?? 0) * 1e6));
   // a browser by its program's name; the whole path is in the tooltip
   return (i.id === 'browser' ? i.found?.split(/[\\/]/).at(-1) : i.found) ?? s.there;
 }

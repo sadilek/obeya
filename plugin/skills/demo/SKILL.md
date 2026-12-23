@@ -241,7 +241,8 @@ command) takes several GB, so only one such demo loads it at a time (lock
 `~/.cache/demo-skill/tts.lock`); the others log "waiting for it" and wait, which is expected, not a
 hang. Under Obeya (`OBEYA_URL` set), Obeya holds Qwen3-TTS loaded for all demos and for about 5
 minutes after the last clip: the narration then logs "synthesised by Obeya", and parallel demos
-take turns clip by clip without the lock. Recording uses the local Chrome, else Edge, else
+take turns clip by clip without the lock. Recording uses, on a Mac, Chrome for
+Testing (fetched in the background with the first launch), then the local Chrome, else Edge, else
 Playwright's own Chromium (`DEMO_CHROME` names another; headless screencast, 1440×900). A failing
 scene (or `login`, `open`) stops the run with the page's URL, a screenshot and the cause.
 

@@ -8,7 +8,7 @@ The demo pipeline (a scripted walkthrough of the app, recorded as a narrated vid
 page) is part of the repository: `plugin/` is a Claude Code plugin named `obeya` whose skill `demo`
 holds the instructions, the director, the overlay and the narration. The director drives the app
 through Playwright on the local Chrome, else Edge, else Playwright's own Chromium (Linux on ARM has
-no Chrome), cuts with ffmpeg and runs under plain Node on macOS, Linux and Windows (checked
+no Chrome), on a Mac on Chrome for Testing (see The browser on a Mac), cuts with ffmpeg and runs under plain Node on macOS, Linux and Windows (checked
 2026-10-05).
 
 No browser a worker starts plays sound through the machine's speakers: the owner heard a
@@ -47,6 +47,27 @@ session knows the skill as `demo`, not `obeya:demo` (Claude Code 2.1.299, 2026-1
 and the demand for a demo at `ready_for_review` name the skill as the session lists it, with the path
 of its `SKILL.md` for a session that does not know it. At start, Obeya logs a warning when the
 plugin's manifest or the demo skill is missing.
+
+#### The browser on a Mac
+
+On a Mac every browser Obeya's skills, scripts and tests start is Chrome for Testing, Google's Chrome
+for automation, unless `DEMO_CHROME` or an agent's own script names another. While a headless
+instance of an app runs, macOS takes it for the running app: opening the app (`open`, a click in the
+Dock) brings that windowless instance to the front and starts no other, so while a demo recorded
+with the installed Chrome, the owner's Chrome did not open (reproduced with `open` on macOS 27.0.1,
+2026-12-23). Chrome for Testing has an app ID of its own (`com.google.chrome.for.testing`).
+
+It is the build of the Playwright in use, installed by Playwright's own installer into its cache
+(202 MB to download, 376 MB on disk), without asking (owner). The first launch that misses it starts
+the installer in a process of its own, which outlives the launching one and its temporary directory,
+and takes the installed Chrome or Edge meanwhile, so nothing waits and no test runs into its timeout; only
+without either does a launch wait. Of several launches at once one fetches. The browser counts as
+there once Playwright's completion marker is written: its program is unpacked before the rest. A failed
+attempt is made again by a later launch. In an agent's sandbox the cache cannot be written to, so
+nothing is fetched there and the installed Chrome stands in. A new Playwright brings a new browser and the same
+fallback. Playwright's installer removes the browsers no checkout noted in its cache uses, and notes
+only the one that installs; a launch notes its own checkout too, so that a worktree with a newer
+Playwright does not take away the browser another one is recording with.
 
 ### The demo settings and voices
 
@@ -321,7 +342,8 @@ holds takes no lock: renders go through Obeya turn by turn, with one model in me
 A setup check lists what a render needs: Node 22.18 or newer (TypeScript without flags), Playwright
 and a browser, ffmpeg with libx264, uv (which brings Python) and the voice, each missing piece with
 how to install it on this platform (Homebrew, winget, the Linux family's package manager, else a
-page). The configuration dialog shows it below the demo settings ("What demos need on this
+page). Chrome for Testing not fetched yet on a Mac is not missing: the check says that it loads on
+first use, and how much. The configuration dialog shows it below the demo settings ("What demos need on this
 machine"), again after an installation and on "Check again", naming what a voice lacks in the
 narration language. A render runs the check first and stops with the whole list; an agent installs a
 voice itself but asks the owner for system software. The machine setup guide is
@@ -781,7 +803,7 @@ or a script in Playwright's API, the skill's `playwright` prints the import line
 `playwright-core` it launches its browser with, as a file URL that a script anywhere can import
 (a bare `playwright-core` resolves only inside Obeya's tree), and whether Playwright's own WebKit
 and Firefox are installed; `playwright install` installs them. The module it names is Playwright's
-API with every browser silenced, launched or connected to: Chromium with `--mute-audio` (also
+API, which on a Mac launches Chrome for Testing where a script names no browser, with every browser silenced, launched or connected to: Chromium with `--mute-audio` (also
 when a script drops Playwright's default arguments), Firefox with its volume scale at zero. WebKit has no such switch, so every page of every engine also gets
 init scripts: the silent `speechSynthesis`, media elements that play natively muted while `muted`
 reads back what the page set (so a page's own mute button behaves as for a user), and Web Audio
@@ -1004,6 +1026,13 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   the owner for access to Music and iCloud Drive on the app's behalf. The skill says where it is.
   Rejected: forbidding the search in the prompt; WebKit and Firefox in the skill's own commands, which
   speak CDP, a protocol neither engine has.
+- **Chrome for Testing on a Mac, not Playwright's headless shell** (2026-12-23): it matched the
+  installed Chrome in everything compared (graphics card, PDF viewer, HEVC, 0.6 s to the first page), so demos and
+  checks show what users see. The shell starts in 0.13 s and is half the download, but draws WebGL in
+  software, shows no PDF and reports background tabs as visible. Also rejected: only setting
+  `DEMO_CHROME` (helps only where someone sets it up) and shipping the browser with the Mac app
+  (376 MB more, for users without demos too). Linux and Windows keep the installed browser: the
+  problem is macOS's way of activating apps.
 - **Demos run under Node, not Bun** (2026-10-09): Bun 1.3.12 closed a child's pipe when it collected
   the process object, after the descriptor had gone to the next child, so the recording browser
   lost its DevTools pipe and every demo run with `bun` hung after its first scene. A demo started

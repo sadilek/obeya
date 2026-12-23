@@ -61,8 +61,8 @@ const notStarted = (why: string, on?: string) => new Error(`The sandbox${on ? ` 
 /** How long the sandbox may take to run nothing before it counts as not starting. */
 const TRY_MS = 15_000;
 
-/** What the names of a Chromium's, Chrome's and Edge's processes begin with on macOS. */
-const BROWSERS = ['org.chromium.', 'com.google.Chrome', 'com.microsoft.edgemac'];
+/** What the names of a Chromium's, Chrome's, Chrome for Testing's and Edge's processes begin with on macOS. */
+const BROWSERS = ['org.chromium.', 'com.google.Chrome', 'com.google.chrome.for.testing', 'com.microsoft.edgemac'];
 
 /**
  * What holds for every sandbox. Not the proxies of the sandbox runtime, which would let through only

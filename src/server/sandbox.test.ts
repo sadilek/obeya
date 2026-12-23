@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { testingReady } from '../../plugin/lib/browsers.ts';
 import { registerHost, sh } from './hosts';
 import { cachesIn, hostSandbox, osSandbox, seatbeltProfile } from './sandbox';
 import { spawnOutput } from './spawn';
@@ -67,6 +70,30 @@ describe.skipIf(!works)("this machine's sandbox", () => {
       await server.stop(true);
     }
   });
+
+  // the browser an agent's checks and demos run in; a Mac fetches it with the first launch outside a sandbox
+  test.skipIf(process.platform !== 'darwin' || !testingReady(chromium.executablePath()))('Chrome for Testing runs in it, under the profile for a host too', async () => {
+    const work = scratch('in');
+    // where agents may write too, and Chrome puts a socket whatever TMPDIR says
+    const write = [work, realpathSync(execFileSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim())];
+    const lib = join(import.meta.dir, '../../plugin/lib/chromium.ts');
+    writeFileSync(join(work, 'launch.ts'), `const { launchChromium } = await import(${JSON.stringify(lib)});
+      const b = await launchChromium();
+      const page = await b.newPage();
+      await page.setContent('<p>drawn</p>');
+      console.log(await page.innerText('p'));
+      await b.close();
+`);
+    const { DEMO_CHROME: _, ...env } = process.env;
+    const inside = { cwd: work, env: { ...env, TMPDIR: work }, timeout: 30_000 };
+    const here = await osSandbox.start({ argv: [process.execPath, 'launch.ts'], write, cwd: work, env: inside.env });
+    try {
+      const runs = [here.argv, ['/usr/bin/sandbox-exec', '-p', seatbeltProfile(write), process.execPath, 'launch.ts']].map((argv) => spawnOutput(argv, inside));
+      for (const r of await Promise.all(runs)) expect(r.stdout, r.stderr).toBe('drawn\n');
+    } finally {
+      here.ended();
+    }
+  }, 60_000);
 
   test("a start that fails says so", async () => {
     const work = scratch('in');

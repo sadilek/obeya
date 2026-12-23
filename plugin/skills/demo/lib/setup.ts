@@ -9,8 +9,8 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { installedBrowser, TESTING_MB, testingReady } from '../../../lib/browsers.ts';
 import { isMain } from '../../../lib/process.ts';
 import { lib } from './here.ts';
 import { type DemoSettings, demoSettingsHere, withVoice } from './settings.ts';
@@ -28,7 +28,7 @@ export interface SetupItem {
   id: SetupId;
   /**
    * `ok`: there. `missing`: it does not work without it. `later`: fetched on first use, which
-   * takes a while (Obeya's speech recognition).
+   * takes a while (Obeya's speech recognition, on a Mac the browser).
    */
   state: 'ok' | 'missing' | 'later';
   /** What was found: a version, a path, the voice's missing parts. */
@@ -115,31 +115,28 @@ const atLeast = (version: string, [major, minor]: readonly [number, number]) => 
   return a > major || (a === major && b >= minor);
 };
 
-/** Where Playwright looks for Chrome and Edge (its registry's paths), and its own Chromium. */
-export function browserPaths(channel: 'chrome' | 'msedge', platform: string, env: NodeJS.ProcessEnv): string[] {
-  const at = {
-    chrome: { linux: '/opt/google/chrome/chrome', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', win32: '\\Google\\Chrome\\Application\\chrome.exe' },
-    msedge: { linux: '/opt/microsoft/msedge/msedge', darwin: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', win32: '\\Microsoft\\Edge\\Application\\msedge.exe' },
-  }[channel][platform as 'linux' | 'darwin' | 'win32'];
-  if (!at) return [];
-  if (platform !== 'win32') return [at];
-  const prefixes = [env.LOCALAPPDATA, env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.HOMEDRIVE && `${env.HOMEDRIVE}\\Program Files`, env.HOMEDRIVE && `${env.HOMEDRIVE}\\Program Files (x86)`];
-  return prefixes.filter(Boolean).map((p) => path.win32.join(p!, at));
+/**
+ * The browser the director would record with, in its order: `DEMO_CHROME`, on a Mac Chrome for
+ * Testing, then Chrome, Edge, Playwright's Chromium. On a Mac, `later` where Chrome for Testing is
+ * still to be fetched: `path` is then the one that stands in for it, if there is one.
+ */
+async function browser(platform: string, env: NodeJS.ProcessEnv, playwright: string | null): Promise<{ path?: string; later?: true } | null> {
+  if (env.DEMO_CHROME) return fs.existsSync(env.DEMO_CHROME) ? { path: env.DEMO_CHROME } : null;
+  const installed = installedBrowser(platform, env);
+  const mac = platform === 'darwin';
+  if (installed && !mac) return installed;
+  const own = playwright && (await chromiumOf(playwright));
+  if (own && (mac ? testingReady(own) : fs.existsSync(own))) return { path: own };
+  if (mac && own) return { ...(installed ? { path: installed.path } : {}), later: true };
+  return installed;
 }
 
-/** The browser the director would record with, in its order: `DEMO_CHROME`, Chrome, Edge, Playwright's Chromium. */
-async function browser(platform: string, env: NodeJS.ProcessEnv, playwright: string | null): Promise<string | null> {
-  if (env.DEMO_CHROME) return fs.existsSync(env.DEMO_CHROME) ? env.DEMO_CHROME : null;
-  for (const channel of ['chrome', 'msedge'] as const) {
-    const found = browserPaths(channel, platform, env).find((p) => fs.existsSync(p));
-    if (found) return found;
-  }
-  if (!playwright) return null;
+/** Where the Playwright at `playwright` has its own Chromium, there or not. */
+async function chromiumOf(playwright: string): Promise<string | null> {
   try {
     // the CommonJS module by its path: Node gives its exports as `default` only, Bun by name too
     const mod = (await import(pathToFileURL(playwright).href)) as typeof import('playwright-core') & { default?: typeof import('playwright-core') };
-    const own = (mod.chromium ?? mod.default?.chromium)?.executablePath();
-    return own && fs.existsSync(own) ? own : null;
+    return (mod.chromium ?? mod.default?.chromium)?.executablePath() || null;
   } catch {
     return null;
   }
@@ -188,7 +185,8 @@ export async function checkSetup(s: DemoSettings, o: SetupOptions = {}): Promise
     const playwright = resolvePlaywright();
     items.push(playwright ? { id: 'playwright', state: 'ok' } : missing('playwright'));
     const found = await browser(platform, env, playwright);
-    if (found) items.push({ id: 'browser', state: 'ok', found });
+    const at = found?.path ? { found: found.path } : {};
+    if (found) items.push(found.later ? { id: 'browser', state: 'later', ...at, mb: TESTING_MB } : { id: 'browser', state: 'ok', ...at });
     else items.push(missing('browser', env.DEMO_CHROME ? { found: env.DEMO_CHROME } : {}));
   }
 
@@ -221,6 +219,7 @@ export function describeSetup(check: SetupCheck): string {
   const what = (i: SetupItem) => {
     const found = [i.found, i.need && `needs ${i.need}`].filter(Boolean).join(', ');
     if (i.state === 'missing') return found ? `${found} — ${i.id === 'voice' ? 'not installed' : 'not usable'}` : 'not found';
+    if (i.state === 'later') return `Chrome for Testing is fetched on first use (about ${i.mb} MB)${i.found ? `; until it is there: ${i.found}` : ', which waits for it'}`;
     return found;
   };
   const lines = [`Demo setup on ${platformName(check.platform)} (${check.arch}):`];

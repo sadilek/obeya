@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { browserPaths, checkSetup, describeSetup, installHint, linuxFamily, type SetupCheck } from './setup.ts';
+import { checkSetup, describeSetup, installHint, linuxFamily, type SetupCheck } from './setup.ts';
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'obeya-demo-setup-'))));
@@ -37,12 +37,6 @@ describe('demo setup', () => {
     expect(linuxFamily('ID=arch\n')).toBe('pacman');
     expect(linuxFamily('ID=alpine\n')).toBeNull();
     expect(linuxFamily('')).toBeNull();
-  });
-
-  test('looks for Chrome and Edge where Playwright does: on Windows the user\'s install first', () => {
-    const edge = browserPaths('msedge', 'win32', { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', PROGRAMFILES: 'C:\\Program Files' });
-    expect(edge.map((p) => p.split('\\Microsoft')[0])).toEqual(['C:\\Users\\a\\AppData\\Local', 'C:\\Program Files']);
-    expect(browserPaths('chrome', 'freebsd', {})).toEqual([]);
   });
 
   test('finds nothing on an empty PATH, and says how to install each', async () => {
@@ -97,12 +91,15 @@ describe('demo setup', () => {
         { id: 'node', state: 'ok', found: 'v24.1.0' },
         { id: 'ffmpeg', state: 'missing', found: '6.1', need: 'libx264', install: { commands: ['sudo apt install ffmpeg'] } },
         { id: 'uv', state: 'ok', found: '0.8.0' },
+        { id: 'browser', state: 'later', found: '/Applications/Chrome', mb: 202 },
       ],
     };
     const lines = describeSetup(check).split('\n');
     // the command right under what it installs, and the missing pieces named at the end
     expect(lines[lines.findIndex((l) => l.includes('✗ ffmpeg')) + 1]!.trim()).toBe('sudo apt install ffmpeg');
     expect(lines.filter((l) => l.includes('✓')).map((l) => l.trim().split(/\s+/)[1])).toEqual(['node', 'uv']);
+    // what is fetched on first use, with its size and what stands in for it
+    expect(lines.find((l) => l.includes('… browser'))).toMatch(/about 202 MB.*\/Applications\/Chrome/);
     expect(lines.at(-1)).toStartWith('Missing: ffmpeg.');
   });
 });
