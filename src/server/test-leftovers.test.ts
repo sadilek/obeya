@@ -2,8 +2,12 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { localProcesses } from './folder-processes';
 import { deadRuns, RUN } from './test-leftovers';
 import { leftBehind, type Program, program, removeDir, until } from './testing';
+
+// a sandbox that refuses `ps` lets no one see what runs
+const lists = (await localProcesses()).length > 0;
 
 let tmp: string;
 let started: Program[];
@@ -30,7 +34,7 @@ async function clear(path = process.env.PATH) {
   return { err, exit };
 }
 
-test('a run ends what one that was cut off left running and removes its directory; what a run still at work started stays', async () => {
+test.skipIf(!lists)('a run ends what one that was cut off left running and removes its directory; what a run still at work started stays', async () => {
   const [dead, live] = [run(99_999_999), run(process.pid)];
   const [left, kept] = await Promise.all([leftBehind(join(dead, 'repo')), leftBehind(join(live, 'repo'))]);
   started.push(left, kept);
@@ -44,7 +48,7 @@ test('a run ends what one that was cut off left running and removes its director
   expect(deadRuns(tmp)).toEqual([]);
 }, 30_000);
 
-test.skipIf(process.platform === 'win32')('a browser ends whose profile lies in the directory of a run that was cut off, though it runs from elsewhere', async () => {
+test.skipIf(process.platform === 'win32' || !lists)('a browser ends whose profile lies in the directory of a run that was cut off, though it runs from elsewhere', async () => {
   const dead = run(99_999_999);
   const browser = Bun.spawn(['sh', '-c', 'sleep 60; :', 'sh', `--user-data-dir=${dead}/profile`], { cwd: '/', stdio: ['ignore', 'ignore', 'ignore'] });
   started.push(program(browser.pid));
