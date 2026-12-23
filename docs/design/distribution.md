@@ -211,7 +211,9 @@ makes often enough; with four Mac jobs, even `macos-15` would have failed most r
 
 So a push to `main` needs one of these Macs, to build the app: the tests ran on a Mac before the
 change landed. An update of the libraries (below), which ran nowhere before, runs the tests and the
-scratch check on an Intel Mac. A tag checks everything on Apple silicon.
+scratch check on an Intel Mac, where ffmpeg comes as a static build: Homebrew has no packages for
+those any more, and building it from source took longer than the tests may. A tag checks everything
+on Apple silicon.
 
 Whenever a build ends as failed, the workflow `build-again.yml` looks at it, and when all it lacks
 are jobs without a runner, it runs those again, up to ten attempts in all. A build in which anything

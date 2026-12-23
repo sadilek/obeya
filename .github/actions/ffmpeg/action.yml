@@ -1,12 +1,15 @@
 # ffmpeg on the runner, where its image has none: tts.py makes every voice's clip a WAV with it, for
-# the tests and the voice check alike. Windows downloads a pinned release of Gyan's essentials build
-# (with libx264 as the demos need) and checks its SHA-256 before extracting: GyanD/codexffmpeg on
-# GitHub first (which archives every release permanently), with gyan.dev as a mirror of the same
-# file. The Libraries workflow reports a newer release on Mondays (scripts/libraries-rest.ts, which
-# reads `version` and the GitHub address here). BtbN/FFmpeg-Builds (later moved to FFmpeg-Builds/FFmpeg-Builds) dropped its floating
-# "latest" release without notice and expires its dated autobuilds; Chocolatey's feed answered 503
-# at times and then reported success without ffmpeg. The last step fails the job where ffmpeg or
-# libx264 is missing, rather than tests or voices failing later without naming it.
+# the tests and the voice check alike. On an Intel Mac Homebrew has no ready-made packages any more
+# and builds ffmpeg with 19 libraries from source, over ten minutes without coming to an end (2026-12-23), so
+# there it is the static build of evermeet.cx, with its ffprobe, checked by SHA-256 too. Windows
+# downloads a pinned release of Gyan's essentials build (with libx264 as the demos need) and checks
+# its SHA-256 before extracting: GyanD/codexffmpeg on GitHub first (which archives every release
+# permanently), with gyan.dev as a mirror of the same file. The Libraries workflow reports a newer
+# release on Mondays (scripts/libraries-rest.ts, which reads `version` and the GitHub address here).
+# BtbN/FFmpeg-Builds (later moved to FFmpeg-Builds/FFmpeg-Builds) dropped its floating "latest"
+# release without notice and expires its dated autobuilds; Chocolatey's feed answered 503 at times
+# and then reported success without ffmpeg. The last step fails the job where ffmpeg or libx264 is
+# missing, rather than tests or voices failing later without naming it.
 name: ffmpeg
 description: Installs ffmpeg unless the runner has it
 runs:
@@ -15,32 +18,43 @@ runs:
     - shell: bash
       run: |
         command -v ffmpeg && exit
-        case "$RUNNER_OS" in
-          Linux) sudo apt-get update && sudo apt-get install -y -o Acquire::Retries=3 ffmpeg ;;
-          macOS) brew install ffmpeg ;;
-          Windows)
+        # fetched <file> <sha256> <urls…>: from the first address that has the file with that checksum
+        fetched() {
+          local to="$1" sha256="$2" url got
+          for url in "${@:3}"; do
+            if curl --fail --location --silent --show-error --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 \
+              -o "$to" "$url"; then
+              got="$( (sha256sum 2>/dev/null || shasum -a 256) < "$to" | cut -d' ' -f1)"
+              [ "$got" = "$sha256" ] && return
+              echo "SHA-256 mismatch for $url: got $got, expected $sha256" >&2
+            fi
+            rm -f "$to"
+          done
+          echo "::error::failed to download verified ${to##*/}"
+          return 1
+        }
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-*) sudo apt-get update && sudo apt-get install -y -o Acquire::Retries=3 ffmpeg ;;
+          macOS-X64)
+            intel=9.1
+            mkdir -p "$RUNNER_TEMP/ffmpeg"
+            while read -r name sha256; do
+              fetched "$RUNNER_TEMP/$name.zip" "$sha256" "https://evermeet.cx/ffmpeg/$name-$intel.zip"
+              unzip -q -o "$RUNNER_TEMP/$name.zip" -d "$RUNNER_TEMP/ffmpeg"
+            done <<'EOF'
+        ffmpeg 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a
+        ffprobe fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918
+        EOF
+            echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH" ;;
+          macOS-*) brew install ffmpeg ;;
+          Windows-*)
             version=9.1
             name="ffmpeg-$version-essentials_build"
             sha256=b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
             zip="$RUNNER_TEMP/$name.zip"
-            urls=(
-              "https://github.com/GyanD/codexffmpeg/releases/download/$version/$name.zip"
+            fetched "$zip" "$sha256" \
+              "https://github.com/GyanD/codexffmpeg/releases/download/$version/$name.zip" \
               "https://www.gyan.dev/ffmpeg/builds/packages/$name.zip"
-            )
-            fetched=
-            for url in "${urls[@]}"; do
-              if curl --fail --location --silent --show-error --retry 3 --retry-all-errors --connect-timeout 15 --max-time 300 \
-                -o "$zip" "$url"; then
-                got="$(sha256sum < "$zip" | cut -d' ' -f1)"
-                if [ "$got" = "$sha256" ]; then
-                  fetched=1
-                  break
-                fi
-                echo "SHA-256 mismatch for $url: got $got, expected $sha256" >&2
-              fi
-              rm -f "$zip"
-            done
-            [ -n "$fetched" ] || { echo "::error::failed to download verified $name.zip"; exit 1; }
             rm -rf "$RUNNER_TEMP/$name"
             # Windows' own tar reads zip files
             /c/Windows/System32/tar.exe -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$RUNNER_TEMP")"

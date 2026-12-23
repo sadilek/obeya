@@ -174,7 +174,7 @@ export function issueBody(behind: Behind[], unversioned: string[]): string {
     'The weekly update takes whatever the declared versions allow. These need a change to what is declared (`package.json`, `app/Cargo.toml`, `.github/`), and maybe to the code:',
     behind.map(line).join('\n'),
     ...(actions ? [`An action stays named by its full commit, with its version as a comment.${unversioned.length ? ` Without a version to compare, and due for their newest commit along with these: ${unversioned.map((n) => `\`${n}\``).join(', ')}.` : ''}`] : []),
-    ...(behind.some((b) => b.source === 'windows') ? [`ffmpeg for Windows is the build the tests and the voice check run with on GitHub: \`version\` and \`sha256\` in \`${FFMPEG}\` change together, to those of the release's \`essentials_build.zip\`.`] : []),
+    ...(behind.some((b) => b.source === 'windows') ? [`ffmpeg for Windows is the build the tests and the voice check run with on GitHub: \`version\` and \`sha256\` in \`${FFMPEG}\` change together, to those of the release's \`essentials_build.zip\`; the Intel Macs' build from evermeet.cx, with its version and checksums, goes along.`] : []),
     'Closing this issue without the update means "not now": a library comes back with its next major version, or with its next version if it is pinned or held back. Once everything here is up to date, the Libraries workflow closes it.',
   ].join('\n\n') + '\n';
 }
