@@ -194,17 +194,17 @@ export function serverIn(d: string) {
   return serverOf(d)?.pid;
 }
 
-/** The scratch server of `d`, while it runs, with the time it had started by (ms since the epoch). */
+/**
+ * The scratch server of `d`, while it runs, with the time it had started by (ms since the epoch).
+ * Throws where the system does not tell (`runs`): taken for gone, it would run on after a `--stop`
+ * that said nothing.
+ */
 function serverOf(d: string) {
   const file = join(d, 'server.pid');
   const pid = pidOf(file);
-  try {
-    // a second for the file time's precision
-    const by = statSync(file).mtimeMs + 1000;
-    return pid && runs(pid, by) ? { pid, by } : undefined;
-  } catch {
-    return undefined;
-  }
+  // a second for the file time's precision
+  const by = (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0) + 1000;
+  return pid && runs(pid, by) ? { pid, by } : undefined;
 }
 
 /** Beside the machine's scratch dirs wherever this one's lie: two stagings must not take one port. */

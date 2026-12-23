@@ -1071,8 +1071,9 @@ export async function cpuTime(run: () => unknown): Promise<number> {
 /** A program a test knows by its process number, told from another that got the number since. */
 export interface Program {
   pid: number;
+  /** Throws where the system does not tell whether it is this program that has the number. */
   runs(): boolean;
-  /** Kills it if it still runs, and no other program. */
+  /** Kills it if it still runs, and no other program; throws as `runs` does, rather than leave it running unsaid. */
   end(): void;
 }
 
@@ -1098,10 +1099,15 @@ export function program(pid: number, at = Date.now()): Program {
   };
 }
 
-/** Starts a program that runs on in `cwd` the way an app's start script leaves one behind: detached, its starter gone. */
+/**
+ * Starts a program that runs on in `cwd` the way an app's start script leaves one behind: detached,
+ * its starter gone. It ends by itself within a second of this test process, should the test not get
+ * to end it (a run cut off, a failure in its cleanup).
+ */
 export async function leftBehind(cwd: string, o: { card?: string; code?: string } = {}): Promise<Program> {
   programLeft = true;
-  const code = o.code ?? 'setInterval(() => {}, 1000)';
+  const watch = `setInterval(() => { try { process.kill(${process.pid}, 0) } catch (e) { if (e.code === 'ESRCH') process.exit() } }, 1000).unref();`;
+  const code = `${watch} ${o.code ?? 'setInterval(() => {}, 1000)'}`;
   const script = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(code)}], { cwd: ${JSON.stringify(cwd)}, detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid);`;
   const starter = Bun.spawn([process.execPath, '-e', script], { stdout: 'pipe', env: { ...process.env, ...(o.card ? cardEnv(o.card) : {}) } });
   const pid = Number((await new Response(starter.stdout).text()).trim());

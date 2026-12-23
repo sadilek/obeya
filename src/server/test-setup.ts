@@ -1,10 +1,11 @@
 // Preloaded by `bun test` (bunfig.toml): its hooks run once around all test files.
 
 import { afterAll } from 'bun:test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { alive, oneStartAtATime } from './spawn';
+import { oneStartAtATime } from './spawn';
+import { deadRuns, RUN } from './test-leftovers';
 import { removeDir, removeTemplates } from './testing';
 
 // as the server does: a test's process started next to a slow one does not wait for it (Windows)
@@ -12,17 +13,8 @@ oneStartAtATime();
 
 // Whatever the tests put in the temp directory goes into one of this run, removed after the run. A
 // run that was killed (Obeya restarting stops its workers' test runs) never got there: the next run
-// removes the directories of runs whose process is gone.
-const RUN = 'obeya-test-';
-for (const name of readdirSync(tmpdir())) {
-  const pid = Number(name.startsWith(RUN) && name.slice(RUN.length).split('-')[0]);
-  if (!pid || alive(pid)) continue;
-  try {
-    rmSync(join(tmpdir(), name), { recursive: true, force: true });
-  } catch {
-    // on Windows, a process the run left behind still has a file in it open: a later run removes it
-  }
-}
+// removes the directories of runs whose process is gone, and ends what they left running.
+if (deadRuns().length) Bun.spawnSync([process.execPath, join(import.meta.dir, 'test-leftovers.ts')], { stdio: ['ignore', 'inherit', 'inherit'] });
 const run = mkdtempSync(join(tmpdir(), `${RUN}${process.pid}-`));
 // TEMP and TMP are where Windows looks
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = run;

@@ -244,6 +244,8 @@ export async function endProcessesIn(path: string, card?: string): Promise<numbe
     return [];
   }
   const all = await localProcesses(windows ? born - BORN_SLACK_MS : 0);
+  // no machine runs nothing: `ps` is missing, or a sandbox refuses it
+  if (!all.length) throw new Error('the machine does not list its processes');
   const pids = toEnd(all, [path, real], windows, ownLine(all, process.pid), card);
   if (!pids.length) return [];
   if (windows) {

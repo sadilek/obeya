@@ -805,7 +805,9 @@ beside the scratch dirs.
 Whether a scratch Obeya still runs is told by its process number together with when that process
 started: on a busy Windows the number of a process that ended goes to another program within
 seconds, which a stop must not end and a restart not wait for. There a stop and the sweep end what
-the server had started by number and start too. A restart starts the new server only once the old
+the server had started by number and start too. The system itself is asked for the start, never
+through `ps`, which a macOS sandbox refuses unless its profile names it, an agent's as well; where
+it does not tell, the command fails rather than take the server for gone. A restart starts the new server only once the old
 process is gone, not when its port is free, which is earlier. Port claims live in one
 folder per machine — `/tmp` on macOS and Linux, `%LOCALAPPDATA%\Temp` on Windows (falling back to
 `%TEMP%`), not `%TEMP%` directly, which test runs, shells and sandboxes override per process and
@@ -1282,6 +1284,13 @@ staging that fails after starting its server stops it before exiting.
   only so many at once, however many cores it has; a process per core made each test wait so long
   that half of them timed out, and eleven of the slowest files took 40 minutes instead of 14. The
   checks run `bun run test`, which picks the number by platform.
+- **A test run ends what an earlier one that was cut off left running** (2026-12-23): Obeya
+  restarting stops its workers' test runs, and the servers and browsers their tests had started ran
+  on, some for days (114 leftover programs of tests on one Mac, 0.4 GB). Each run's temporary
+  directory names its process; the next run kills what runs from, or has its browser profile in, the
+  directory of a run that is gone, then removes the directory. Where the processes cannot be listed
+  (a sandbox that refuses `ps`) the directory stays, since it is what a later run finds them by. The
+  processes are listed only where such a directory exists, as that takes a third of a second.
 - **The first canvas is chosen with two cards and radio buttons**: pills read as buttons in a user
   test, not as a choice.
 - **An empty repository's first card asks what to build** (2026-11-18, the owner): the card that
