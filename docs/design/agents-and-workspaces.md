@@ -337,7 +337,8 @@ What tools need inside it, each measured (2026-12-09):
   computing on the card (MLX, PyTorch). Without the display server each first screenshot waits half a
   second. Metal's cache of compiled shaders lies outside the places written to; without it each start
   compiles for about a second, so Chrome for Testing's is writable, but not the installed Chrome's,
-  which the owner browses with.
+  which the owner browses with. Where Chrome finds no card it can use (a virtual Intel Mac), the first
+  screenshot fails outside the sandbox as well.
 - The runtime refuses writing to some files (`.git/config`, `.git/hooks`, `.vscode`, `.mcp.json`)
   below the directory its own process runs in, and on Linux searches it for them at every start. That
   is Obeya's, `/` for the Mac app, and every workspace would lie in it, so the runtime is told
