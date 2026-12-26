@@ -329,6 +329,15 @@ What tools need inside it, each measured (2026-12-09):
   Chrome's names, `sysctl`, `ps`) Obeya adds rules to the profile it writes, and fails the start
   where that profile is not the one it knows. Chrome itself has to run with `--no-sandbox`, as
   Playwright starts it. Playwright's WebKit does not run.
+- On macOS the graphics card is open inside, here and on hosts (2026-12-26): the card itself, Metal's
+  shader compiler and the display server. Refused it, Chrome changes to software drawing just after
+  its start, and a screenshot taken in that moment fails (Chrome for Testing 160: at nearly every
+  start). Rejected: starting the browser with `--disable-gpu` inside, which takes a way to tell the
+  sandbox on a host, leaves out the browsers a project's own tests start, and keeps agents from
+  computing on the card (MLX, PyTorch). Without the display server each first screenshot waits half a
+  second. Metal's cache of compiled shaders lies outside the places written to; without it each start
+  compiles for about a second, so Chrome for Testing's is writable, but not the installed Chrome's,
+  which the owner browses with.
 - The runtime refuses writing to some files (`.git/config`, `.git/hooks`, `.vscode`, `.mcp.json`)
   below the directory its own process runs in, and on Linux searches it for them at every start. That
   is Obeya's, `/` for the Mac app, and every workspace would lie in it, so the runtime is told

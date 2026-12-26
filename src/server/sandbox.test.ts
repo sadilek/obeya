@@ -72,7 +72,7 @@ describe.skipIf(!works)("this machine's sandbox", () => {
   });
 
   // the browser an agent's checks and demos run in; a Mac fetches it with the first launch outside a sandbox
-  test.skipIf(process.platform !== 'darwin' || !testingReady(chromium.executablePath()))('Chrome for Testing runs in it, under the profile for a host too', async () => {
+  test.skipIf(process.platform !== 'darwin' || !testingReady(chromium.executablePath()))('Chrome for Testing runs in it and takes a screenshot right after its start, under the profile for a host too', async () => {
     const work = scratch('in');
     // where agents may write too, and Chrome puts a socket whatever TMPDIR says
     const write = [work, realpathSync(execFileSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim())];
@@ -81,7 +81,8 @@ describe.skipIf(!works)("this machine's sandbox", () => {
       const b = await launchChromium();
       const page = await b.newPage();
       await page.setContent('<p>drawn</p>');
-      console.log(await page.innerText('p'));
+      const shot = await page.screenshot().then((png) => png.length > 0, (e) => e.message);
+      console.log(await page.innerText('p'), shot);
       await b.close();
 `);
     const { DEMO_CHROME: _, ...env } = process.env;
@@ -89,7 +90,7 @@ describe.skipIf(!works)("this machine's sandbox", () => {
     const here = await osSandbox.start({ argv: [process.execPath, 'launch.ts'], write, cwd: work, env: inside.env });
     try {
       const runs = [here.argv, ['/usr/bin/sandbox-exec', '-p', seatbeltProfile(write), process.execPath, 'launch.ts']].map((argv) => spawnOutput(argv, inside));
-      for (const r of await Promise.all(runs)) expect(r.stdout, r.stderr).toBe('drawn\n');
+      for (const r of await Promise.all(runs)) expect(r.stdout, r.stderr).toBe('drawn true\n');
     } finally {
       here.ended();
     }

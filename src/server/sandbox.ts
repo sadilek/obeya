@@ -64,13 +64,16 @@ const TRY_MS = 15_000;
 /** What the names of a Chromium's, Chrome's, Chrome for Testing's and Edge's processes begin with on macOS. */
 const BROWSERS = ['org.chromium.', 'com.google.Chrome', 'com.google.chrome.for.testing', 'com.microsoft.edgemac'];
 
+/** What a program draws with on macOS beside the graphics card itself: Metal's compiler of its shaders, and the server that shows what is drawn. */
+const GRAPHICS = ['com.apple.MTLCompilerService', 'com.apple.CARenderServer'];
+
 /**
  * What holds for every sandbox. Not the proxies of the sandbox runtime, which would let through only
  * the hosts listed: `allowedDomains` left out leaves the network as it is, an SSH agent's socket and
  * Docker's included. `trustd` checks certificates for Go programs (`gh`) on macOS.
  */
 const BASE = {
-  network: { deniedDomains: [], allowAllUnixSockets: true, allowMachLookup: [...BROWSERS.map((b) => `${b}*`), 'com.apple.windowserver.active', 'com.apple.FSEvents', 'com.apple.SystemConfiguration.configd'] },
+  network: { deniedDomains: [], allowAllUnixSockets: true, allowMachLookup: [...BROWSERS.map((b) => `${b}*`), ...GRAPHICS, 'com.apple.windowserver.active', 'com.apple.FSEvents', 'com.apple.SystemConfiguration.configd'] },
   filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
   enableWeakerNetworkIsolation: true,
   allowPty: true,
@@ -79,12 +82,17 @@ const BASE = {
 /**
  * What the sandbox runtime's Seatbelt profile has no setting for, put in beside its first rule: the
  * names a headless Chrome's processes find each other by, reading system values (Chrome ends
- * without), and `ps`, which macOS starts in no sandbox at all.
+ * without), `ps`, which macOS starts in no sandbox at all, and the graphics card, with Chrome for
+ * Testing's cache of the shaders compiled for it. Refused the card, Chrome changes to drawing without
+ * one as it starts, and a screenshot taken meanwhile fails; without the cache each start compiles for
+ * a second. The installed Chrome's cache is the owner's own browser's, so that one compiles.
  */
 const RULES = [
   `(allow mach-register ${BROWSERS.map((b) => `(global-name-prefix "${b}")`).join(' ')})`,
   '(allow sysctl-read)',
   '(allow process-exec (literal "/bin/ps") (with no-sandbox))',
+  '(allow iokit-open (iokit-connection "IOAccelerator"))',
+  '(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/C/com[.]google[.]chrome[.]for[.]testing[.]helper(/|$)"))',
 ].join('\n');
 const FIRST_RULE = '\n(allow process-exec)\n';
 
@@ -202,6 +210,7 @@ export function seatbeltProfile(write: string[]): string {
     'com.apple.securityd.xpc',
     'com.apple.coreservices.launchservicesd',
     'com.apple.trustd.agent',
+    ...GRAPHICS,
     'com.apple.windowserver.active',
     'com.apple.FSEvents',
     'com.apple.SystemConfiguration.configd',
