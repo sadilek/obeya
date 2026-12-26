@@ -82,15 +82,22 @@ describe.skipIf(!works)("this machine's sandbox", () => {
       const page = await b.newPage();
       await page.setContent('<p>drawn</p>');
       const shot = await page.screenshot().then((png) => png.length > 0, (e) => e.message);
-      console.log(await page.innerText('p'), shot);
+      const metal = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl');
+        return !!gl && /Metal/.test(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL));
+      });
+      console.log(await page.innerText('p'), metal ? 'on the graphics card,' : 'in software,', shot);
       await b.close();
 `);
     const { DEMO_CHROME: _, ...env } = process.env;
     const inside = { cwd: work, env: { ...env, TMPDIR: work }, timeout: 30_000 };
     const here = await osSandbox.start({ argv: [process.execPath, 'launch.ts'], write, cwd: work, env: inside.env });
     try {
-      const runs = [here.argv, ['/usr/bin/sandbox-exec', '-p', seatbeltProfile(write), process.execPath, 'launch.ts']].map((argv) => spawnOutput(argv, inside));
-      for (const r of await Promise.all(runs)) expect(r.stdout, r.stderr).toBe('drawn true\n');
+      const argv = [process.execPath, 'launch.ts'];
+      const [outside, ...within] = await Promise.all([argv, here.argv, ['/usr/bin/sandbox-exec', '-p', seatbeltProfile(write), ...argv]].map((a) => spawnOutput(a, inside)));
+      // where Chrome has no graphics card to draw on (a virtual Intel Mac), its first screenshot fails outside a sandbox too
+      const card = outside!.stdout.startsWith('drawn on the graphics card,');
+      for (const r of within) expect(r.stdout, r.stderr).toMatch(card ? /^drawn on the graphics card, true\n$/ : /^drawn in software, /);
     } finally {
       here.ended();
     }
