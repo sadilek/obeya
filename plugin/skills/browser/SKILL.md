@@ -37,7 +37,7 @@ html [--tab id]                   # full page HTML
 screenshot <file.png> [--tab id] [--full]   # --full = full page height
 pdf <file.pdf> [--tab id]
 input <step>… [--tab id]          # trusted mouse/keyboard input, see below
-playwright                        # the import line of Playwright for a script, and its browsers
+playwright                        # the import line of Playwright for a script, and the browsers there
 playwright install <browser>…     # install Playwright's own webkit or firefox
 ```
 
@@ -99,11 +99,13 @@ re-run `tabs` to see the new URL.
 The commands drive Chromium. For a page in WebKit (the engine of Safari and of macOS web views) or
 Firefox, or for a longer run in Playwright's API, write a script against the Playwright this skill
 launches its browser with; it is installed already, and `playwright` prints the line that imports
-it, from anywhere, and whether Playwright's own WebKit and Firefox are on the machine:
+it, from anywhere, the browser its `chromium.launch()` starts, and whether Playwright's own WebKit
+and Firefox are on the machine:
 
 ```bash
 node $B playwright
 # import { chromium, firefox, webkit } from "file:///…/plugin/lib/playwright.mjs";
+# chromium: Google Chrome
 # webkit: installed
 # firefox: not installed (playwright install firefox)
 ```
@@ -120,8 +122,9 @@ console.log(await page.evaluate(() => getSelection()?.toString()));
 await browser.close();
 ```
 
-On a Mac `chromium.launch()` without a `channel` takes this skill's browser: Chrome for Testing leaves
-the user's own Chrome free to open.
+A plain `chromium.launch()` works too, on every system, and starts the same browser as the commands;
+so do `launchPersistentContext()` and `launchServer()`. A `channel` or `executablePath` names another;
+on a Mac the user's own Chrome (`channel: 'chrome'`) does not open for them while a script runs it.
 
 A browser that is not installed yet comes with `node $B playwright install webkit` (a download, once
 per machine; on Linux `install --with-deps webkit` also brings the system libraries it needs). A

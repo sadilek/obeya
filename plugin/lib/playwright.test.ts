@@ -1,7 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
-import { IN_SANDBOX, silentWav, until } from '../../src/server/testing';
+import { IN_SANDBOX, removeDir, silentWav, until } from '../../src/server/testing';
+import { installedBrowser, testingReady } from './browsers.ts';
 import { chromium, webkit } from './playwright.mjs';
 
 const open: Browser[] = [];
@@ -59,8 +62,7 @@ describe.skipIf(!existsSync(webkit.executablePath()) || IN_SANDBOX)('WebKit thro
 
 describe('Chromium through the plugin’s Playwright', () => {
   test('starts muted, and Web Audio reaches the speakers only through a gain of zero', async () => {
-    // on a Mac the plugin picks one; elsewhere Playwright takes its own, which need not be installed
-    const browser = process.platform === 'darwin' ? await chromium.launch() : await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
+    const browser = await chromium.launch();
     open.push(browser);
     if (process.platform !== 'win32') {
       const cdp = await browser.newBrowserCDPSession();
@@ -96,5 +98,71 @@ describe('Chromium through the plugin’s Playwright', () => {
     await until(() => named().filter((edge) => edge === 'Oscillator → Gain').length === 2);
     expect(named()).toContain('Gain → AudioDestination');
     expect(named()).not.toContain('Oscillator → AudioDestination');
+  }, 60_000);
+});
+
+describe('the Chromium a script gets through the plugin’s Playwright', () => {
+  let dir: string;
+  beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), 'obeya-playwright-test-'))));
+  afterAll(() => removeDir(dir));
+
+  /** What a script of an agent's own prints, run with Node outside the repository, on a machine without Playwright's own Chromium. */
+  async function script(body: string, env: Record<string, string> = {}) {
+    const { DEMO_CHROME: _, ...rest } = process.env;
+    const file = join(dir, `${crypto.randomUUID()}.mjs`);
+    const lib = (name: string) => JSON.stringify(new URL(name, import.meta.url).href);
+    writeFileSync(file, `const { chromium } = await import(${lib('playwright.mjs')});\nconst { browserInWords } = await import(${lib('chromium.ts')});\n${body}`);
+    const p = Bun.spawn(['node', file], { cwd: dir, env: { ...rest, PLAYWRIGHT_BROWSERS_PATH: join(dir, 'no-browsers'), ...env }, stdout: 'pipe', stderr: 'pipe' });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return (out + err).trim().split('\n');
+  }
+  /** Each way to launch, without a browser named; prints what `then` makes of it, or the error. */
+  const everyWay = (then: string) => `
+    const ways = { launch: () => chromium.launch(), persistent: () => chromium.launchPersistentContext(''), server: () => chromium.launchServer() };
+    for (const [way, launch] of Object.entries(ways)) {
+      try { const started = await launch(); ${then} await started.close(); } catch (e) { console.log(way, e.message.split('\\n')[0]); }
+    }`;
+
+  // Not on a Mac: there it would run the owner's Chrome, and `browsers.test.ts` checks the choice.
+  test.skipIf(process.platform === 'darwin' || !installedBrowser())('is the installed Chrome or Edge where Playwright’s own is missing', async () => {
+    const out = await script(`
+      const browser = await chromium.launch();
+      const page = await browser.newPage();
+      await page.goto('data:text/html,<title>opened</title>');
+      console.log(await page.title());
+      await browser.close();
+      ${everyWay("console.log(way, 'started');")}
+      console.log(await browserInWords());`);
+    expect(out).toEqual(['opened', 'launch started', 'persistent started', 'server started', { chrome: 'Google Chrome', msedge: 'Microsoft Edge' }[installedBrowser()!.channel]]);
+  }, 60_000);
+
+  test('is the one DEMO_CHROME names', async () => {
+    const named = join(dir, 'named-browser');
+    const out = await script(`${everyWay('')}\nconsole.log(await browserInWords());`, { DEMO_CHROME: named });
+    expect(out.map((line) => line.includes(named))).toEqual([true, true, true, true]);
+    expect(out[3]).toBe(`${named} (DEMO_CHROME), which is not there`);
+  }, 60_000);
+
+  test('is the one the script names, whatever DEMO_CHROME says', async () => {
+    const own = chromium.executablePath();
+    const real = process.env.DEMO_CHROME || (process.platform === 'darwin' && testingReady(own) ? own : (installedBrowser()?.path ?? own));
+    const out = await script(
+      `
+      const browser = await chromium.launch({ executablePath: ${JSON.stringify(real)} });
+      console.log(browser.isConnected());
+      await browser.close();
+      await chromium.launch({ channel: 'chrome-of-its-own' }).catch((e) => console.log(e.message.split('\\n')[0]));`,
+      { DEMO_CHROME: join(dir, 'named-browser') },
+    );
+    expect(out[0]).toBe('true');
+    expect(out[1]).toContain('chrome-of-its-own');
+  }, 60_000);
+
+  test('with none on the machine the error names the ways out', async () => {
+    // a system Playwright knows no Chrome or Edge for stands in for a machine that has neither
+    const out = await script(`Object.defineProperty(process, 'platform', { value: 'freebsd' });${everyWay('')}\nconsole.log('words', await browserInWords());`);
+    const none = 'no browser (tried chrome, msedge, chromium): install Google Chrome, or run `npx playwright-core install --with-deps chromium` in ';
+    expect(out.map((line) => line.slice(line.indexOf(' ') + 1, line.indexOf(' ') + 1 + none.length))).toEqual([none, none, none, none]);
+    expect(out[0]).toEndWith('or set DEMO_CHROME to a Chromium-based browser');
   }, 60_000);
 });

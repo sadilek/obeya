@@ -4,6 +4,7 @@
 // the one beside the plugin among Obeya's resources and on a host).
 
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type Browser, type LaunchOptions } from 'playwright-core';
 import { fetchTesting, installedBrowser, keepTesting, TESTING_MB, testingReady } from './browsers.ts';
@@ -35,22 +36,18 @@ export async function macBrowser(): Promise<Pick<LaunchOptions, 'channel' | 'exe
 }
 
 /**
- * Chromium launched by Playwright: on a Mac `macBrowser`'s; elsewhere `DEMO_CHROME` when set (the
- * path of any Chromium-based browser), else Chrome where it is installed, else Edge (on every
- * Windows), else Playwright's own Chromium (on Linux on ARM, where there is no Chrome). It shows scrollbars as the machine's browser does
- * (Playwright's headless launch hid them): classic ones on Windows and Linux, on a Mac set to
- * overlay scrollbars a bar that shows while a box scrolls and fades a second later. Its `close`
- * returns within seconds (`closingQuickly`, which gets `graceMs`).
+ * Starts a Chromium with `start`, which gets the browser to take as launch options: on a Mac
+ * `macBrowser`'s; elsewhere `DEMO_CHROME` when set (the path of any Chromium-based browser), else
+ * Chrome where it is installed, else Edge (on every Windows), else Playwright's own Chromium (on
+ * Linux on ARM, where there is no Chrome). Where none is there, the error names the ways out.
  */
-export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
-  const ignored = Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : [];
-  if (options.ignoreDefaultArgs !== true) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
-  if (process.platform === 'darwin') return closingQuickly(await chromium.launch({ ...options, ...(await macBrowser()) }), graceMs);
-  if (process.env.DEMO_CHROME) return closingQuickly(await chromium.launch({ ...options, executablePath: process.env.DEMO_CHROME }), graceMs);
+export async function startingBrowser<T>(start: (browser: Pick<LaunchOptions, 'channel' | 'executablePath'>) => Promise<T>): Promise<T> {
+  if (process.platform === 'darwin') return start(await macBrowser());
+  if (process.env.DEMO_CHROME) return start({ executablePath: process.env.DEMO_CHROME });
   const missing: string[] = [];
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
-      return closingQuickly(await chromium.launch({ ...options, channel }), graceMs);
+      return await start({ channel });
     } catch (error) {
       const message = String((error as Error).message);
       if (!/is not found at|Executable doesn't exist|not supported on/i.test(message)) throw error;
@@ -60,6 +57,40 @@ export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOS
   throw new Error(
     `no browser (tried ${missing.join(', ')}): install Google Chrome, or run \`npx playwright-core install --with-deps chromium\` in ${join(import.meta.dirname, '..', '..')}, or set DEMO_CHROME to a Chromium-based browser`,
   );
+}
+
+/**
+ * The browser `startingBrowser` takes, in words, or that there is none and the ways out. Fetches
+ * nothing. Playwright's own Chromium is started to find out: a headless launch takes its headless
+ * shell, whose path Playwright does not tell.
+ */
+export async function browserInWords(): Promise<string> {
+  const named = process.env.DEMO_CHROME;
+  if (named) return `${named} (DEMO_CHROME)${existsSync(named) ? '' : ', which is not there'}`;
+  const mac = process.platform === 'darwin';
+  if (mac && testingReady(chromium.executablePath())) return 'Chrome for Testing';
+  const installed = installedBrowser();
+  const name = installed && { chrome: 'Google Chrome', msedge: 'Microsoft Edge' }[installed.channel];
+  if (mac) return name ? `${name}, until Chrome for Testing is there (a launch fetches it in the background)` : `none yet, the first launch downloads Chrome for Testing (about ${TESTING_MB} MB)`;
+  if (name) return name;
+  try {
+    await (await launchChromium()).close();
+    return "Playwright's own Chromium";
+  } catch (error) {
+    return (error as Error).message.split('\n')[0]!;
+  }
+}
+
+/**
+ * Chromium launched by Playwright, the browser `startingBrowser` takes. It shows scrollbars as the
+ * machine's browser does (Playwright's headless launch hid them): classic ones on Windows and Linux,
+ * on a Mac set to overlay scrollbars a bar that shows while a box scrolls and fades a second later.
+ * Its `close` returns within seconds (`closingQuickly`, which gets `graceMs`).
+ */
+export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
+  const ignored = Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : [];
+  if (options.ignoreDefaultArgs !== true) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
+  return closingQuickly(await startingBrowser((browser) => chromium.launch({ ...options, ...browser })), graceMs);
 }
 
 /** How long a closing browser has for its orderly shutdown before it is killed. */

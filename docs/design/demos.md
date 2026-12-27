@@ -801,9 +801,13 @@ leave the tabs as they are, so a hidden page can be looked at as it is.
 The commands drive Chromium only. For WebKit (Safari's engine, and the macOS app's window), Firefox
 or a script in Playwright's API, the skill's `playwright` prints the import line of the
 `playwright-core` it launches its browser with, as a file URL that a script anywhere can import
-(a bare `playwright-core` resolves only inside Obeya's tree), and whether Playwright's own WebKit
-and Firefox are installed; `playwright install` installs them. The module it names is Playwright's
-API, which on a Mac launches Chrome for Testing where a script names no browser, with every browser silenced, launched or connected to: Chromium with `--mute-audio` (also
+(a bare `playwright-core` resolves only inside Obeya's tree), which browser a plain
+`chromium.launch()` starts (or that there is none, and the ways out), and whether Playwright's own
+WebKit and Firefox are installed; `playwright install` installs them. The module it names is
+Playwright's API. Where a script names no Chromium (`executablePath`, `channel`), it launches the one
+the skill's commands do: Playwright's default, its own Chromium, is usually not installed, and
+workers' screenshot scripts failed on it. Every browser is silenced, launched or connected to:
+Chromium with `--mute-audio` (also
 when a script drops Playwright's default arguments), Firefox with its volume scale at zero. WebKit has no such switch, so every page of every engine also gets
 init scripts: the silent `speechSynthesis`, media elements that play natively muted while `muted`
 reads back what the page set (so a page's own mute button behaves as for a user), and Web Audio

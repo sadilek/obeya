@@ -267,14 +267,29 @@ describe('browser skill', () => {
     await browser(pid, 'stop');
   }, 30_000);
 
-  test("playwright names the import of the Playwright it launches with, which a script anywhere runs, and Playwright's WebKit and Firefox", async () => {
+  test("playwright names the import of the Playwright it launches with, which a script anywhere runs, and the browsers", async () => {
     const out = (await browser(null, 'playwright')).split('\n');
     expect(out[0]).toMatch(/^import \{ chromium, firefox, webkit \} from "file:\/\/.+plugin\/lib\/playwright\.mjs";$/);
-    expect(out.slice(1).map((l) => l.split(':')[0])).toEqual(['webkit', 'firefox']);
+    expect(out.slice(1).map((l) => l.split(':')[0])).toEqual(['chromium', 'webkit', 'firefox']);
+    expect(out[1]).toMatch(/^chromium: \S/);
+    expect(out[1]).not.toContain('no browser');
     // a script outside any project with node_modules (the test's temp directory)
     const script = join(dir, 'probe.mjs');
-    writeFileSync(script, `${out[0]}\nconsole.log(typeof webkit.launch, typeof chromium.connectOverCDP);\n`);
+    const phone = join(dir, 'phone.png');
+    writeFileSync(
+      script,
+      `${out[0]}
+console.log(typeof webkit.launch, typeof chromium.connectOverCDP);
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+await page.goto('data:text/html,<p>phone</p>');
+await page.screenshot({ path: ${JSON.stringify(phone)} });
+await browser.close();
+`,
+    );
     const p = Bun.spawnSync(['node', script], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-    expect({ code: p.exitCode, out: p.stdout.toString().trim() }).toEqual({ code: 0, out: 'function function' });
-  }, 30_000);
+    expect({ code: p.exitCode, out: p.stdout.toString().trim(), err: p.stderr.toString() }).toEqual({ code: 0, out: 'function function', err: '' });
+    const png = readFileSync(phone);
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([390, 844]);
+  }, 60_000);
 });

@@ -3,13 +3,14 @@
 // speakers. Chromium starts with `--mute-audio` (Playwright's default, kept when a script drops the
 // defaults with `ignoreDefaultArgs`), Firefox with its volume at zero; WebKit has no such switch, so every page of every engine also gets `silent-media.js` (its media muted, Web Audio at
 // zero gain) and `silent-speech.js` (its speechSynthesis speaks nothing: no engine mutes that).
-// A launched Chromium closes within seconds, as the plugin's own does (`closingQuickly`), and on a
-// Mac it is the plugin's own (`macBrowser`) where the script names none. `node`
-// (22.18 or newer, which strips the types of `chromium.ts`) and `bun` import it from anywhere.
+// A launched Chromium closes within seconds, as the plugin's own does (`closingQuickly`), and where
+// the script names none (`executablePath`, `channel`) it is the browser the plugin's own commands
+// start (`startingBrowser`), on every system. `node` (22.18 or newer, which strips the types of
+// `chromium.ts`) and `bun` import it from anywhere.
 
 import { join } from 'node:path';
 import playwright from 'playwright-core';
-import { closingQuickly, macBrowser } from './chromium.ts';
+import { closingQuickly, startingBrowser } from './chromium.ts';
 
 export * from 'playwright-core';
 
@@ -22,10 +23,11 @@ function muting(engine, options = {}) {
   return options;
 }
 
-/** The launch options of `engine`, muted, with the browser to launch where a script names none. */
-async function launching(engine, options) {
-  const named = options?.channel || options?.executablePath;
-  return muting(engine, engine === 'chromium' && process.platform === 'darwin' && !named ? { ...options, ...(await macBrowser()) } : options);
+/** Launches `engine` with `launch`, muted; a Chromium the script names no browser for is the plugin's. */
+async function launching(engine, options, launch) {
+  const muted = muting(engine, options);
+  if (engine !== 'chromium' || options?.channel || options?.executablePath) return launch(muted);
+  return startingBrowser((browser) => launch({ ...muted, ...browser }));
 }
 
 const silenced = new WeakSet();
@@ -51,11 +53,11 @@ function silentType(type) {
   const engine = type.name();
   const wrapped = {
     launch: async (options) => {
-      const browser = await type.launch(await launching(engine, options));
+      const browser = await launching(engine, options, (o) => type.launch(o));
       return silentBrowser(engine === 'chromium' ? await closingQuickly(browser) : browser);
     },
-    launchPersistentContext: async (dir, options) => silentContext(await type.launchPersistentContext(dir, await launching(engine, options))),
-    launchServer: async (options) => type.launchServer(await launching(engine, options)),
+    launchPersistentContext: async (dir, options) => silentContext(await launching(engine, options, (o) => type.launchPersistentContext(dir, o))),
+    launchServer: async (options) => launching(engine, options, (o) => type.launchServer(o)),
     connect: async (...args) => silentBrowser(await type.connect(...args)),
     connectOverCDP: async (...args) => silentBrowser(await type.connectOverCDP(...args)),
   };

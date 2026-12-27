@@ -621,9 +621,8 @@ export function playwrightModule(): string {
 }
 
 /**
- * `playwright`: the import line and which of Playwright's own WebKit and Firefox are installed (its
- * Chromium is left out: a launch takes its headless shell, which `executablePath` does not name);
- * `playwright install …` installs them.
+ * `playwright`: the import line, the browser its `chromium.launch()` starts, and which of
+ * Playwright's own WebKit and Firefox are installed; `playwright install …` installs them.
  */
 async function playwright(args: string[]) {
   if (args[0] === 'install') {
@@ -634,6 +633,7 @@ async function playwright(args: string[]) {
   const url = playwrightModule();
   const pw = (await import(url)) as typeof import('playwright-core');
   console.log(`import { chromium, firefox, webkit } from ${JSON.stringify(url)};`);
+  console.log(`chromium: ${await (await import('../../../lib/chromium.ts')).browserInWords()}`);
   for (const name of ['webkit', 'firefox'] as const) {
     console.log(fs.existsSync(pw[name].executablePath()) ? `${name}: installed` : `${name}: not installed (playwright install ${name})`);
   }
