@@ -159,7 +159,9 @@ def _why(failed: Exception) -> str:
     code = getattr(answer, "status_code", None) or getattr(failed, "code", None)
     if isinstance(code, int):
         return f"HTTP {code}"
-    said = " ".join(str(getattr(failed, "reason", None) or failed).split())
+    # what urllib wraps, and of a system's error the words without its number
+    cause = getattr(failed, "reason", None) or failed
+    said = " ".join(str(getattr(cause, "strerror", None) or cause).split())
     return (said or type(failed).__name__)[:120]
 
 
