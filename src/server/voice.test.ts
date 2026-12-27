@@ -333,6 +333,8 @@ def load_model(name, path, quantization, sess_options, providers):
     } finally {
       updating.stop();
     }
+    // nothing written beside its loader, which in the Mac app is signed
+    expect(existsSync(resource('plugin', 'lib', '__pycache__'))).toBe(false);
     // nothing half copied beside the model, and v3's files are left to other programs
     expect(readdirSync(join(hub, `models--${model.replace('/', '--')}`, 'snapshots', revision!, 'int8')).sort()).toEqual(['config.json', 'decoder_joint-model.int8.onnx', 'encoder-model.int8.onnx', 'vocab.txt']);
     expect(existsSync(join(hub, `models--${former!.repo.replace('/', '--')}`, 'snapshots', 'abc', 'encoder-model.int8.onnx'))).toBe(true);

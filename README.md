@@ -184,7 +184,7 @@ them.
   lands through pull requests.
 - For demos: Node.js 22.18 or newer, a Chromium browser, ffmpeg and uv. "Configuration" →
   "Demos" shows what is missing and how to install it. See [`docs/demo-setup.md`](docs/demo-setup.md).
-- For voice: ffmpeg and uv. Parakeet, a speech recognition model, transcribes what you say on the CPU of any machine, in a
+- For voice: ffmpeg and uv. Parakeet Ultra, a speech recognition model, transcribes what you say on the CPU of any machine, in a
   fraction of a second per command. "Configuration" → "Voice input" shows what is missing,
   installs the rest and measures how fast it is. If transcription is too slow on the machine, it offers a cloud service
   instead (Groq for free, Mistral, or any OpenAI-compatible endpoint). Everything else works
@@ -229,7 +229,10 @@ and their repositories in the app ("Configuration") or by telling Obeya. Saving 
 `canvases.json`, and the running canvases pick up the change at once. An Obeya that was started
 with repositories on the command line restarts with the file.
 
-Voice runs Parakeet (`onnx-asr`) in a sidecar through `uv run`, or in a Python of your own that has
+Voice runs [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, trained
+further from NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+(both CC-BY-4.0), as [converted to ONNX](https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx)
+by Olicorne, with `onnx-asr` in a sidecar through `uv run`, or in a Python of your own that has
 that package (`OBEYA_WHISPER_PYTHON=/path/to/python`). `OBEYA_WHISPER_BACKEND` chooses Whisper
 instead: `mlx`, `faster`, or `whisper` to pick the one for this platform. The skill in `plugin/`
 records the demos, and Obeya gives it to its agents. [`docs/demo-setup.md`](docs/demo-setup.md)

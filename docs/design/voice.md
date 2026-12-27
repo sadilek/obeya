@@ -79,12 +79,25 @@ them (`voice/transcribe_sidecar.py`).
 A sidecar keeps the model loaded. Every backend gets the recording decoded by ffmpeg and its Python
 from `OBEYA_WHISPER_PYTHON` (a Python with the package) or else from uv.
 
-The default everywhere, the Mac included, is Parakeet TDT 0.6B v3: int8 ONNX through `onnx-asr` on
-the CPU, without PyTorch or MLX, about 640 MB, capped at 4 threads (more were slower). It
+The default everywhere, the Mac included, is Parakeet Ultra, Moondream's further training of NVIDIA's
+Parakeet TDT 0.6B v3 (both CC-BY-4.0): int8 ONNX, converted by Olicorne, through `onnx-asr` on
+the CPU, without PyTorch or MLX, about 670 MB, capped at 4 threads (more gained little or were slower). It
 hears 25 European languages without a language pass, takes no prompt (the Coordinator reads its words
 with the card titles in mind) and does not loop or invent phrases on silence. A recording over a
 minute is heard in parts of at most 60 s, each cut at the quietest moment of its last 20 s: Parakeet's
 memory grows with the length it attends to (1.8 GB for 57 s).
+
+The model is fixed to one revision of its Hugging Face repository (`plugin/lib/parakeet.json`), the
+same on every machine. A conversion changes under the same name, and with it how well it hears: with
+v3 unfixed, how many words a machine misheard depended on the day it had downloaded it (7.2 % wrong
+in German with the file of August 2025, 5.4 % with that of 2026-12-17, which on processors without VNNI
+got 99.7 % wrong). A new revision is measured first, on processors with and without VNNI, then named.
+
+A machine that heard with v3 before goes on with whatever file of it is there while Ultra downloads in
+the background, and Ultra takes over between two recordings. A download that fails is tried again
+every quarter of an hour, at once with "Install", and v3 hears on. v3's files stay in the Hugging Face
+cache, which other programs share. The settings then say that a more accurate model is still to come,
+and the speed measured with v3 is measured again by itself once Ultra hears.
 
 #### Whisper
 
@@ -108,9 +121,9 @@ Invalid API Key)."), and the words stay in the field.
 
 The configuration dialog's section "Voice input" checks the recognition (package, model), ffmpeg
 and uv, each missing piece with how to install it here. "Install" fetches and loads the
-recognition (about 710 MB for Parakeet, 1.8 GB for Whisper), so the first command does not wait for
+recognition (about 740 MB for Parakeet, 1.8 GB for Whisper), so the first command does not wait for
 it, then times it on a short German sentence Obeya ships, twice, the faster run counting (the first
-after loading is slower). The line reads "Parakeet · 0.3 s for a short sentence", or, over one
+after loading is slower). The line reads "Parakeet Ultra · 0.3 s for a short sentence", or, over one
 second per second of speech, "too slow", which opens the cloud offer; "Measure again" measures
 again. The setup assistant's "Voice commands" shows the same line.
 
@@ -784,6 +797,15 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   a smaller Whisper (misheard German), Moonshine (English only), the browser's recognition (missing
   in the Windows webview; silently sends audio to Google). Too slow even so: a cloud service, Groq
   first (free), Mistral (EU), or any OpenAI-compatible endpoint.
+- **Parakeet Ultra at a fixed revision, on every machine** (2026-12-27). On 350 sentences read aloud
+  (FLEURS) it got 4.7 % of the words wrong in German and 5.0 % in English, against 5.5 % and 5.4 % for
+  the current v3, and 12.1 % against 14.2 % in German with noise; 8 s of speech took 0.26 s on an M4 Pro
+  against 0.16 s. On Windows and Linux, ARM included, it hears as well as on the Mac and takes 1.1 to
+  1.5 times as long as v3; without VNNI (AMD before Ryzen 7000, many Intel processors before about
+  2021) 2.2 times as long, 1.6 s for 8 s. The owner chose one file for all over v3 on those. Rejected:
+  staying with v3; other conversions of Ultra (Masterx's rounds whole tables on one scale: 21.6 %
+  wrong in German with noise); transcribe.cpp with its GGUF files (another program on every platform
+  for the same accuracy); a setting to choose between v3 and Ultra (too small a difference for one).
 - **Whisper hears the spoken language, not the interface's** (2026-10-08): told to expect English it
   translated German into broken English, and long dictations ended in "not understood".
 - **Python sidecars come through uv on first use**, for voice and demos, app and checkout alike

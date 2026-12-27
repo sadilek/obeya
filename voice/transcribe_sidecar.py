@@ -52,7 +52,8 @@ import numpy as np
 SAMPLE_RATE = 16000
 MODELS = {"mlx": "mlx-community/whisper-large-v3-turbo", "faster": "large-v3-turbo"}
 # Parakeet's threads: on an M4 Pro's CPU an 8 s command took 0.15 s with 2, 0.09 s with 4 and 0.14 s
-# with 8 (0.71 s with 12; measured 2026-10-14), so more than 4 only cost
+# with 8 (0.71 s with 12; Parakeet v3, 2026-10-14); Ultra 0.32, 0.18 and 0.20 s, and 0.17 s with 6
+# (2026-12-27), too little to take two more cores from the rest
 THREADS = 4
 # Parakeet attends to the whole recording at once, its memory growing with the length (1.8 GB of
 # process for a minute): a longer dictation is heard in parts of at most this long, each cut in the
@@ -76,7 +77,11 @@ class Parakeet:
     def __init__(self):
         # its loader is shared with the Qwen3 voice; last on the path, so nothing beside it hides a package
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugin", "lib"))
+        # nothing written beside it: the signed Mac app it lies in must not change
+        compiled, sys.dont_write_bytecode = sys.dont_write_bytecode, True
         from parakeet import Parakeet as Model
+
+        sys.dont_write_bytecode = compiled
 
         threads = min(THREADS, os.cpu_count() or THREADS)
         self._model = Model("ultra", threads, self._told)

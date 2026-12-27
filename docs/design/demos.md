@@ -278,8 +278,8 @@ to that limit, 5½ minutes of babble behind a sentence of 15 s. One that uses al
 and is made again.
 
 A stumble that still ends in time ("reauthenti uh reauthentic") is caught by hearing each sentence
-back with Parakeet, the recognition of voice in (int8, on the CPU, loaded with the voice: about 1 GB
-and a second once, then about 0.13 s for a sentence of 8 s that takes 3 s to make). Parakeet writes
+back with Parakeet v3 (int8, on the CPU, fixed to a revision and fetched as voice in's Parakeet Ultra
+is, see Voice → Speech recognition; loaded with the voice: about 1 GB and a second once, then about 0.13 s for a sentence of 8 s that takes 3 s to make). Parakeet writes
 what was said, a wrong sound included ("reauthentipate", "Rare Templet"); it does not correct it
 into the word. Script and transcript are compared as letters: spaces and punctuation dropped, audio
 tags left out, digits spelt out the way the other text says them ("elfhundert" for "1100",
@@ -984,6 +984,11 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   ratio for Qwen3 too, in which one stumbled word in a long clip is lost; failing the clip when every
   attempt stumbles, which a name Parakeet always mishears would turn into a render that cannot
   succeed; a setting or a setup-check line for the hearing.
+- **Parakeet v3 hears Qwen3 back, not the Ultra of voice in** (2026-12-27). Ultra leaves stumbles out of
+  what it writes ("the reauthentipate authentic reauthenticate button" became "the reauthenticate
+  button"): of 15 stumbles v3 found in 91 takes it missed 7. On 734 sentences of existing demos both
+  rejected next to none (v3 three, Ultra two). The price is a second model (about 660 MB) on machines
+  that use the Qwen3 voice.
 - **Earlier demos stay on the card** (2026-10-16): a demo after feedback often shows only the
   corrected part.
 - **Obeya keeps a copy of every demo handed over** (2026-11-04): two in three later demos were

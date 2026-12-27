@@ -338,8 +338,11 @@ class Ear:
         try:
             # last on the path, so nothing beside it hides a package
             sys.path.append(str(self.LIB))
+            # nothing written beside it: the signed Mac app it lies in must not change
+            compiled, sys.dont_write_bytecode = sys.dont_write_bytecode, True
             from parakeet import Parakeet
 
+            sys.dont_write_bytecode = compiled
             # as Obeya's voice input: more than 4 threads only cost
             self._model = Parakeet("v3", min(4, os.cpu_count() or 4))
         except Exception as failed:  # not installed, the model not downloadable, out of memory
