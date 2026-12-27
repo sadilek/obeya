@@ -74,12 +74,12 @@ LOOPING, UNSURE = 2.4, -1.0
 
 class Parakeet:
     def __init__(self):
-        # shared with the Qwen3 voice; last on the path, so nothing beside it hides a package
+        # its loader is shared with the Qwen3 voice; last on the path, so nothing beside it hides a package
         sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugin", "lib"))
         from parakeet import Parakeet as Model
 
         threads = min(THREADS, os.cpu_count() or THREADS)
-        self._model = Model(threads, self._told)
+        self._model = Model("ultra", threads, self._told)
         self.fetch_now = self._model.fetch_now
         print(f"voice: Parakeet {'Ultra' if self.current else 'v3'} on the CPU, {threads} threads", file=sys.stderr, flush=True)
 

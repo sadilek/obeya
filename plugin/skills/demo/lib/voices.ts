@@ -67,7 +67,7 @@ const KOKORO_GERMAN = {
 /** Qwen3-TTS: a stock speaker from the CustomVoice model, or a clone of a clip with the Base model. */
 export const QWEN3_SPEAKER = 'ryan';
 /**
- * Qwen3-TTS hears each sentence back with Parakeet, as Obeya's voice input does (`qwen3.py`): onnx-asr
+ * Qwen3-TTS hears each sentence back with Parakeet v3 (`qwen3.py`): onnx-asr
  * on the CPU, its model in the Hugging Face cache, fetched there on the voice's first start.
  */
 const QWEN3_EAR = 'onnx-asr[cpu,hub]';

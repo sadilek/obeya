@@ -42,7 +42,8 @@ says the word again and again and never ends, until its frame limit, minutes lat
 gets frames for a slow reading of it, no more; one that uses them all ran on, and is made again.
 
 It can also stumble and still end in time ("reauthenti uh reauthentic"). So each sentence is heard
-back with Parakeet, the speech recognition of Obeya's voice input, and compared with its script
+back with Parakeet v3 (not the Ultra of Obeya's voice input, which leaves stumbles out of what it
+writes: `plugin/lib/parakeet.py`), and compared with its script
 letter by letter: one with a stretch of `STUMBLE_LETTERS` or more that differs is made again too,
 and the take that differs least is kept, also when every attempt stumbled (a name the
 recognition always mishears must not stop a render); only a sentence that ran on every time fails
@@ -324,7 +325,7 @@ def load(args):
 class Ear:
     """Parakeet, hearing each sentence back. One that fails to load hears nothing, and says why."""
 
-    #: Beside the skills: the same model as Obeya's voice input.
+    #: Beside the skills, for Obeya's voice input too: what fetches and loads Parakeet.
     LIB = Path(__file__).resolve().parents[3] / "lib"
     #: The rates onnx-asr takes as they are; another is made 16 kHz first.
     RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
@@ -340,7 +341,7 @@ class Ear:
             from parakeet import Parakeet
 
             # as Obeya's voice input: more than 4 threads only cost
-            self._model = Parakeet(min(4, os.cpu_count() or 4))
+            self._model = Parakeet("v3", min(4, os.cpu_count() or 4))
         except Exception as failed:  # not installed, the model not downloadable, out of memory
             self.unheard = f"Parakeet did not load: {type(failed).__name__}: {failed}"[:400]
             print(f"qwen3: not hearing the narration back, {self.unheard}", file=sys.stderr, flush=True)

@@ -93,11 +93,11 @@ const VOICE = resource('voice');
  * default, Whisper where asked for (CTranslate2 and ONNX Runtime have wheels for released Pythons
  * only, so 3.12). `model`: its Hugging Face repository; `files`: the ones it needs of it, where not
  * all, at the `revision` it is fixed to; `former`: what Obeya heard with before and goes on hearing
- * with until `model` is there; `mb`: about what the package and the model download.
+ * with, in whichever revision, until `model` is there; `mb`: about what the package and the model download.
  */
 export function listenKit(backend: ListenBackend = 'parakeet') {
   if (backend === 'parakeet')
-    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: 'Parakeet Ultra', model: PARAKEET.repo, revision: PARAKEET.revision, files: PARAKEET.files, former: PARAKEET.former, mb: { package: 70, model: 670 } };
+    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: PARAKEET.ultra.name, model: PARAKEET.ultra.repo, revision: PARAKEET.ultra.revision, files: PARAKEET.ultra.files, former: PARAKEET.v3, mb: { package: 70, model: 670 } };
   return backend === 'mlx'
     ? { backend, uvArgs: ['--with', 'mlx-whisper'], module: 'mlx_whisper', name: 'mlx-whisper', model: 'mlx-community/whisper-large-v3-turbo', mb: { package: 150, model: 1600 } }
     : { backend, uvArgs: ['--python', '3.12', '--with', 'faster-whisper'], module: 'faster_whisper', name: 'faster-whisper', model: 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', mb: { package: 250, model: 1600 } };
