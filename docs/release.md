@@ -23,7 +23,8 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    since then that change what runs (the release's notes will be their subjects), the version to
    propose (the next minor one while the version is 0.x), how far GitHub's `main` is behind, the
    latest release and whether `site-media` is still a pre-release, when the site's video went up
-   next to the last commit to `src/ui`, and whether the keys are there, where only the signing jobs
+   next to the last commit to `src/ui`, whether Obeya's copy of the speech models holds every file
+   this version may ask for, and whether the keys are there, where only the signing jobs
    read them (The keys). It ends with what stands in the way and exits with 1 then.
 2. The narration (`scripts/hero-video/narration.ts`), read against the UI being released: a
    sentence that no longer holds is reworded before the render. Every changed sentence costs
@@ -74,7 +75,7 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    that failed on something flaky runs again with `bun scripts/gh.ts run rerun <id> --failed`), then
    `bun scripts/release-status.ts draft v<version>`, which checks that the draft holds every
    installer, update and signature, and a `latest.json` of the version that names every platform,
-   and prints the notes. A run that fails on the Macs with HTTP 403 needs the owner to accept
+   and prints the notes. It checks the copy of the speech models again, too. A run that fails on the Macs with HTTP 403 needs the owner to accept
    Apple's agreement (Signing the Mac apps).
 8. The video: `HERO_OUT=<demos>/obeya-v<version> node scripts/hero-video/publish.ts` uploads it with
    its captions and chapters and runs the Pages workflow, which publishes the poster and the
@@ -89,6 +90,11 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
 
 The release `site-media` holds the site's video (`scripts/hero-video/`), not a version: it is a
 pre-release, so it never becomes the latest release, and its tag does not count as the tag before.
+
+The same goes for the release `models`, Obeya's copy of the speech models it fixes to a revision
+(`plugin/lib/pinned_models.json`), which it falls back on where Hugging Face does not deliver one. A
+new model or revision there needs `bun scripts/model-copy.ts` before the release: it uploads the
+files that are missing. What lies there already stays, since installed versions ask for it.
 
 ## The keys
 

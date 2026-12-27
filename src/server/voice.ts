@@ -3,7 +3,7 @@
 
 import type { Subprocess } from 'bun';
 import { join } from 'node:path';
-import PARAKEET from '../../plugin/lib/parakeet.json';
+import PINNED from '../../plugin/lib/pinned_models.json';
 import { LANGUAGES, type Language } from '../core/locale';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
@@ -96,8 +96,10 @@ const VOICE = resource('voice');
  * with, in whichever revision, until `model` is there; `mb`: about what the package and the model download.
  */
 export function listenKit(backend: ListenBackend = 'parakeet') {
+  const { ultra, v3 } = PINNED.models;
+  const paths = (model: { files: { path: string }[] }) => model.files.map((f) => f.path);
   if (backend === 'parakeet')
-    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: PARAKEET.ultra.name, model: PARAKEET.ultra.repo, revision: PARAKEET.ultra.revision, files: PARAKEET.ultra.files, former: PARAKEET.v3, mb: { package: 70, model: 670 } };
+    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: ultra.name, model: ultra.repo, revision: ultra.revision, files: paths(ultra), former: { repo: v3.repo, files: paths(v3) }, mb: { package: 70, model: 670 } };
   return backend === 'mlx'
     ? { backend, uvArgs: ['--with', 'mlx-whisper'], module: 'mlx_whisper', name: 'mlx-whisper', model: 'mlx-community/whisper-large-v3-turbo', mb: { package: 150, model: 1600 } }
     : { backend, uvArgs: ['--python', '3.12', '--with', 'faster-whisper'], module: 'faster_whisper', name: 'faster-whisper', model: 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', mb: { package: 250, model: 1600 } };
@@ -176,10 +178,11 @@ export class Sidecar {
     let ended = (_: Error) => {};
     this.loaded = new Promise<void>((resolve, reject) => ((ready = resolve), (ended = reject)));
     this.loaded.catch(() => {});
+    let why = '';
     (async () => {
       for await (const line of lines(proc.stdout)) {
         if (!line.trim()) continue;
-        const msg = JSON.parse(line) as { id?: number; error?: string; ready?: boolean };
+        const msg = JSON.parse(line) as { id?: number; error?: string; ready?: boolean; current?: boolean; failed?: string };
         if (msg.id === undefined) {
           this.told(msg);
           const due = this.waiting.filter((w) => w.is(msg));
@@ -187,6 +190,8 @@ export class Sidecar {
           for (const w of due) w.resolve(msg);
         }
         if (msg.ready) ready();
+        // the last word of a process that could not load
+        why = msg.id === undefined && msg.current === undefined && typeof msg.failed === 'string' ? msg.failed : '';
         if (msg.id === undefined || !this.inflight || this.inflight.id !== msg.id) continue;
         const job = this.inflight;
         this.inflight = null;
@@ -195,15 +200,16 @@ export class Sidecar {
         this.pump();
       }
       // the sidecar died: fail what waits, the next request starts a new one
-      const error = new Error(`${this.name} sidecar exited (${await proc.exited})`);
+      const code = await proc.exited;
+      const error = new Error(why || `${this.name} sidecar exited (${code})`);
       ended(error);
       if (this.proc !== proc) return;
       for (const w of this.waiting.splice(0)) w.reject(error);
       if (this.inflight) {
-        this.inflight.reject(new Error(`${this.name} sidecar exited`));
+        this.inflight.reject(error);
         this.inflight = null;
       }
-      for (const job of this.queue.splice(0)) job.reject(new Error(`${this.name} sidecar exited`));
+      for (const job of this.queue.splice(0)) job.reject(error);
     })();
     return proc;
   }

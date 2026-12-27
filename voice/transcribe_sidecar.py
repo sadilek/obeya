@@ -239,7 +239,12 @@ def main() -> None:
     args.add_argument("--backend", choices=["parakeet", *MODELS], default="parakeet")
     backend = args.parse_args().backend
     if backend == "parakeet":
-        ear = Parakeet()
+        try:
+            ear = Parakeet()
+        except Exception as failed:
+            # nothing here can hear: Obeya tells the owner why, not only that it ended
+            answer({"failed": " ".join(str(failed).split())[:400] or type(failed).__name__})
+            raise
     else:
         model = os.environ.get("OBEYA_WHISPER_MODEL", MODELS[backend])
         ear = Mlx(model) if backend == "mlx" else Faster(model)

@@ -1,0 +1,64 @@
+{
+  "copy": "https://github.com/sadilek/obeya/releases/download/models",
+  "models": {
+    "ultra": {
+      "name": "Parakeet Ultra",
+      "repo": "Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx",
+      "revision": "1024c48eabd5238be40858ec784ddd2c67ab0a5a",
+      "files": [
+        { "path": "vocab.txt", "size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
+        { "path": "config.json", "size": 97, "sha256": "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466" },
+        { "path": "int8/decoder_joint-model.int8.onnx", "size": 18203490, "sha256": "667ffde2242a560923cba6bc7f69ef03d736f8a36ca9588f2e6f9fa818cf2fc1" },
+        { "path": "int8/encoder-model.int8.onnx", "size": 649431593, "sha256": "714047d70be4b612dce02e0ab2f9e0d6552f78adc421f408d154070796bc2dcf" }
+      ],
+      "license": "CC-BY-4.0",
+      "credits": [
+        { "by": "NVIDIA", "for": "Parakeet TDT 0.6B v3", "repo": "nvidia/parakeet-tdt-0.6b-v3" },
+        { "by": "Moondream", "for": "its further training, Parakeet Ultra", "repo": "moondream/parakeet-ultra" },
+        { "by": "Olicorne", "for": "the conversion to int8 ONNX", "repo": "Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx" }
+      ]
+    },
+    "v3": {
+      "name": "Parakeet v3",
+      "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
+      "revision": "14bad591109f9512ad41f964d38c55b3c5d4a67e",
+      "files": [
+        { "path": "vocab.txt", "size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
+        { "path": "config.json", "size": 221, "sha256": "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c" },
+        { "path": "decoder_joint-model.int8.onnx", "size": 23543873, "sha256": "4a4a463225c6fb65618ce2d26b4a38e825a372a170b7dcbc1cd23a3e6d6dc5b0" },
+        { "path": "encoder-model.int8.onnx", "size": 636386400, "sha256": "9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441" }
+      ],
+      "license": "CC-BY-4.0",
+      "credits": [
+        { "by": "NVIDIA", "for": "Parakeet TDT 0.6B v3", "repo": "nvidia/parakeet-tdt-0.6b-v3" },
+        { "by": "istupakov", "for": "the conversion to int8 ONNX", "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx" }
+      ]
+    },
+    "martin": {
+      "name": "Kokoro German Martin",
+      "repo": "Godelaune/Kokoro-82M-ONNX-German-Martin",
+      "revision": "a1cba7fbf0e72fbae38f0a3a48ce0dc8e6077804",
+      "files": [
+        { "path": "voices-martin.npz", "size": 522506, "sha256": "5b9c8553398d7abf67498ce500c186cefaa7b68fed3e3d415da5380670105acd" },
+        { "path": "kokoro-martin.onnx", "size": 325512630, "sha256": "c302f1d8bc7adf40a842cb550e18c39a5026bdb1afdd29dbb700b501cb49276b" }
+      ],
+      "license": "Apache-2.0",
+      "credits": [
+        { "by": "hexgrad", "for": "Kokoro-82M", "repo": "hexgrad/Kokoro-82M" },
+        { "by": "kikiri-tts", "for": "its German training on the voice Martin", "repo": "kikiri-tts/kikiri-german-martin" },
+        { "by": "Godelaune", "for": "the conversion to ONNX", "repo": "Godelaune/Kokoro-82M-ONNX-German-Martin" }
+      ]
+    },
+    "kokoroTokenizer": {
+      "name": "Kokoro's tokenizer",
+      "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+      "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "files": [{ "path": "tokenizer.json", "size": 3497, "sha256": "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34" }],
+      "license": "Apache-2.0",
+      "credits": [
+        { "by": "hexgrad", "for": "Kokoro-82M", "repo": "hexgrad/Kokoro-82M" },
+        { "by": "onnx-community", "for": "its conversion to ONNX, whose tokenizer this is", "repo": "onnx-community/Kokoro-82M-v1.0-ONNX" }
+      ]
+    }
+  }
+}

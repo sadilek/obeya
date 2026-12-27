@@ -177,7 +177,7 @@ class Kokoro:
 
     def __init__(self, repo: str, file: str, voice: str, *, revision: str | None = None, language: str = "en",
                  british: bool = False, threads: int = 0, voices: str | None = None,
-                 tokenizer: str | None = None) -> None:
+                 tokenizer: str | None = None, tokenizer_revision: str | None = None) -> None:
         import numpy as np
         import onnxruntime as ort
         import espeakng_loader
@@ -189,16 +189,15 @@ class Kokoro:
         # misaki points espeak-ng at the package's data on import; under a long path, at a copy
         EspeakWrapper.set_data_path(espeak_data(espeakng_loader.get_data_path()))
 
-        def cached(name: str, source: str = repo) -> Path:
+        def cached(name: str, source: str = repo, pinned: str | None = revision) -> Path:
             try:
-                return Path(hf_hub_download(source, name, revision=revision if source == repo else None,
-                                            local_files_only=True))
+                return Path(hf_hub_download(source, name, revision=pinned, local_files_only=True))
             except LocalEntryNotFoundError:
                 sys.exit(f"Kokoro: {name} of {source} is not installed (a voice name Kokoro does not have?)")
 
         self._np = np
         # a fine-tune keeps Kokoro's phoneme signs and may leave out their table
-        vocab = cached("tokenizer.json", tokenizer or repo)
+        vocab = cached("tokenizer.json", tokenizer, tokenizer_revision) if tokenizer else cached("tokenizer.json")
         self._vocab: dict[str, int] = json.loads(vocab.read_text(encoding="utf-8"))["model"]["vocab"]
         if voices:
             # its voices in one NumPy archive, a style per length of input under each voice's name
@@ -336,6 +335,7 @@ def main() -> None:
     ap.add_argument("--voice", required=True)
     ap.add_argument("--voices", help="the voices' NumPy archive in the repository, instead of voices/<voice>.bin")
     ap.add_argument("--tokenizer", help="the repository whose tokenizer.json to read, where the model's has none")
+    ap.add_argument("--tokenizer-revision", help="that repository's revision, where it is pinned")
     ap.add_argument("--language", choices=["en", "de"], default="en")
     ap.add_argument("--british", action="store_true", help="British English pronunciation (the b… voices)")
     ap.add_argument("--out", help="the WAV to write what stdin says into")
@@ -343,7 +343,8 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=0, help="ONNX Runtime intra-op threads (0: default)")
     args = ap.parse_args()
     load = lambda threads: Kokoro(args.model, args.file, args.voice, revision=args.revision, language=args.language,
-                                  british=args.british, threads=threads, voices=args.voices, tokenizer=args.tokenizer)
+                                  british=args.british, threads=threads, voices=args.voices, tokenizer=args.tokenizer,
+                                  tokenizer_revision=args.tokenizer_revision)
     if args.serve:
         # most of the cores, for somebody who waits: with 4 threads a sentence took twice as long as with 8, and 10 helps on 12+ core Macs
         return serve(load(args.threads or max(2, min(10, (os.cpu_count() or 4) - 2))), args.language)

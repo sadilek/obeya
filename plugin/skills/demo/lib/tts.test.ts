@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { NarrationHost } from '../../../../src/server/narration';
 import { serveNarration } from '../../../../src/server/server';
+import PINNED from '../../../lib/pinned_models.json';
 import { untagged } from './timeline';
 import { voiceSpec } from './voices';
 
@@ -628,19 +629,12 @@ def load_model(name, path, quantization, sess_options, providers):
     );
     // a Hugging Face cache that holds what Parakeet needs
     mkdirSync(join(dir, 'fake', 'huggingface_hub'), { recursive: true });
-    writeFileSync(join(dir, 'fake', 'huggingface_hub', 'constants.py'), 'HF_HUB_CACHE = "none"\n');
-    writeFileSync(
-      join(dir, 'fake', 'huggingface_hub', '__init__.py'),
-      String.raw`
-import os
-def try_to_load_from_cache(repo, file, revision):
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "files", file)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").close()
-    return path
-hf_hub_download = try_to_load_from_cache
-`,
-    );
+    writeFileSync(join(dir, 'fake', 'huggingface_hub', '__init__.py'), '');
+    writeFileSync(join(dir, 'fake', 'huggingface_hub', 'constants.py'), `HF_HUB_CACHE = ${JSON.stringify(join(dir, 'hub'))}\n`);
+    const { repo, revision, files } = PINNED.models.v3;
+    const snapshot = join(dir, 'hub', `models--${repo.replace('/', '--')}`, 'snapshots', revision);
+    mkdirSync(snapshot, { recursive: true });
+    for (const file of files) writeFileSync(join(snapshot, file.path), '');
     writeFileSync(join(dir, 'ref.wav'), '');
     writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
     const script = 'Before the fix, the error showed in the Last failed box with a Reauthenticate button.';

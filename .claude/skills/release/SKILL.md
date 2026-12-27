@@ -18,7 +18,8 @@ reaches every installed app through the updater, so that click is the owner's.
 ### Before the handover: steps 1–4
 
 **Step 1, where things stand.** Of what the status script puts in the way, GitHub's `main` lagging
-is what step 5 fixes. Everything else is the owner's call (`ask`, with what you would do):
+is what step 5 fixes, and files missing in the copy of the speech models are uploaded with `bun
+scripts/model-copy.ts`. Everything else is the owner's call (`ask`, with what you would do):
 `site-media` as the latest release, a missing secret, GitHub's `main` with commits of its own, a
 tag already taken, a draft left over. Take the version it proposes. Sum the release up in a few
 lines, by what the owner and the users notice, grouped, not commit by commit.

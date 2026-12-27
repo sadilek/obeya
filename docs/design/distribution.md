@@ -178,6 +178,19 @@ code sits after the ELF's end), so the server goes into the AppImage after linux
 is packed again. `bun scripts/check-app.ts <program>` checks an installed app in its webview
 (canvas, microphone, video playback, browser button, second start, stop).
 
+### The copy of the speech models
+
+The models Obeya fixes to a revision (which, and when the copy is used: Voice → Speech recognition)
+also lie as assets at the GitHub release `models`, about 1.7 GB, a pre-release so that it never
+becomes the latest release. An asset's name holds the source repository, the full revision and the
+file's path (`<owner>--<repository>--<revision>--<path, its slashes as -->`), and nothing is ever
+deleted there: an Obeya already installed asks for the names it was built with. `bun
+scripts/model-copy.ts` uploads what is missing, each file checked first, and adds to the release's
+text who made it, its source and its licence (CC-BY-4.0 and Apache 2.0 ask for that). A release of
+Obeya does not go out while a pinned file is missing there (`scripts/release-status.ts`). `bun
+scripts/check-voice.ts --copy` installs the speech recognition and the German voice with Hugging Face
+cut off, and has them hear and speak.
+
 ### Builds
 
 `.github/workflows/build.yml` builds the app on GitHub's runners, each platform on its own (the

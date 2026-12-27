@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assetName, MODELS } from './model-copy';
 import { draft, expectedAssets, type Gh, nextVersion, report, SECRETS, status } from './release-status';
 
 // a repository with GitHub as a bare remote beside it; gh is a function that answers from a table
@@ -41,13 +42,19 @@ const version = (at: string, version: string): Step => ({ at, file: 'package.jso
 /** The last release. */
 const RELEASED: Step[] = [version('2026-10-08T10:00:00Z', '0.1.0'), { tag: 'v0.1.0' }];
 
+/** Obeya's copy of its models, whole. */
+const COPY = { prerelease: true, body: '', assets: MODELS.flatMap((m) => m.files.map((f) => ({ name: assetName(m, f.path), size: f.size, state: 'uploaded', digest: `sha256:${f.sha256}` }))) };
+/** What a copy without its first file, the vocabulary of Parakeet Ultra, stands in the way with. */
+const LACKS = "Obeya's copy lacks 1 of the files of Parakeet Ultra: `bun scripts/model-copy.ts` uploads them.";
+
 type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets?: { name: string; updated_at?: string }[] };
 
-function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywhere = [] as string[], rules = 'tag v*', ruleset = 'true', files = {} as Record<string, string> } = {}): Gh {
+function gh(releases: Release[], { latest = 'v0.1.0', secrets = SECRETS, everywhere = [] as string[], rules = 'tag v*', ruleset = 'true', files = {} as Record<string, string>, copy = COPY } = {}): Gh {
   return (args) => {
     const call = args.join(' ');
     if (call === 'api repos/{owner}/{repo}/releases') return JSON.stringify(releases.map((r) => ({ draft: false, prerelease: false, assets: [], ...r })));
     if (call === 'api repos/{owner}/{repo}/releases/latest --jq .tag_name') return latest;
+    if (call === 'api repos/{owner}/{repo}/releases/tags/models') return JSON.stringify(copy);
     if (call.startsWith('secret list --env signing')) return secrets.join('\n');
     if (call.startsWith('secret list')) return everywhere.join('\n');
     if (call.startsWith('api repos/{owner}/{repo}/environments/signing')) return rules;
@@ -132,6 +139,14 @@ test('a key any job can read, or an environment open to every branch, stands in 
     'No active tag ruleset keeps everyone but the admins from setting, moving or deleting tags v* (docs/release.md, The keys).',
     "Every job can read TAURI_SIGNING_PRIVATE_KEY: remove from the repository's secrets what the environment signing holds (docs/release.md, The keys).",
   ]);
+});
+
+test("a file missing in Obeya's copy of the models stands in the way, of the draft too", () => {
+  const dir = repo('uncopied', { shared: [...RELEASED, { at: '2026-10-09T10:00:00Z', file: 'src/a.ts', subject: 'A' }] });
+  const copy = { ...COPY, assets: COPY.assets.slice(1) };
+  expect(status(dir, gh([{ tag_name: 'v0.1.0' }, siteMedia()], { copy })).problems).toEqual([LACKS]);
+  const assets = expectedAssets().map((name) => ({ name }));
+  expect(draft('v0.2.0', gh([{ tag_name: 'v0.2.0', draft: true, assets }], { files: { 'latest.json': manifest('0.2.0') }, copy })).problems).toEqual([LACKS]);
 });
 
 test('without gh it says that GitHub could not be read', () => {

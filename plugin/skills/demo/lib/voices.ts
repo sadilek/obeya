@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import PINNED from '../../../lib/pinned_models.json' with { type: 'json' };
 import { isMain } from '../../../lib/process.ts';
 import { lib } from './here.ts';
 import { type DemoSettings, demoSettingsHere, expandHome, type NarrationLanguage, obeyaHome, referenceOf, SERVICES } from './settings.ts';
@@ -54,16 +55,10 @@ const KOKORO_PACKAGES = [
 /**
  * Kokoro in German, for the conversation mode (`converseServe`): a fine-tune on espeak-ng's phonemes
  * of a single speaker, exported to ONNX with its voice in a NumPy archive and without Kokoro's
- * tokenizer, whose phoneme signs it keeps (`KOKORO_MODEL`'s is read instead). Pinned to the revision
- * it was tried with.
+ * tokenizer, whose phoneme signs it keeps (Kokoro's own is read instead). Both are pinned, and there
+ * is a copy of them for when Hugging Face has them no more (`plugin/lib/pinned_models.py`).
  */
-const KOKORO_GERMAN = {
-  repo: 'Godelaune/Kokoro-82M-ONNX-German-Martin',
-  revision: 'a1cba7fbf0e72fbae38f0a3a48ce0dc8e6077804',
-  file: 'kokoro-martin.onnx',
-  voices: 'voices-martin.npz',
-  voice: 'martin',
-};
+const KOKORO_GERMAN = { model: 'martin', tokenizer: 'kokoroTokenizer', file: 'kokoro-martin.onnx', voices: 'voices-martin.npz', voice: 'martin' } as const;
 /** Qwen3-TTS: a stock speaker from the CustomVoice model, or a clone of a clip with the Base model. */
 export const QWEN3_SPEAKER = 'ryan';
 /**
@@ -185,6 +180,12 @@ export function hfFilesPresent(repo: string, files: string[], revision?: string)
   );
 }
 
+/** Whether a model Obeya fixes to a revision is in the Hugging Face cache, whole. */
+export function pinnedPresent(name: keyof typeof PINNED.models) {
+  const { repo, revision, files } = PINNED.models[name];
+  return hfFilesPresent(repo, files.map((f) => f.path), revision);
+}
+
 /** Whether a model is in the Hugging Face cache: its config and its weights (safetensors, or CTranslate2's `model.bin`). */
 export function hfModelPresent(repo: string) {
   return snapshots(repo).some((snap) => {
@@ -234,9 +235,9 @@ function pythonEnv(dir: string, packages: string[], label: string, mb: number): 
 
 /** Downloads a model into the Hugging Face cache with a voice's Python: all of it, or the files matching `files`. */
 const hfDownload =
-  (python: string, repo: string, files?: string[], revision?: string): Component['install'] =>
+  (python: string, repo: string, files?: string[]): Component['install'] =>
   (log) =>
-    exec(python, ['-c', `from huggingface_hub import snapshot_download; snapshot_download(${JSON.stringify(repo)}${files ? `, allow_patterns=${JSON.stringify(files)}` : ''}${revision ? `, revision=${JSON.stringify(revision)}` : ''})`], log);
+    exec(python, ['-c', `from huggingface_hub import snapshot_download; snapshot_download(${JSON.stringify(repo)}${files ? `, allow_patterns=${JSON.stringify(files)}` : ''})`], log);
 
 async function download(url: string, file: string, log: (line: string) => void) {
   log(`downloading ${url}`);
@@ -268,18 +269,14 @@ const kokoroEnv = (home: string) => pythonEnv(voiceDir('kokoro', home), KOKORO_P
 /** What the voice of the conversation mode needs installed for `language`: Kokoro, in either. */
 export function converseVoice(language: NarrationLanguage, home = obeyaHome()): Component[] {
   if (language === 'en') return components({ language, voice: 'kokoro' }, home);
-  const { repo, revision, file, voices } = KOKORO_GERMAN;
-  const python = voicePython('kokoro', home);
+  const parts = [KOKORO_GERMAN.model, KOKORO_GERMAN.tokenizer];
   return [
     kokoroEnv(home),
     {
-      label: PART_WORDS[language].model(repo),
+      label: PART_WORDS[language].model(PINNED.models[KOKORO_GERMAN.model].repo),
       mb: 330,
-      installed: () => hfFilesPresent(repo, [file, voices], revision) && hfFilesPresent(KOKORO_MODEL.repo, ['tokenizer.json']),
-      install: async (log) => {
-        await hfDownload(python, repo, [file, voices], revision)(log);
-        await hfDownload(python, KOKORO_MODEL.repo, ['tokenizer.json'])(log);
-      },
+      installed: () => parts.every(pinnedPresent),
+      install: (log) => exec(voicePython('kokoro', home), [lib('..', '..', '..', 'lib', 'pinned_models.py'), ...parts], log),
     },
   ];
 }
@@ -289,8 +286,9 @@ export function converseServe(language: NarrationLanguage, home = obeyaHome(), t
   const head = [voicePython('kokoro', home), '-W', 'ignore', lib('kokoro.py')];
   const tail = ['--language', language, '--serve', ...(threads ? ['--threads', String(threads)] : [])];
   if (language === 'en') return [...head, '--model', KOKORO_MODEL.repo, '--file', KOKORO_MODEL.file, '--voice', KOKORO_VOICE, ...tail];
-  const { repo, revision, file, voices, voice } = KOKORO_GERMAN;
-  return [...head, '--model', repo, '--revision', revision, '--file', file, '--voices', voices, '--voice', voice, '--tokenizer', KOKORO_MODEL.repo, ...tail];
+  const { file, voices, voice } = KOKORO_GERMAN;
+  const [model, tokenizer] = [PINNED.models[KOKORO_GERMAN.model], PINNED.models[KOKORO_GERMAN.tokenizer]];
+  return [...head, '--model', model.repo, '--revision', model.revision, '--file', file, '--voices', voices, '--voice', voice, '--tokenizer', tokenizer.repo, '--tokenizer-revision', tokenizer.revision, ...tail];
 }
 
 /** What the voice of these settings needs installed; empty for a voice that needs nothing from Obeya. */

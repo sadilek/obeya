@@ -87,11 +87,22 @@ with the card titles in mind) and does not loop or invent phrases on silence. A 
 minute is heard in parts of at most 60 s, each cut at the quietest moment of its last 20 s: Parakeet's
 memory grows with the length it attends to (1.8 GB for 57 s).
 
-The model is fixed to one revision of its Hugging Face repository (`plugin/lib/parakeet.json`), the
+The model is fixed to one revision of its Hugging Face repository (`plugin/lib/pinned_models.json`), the
 same on every machine. A conversion changes under the same name, and with it how well it hears: with
 v3 unfixed, how many words a machine misheard depended on the day it had downloaded it (7.2 % wrong
 in German with the file of August 2025, 5.4 % with that of 2026-12-17, which on processors without VNNI
 got 99.7 % wrong). A new revision is measured first, on processors with and without VNNI, then named.
+
+What is fixed to a revision hangs on one stranger's account, which may delete it or rewrite its
+history (v3's revision of October 2026 was gone in December, the same bytes under another one). So
+Obeya keeps a copy of these files on GitHub (see Distribution → The copy of the speech models): this
+model, the v3 that hears the Qwen3 voice back, and the conversation mode's German voice with its
+tokenizer. Each file is asked of Hugging Face first, and on any failure there comes from the copy,
+without a question and to the same place in the Hugging Face cache, so whatever reads it notices no
+difference. A file of the copy is checked by size and SHA-256 before it takes that place; a download
+that breaks off goes on where it was. Hugging Face has 10 s to say that it has a file: its own
+library tries for 393 s where nothing answers. Only when both fail does the owner see a message, which
+names both reasons. The English Kokoro voice and Piper are fixed to no revision and have no copy.
 
 A machine that heard with v3 before goes on with whatever file of it is there while Ultra downloads in
 the background, and Ultra takes over between two recordings. A download that fails is tried again
@@ -726,7 +737,7 @@ in text are written, in the card's conversation, the Coordinator's sheet and the
 The conversation mode speaks with Kokoro on ONNX Runtime, without PyTorch, whatever the demo
 settings name: that voice may cost money by the sentence, or take seconds for one. English is
 Kokoro's `af_heart`, German a fine-tune of Kokoro on a single male speaker (Martin, pinned to a
-revision of its model), which keeps Kokoro's phoneme signs but publishes its voice as a NumPy archive
+revision of its model and copied, see Speech recognition), which keeps Kokoro's phoneme signs but publishes its voice as a NumPy archive
 and no tokenizer of its own: Kokoro's is read. Obeya speaks the owner's language: the one of their
 most recent words that tell one (by their most common words, as for a card's task), counting their
 words to Obeya on the canvas before the conversation too, typed or spoken, so that a conversation
@@ -813,6 +824,11 @@ of its words, which the caption's pointer follows. Demo narration is separate (s
   staying with v3; other conversions of Ultra (Masterx's rounds whole tables on one scale: 21.6 %
   wrong in German with noise); transcribe.cpp with its GGUF files (another program on every platform
   for the same accuracy); a setting to choose between v3 and Ultra (too small a difference for one).
+- **Obeya's own copy of the pinned models, at a GitHub release of its own** (owner, 2026-12-27), for
+  when Hugging Face does not deliver them. Rejected: an account of Obeya's at Hugging Face (does not
+  help when Hugging Face is down or blocked, and is one more account to look after); no copy, and a
+  release that points elsewhere once a model is gone (until then setup fails on every new machine, and
+  a replacement has to be measured first).
 - **Whisper hears the spoken language, not the interface's** (2026-10-08): told to expect English it
   translated German into broken English, and long dictations ended in "not understood".
 - **Python sidecars come through uv on first use**, for voice and demos, app and checkout alike

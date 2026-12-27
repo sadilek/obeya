@@ -4,11 +4,14 @@
 // `tts.py --sample`, as the settings' sample does. A clip counts when it is a 16-bit WAV of a few
 // seconds that is not silence. Runs on macOS, Linux and Windows; needs uv and ffmpeg.
 //
-//   bun scripts/check-voice.ts [<voice>:<language> …] [--keep]
+//   bun scripts/check-voice.ts [<voice>:<language> …] [--copy] [--keep]
 //
 // Without arguments: Kokoro in English and Piper in German (umlauts on stdin), and the voice of the
 // conversation mode in both languages (`converse:de` names it), which is installed and speaks through
-// the process Obeya keeps for it. Prints one line per check; exits 1 when one failed. --keep leaves
+// the process Obeya keeps for it. `hear` installs the speech recognition of voice in, which hears the
+// sentence the settings measure it with. `--copy` cuts Hugging Face off, so that what is pinned comes
+// from Obeya's own copy (plugin/lib/pinned_models.py): the recognition and the conversation mode's
+// German voice, without other arguments. Prints one line per check; exits 1 when one failed. --keep leaves
 // the scratch directory.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,18 +21,22 @@ import type { DemoSettings } from '../plugin/skills/demo/lib/settings.ts';
 import { installState, installVoice, sample } from '../plugin/skills/demo/lib/voices.ts';
 import type { Language } from '../src/core/locale';
 import { KokoroSpeaker } from '../src/server/converse-voice';
+import { resource } from '../src/server/resources';
+import { LocalTranscriber } from '../src/server/voice';
+import { CHECK_CLIP } from '../src/server/voice-setup';
 import { check, expect, finish } from './check-harness';
 import { script } from './common';
 
-const { values: options, positionals: wanted } = script('check-voice').args({ keep: { type: 'boolean' } });
-const all = (wanted.length ? wanted : ['kokoro:en', 'piper:de', 'converse:en', 'converse:de']).map((v) => v.split(':') as [string, Language]);
-const voices = all.flatMap(([voice, language]) => (voice === 'converse' ? [] : [{ voice, language } as DemoSettings]));
+const { values: options, positionals: wanted } = script('check-voice').args({ copy: { type: 'boolean' }, keep: { type: 'boolean' } });
+const all = (wanted.length ? wanted : options.copy ? ['hear', 'converse:de'] : ['kokoro:en', 'piper:de', 'converse:en', 'converse:de']).map((v) => v.split(':') as [string, Language]);
+const voices = all.flatMap(([voice, language]) => (voice === 'converse' || (voice as string) === 'hear' ? [] : [{ voice, language } as DemoSettings]));
 const conversing = all.flatMap(([voice, language]) => (voice === 'converse' ? [language] : []));
 
 const dir = mkdtempSync(join(tmpdir(), 'obeya-check-voice-'));
 const home = join(dir, 'home');
 process.env.HF_HOME = join(dir, 'hf');
 delete process.env.HF_HUB_CACHE;
+if (options.copy) process.env.HF_ENDPOINT = 'http://127.0.0.1:9';
 // the voice of the scratch home, not one a running Obeya holds
 delete process.env.OBEYA_URL;
 
@@ -100,6 +107,21 @@ for (const language of conversing)
     return `ready after ${((loaded - at) / 1000).toFixed(1)} s, ${wav.seconds.toFixed(1)} s of speech in ${((spoke - loaded) / 1000).toFixed(1)} s, RMS ${wav.rms.toFixed(3)}`;
   });
 speaker.stop();
+
+if (all.some(([what]) => what === 'hear'))
+  await check('speech recognition: installs, and hears', async () => {
+    const ear = new LocalTranscriber('parakeet');
+    try {
+      const at = performance.now();
+      await ear.fetch();
+      const loaded = performance.now();
+      const { text } = await ear.transcribe(resource('voice', CHECK_CLIP.file), '');
+      expect(/Export/.test(text) && /fertig/.test(text), `heard "${text}"`);
+      return `ready after ${((loaded - at) / 1000).toFixed(1)} s, heard in ${((performance.now() - loaded) / 1000).toFixed(1)} s: ${text}`;
+    } finally {
+      ear.stop();
+    }
+  });
 
 if (options.keep) console.log(`scratch: ${dir}`);
 else rmSync(dir, { recursive: true, force: true });

@@ -4,11 +4,13 @@
 //   bun scripts/release-status.ts
 //       the last version tag and the commits since then that change what runs, the version to
 //       propose, how far GitHub's main is behind, whether `site-media` is still a pre-release and not
-//       the latest release, when the site's video went up next to the last commit to the UI, and
+//       the latest release, when the site's video went up next to the last commit to the UI,
+//       whether Obeya's copy of the speech models holds every file it pins (scripts/model-copy.ts), and
 //       whether the keys the build workflow signs with are there, and only where signing jobs read them.
 //   bun scripts/release-status.ts draft <tag>
 //       what the build workflow's draft release for <tag> holds: every installer, update and
-//       signature (of updates and of the Windows and Linux packages), SHA256SUMS, and a latest.json of the tag's version that names every platform.
+//       signature (of updates and of the Windows and Linux packages), SHA256SUMS, and a latest.json of the tag's version that names every platform;
+//       and once more the copy of the models, as another one may have landed meanwhile.
 //
 // It reads `main` and asks GitHub about the checkout's origin as the account that owns it (with
 // the token of its gh login, without switching the account gh has active), through
@@ -20,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './common';
 import { CHECKOUT, ghEnv } from './gh';
+import { copyProblems, readCopy } from './model-copy';
 import { RUNS, type Latest } from './release';
 import { toSign } from './sign-packages';
 import { TARGETS } from './targets';
@@ -138,6 +141,7 @@ export function status(cwd: string, gh: Gh): Status {
     if (!site.prerelease) problems.push('site-media is not a pre-release: tick "Set as a pre-release" on it, else it can become the latest release.');
     if (siteMedia!.latest) problems.push('site-media is the latest release: the download links would find no installers there. Mark the last version as the latest.');
   }
+  if (list) problems.push(...copyProblems(readCopy(gh), latest));
   if (drafts.length) problems.push(`Drafts left over: ${drafts.join(', ')}.`);
 
   const ui = commits(git(cwd, 'log', '-1', '--format=%h%x09%cI%x09%s', MAIN, '--', UI))[0];
@@ -206,6 +210,7 @@ export function draft(tag: string, gh: Gh): { problems: string[]; notes: string;
   const release = releases(gh)?.find((r) => r.tag_name === tag);
   if (!release) return { problems: [`No release ${tag} (yet): has the build run finished?`], notes: '' };
   if (!release.draft) problems.push(`${tag} is published already, not a draft.`);
+  problems.push(...copyProblems(readCopy(gh), null));
   const have = release.assets.map((a) => a.name);
   const missing = expectedAssets().filter((n) => !have.includes(n));
   if (missing.length) problems.push(`Missing: ${missing.join(', ')}.`);

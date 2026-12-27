@@ -279,15 +279,15 @@ test.skipIf(!Bun.which('uv'))('Parakeet v3 hears until Ultra is fetched, also af
     const fakes = join(dir, 'fakes');
     mkdirSync(join(fakes, 'huggingface_hub'), { recursive: true });
     writeFileSync(join(fakes, 'huggingface_hub', 'constants.py'), `HF_HUB_CACHE = ${JSON.stringify(hub)}\n`);
+    writeFileSync(join(fakes, 'huggingface_hub', 'utils.py'), 'from contextlib import nullcontext as WeakFileLock\n');
     writeFileSync(
       join(fakes, 'huggingface_hub', '__init__.py'),
       `
 import os
 from .constants import HF_HUB_CACHE
 def place(repo, file, revision): return os.path.join(HF_HUB_CACHE, "models--" + repo.replace("/", "--"), "snapshots", revision, file)
-def try_to_load_from_cache(repo, file, revision):
-    path = place(repo, file, revision)
-    return path if os.path.exists(path) else None
+def hf_hub_url(repo, file, revision): return file
+def get_hf_file_metadata(url, timeout): pass
 def hf_hub_download(repo, file, revision):
     if not os.path.exists(${JSON.stringify(join(dir, 'go'))}): raise ConnectionError("no network")
     path = place(repo, file, revision)
@@ -312,7 +312,8 @@ def load_model(name, path, quantization, sess_options, providers):
     for (let at = 44; at < speech.length; at += 2) speech.writeInt16LE(Math.round(8000 * Math.sin(at / 5)), at);
     writeFileSync(join(dir, 'speech.wav'), speech);
     const python = ['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py')];
-    const ear = () => new LocalTranscriber('parakeet', python, { PYTHONPATH: fakes });
+    // no copy of Obeya's either
+    const ear = () => new LocalTranscriber('parakeet', python, { PYTHONPATH: fakes, OBEYA_MODEL_COPY: 'http://127.0.0.1:9' });
     const updating = ear();
     let told = 0;
     updating.onCurrent(() => void told++);
@@ -326,7 +327,8 @@ def load_model(name, path, quantization, sess_options, providers):
       expect(await updating.fetch().catch((e: Error) => e.message)).toContain('no network');
       expect(await said(updating)).toBe('v3');
       writeFileSync(join(dir, 'go'), '');
-      await updating.fetch();
+      // the first may hear of a try that began before the network was back, and has the next one start at once
+      await updating.fetch().catch(() => updating.fetch());
       expect(updating.current).toBe(true);
       expect(told).toBe(1);
       expect(await said(updating)).toBe('Ultra');
@@ -348,6 +350,16 @@ def load_model(name, path, quantization, sess_options, providers):
       expect(await said(next)).toBe('Ultra');
     } finally {
       next.stop();
+    }
+    // a machine without any model and no source to fetch one from: it says so, to "Install" and to a recording alike
+    rmSync(hub, { recursive: true });
+    const none = ear();
+    const why = /^Parakeet Ultra could not be downloaded, neither from Hugging Face \(no network\) nor from Obeya's copy on GitHub \(.+\)$/;
+    try {
+      expect(await none.fetch().catch((e: Error) => e.message)).toMatch(why);
+      expect(await said(none).catch((e: Error) => e.message)).toMatch(why);
+    } finally {
+      none.stop();
     }
   } finally {
     await removeDir(dir);

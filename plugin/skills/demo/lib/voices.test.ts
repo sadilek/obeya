@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { converseServe, installState, KOKORO_MODEL, onMlx, qwen3Serve, voiceSpec } from './voices.ts';
+import PINNED from '../../../lib/pinned_models.json';
+import { converseServe, converseVoice, installState, KOKORO_MODEL, onMlx, qwen3Serve, voiceSpec } from './voices.ts';
 
 let home: string;
 let hub: string;
@@ -137,6 +138,29 @@ describe('voices', () => {
     for (const voice of ['say', 'command', 'http', 'gemini', 'openai', 'elevenlabs', 'azure'] as const) {
       expect(installState({ language: 'de', voice }, home).installed).toBe(true);
     }
+  });
+
+  test('the German voice of the conversation is there once its pinned files are, the tokenizer of the English one among them', () => {
+    const model = () => converseVoice('de', home)[1]!.installed();
+    const put = ({ repo, revision, files }: { repo: string; revision: string; files: { path: string }[] }) => {
+      const snap = join(hub, `models--${repo.replace('/', '--')}`, 'snapshots', revision);
+      mkdirSync(snap, { recursive: true });
+      for (const f of files) writeFileSync(join(snap, f.path), '');
+    };
+    const { martin, kokoroTokenizer } = PINNED.models;
+    put(martin);
+    put({ ...kokoroTokenizer, revision: 'another' });
+    expect(model()).toBe(false);
+    put(kokoroTokenizer);
+    expect(model()).toBe(true);
+    // it is started with what was installed, and names only files that are
+    const serve = converseServe('de', home);
+    const after = (flag: string) => serve[serve.indexOf(flag) + 1]!;
+    expect([after('--model'), after('--revision')]).toEqual([martin.repo, martin.revision]);
+    expect([after('--tokenizer'), after('--tokenizer-revision')]).toEqual([kokoroTokenizer.repo, kokoroTokenizer.revision]);
+    expect(martin.files.map((f) => f.path).sort()).toEqual([after('--file'), after('--voices')].sort());
+    // the tokenizer alone is not the English voice
+    expect(installState({ language: 'en', voice: 'kokoro' }, home).missing).toContain(`Model ${KOKORO_MODEL.repo}`);
   });
 
   test('converseServe passes --threads only when a thread cap is requested', () => {

@@ -1,5 +1,6 @@
 """The two Parakeet models that hear for Obeya, on the CPU through onnx-asr, as int8 ONNX. Which files
-they are stands in `parakeet.json`, where Obeya's server reads what "Install" has to fetch.
+they are stands in `pinned_models.json`, where Obeya's server reads what "Install" has to fetch;
+`pinned_models.py` fetches them.
 
 `ultra` hears the owner (`voice/transcribe_sidecar.py`): Parakeet Ultra, Moondream's further training
 of NVIDIA's Parakeet TDT 0.6B v3, converted by Olicorne. `v3` hears the Qwen3 voice's own sentences
@@ -11,7 +12,7 @@ are CC-BY-4.0.
 Each is fixed to a revision, since a conversion changes under the same name, and with it how well it
 hears: v3's was made anew several times in two weeks, and the one of 2026-12-17 gives garbage on
 processors without VNNI. A new revision is measured first (word errors and time, on processors with
-and without VNNI), then named in `parakeet.json`.
+and without VNNI), then named in `pinned_models.json`.
 
 Until the model asked for is there, whatever v3 the Hugging Face cache holds hears in its place: the
 model is fetched beside it, in the background, and takes over between two recordings. A download that
@@ -22,13 +23,13 @@ stay, as other programs may use them from the same cache.
 from __future__ import annotations
 
 import glob
-import json
 import os
 import shutil
 import sys
 import threading
 
-MODELS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "parakeet.json"), encoding="utf-8"))
+from pinned_models import MODELS, Unavailable, fetch as fetch_pinned, place
+
 #: What onnx-asr calls this kind of model; Ultra has v3's layout.
 KIND = "nemo-parakeet-tdt-0.6b-v3"
 RETRY_SECONDS = 15 * 60
@@ -36,17 +37,12 @@ SAMPLE_RATE = 16000
 
 
 def pinned(model: dict, fetch: bool) -> str | None:
-    """The directory with the files of a model of `parakeet.json`; None where one is missing and `fetch` is off."""
-    from huggingface_hub import hf_hub_download, try_to_load_from_cache
-
-    repo, revision = model["repo"], model["revision"]
+    """The directory with the files of a pinned model; None where one is missing and `fetch` is off."""
     if fetch:
-        # one file at a time, the large one last: what is there already is not asked for again
-        paths = [hf_hub_download(repo, file, revision=revision) for file in model["files"]]
-    else:
-        paths = [try_to_load_from_cache(repo, file, revision=revision) for file in model["files"]]
-        if not all(isinstance(path, str) for path in paths):
-            return None
+        fetch_pinned(model)
+    paths = [place(model, file["path"]) for file in model["files"]]
+    if not all(os.path.isfile(path) for path in paths):
+        return None
     # onnx-asr wants all of them in one directory, and the repository of Ultra keeps the two small ones above
     directory = os.path.dirname(paths[-1])
     for path in paths:
@@ -64,8 +60,8 @@ def any_v3() -> str | None:
 
     v3 = MODELS["v3"]
     snapshots = glob.glob(os.path.join(glob.escape(HF_HUB_CACHE), f"models--{v3['repo'].replace('/', '--')}", "snapshots", "*"))
-    whole = [s for s in snapshots if all(os.path.exists(os.path.join(s, file)) for file in v3["files"])]
-    return max(whole, key=lambda s: (os.path.basename(s) == v3["revision"], os.path.getmtime(os.path.join(s, v3["files"][-1]))), default=None)
+    whole = [s for s in snapshots if all(os.path.exists(os.path.join(s, file["path"])) for file in v3["files"])]
+    return max(whole, key=lambda s: (os.path.basename(s) == v3["revision"], os.path.getmtime(os.path.join(s, v3["files"][-1]["path"]))), default=None)
 
 
 class Parakeet:
@@ -131,4 +127,4 @@ class Parakeet:
 
 
 def why(failed: Exception) -> str:
-    return f"{type(failed).__name__}: {failed}"[:400]
+    return (str(failed) if isinstance(failed, Unavailable) else f"{type(failed).__name__}: {failed}")[:400]
