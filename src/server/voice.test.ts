@@ -321,8 +321,9 @@ def load_model(name, path, quantization, sess_options, providers):
       await updating.prepare();
       expect(updating.current).toBe(false);
       expect(await said(updating)).toBe('v3');
-      // asked for by "Install" without a network: it says why, and v3 hears on
-      await expect(updating.fetch()).rejects.toThrow('no network');
+      // asked for by "Install" without a network: it says why, and v3 hears on. Caught by hand: under
+      // `expect(…).rejects` Bun on Windows reads nothing more of the sidecar's output, and waits for ever
+      expect(await updating.fetch().catch((e: Error) => e.message)).toContain('no network');
       expect(await said(updating)).toBe('v3');
       writeFileSync(join(dir, 'go'), '');
       await updating.fetch();
