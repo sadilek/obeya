@@ -115,6 +115,7 @@ export function fileForge(path: string): Forge {
         comments: p.comments ?? [],
         author: p.author,
         viewer: f.viewer,
+        mayMerge: !p.base,
         ...(p.mergeCommit ? { mergeCommit: p.mergeCommit } : {}),
       };
     },
@@ -192,6 +193,7 @@ export function fileForge(path: string): Forge {
       const f = read();
       const p = pr(f, url);
       if ((await headOf(f, p)) !== head) throw new Error('Head branch was modified. Review and try the merge again.');
+      if (p.base) throw new Error(`${f.viewer} does not have the correct permissions to execute \`MergePullRequest\``);
       if ((p.state ?? 'OPEN') !== 'OPEN') throw new Error('Pull request is not open');
       if ((await mergeableOf(f, p, head)) === 'CONFLICTING') throw new Error(`Pull request #${p.number} is not mergeable: the merge commit cannot be cleanly created.`);
       await gitAsync(f.repo, 'merge', '--squash', '--quiet', head);

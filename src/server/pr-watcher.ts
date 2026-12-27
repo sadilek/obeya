@@ -417,8 +417,8 @@ export class PrWatcher {
     }
     // a push the reviewer has not seen, and nobody asked for another look: the worker asks, once per
     // commit, and only while it has nothing else in hand
-    // the original's maintainers review when they do: nobody is nudged
-    if (!told && !pr.upstream && !pr.maintainers && !this.workers.busyCards().includes(cardId) && reviewStale(s, noise) && lastAsked(s, noise) < s.changedAt! && pr.staleHead !== s.head) {
+    // its maintainers review when they do: nobody is nudged
+    if (!told && !theirs(pr, s) && !this.workers.busyCards().includes(cardId) && reviewStale(s, noise) && lastAsked(s, noise) < s.changedAt! && pr.staleHead !== s.head) {
       next.staleHead = s.head;
       told = true;
       this.workers.prEvent(
@@ -438,8 +438,7 @@ export class PrWatcher {
     // ready only while the worker has nothing in hand: what it was told may still change the PR
     const busy = told || this.workers.busyCards().includes(cardId);
     const waits: PrWait[] = [...waitsOf(s, noise), ...(busy ? (['agent'] as const) : [])];
-    // a fork's pull request to the original, or one in a repository the owner's account may not merge in: its maintainers merge it, never Obeya, and it needs the owner for nothing
-    if (pr.upstream || pr.maintainers) {
+    if (theirs(pr, s)) {
       // a review the maintainers owe is theirs, as is the merge
       const blocking = waits.filter((w) => w !== 'review' && w !== 'answer');
       next.waits = blocking.length ? blocking : ['maintainer'];
@@ -557,6 +556,14 @@ export class PrWatcher {
     if (row.pr !== JSON.stringify(next)) this.board.work(cardId, { pr: toJson(next) });
   }
 }
+
+/**
+ * Whether a pull request is its maintainers' to merge: a fork's to the original, or one in a
+ * repository the owner's account may not merge in, however the card came to it. Obeya never tries,
+ * and it needs the owner for nothing. The permission is read with each status, so it holds for a
+ * pull request already on a card, and one granted or taken away later counts from the next round.
+ */
+const theirs = (pr: PrState, s: PrStatus) => !!pr.upstream || !!pr.maintainers || s.mayMerge === false;
 
 /** A pull request as the card's log names it: its number, after its repository where that is another than the card's. */
 export const prLabel = (pr: Pick<PrState, 'number' | 'repo'>) => `${pr.repo ? `${pr.repo.split('/').pop()} ` : ''}#${pr.number}`;

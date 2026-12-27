@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { needsYou } from '../core/card';
 import { drawnWaits } from '../core/queue';
 import { generic } from '../adapters/generic';
 import type { RepoAdapter } from '../adapters/types';
@@ -255,6 +256,32 @@ describe('a pull request in another repository, reported after the work landed o
     expect(board.item(id)!.revocable).toBeUndefined();
     session.emit({ type: 'idle' });
     expect(session.closed).toBe(true);
+  });
+
+  test('in a repository the owner’s account may not merge in, its maintainers merge it: Obeya never tries, and the card does not need the owner', async () => {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: UPSTREAM });
+    session.emit({ type: 'idle' });
+    // as an Obeya that tried the merge left the card
+    board.work(id, { pr: JSON.stringify({ ...pr(id), readyHead: 'abc1234', mergeError: 'no permission to merge' }) });
+    expect(needsYou(board.item(id)!)).toBe(true);
+    // reviewed before its newest commit: a new review is the maintainers' affair too
+    status = { ...status, mayMerge: false, changedAt: '2026-11-13T11:00:00Z', comments: [{ id: 'r1', author: 'boris', body: 'Looks good', at: '2026-11-13T10:00:00Z', verdict: 'approved' }] };
+    await watcher.poll();
+    session.emit({ type: 'idle' });
+    const told = session.inbox.length;
+    await watcher.poll();
+    expect(merges).toEqual([]);
+    expect(session.inbox.length).toBe(told);
+    expect(board.item(id)!.pr).toMatchObject({ waits: ['maintainer'] });
+    expect(board.item(id)!.pr!.ready).toBeUndefined();
+    expect(board.item(id)!.pr!.mergeError).toBeUndefined();
+    expect(needsYou(board.item(id)!)).toBe(false);
+    // given the right to merge there, Obeya merges it as any
+    status = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: 'abc1234', author: 'owner', mayMerge: true, checks: [], comments: [] };
+    await watcher.poll();
+    expect(merges).toEqual(['abc1234']);
+    expect(state(id)).toBe('live');
   });
 
   test('closed without a merge, kept on main alone: the card is live, and its approval can be taken back by a revert again', async () => {

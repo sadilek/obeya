@@ -1170,7 +1170,7 @@ const de = {
               review: 'ein Review des neuesten Commits',
               answer: 'die Antwort des Reviewers auf die Bitte um ein neues Review',
               agent: 'den Agenten, der gerade daran arbeitet',
-              maintainer: 'Review und Merge durch die Maintainer des Originals',
+              maintainer: 'Review und Merge durch die Maintainer des Repositorys',
             })[w],
         )
         .join(', ')}.`,
@@ -3795,7 +3795,7 @@ const en: Strings = {
               review: 'a review of the newest commit',
               answer: 'the reviewer’s answer to the request for another review',
               agent: 'the agent, who is at work on it',
-              maintainer: 'the review and merge by the original’s maintainers',
+              maintainer: 'the review and merge by the repository’s maintainers',
             })[w],
         )
         .join(', ')}.`,

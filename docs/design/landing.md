@@ -184,7 +184,11 @@ Obeya then merges it itself (the repository's allowed method, squash first, pinn
 head so a later push is never merged unchecked) and the card is `live`. It does not when the
 reviewer's latest confidence is below 4/5 (Greptile's "Confidence Score"): the card needs the owner
 ("Review only 3/5"). A refused merge (branch protection) shows why and needs the owner; Obeya retries
-each round. With `autoMerge: false` ("Merge automatically") the team merges on the forge: the card
+each round. In a repository the owner's account may not push to (someone else's project that a fix
+went to, say, reported with `pr_opened` or named at the handover), its maintainers review and merge:
+Obeya never tries, nudges nobody for a review, and the card does not need the owner while it waits
+("PR #82 · waits for maintainers"). The permission comes with each round's look at the PR, so one
+granted later counts from then on; where the forge does not say, Obeya tries the merge. With `autoMerge: false` ("Merge automatically") the team merges on the forge: the card
 needs the owner and says Obeya does not merge here, the worker hears so on approval, and the merge
 makes it `live`; the setting is read each round, so a change applies to open PRs too. Anything new
 for the worker takes readiness back.

@@ -207,6 +207,7 @@ test('gh output becomes a PR status', async () => {
       return JSON.stringify({
         data: {
           repository: {
+            viewerPermission: 'READ',
             pullRequest: {
               reviewThreads: { nodes: [{ isResolved: true, comments: { nodes: [{ databaseId: 7 }] } }] },
               comments: { nodes: [{ id: 'IC_1', updatedAt: '2026-10-02T08:09:00Z' }] },
@@ -236,6 +237,8 @@ test('gh output becomes a PR status', async () => {
     head: 'abc',
     changedAt: '2026-10-02T07:58:00Z',
     author: 'owner',
+    // an account that may only read the repository cannot merge there
+    mayMerge: false,
     checks: [
       { name: 'build', state: 'failure', url: 'https://ci/1' },
       { name: 'test', state: 'pending' },

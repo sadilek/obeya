@@ -54,6 +54,8 @@ export interface PrStatus {
   author: string;
   /** The account Obeya acts as on the forge (the owner's), where the forge says: on a review card, comments of its own. */
   viewer?: string;
+  /** Whether that account may merge the PR (it may push to its repository); absent where the forge does not say. */
+  mayMerge?: boolean;
   /** Once merged: the commit the merge put on the base branch. */
   mergeCommit?: string;
   /**
@@ -526,7 +528,7 @@ export const makeGhForge = (
           '-F',
           `number=${ref.number}`,
           '-f',
-          'query=query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { databaseId } } } } comments(last: 100) { nodes { id updatedAt } } commits(last: 30) { nodes { commit { committedDate parents { totalCount } } } } } } }',
+          'query=query($owner: String!, $repo: String!, $number: Int!) { viewer { login } repository(owner: $owner, name: $repo) { viewerPermission pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { databaseId } } } } comments(last: 100) { nodes { id updatedAt } } commits(last: 30) { nodes { commit { committedDate parents { totalCount } } } } } } }',
         ),
       ]);
       const s = ghStatus(pr, inline, threads);
@@ -706,6 +708,7 @@ function ghStatus(prOut: string, inlineOut: string, threadsOut: string): PrStatu
     data?: {
       viewer?: { login: string };
       repository?: {
+        viewerPermission?: string | null;
         pullRequest?: {
           reviewThreads?: { nodes: { isResolved: boolean; comments: { nodes: { databaseId: number }[] } }[] };
           comments?: { nodes: { id: string; updatedAt: string }[] };
@@ -730,6 +733,7 @@ function ghStatus(prOut: string, inlineOut: string, threadsOut: string): PrStatu
         : 'failure';
     return { name, state, ...((c.detailsUrl ?? c.targetUrl) ? { url: c.detailsUrl ?? c.targetUrl } : {}) };
   });
+  const permission = threads.data?.repository?.viewerPermission;
   return {
     state: pr.state,
     mergeable: pr.mergeable,
@@ -738,6 +742,7 @@ function ghStatus(prOut: string, inlineOut: string, threadsOut: string): PrStatu
     ...(changedAt ? { changedAt } : {}),
     author: pr.author.login,
     ...(threads.data?.viewer?.login ? { viewer: threads.data.viewer.login } : {}),
+    ...(permission ? { mayMerge: ['ADMIN', 'MAINTAIN', 'WRITE'].includes(permission) } : {}),
     ...(pr.state === 'MERGED' && pr.mergeCommit?.oid ? { mergeCommit: pr.mergeCommit.oid } : {}),
     checks,
     comments: [

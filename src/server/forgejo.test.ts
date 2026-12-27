@@ -97,6 +97,22 @@ test('Forgejo’s answers become a PR status: checks, conversation, reviews and 
   ]);
 });
 
+test('whether the owner’s account may merge a PR on Forgejo is its permission on the PR’s repository', async () => {
+  const mayMerge = async (repo: object | undefined) =>
+    (
+      await server({
+        'GET repos/acme/app/pulls/12': { ...pr, base: { ref: 'main', ...(repo ? { repo } : {}) } },
+        'GET repos/acme/app/pulls/12/reviews': [],
+        'GET repos/acme/app/issues/12/comments': [],
+        'GET repos/acme/app/pulls/12/commits': [],
+        'GET repos/acme/app/commits/abc/status': { statuses: [] },
+      }).forge.status('/repo', URL_)
+    ).mayMerge;
+  expect(await mayMerge({ permissions: { push: false } })).toBe(false);
+  expect(await mayMerge({ permissions: { push: true } })).toBe(true);
+  expect(await mayMerge(undefined)).toBeUndefined();
+});
+
 test('merged, closed, conflicting and draft PRs on Forgejo', async () => {
   const status = async (p: object) =>
     server({

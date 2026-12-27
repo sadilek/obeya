@@ -43,7 +43,7 @@ interface FjPr {
   draft?: boolean;
   body?: string | null;
   head: { sha: string; ref?: string; repo?: { clone_url?: string; full_name?: string } | null };
-  base?: { ref?: string };
+  base?: { ref?: string; repo?: { permissions?: { push?: boolean } } | null };
   user: FjUser;
 }
 interface FjReview {
@@ -189,6 +189,7 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
               () => undefined,
             )
           : undefined;
+      const push = pr.base?.repo?.permissions?.push;
       return {
         ...(onBase === undefined ? {} : { onBase }),
         state: stateOf(pr),
@@ -198,6 +199,7 @@ export const makeForgejoForge = (forgejo: Api, origin: (cwd: string) => Promise<
         ...(changedAt ? { changedAt } : {}),
         author: login(pr.user),
         ...(viewer ? { viewer } : {}),
+        ...(typeof push === 'boolean' ? { mayMerge: push } : {}),
         ...(pr.merged && pr.merge_commit_sha ? { mergeCommit: pr.merge_commit_sha } : {}),
         checks: statuses.map((s) => ({
           name: s.context,
