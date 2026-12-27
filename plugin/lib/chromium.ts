@@ -84,12 +84,15 @@ export async function browserInWords(): Promise<string> {
 /**
  * Chromium launched by Playwright, the browser `startingBrowser` takes. It shows scrollbars as the
  * machine's browser does (Playwright's headless launch hid them): classic ones on Windows and Linux,
- * on a Mac set to overlay scrollbars a bar that shows while a box scrolls and fades a second later.
+ * on a Mac set to overlay scrollbars a bar that shows while a box scrolls and fades a second later;
+ * none with `--hide-scrollbars` among the caller's `args`.
  * Its `close` returns within seconds (`closingQuickly`, which gets `graceMs`).
  */
 export async function launchChromium(options: LaunchOptions = {}, graceMs = CLOSE_GRACE_MS): Promise<Browser> {
   const ignored = Array.isArray(options.ignoreDefaultArgs) ? options.ignoreDefaultArgs : [];
-  if (options.ignoreDefaultArgs !== true) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
+  // Playwright drops an ignored argument from the caller's `args` as well
+  const hidden = options.args?.includes('--hide-scrollbars');
+  if (options.ignoreDefaultArgs !== true && !hidden) options = { ...options, ignoreDefaultArgs: [...ignored, '--hide-scrollbars'] };
   return closingQuickly(await startingBrowser((browser) => chromium.launch({ ...options, ...browser })), graceMs);
 }
 
