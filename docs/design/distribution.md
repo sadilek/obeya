@@ -468,7 +468,13 @@ README says how to change, re-render and publish it) on a scratch canvas over Ti
 calculator with its own settings and plan doc. It goes through the main features once, from
 arranging the wall and an idea by voice through a real worker's demo, comments spoken into it and
 the approval to proposals and an idea discussed with its agent. About four and a half minutes, as sharp as the
-app on a Retina screen, narrated in English in the owner's voice cloned by Qwen3-TTS (see CLAUDE.md). A release's render runs real agents and records them;
+app on a Retina screen, narrated in English in the owner's voice cloned by Qwen3-TTS (see CLAUDE.md).
+Before a release's render, a model that takes audio (GPT-6.3-Astra through `codex app-server`; `codex
+exec` takes images only) hears the clips and names slips that recognising the words misses, and a
+faulty sentence is said again on its own. Decided 2026-12-27 after four faults the owner heard in a
+render: the model, not told of them, named three in every one of three hearings, not the fourth (a
+last consonant swallowed), and it hears more in the whole clip than in the sentence alone, so takes
+are judged in their place. A release's render runs real agents and records them;
 corrections after it play that recording back (Demos: Agents played back), so they take minutes and
 change only what was corrected.
 

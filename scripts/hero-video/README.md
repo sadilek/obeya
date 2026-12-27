@@ -15,6 +15,8 @@ compression (`sharp` in the spec).
 - `stage.ts`: the canvas it starts on (cards, their states and places); the repository is `tipjar/`.
 - `tipjar/`: the example app, with its own settings (work lands on main, how its app runs) and a
   plan doc.
+- `listen.ts`, `retake.ts` (with `hearing.ts`): the narration heard by a model, and a faulty sentence
+  said again (Listen, below).
 - `render.ts`: renders in the owner's voice cloned by Qwen3-TTS, from the reference
   `.voice/qwen-reference-en.wav` of the main checkout (gitignored); with `--elevenlabs` in the
   owner's ElevenLabs voice (`eleven_v4`, key in `.voice/elevenlabs.key` there), which needs a plan
@@ -68,6 +70,24 @@ lights with the spoken command, not seconds after it; a ring never dims the card
 the narration names is outside the picture. The agent's run differs each time it is recorded (how
 long it takes, its status lines, whether it proposes a card of its own), so the narration says
 nothing that only holds for one run.
+
+## Listen
+
+The cloned voice slips now and then: it says a sound twice, cuts a word off, pauses inside a phrase.
+Its own check compares the words it recognises with the script and hears none of that. So before a
+render that goes out, a model that takes audio listens to the clips, through the Codex CLI and its
+login:
+
+```sh
+node scripts/hero-video/listen.ts                                          # every clip, three times, and what each hearing names
+node scripts/hero-video/retake.ts --clip s2 --sentence "You lay out"       # six new takes of that sentence, the best put into its clip
+node scripts/hero-video/retake.ts --clip s2 --sentence "You lay out" --use 4  # another of them instead
+```
+
+A fault that most hearings name is there; one named once may be invented. Listen again after a retake,
+and render after it: the scenes take their timing from the clips. The retakes live in the clip cache
+(`.work/`), like every clip, and are not in git. The model does not hear everything (it passed a word
+that had lost its last consonant), so the owner's ear stays the last check.
 
 ## Publish
 

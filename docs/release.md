@@ -31,7 +31,13 @@ machine's active account may lack the admin rights a workflow run or a rerun nee
    can stay. Every changed sentence is synthesised anew in the owner's Qwen3 voice; the others come
    from the clip cache in the render's `.work/`, so the render goes to its default directory `obeya-hero/` in the demo directory (`<demos>`: `~/demos` unless
    the demo settings name another), not a new one. The README's and the site's text is read the same
-   way: both name what the release adds that a newcomer should know.
+   way: both name what the release adds that a newcomer should know. Then the narration is
+   synthesised (`node scripts/hero-video/render.ts --narration`) and heard by a model that takes
+   audio, `node scripts/hero-video/listen.ts`: the synthetic voice now and then repeats a sound,
+   cuts a word off or pauses inside a phrase, which the voice's own check, comparing words, does not
+   notice. A sentence that several hearings fault is said again on its own
+   (`scripts/hero-video/retake.ts`), and the changed clip heard again. This comes before the render,
+   since the scenes take their timing from the clips.
 3. The video, rendered whole from the release's code, with real agents whose run is recorded
    (`--record`), about ten minutes (`scripts/hero-video/README.md`), and its stills checked for the
    three failures the README names. A take on a busy machine stutters, so the render measures the

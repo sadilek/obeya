@@ -34,6 +34,10 @@ as it can stay.
   new. Render after the answer, with the wording the owner OKed.
 - None changed: no question. Version and summary go into the handover.
 
+Then have the narration heard (`listen.ts`) and retake what several hearings fault (`retake.ts`),
+before the render. The model misses some faults, a swallowed last consonant above all, so the
+handover asks the owner to listen for them.
+
 **Step 3, the video.** The render records its agents (`--record`) and takes about ten minutes; run
 it in the background. It does not start while another render runs: wait for that one in the
 background. Nor does it start on a busy machine; it prints why and which processes load it: `ask`
