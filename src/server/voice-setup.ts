@@ -10,7 +10,7 @@
 
 import type { CloudConverseView, CloudVoiceView, ListenBackend, VoiceSetupItem, VoiceSetupView, VoiceSpeed } from '../core/types';
 import { installHint, linuxFamily, output } from '../../plugin/skills/demo/lib/setup.ts';
-import { hfModelPresent } from '../../plugin/skills/demo/lib/voices.ts';
+import { hfFilesPresent, hfModelPresent } from '../../plugin/skills/demo/lib/voices.ts';
 import { BadRequest } from './board';
 import { testConverseCloud } from './converse-cloud';
 import { freshPath } from './path';
@@ -23,8 +23,19 @@ export const CHECK_CLIP = { file: 'check-de.ogg', seconds: 4.1 };
 
 export interface VoiceSetupOptions {
   home: string;
-  /** The recognition on this machine: its backend, loading it (which the first time fetches it), and hearing. */
-  local: { backend: ListenBackend; prepare(): Promise<void>; transcribe(audioPath: string, vocabulary: string): Promise<Transcript> };
+  /**
+   * The recognition on this machine: its backend, loading it with whichever model is there
+   * (`prepare`) or with the one it is meant to have (`fetch`), whether it has that one (`current`),
+   * being told when it does, and hearing.
+   */
+  local: {
+    backend: ListenBackend;
+    current: boolean;
+    prepare(): Promise<void>;
+    fetch(): Promise<void>;
+    onCurrent(listener: () => void): void;
+    transcribe(audioPath: string, vocabulary: string): Promise<Transcript>;
+  };
   env?: Record<string, string | undefined>;
   /** The check's sentence; Obeya's own by default. */
   clip?: string;
@@ -39,7 +50,13 @@ export class VoiceSetup {
   /** Monotonic generation counter so an older slow `useConverseCloud` test cannot overwrite a newer save/reset. */
   private converseGen = 0;
 
-  constructor(private o: VoiceSetupOptions) {}
+  constructor(private o: VoiceSetupOptions) {
+    // measured with another model before: this one's time, as soon as it hears
+    o.local.onCurrent(() => {
+      const { speed } = readVoiceFile(o.home);
+      if (speed?.backend === o.local.backend && speed.revision !== listenKit(o.local.backend).revision && !this.job?.running) void this.run(false);
+    });
+  }
 
   private get clip() {
     return this.o.clip ?? resource('voice', CHECK_CLIP.file);
@@ -77,26 +94,28 @@ export class VoiceSetup {
     const found = kit.name;
     const model = listen !== 'parakeet' && env.OBEYA_WHISPER_MODEL ? env.OBEYA_WHISPER_MODEL : kit.model;
     // a model named without its repository (faster-whisper's own names) is not looked up
-    const modelMb = model.includes('/') && !hfModelPresent(model) ? kit.mb.model : 0;
+    const present = !model.includes('/') || (kit.files ? hfFilesPresent(model, kit.files, kit.revision) : hfModelPresent(model));
+    const modelMb = present ? 0 : kit.mb.model;
     let mb = 0;
-    const measured = this.speed();
+    const measured = this.speed(present);
     const parts = { ...(measured ? { speed: measured } : {}), ...(cloud ? { cloud } : {}) };
     if (python && packageOut === null)
       items.push({ id: 'recognition', state: 'missing', found: python, need: kit.module.replace('_', '-'), install: { commands: [`"${python}" -m pip install ${kit.uvArgs.at(-1)}`] }, ...parts });
     else {
       mb = (packageOut === null ? kit.mb.package : 0) + modelMb;
-      items.push({ id: 'recognition', state: mb ? 'later' : 'ok', found, ...(mb ? { mb } : {}), ...(mb && !python && !uv ? { waits: 'uv' as const } : {}), ...parts });
+      const former = !present && packageOut !== null && !!kit.former && hfFilesPresent(kit.former.repo, kit.former.files);
+      items.push({ id: 'recognition', state: mb ? 'later' : 'ok', found, ...(mb ? { mb } : {}), ...(mb && !python && !uv ? { waits: 'uv' as const } : {}), ...(former ? { former: true as const } : {}), ...parts });
     }
     const ffmpeg = ffmpegOut?.match(/ffmpeg version (\S+)/)?.[1];
     items.push(ffmpeg ? { id: 'ffmpeg', state: 'ok', found: ffmpeg } : { id: 'ffmpeg', state: 'missing', install: hint('ffmpeg') });
     return { platform, arch, listen, items, fetch: { mb }, ...job, ...extra };
   }
 
-  /** The measurement of this machine's recognition: running, or the last one of the backend in use. */
-  private speed(): VoiceSpeed | 'measuring' | undefined {
+  /** The measurement of this machine's recognition: running, or the last one of the model in use (the former one's while the current is not `present`). */
+  private speed(present: boolean): VoiceSpeed | 'measuring' | undefined {
     if (this.job?.running && this.job.step === 'measure') return 'measuring';
     const speed = readVoiceFile(this.o.home).speed;
-    return speed?.backend === this.o.local.backend ? speed : undefined;
+    return speed?.backend === this.o.local.backend && (!present || speed.revision === listenKit(speed.backend).revision) ? speed : undefined;
   }
 
   /** Loads the recognition and measures it, in the background; the view says how far it got. */
@@ -117,7 +136,7 @@ export class VoiceSetup {
     const listen = this.o.local.backend;
     this.done = (async () => {
       console.log(`Obeya: loading the speech recognition (${listenKit(listen).name}, fetched the first time)`);
-      await this.o.local.prepare();
+      await (fetching ? this.o.local.fetch() : this.o.local.prepare());
       job.step = 'measure';
       // twice, the faster one counts: the first recording after loading takes longer than those after it
       // (0.6 s against 0.1 s for a short command on an M4 Pro)
@@ -128,7 +147,8 @@ export class VoiceSetup {
         ({ text } = await this.o.local.transcribe(this.clip, ''));
         seconds = Math.min(seconds, Math.round((performance.now() - started) / 10) / 100);
       }
-      const speed: VoiceSpeed = { backend: listen, seconds, slow: seconds > CHECK_CLIP.seconds };
+      const { revision } = listenKit(listen);
+      const speed: VoiceSpeed = { backend: listen, ...(revision && this.o.local.current ? { revision } : {}), seconds, slow: seconds > CHECK_CLIP.seconds };
       writeVoiceFile(this.o.home, { ...readVoiceFile(this.o.home), speed });
       console.log(`Obeya: the speech recognition heard ${CHECK_CLIP.seconds} s of speech in ${seconds} s${speed.slow ? ', too slow' : ''}: ${text}`);
     })().then(

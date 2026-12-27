@@ -1,14 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
-import type { ListenBackend } from '../core/types';
+import { delimiter, dirname, join } from 'node:path';
 import { resource } from './resources';
 import { pcm16Mono16k } from './said';
-import { lines, listenBackend, LocalTranscriber, looping, Sidecar, silence, VoiceIn } from './voice';
-import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE } from './voice-cloud';
+import { lines, listenBackend, listenKit, LocalTranscriber, looping, Sidecar, silence, VoiceIn } from './voice';
+import { CloudError, cloudInUse, readVoiceFile, VOICE_FILE, writeVoiceFile } from './voice-cloud';
 import { CHECK_CLIP, VoiceSetup } from './voice-setup';
-import { removeDir, silentWav } from './testing';
+import { hearing, removeDir, silentWav } from './testing';
 
 test('a loop is one word, phrase or syllable six times in a row, whatever the case and punctuation', () => {
   for (const loop of [
@@ -47,13 +46,6 @@ test('every machine hears with Parakeet, unless Whisper is asked for', () => {
   expect(listenBackend({ OBEYA_WHISPER_BACKEND: 'nope' }, 'linux', 'x64')).toBe('parakeet');
 });
 
-/** A recognition on this machine that hears `text` after `ms`. */
-const hearing = (text: string, ms = 0, loaded = () => {}) => ({
-  backend: 'parakeet' as ListenBackend,
-  prepare: async () => loaded(),
-  transcribe: async () => (await Bun.sleep(ms), { text, doubtful: false }),
-});
-
 test('the voice check names what is missing, how to install it here, and what "Install" fetches', async () => {
   const home = mkdtempSync(join(tmpdir(), 'obeya-voice-setup-'));
   try {
@@ -67,7 +59,7 @@ test('the voice check names what is missing, how to install it here, and what "I
     expect(by.uv).toMatchObject({ state: 'missing' });
     expect(by.uv!.install?.url).toContain('astral');
     // without uv the package is not in its cache: fetched by "Install" or the first command, once uv is there
-    expect(by.recognition).toMatchObject({ state: 'later', found: 'Parakeet', waits: 'uv' });
+    expect(by.recognition).toMatchObject({ state: 'later', found: 'Parakeet Ultra', waits: 'uv' });
     await expect(setup.install()).rejects.toThrow('uv');
     expect(view.fetch.mb).toBe(by.recognition!.mb!);
 
@@ -90,7 +82,7 @@ test('"Install" loads the recognition and times it on a short sentence, and says
     const run = async (cmd: string, args: string[]) => (cmd === 'uv' && args[0] === '--version' ? 'uv 0.9.2' : null);
     // it loads once the test has seen it running: a look at the machine (uv) may take longer than the loading
     const { promise: seen, resolve: go } = Promise.withResolvers<void>();
-    const setup = new VoiceSetup({ home, local: { ...hearing('Starte die Karte', 30), prepare: () => seen.then(() => void loaded++) }, env: { PATH: home }, run });
+    const setup = new VoiceSetup({ home, local: { ...hearing('Starte die Karte', 30), fetch: () => seen.then(() => void loaded++) }, env: { PATH: home }, run });
     await setup.install();
     expect((await setup.view()).job).toMatchObject({ running: true });
     go();
@@ -106,7 +98,7 @@ test('"Install" loads the recognition and times it on a short sentence, and says
     const whisper = new VoiceSetup({ home, local: { ...hearing(''), backend: 'faster' }, env: { PATH: home }, run });
     expect((await whisper.view()).items.find((i) => i.id === 'recognition')!.speed).toBeUndefined();
 
-    const failing = new VoiceSetup({ home, local: { ...hearing(''), prepare: () => Promise.reject(new Error('transcription sidecar exited (1)')) }, env: { PATH: home }, run });
+    const failing = new VoiceSetup({ home, local: { ...hearing(''), fetch: () => Promise.reject(new Error('transcription sidecar exited (1)')) }, env: { PATH: home }, run });
     await failing.install();
     await failing.finished().catch(() => {});
     expect((await failing.view()).job).toMatchObject({ running: false, error: 'transcription sidecar exited (1)' });
@@ -129,6 +121,56 @@ test('a recognition slower than the sentence lasts counts as too slow', async ()
     }
     expect((await setup.view()).items.find((i) => i.id === 'recognition')!.speed).toMatchObject({ slow: true });
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+/** Puts the files of a model into a Hugging Face cache, empty. */
+function cached(hub: string, repo: string, revision: string, files: string[]) {
+  for (const file of files) {
+    const path = join(hub, `models--${repo.replace('/', '--')}`, 'snapshots', revision, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '');
+  }
+}
+
+test('a machine that hears with the model before is told so, and measured again once the new one hears', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'obeya-voice-former-'));
+  const before = process.env.HF_HUB_CACHE;
+  process.env.HF_HUB_CACHE = join(home, 'hub');
+  try {
+    const { model, revision, files, former, mb } = listenKit('parakeet');
+    const run = async () => 'uv 0.9.2';
+    let arrived = () => {};
+    const local = { ...hearing('Starte die Karte', 30), current: false, onCurrent: (f: () => void) => void (arrived = f) };
+    const setup = new VoiceSetup({ home, local, env: { PATH: home }, run });
+    const recognition = async () => (await setup.view()).items.find((i) => i.id === 'recognition')!;
+    // nothing there yet: the whole model comes with the first command
+    expect(await recognition()).toMatchObject({ state: 'later', mb: mb.model });
+    expect((await recognition()).former).toBeUndefined();
+    // the model before is there and was measured, which holds as long as it hears
+    cached(process.env.HF_HUB_CACHE, former!.repo, 'abc', former!.files);
+    writeVoiceFile(home, { speed: { backend: 'parakeet', seconds: 9, slow: true } });
+    expect(await recognition()).toMatchObject({ state: 'later', mb: mb.model, former: true, speed: { seconds: 9 } });
+    // another revision of the new one is not the one meant
+    cached(process.env.HF_HUB_CACHE, model, 'other', files!);
+    expect((await recognition()).state).toBe('later');
+    cached(process.env.HF_HUB_CACHE, model, revision!, files!);
+    expect(await recognition()).toMatchObject({ state: 'ok' });
+    expect((await recognition()).speed).toBeUndefined();
+    local.current = true;
+    arrived();
+    await setup.finished();
+    expect(readVoiceFile(home).speed).toMatchObject({ revision, slow: false });
+    expect((await recognition()).speed).toMatchObject({ revision });
+    // the next start hears with the same one: its time stands
+    const { speed } = readVoiceFile(home);
+    arrived();
+    await setup.finished();
+    expect(readVoiceFile(home).speed).toEqual(speed!);
+  } finally {
+    if (before === undefined) delete process.env.HF_HUB_CACHE;
+    else process.env.HF_HUB_CACHE = before;
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -222,6 +264,88 @@ test.skipIf(!Bun.which('uv') || !Bun.which('ffmpeg'))('the recognition sidecar e
     const log = await new Response(p.stderr).text();
     expect(log).toContain('voice: 3.0 s');
     expect(log).not.toContain('BrokenPipeError');
+  } finally {
+    await removeDir(dir);
+  }
+}, 60_000);
+
+// against a fake onnx-asr that hears which model it was given, and a fake Hugging Face that delivers once `go` is there
+test.skipIf(!Bun.which('uv'))('Parakeet v3 hears until Ultra is fetched, also after a download that failed; then Ultra does', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'obeya-parakeet-'));
+  try {
+    const hub = join(dir, 'hub');
+    const { model, revision, former } = listenKit('parakeet');
+    cached(hub, former!.repo, 'abc', former!.files);
+    const fakes = join(dir, 'fakes');
+    mkdirSync(join(fakes, 'huggingface_hub'), { recursive: true });
+    writeFileSync(join(fakes, 'huggingface_hub', 'constants.py'), `HF_HUB_CACHE = ${JSON.stringify(hub)}\n`);
+    writeFileSync(
+      join(fakes, 'huggingface_hub', '__init__.py'),
+      `
+import os
+from .constants import HF_HUB_CACHE
+def place(repo, file, revision): return os.path.join(HF_HUB_CACHE, "models--" + repo.replace("/", "--"), "snapshots", revision, file)
+def try_to_load_from_cache(repo, file, revision):
+    path = place(repo, file, revision)
+    return path if os.path.exists(path) else None
+def hf_hub_download(repo, file, revision):
+    if not os.path.exists(${JSON.stringify(join(dir, 'go'))}): raise ConnectionError("no network")
+    path = place(repo, file, revision)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "a").close()
+    return path
+`,
+    );
+    writeFileSync(join(fakes, 'onnxruntime.py'), 'class SessionOptions: pass\n');
+    writeFileSync(
+      join(fakes, 'onnx_asr.py'),
+      `
+import os
+from types import SimpleNamespace
+def load_model(name, path, quantization, sess_options, providers):
+    assert quantization == "int8" and {"vocab.txt", "config.json", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx"} <= set(os.listdir(path))
+    heard = SimpleNamespace(text="Ultra" if "ultra" in path.replace(${JSON.stringify(dir)}, "") else "v3", tokens=[" one"], timestamps=[0.5])
+    return SimpleNamespace(with_timestamps=lambda: SimpleNamespace(recognize=lambda audio, sample_rate: heard))
+`,
+    );
+    const speech = silentWav(1);
+    for (let at = 44; at < speech.length; at += 2) speech.writeInt16LE(Math.round(8000 * Math.sin(at / 5)), at);
+    writeFileSync(join(dir, 'speech.wav'), speech);
+    const python = ['uv', 'run', '--quiet', '--no-project', '--with', 'numpy', 'python', join(resource('voice'), 'transcribe_sidecar.py')];
+    const ear = () => new LocalTranscriber('parakeet', python, { PYTHONPATH: fakes });
+    const updating = ear();
+    let told = 0;
+    updating.onCurrent(() => void told++);
+    const said = async (by: LocalTranscriber) => (await by.transcribe(join(dir, 'speech.wav'), '')).text;
+    try {
+      await updating.prepare();
+      expect(updating.current).toBe(false);
+      expect(await said(updating)).toBe('v3');
+      // asked for by "Install" without a network: it says why, and v3 hears on
+      await expect(updating.fetch()).rejects.toThrow('no network');
+      expect(await said(updating)).toBe('v3');
+      writeFileSync(join(dir, 'go'), '');
+      await updating.fetch();
+      expect(updating.current).toBe(true);
+      expect(told).toBe(1);
+      expect(await said(updating)).toBe('Ultra');
+      expect(await updating.timed(join(dir, 'speech.wav'), 'en')).toEqual([[' one', 0.5]]);
+    } finally {
+      updating.stop();
+    }
+    // nothing half copied beside the model, and v3's files are left to other programs
+    expect(readdirSync(join(hub, `models--${model.replace('/', '--')}`, 'snapshots', revision!, 'int8')).sort()).toEqual(['config.json', 'decoder_joint-model.int8.onnx', 'encoder-model.int8.onnx', 'vocab.txt']);
+    expect(existsSync(join(hub, `models--${former!.repo.replace('/', '--')}`, 'snapshots', 'abc', 'encoder-model.int8.onnx'))).toBe(true);
+    // from the next start on Ultra hears at once, also without a network
+    rmSync(join(dir, 'go'));
+    const next = ear();
+    try {
+      await next.fetch();
+      expect(next.current).toBe(true);
+      expect(await said(next)).toBe('Ultra');
+    } finally {
+      next.stop();
+    }
   } finally {
     await removeDir(dir);
   }

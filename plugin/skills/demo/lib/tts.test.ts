@@ -613,14 +613,32 @@ class Model:
     def with_timestamps(self):
         return self
     def recognize(self, samples, sample_rate):
+        if sample_rate == 16000:
+            return Heard("")  # the silence it warms up on
         assert sample_rate == 24000
         heard = Model.heard.pop(0)
         if heard is None:
             raise RuntimeError("out of memory")
         return Heard(heard)
-def load_model(name, quantization, sess_options, providers):
+def load_model(name, path, quantization, sess_options, providers):
     assert name == "nemo-parakeet-tdt-0.6b-v3" and quantization == "int8"
+    assert os.path.exists(os.path.join(path, "vocab.txt"))
     return Model()
+`,
+    );
+    // a Hugging Face cache that holds what Parakeet needs
+    mkdirSync(join(dir, 'fake', 'huggingface_hub'), { recursive: true });
+    writeFileSync(join(dir, 'fake', 'huggingface_hub', 'constants.py'), 'HF_HUB_CACHE = "none"\n');
+    writeFileSync(
+      join(dir, 'fake', 'huggingface_hub', '__init__.py'),
+      String.raw`
+import os
+def try_to_load_from_cache(repo, file, revision):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "files", file)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").close()
+    return path
+hf_hub_download = try_to_load_from_cache
 `,
     );
     writeFileSync(join(dir, 'ref.wav'), '');

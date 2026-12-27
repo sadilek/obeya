@@ -12,7 +12,7 @@ import { claudeToken, sh } from './hosts';
 import { Harnesses } from './harnesses';
 import { cloneName, codexManager, machineHint, MachineSetup, runnable, updateCodex, WELCOME_FILE, welcome } from './machine';
 import { claudeExecutable, runClaudeHere } from './claude';
-import { fakeProgram, gitRepo, gitSh, ownGlobalGitConfig, removeDir } from './testing';
+import { fakeProgram, gitRepo, gitSh, hearing, ownGlobalGitConfig, removeDir } from './testing';
 import { VoiceSetup } from './voice-setup';
 import { git } from './git';
 
@@ -208,13 +208,12 @@ describe('what Obeya needs on this machine', () => {
   });
 
   test('lists uv above the speech recognition, whose installation waits for it', async () => {
-    const local = { backend: 'parakeet' as const, prepare: async () => {}, transcribe: async () => ({ text: '', doubtful: false }) };
-    const voice = new VoiceSetup({ home, local, env: { PATH: bin } });
+    const voice = new VoiceSetup({ home, local: hearing(''), env: { PATH: bin } });
     const machine = new MachineSetup({ home, config: config(), voice, env: { PATH: bin }, platform: 'linux', arch: 'x64', compiled: true });
     const items = section(await machine.view(), 'voice').items;
     expect(items.map((i) => i.id)).toEqual(['uv', 'recognition', 'ffmpeg']);
     expect(items[0]).toMatchObject({ state: 'missing', act: 'install' });
-    expect(items[1]).toMatchObject({ state: 'later', waits: 'uv', found: 'Parakeet' });
+    expect(items[1]).toMatchObject({ state: 'later', waits: 'uv', found: 'Parakeet Ultra' });
     expect(items[1]!.act).toBeUndefined();
     await expect(machine.install({ section: 'voice', id: 'recognition' })).rejects.toThrow('does not install recognition');
     await expect(voice.install()).rejects.toThrow('uv');

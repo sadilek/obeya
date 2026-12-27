@@ -1,6 +1,7 @@
-"""Speech recognition for Obeya, one process that keeps the model loaded. By default Parakeet TDT
-0.6B v3 (`--backend parakeet`: NVIDIA's model as int8 ONNX, through onnx-asr and ONNX Runtime on the
-CPU, on every platform); Whisper where `OBEYA_WHISPER_BACKEND` asks for it: mlx-whisper on Apple
+"""Speech recognition for Obeya, one process that keeps the model loaded. By default Parakeet
+Ultra (`--backend parakeet`: Moondream's further training of NVIDIA's Parakeet TDT 0.6B v3 as int8
+ONNX, through onnx-asr and ONNX Runtime on the CPU, on every platform; `plugin/lib/parakeet.py`
+fetches and loads it); Whisper where `OBEYA_WHISPER_BACKEND` asks for it: mlx-whisper on Apple
 Silicon (`--backend mlx`), faster-whisper elsewhere (`--backend faster`: CUDA when there is a GPU,
 else int8 on the CPU; a GPU without the CUDA libraries falls back to the CPU).
 
@@ -16,6 +17,9 @@ A job with `"timed": true` (a walkthrough's sentence, heard back for the times o
 `"timed": [[text, start], ...]` as well: what was heard in pieces, each with the second it starts
 at; Parakeet's pieces are parts of words (one that starts a word begins with a space), Whisper's
 are words.
+The first line is {"ready": true, "current": bool}: `current` is false while v3, which the machine had
+before, hears until Ultra is fetched. {"current": true} follows once Ultra hears, {"current": false,
+"failed": "<why>"} each time fetching it failed; {"id": ..., "fetch": true} tries again at once.
 Ends with its stdin, after the recording it is on; when Obeya is gone by then, quietly.
 Audio is decoded by ffmpeg (for every backend: faster-whisper's own decoder, PyAV, broke with
 newer PyAV releases), so any format the browser records (webm/opus, mp4, wav) works. The model is
@@ -40,12 +44,13 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import wave
 
 import numpy as np
 
 SAMPLE_RATE = 16000
-MODELS = {"parakeet": "nemo-parakeet-tdt-0.6b-v3", "mlx": "mlx-community/whisper-large-v3-turbo", "faster": "large-v3-turbo"}
+MODELS = {"mlx": "mlx-community/whisper-large-v3-turbo", "faster": "large-v3-turbo"}
 # Parakeet's threads: on an M4 Pro's CPU an 8 s command took 0.15 s with 2, 0.09 s with 4 and 0.14 s
 # with 8 (0.71 s with 12; measured 2026-10-14), so more than 4 only cost
 THREADS = 4
@@ -68,24 +73,33 @@ LOOPING, UNSURE = 2.4, -1.0
 
 
 class Parakeet:
-    def __init__(self, model: str):
-        import onnx_asr
-        import onnxruntime
+    def __init__(self):
+        # shared with the Qwen3 voice; last on the path, so nothing beside it hides a package
+        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugin", "lib"))
+        from parakeet import Parakeet as Model
 
-        options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = min(THREADS, os.cpu_count() or THREADS)
-        options.inter_op_num_threads = 1
-        self._model = onnx_asr.load_model(model, quantization="int8", sess_options=options, providers=["CPUExecutionProvider"])
-        self._timed = self._model.with_timestamps()
-        print(f"voice: Parakeet {model} on the CPU, {options.intra_op_num_threads} threads", file=sys.stderr, flush=True)
+        threads = min(THREADS, os.cpu_count() or THREADS)
+        self._model = Model(threads, self._told)
+        self.fetch_now = self._model.fetch_now
+        print(f"voice: Parakeet {'Ultra' if self.current else 'v3'} on the CPU, {threads} threads", file=sys.stderr, flush=True)
+
+    @property
+    def current(self) -> bool:
+        return self._model.current
+
+    @staticmethod
+    def _told(current: bool, failed: str | None) -> None:
+        try:
+            answer({"current": current, **({"failed": failed} if failed else {})})
+        except BrokenPipeError:
+            pass  # Obeya is gone, and with its stdin the main thread ends as well
 
     def transcribe(self, audio: np.ndarray, prompt: str | None, language: str = "de", timed: bool = False) -> list[dict]:
-        if not timed:
-            return [{"text": self._model.recognize(part, sample_rate=SAMPLE_RATE)} for part in parts(audio)]
         out, offset = [], 0.0
         for part in parts(audio):
-            heard = self._timed.recognize(part, sample_rate=SAMPLE_RATE)
-            out.append({"text": heard.text, "timed": [[token, offset + start] for token, start in zip(heard.tokens or [], heard.timestamps or [])]})
+            heard = self._model.recognize(part)
+            pieces = {"timed": [[token, offset + start] for token, start in zip(heard.tokens or [], heard.timestamps or [])]} if timed else {}
+            out.append({"text": heard.text, **pieces})
             offset += len(part) / SAMPLE_RATE
         return out
 
@@ -198,10 +212,15 @@ class Faster:
             model.__dict__.pop("generate_segments", None)
 
 
+# the lines about a download come from the thread it runs in
+WRITING = threading.Lock()
+
+
 def answer(reply: dict) -> None:
     """A reply to Obeya on stdout. Obeya gone is a BrokenPipeError, on Windows too, where writing to the closed pipe fails with EINVAL."""
     try:
-        print(json.dumps(reply), flush=True)
+        with WRITING:
+            print(json.dumps(reply), flush=True)
     except BrokenPipeError:
         raise
     except OSError as e:
@@ -212,17 +231,25 @@ def main() -> None:
     # Ctrl-C in Obeya's terminal is for Obeya, which ends the sidecar itself once it stops
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     args = argparse.ArgumentParser()
-    args.add_argument("--backend", choices=list(MODELS), default="parakeet")
+    args.add_argument("--backend", choices=["parakeet", *MODELS], default="parakeet")
     backend = args.parse_args().backend
-    model = os.environ.get("OBEYA_WHISPER_MODEL", MODELS[backend]) if backend != "parakeet" else MODELS[backend]
-    ear = Parakeet(model) if backend == "parakeet" else Mlx(model) if backend == "mlx" else Faster(model)
-    # load the model and warm it up on a second of silence, so the first recording is as quick as the rest
-    ear.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), None)
-    answer({"ready": True})
+    if backend == "parakeet":
+        ear = Parakeet()
+    else:
+        model = os.environ.get("OBEYA_WHISPER_MODEL", MODELS[backend])
+        ear = Mlx(model) if backend == "mlx" else Faster(model)
+        # load the model and warm it up on a second of silence, so the first recording is as quick as the rest
+        ear.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), None)
+    answer({"ready": True, "current": ear.current if isinstance(ear, Parakeet) else True})
     for line in sys.stdin:
         if not line.strip():
             continue
         job = json.loads(line)
+        if job.get("fetch"):
+            if isinstance(ear, Parakeet):
+                ear.fetch_now()
+            answer({"id": job["id"]})
+            continue
         try:
             audio = decode_pcm(job["pcm"]) if "pcm" in job else load_audio(job["path"])
             peak = np.abs(audio).max(initial=0)

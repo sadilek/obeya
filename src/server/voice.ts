@@ -3,6 +3,7 @@
 
 import type { Subprocess } from 'bun';
 import { join } from 'node:path';
+import PARAKEET from '../../plugin/lib/parakeet.json';
 import { LANGUAGES, type Language } from '../core/locale';
 import type { ListenBackend } from '../core/types';
 import { resource } from './resources';
@@ -90,12 +91,13 @@ const VOICE = resource('voice');
 /**
  * Speech recognition as uv brings it, for the sidecar (`voice/transcribe_sidecar.py`): Parakeet by
  * default, Whisper where asked for (CTranslate2 and ONNX Runtime have wheels for released Pythons
- * only, so 3.12). `model`: its Hugging Face repository; `mb`: about what the package and the model
- * download.
+ * only, so 3.12). `model`: its Hugging Face repository; `files`: the ones it needs of it, where not
+ * all, at the `revision` it is fixed to; `former`: what Obeya heard with before and goes on hearing
+ * with until `model` is there; `mb`: about what the package and the model download.
  */
 export function listenKit(backend: ListenBackend = 'parakeet') {
   if (backend === 'parakeet')
-    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: 'Parakeet', model: 'istupakov/parakeet-tdt-0.6b-v3-onnx', mb: { package: 70, model: 640 } };
+    return { backend, uvArgs: ['--python', '3.12', '--with', 'onnx-asr[cpu,hub]'], module: 'onnx_asr', name: 'Parakeet Ultra', model: PARAKEET.repo, revision: PARAKEET.revision, files: PARAKEET.files, former: PARAKEET.former, mb: { package: 70, model: 670 } };
   return backend === 'mlx'
     ? { backend, uvArgs: ['--with', 'mlx-whisper'], module: 'mlx_whisper', name: 'mlx-whisper', model: 'mlx-community/whisper-large-v3-turbo', mb: { package: 150, model: 1600 } }
     : { backend, uvArgs: ['--python', '3.12', '--with', 'faster-whisper'], module: 'faster_whisper', name: 'faster-whisper', model: 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', mb: { package: 250, model: 1600 } };
@@ -145,7 +147,10 @@ export function endGently(proc: Pick<Subprocess<'pipe', 'pipe', 'pipe'>, 'stdin'
   void proc.exited.then(() => clearTimeout(kill));
 }
 
-/** A helper process that stays up and answers JSON lines by id: `{id, …}` in, `{id, …}` or `{id, error}` out. */
+/**
+ * A helper process that stays up and answers JSON lines by id: `{id, …}` in, `{id, …}` or
+ * `{id, error}` out. A line without an id says something of the process itself (`told`).
+ */
 export class Sidecar {
   private proc: Subprocess<'pipe', 'pipe', 'inherit'> | null = null;
   private inflight: { id: number; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void } | null = null;
@@ -153,15 +158,19 @@ export class Sidecar {
   private next = 1;
   /** Settles once the running process has loaded its model (`{"ready": true}`), or has ended before. */
   private loaded: Promise<void> = Promise.resolve();
+  private waiting: { is: (msg: Record<string, unknown>) => boolean; resolve: (msg: Record<string, unknown>) => void; reject: (e: Error) => void }[] = [];
 
   constructor(
     private name: string,
     private cmd: () => string[],
+    private told: (msg: Record<string, unknown>) => void = () => {},
+    private env: Record<string, string> = {},
   ) {}
 
   ensure() {
     if (this.proc && this.proc.exitCode === null) return this.proc;
-    const proc = Bun.spawn(this.cmd(), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', ...pythonSpawn() });
+    const own = pythonSpawn();
+    const proc = Bun.spawn(this.cmd(), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', ...own, env: { ...own.env, ...this.env } });
     this.proc = proc;
     let ready = () => {};
     let ended = (_: Error) => {};
@@ -171,6 +180,12 @@ export class Sidecar {
       for await (const line of lines(proc.stdout)) {
         if (!line.trim()) continue;
         const msg = JSON.parse(line) as { id?: number; error?: string; ready?: boolean };
+        if (msg.id === undefined) {
+          this.told(msg);
+          const due = this.waiting.filter((w) => w.is(msg));
+          this.waiting = this.waiting.filter((w) => !due.includes(w));
+          for (const w of due) w.resolve(msg);
+        }
         if (msg.ready) ready();
         if (msg.id === undefined || !this.inflight || this.inflight.id !== msg.id) continue;
         const job = this.inflight;
@@ -183,6 +198,7 @@ export class Sidecar {
       const error = new Error(`${this.name} sidecar exited (${await proc.exited})`);
       ended(error);
       if (this.proc !== proc) return;
+      for (const w of this.waiting.splice(0)) w.reject(error);
       if (this.inflight) {
         this.inflight.reject(new Error(`${this.name} sidecar exited`));
         this.inflight = null;
@@ -218,6 +234,11 @@ export class Sidecar {
     });
   }
 
+  /** The next line the process says of itself that `is` holds for; fails when the process ends before. */
+  upcoming(is: (msg: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => void this.waiting.push({ is, resolve, reject }));
+  }
+
   /** Ends the sidecar gently, which finishes a recording it is on. */
   stop() {
     if (this.proc && this.proc.exitCode === null) endGently(this.proc);
@@ -231,13 +252,36 @@ export class Sidecar {
  */
 export class LocalTranscriber implements Transcriber {
   private sidecar: Sidecar;
+  private hears = false;
+  private listeners: (() => void)[] = [];
 
-  constructor(readonly backend: ListenBackend = listenBackend()) {
-    this.sidecar = new Sidecar('transcription', () => {
+  constructor(
+    readonly backend: ListenBackend = listenBackend(),
+    /** The sidecar's command in place of its own, and what its environment has besides, for tests. */
+    cmd?: string[],
+    env?: Record<string, string>,
+  ) {
+    const own = () => {
       const script = [join(VOICE, 'transcribe_sidecar.py'), '--backend', backend];
       const python = process.env.OBEYA_WHISPER_PYTHON;
       return python ? [python, ...script] : ['uv', 'run', '--quiet', '--no-project', ...listenKit(backend).uvArgs, 'python', ...script];
-    });
+    };
+    const told = (msg: Record<string, unknown>) => {
+      if (typeof msg.current !== 'boolean') return;
+      this.hears = msg.current;
+      if (msg.current) for (const listener of this.listeners) listener();
+    };
+    this.sidecar = new Sidecar('transcription', () => cmd ?? own(), told, env);
+  }
+
+  /** Whether it hears with the model `listenKit` names, not with the one before while that is fetched. */
+  get current(): boolean {
+    return this.hears;
+  }
+
+  /** Calls `listener` each time that model is loaded: with the sidecar, or once its download is done. */
+  onCurrent(listener: () => void) {
+    this.listeners.push(listener);
   }
 
   /** Starts the sidecar, which loads the model before its first recording arrives. */
@@ -245,9 +289,19 @@ export class LocalTranscriber implements Transcriber {
     this.sidecar.ensure();
   }
 
-  /** Loads the model, which the first time fetches the package and the model. */
+  /** Loads a model that can hear, which the first time fetches the package and the model. */
   prepare(): Promise<void> {
     return this.sidecar.ready();
+  }
+
+  /** Loads the model `listenKit` names, waiting for its download where another hears meanwhile. */
+  async fetch(): Promise<void> {
+    await this.prepare();
+    if (this.hears) return;
+    const told = this.sidecar.upcoming((msg) => typeof msg.current === 'boolean');
+    // one whose last download failed waits before it tries again: at once now
+    const [{ current, failed }] = await Promise.all([told, this.sidecar.request({ fetch: true })]);
+    if (!current) throw new Error(typeof failed === 'string' ? failed : 'the download failed');
   }
 
   async transcribe(audioPath: string, vocabulary: string): Promise<Transcript> {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Talker } from './answerer';
 import { CloudAnswerer, RateBudget, testConverseCloud } from './converse-cloud';
 import { FallbackAnswerer } from './answerer';
+import { hearing } from './testing';
 import { converseCloudFrom, converseCloudInUse, converseCloudView, readVoiceFile, VOICE_FILE, writeVoiceFile } from './voice-cloud';
 import { VoiceSetup } from './voice-setup';
 
@@ -377,7 +378,7 @@ test('VoiceSetup tests, saves, reuses Groq key, and switches back from a fast cl
     const fetcher = (async () => sseResponse([{ choices: [{ delta: { content: '@none' } }] }])) as unknown as typeof fetch;
     const setup = new VoiceSetup({
       home,
-      local: { backend: 'parakeet', prepare: async () => {}, transcribe: async () => ({ text: '', doubtful: false }) },
+      local: hearing(''),
       env: { PATH: join(home, 'none') },
       fetcher,
     });

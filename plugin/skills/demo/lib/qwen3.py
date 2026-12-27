@@ -79,8 +79,6 @@ STUMBLE_LETTERS = 5
 #: letters): letters that are only missing count from this many on, where the voice skipped a
 #: stretch or lost its place in the sentence.
 SKIPPED_LETTERS = 12
-#: Parakeet, as Obeya's voice input hears with it.
-EAR_MODEL = "nemo-parakeet-tdt-0.6b-v3"
 #: The audio tags of a script ("[short pause]"): not said.
 AUDIO_TAG = re.compile(r"\[[^\]]*\]")
 
@@ -326,6 +324,8 @@ def load(args):
 class Ear:
     """Parakeet, hearing each sentence back. One that fails to load hears nothing, and says why."""
 
+    #: Beside the skills: the same model as Obeya's voice input.
+    LIB = Path(__file__).resolve().parents[3] / "lib"
     #: The rates onnx-asr takes as they are; another is made 16 kHz first.
     RATES = (8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000)
 
@@ -335,13 +335,12 @@ class Ear:
 
     def load(self) -> None:
         try:
-            import onnx_asr
-            import onnxruntime
+            # last on the path, so nothing beside it hides a package
+            sys.path.append(str(self.LIB))
+            from parakeet import Parakeet
 
             # as Obeya's voice input: more than 4 threads only cost
-            options = onnxruntime.SessionOptions()
-            options.intra_op_num_threads = min(4, os.cpu_count() or 4)
-            self._model = onnx_asr.load_model(EAR_MODEL, quantization="int8", sess_options=options, providers=["CPUExecutionProvider"]).with_timestamps()
+            self._model = Parakeet(min(4, os.cpu_count() or 4))
         except Exception as failed:  # not installed, the model not downloadable, out of memory
             self.unheard = f"Parakeet did not load: {type(failed).__name__}: {failed}"[:400]
             print(f"qwen3: not hearing the narration back, {self.unheard}", file=sys.stderr, flush=True)
@@ -357,7 +356,7 @@ class Ear:
             samples = np.interp(np.arange(0, len(samples), rate / 16000), np.arange(len(samples)), samples).astype(np.float32)
             rate = 16000
         try:
-            heard = self._model.recognize(samples, sample_rate=rate)
+            heard = self._model.recognize(samples, rate)
             return str(heard.text).strip(), [[token, round(float(start), 3)] for token, start in zip(heard.tokens or [], heard.timestamps or [])]
         except Exception as failed:
             print(f"qwen3: could not hear a sentence back, {type(failed).__name__}: {failed}", file=sys.stderr, flush=True)

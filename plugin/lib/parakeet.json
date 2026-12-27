@@ -1,0 +1,10 @@
+{
+  "repo": "Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx",
+  "revision": "1024c48eabd5238be40858ec784ddd2c67ab0a5a",
+  "model": "int8",
+  "files": ["vocab.txt", "config.json", "int8/decoder_joint-model.int8.onnx", "int8/encoder-model.int8.onnx"],
+  "former": {
+    "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
+    "files": ["vocab.txt", "config.json", "decoder_joint-model.int8.onnx", "encoder-model.int8.onnx"]
+  }
+}

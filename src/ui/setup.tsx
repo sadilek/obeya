@@ -91,7 +91,7 @@ export const lastLine = (error: string) => error.split('\n').at(-1) ?? '';
 export function voiceState(i: VoiceSetupItem | MachineItem) {
   const v = t.config.voice;
   const s = t.config.setup;
-  if (i.state === 'later') return (i.waits ? v.waits : v.later)(fileSize((i.mb ?? 0) * 1e6));
+  if (i.state === 'later') return (i.waits ? v.waits : i.former ? v.newer : v.later)(fileSize((i.mb ?? 0) * 1e6));
   if (i.state === 'missing') return i.found && i.need ? s.needs(i.found, i.need) : s.missing;
   if (i.id === 'recognition') {
     if (i.cloud?.used) return v.cloud.found(i.found ?? '');

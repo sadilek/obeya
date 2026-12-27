@@ -21,7 +21,7 @@ import { Store } from './db';
 import { MANIFEST, type RunDeploy } from './site';
 import { NOT_FOUND } from './site-pages';
 import type { PlanDoc } from '../core/plan-doc';
-import type { Item, PoolHost } from '../core/types';
+import type { Item, ListenBackend, PoolHost } from '../core/types';
 import type { Workers } from './workers';
 import { KEY_HEADER, keyOf } from './owner';
 import { Voicing } from './walkthrough';
@@ -1539,6 +1539,16 @@ export function tailscaleStatus(dir: string, s: TailscaleStatus) {
     }),
   );
 }
+
+/** A speech recognition on this machine that hears `text` after `ms`, with the model it is meant to have. */
+export const hearing = (text: string, ms = 0) => ({
+  backend: 'parakeet' as ListenBackend,
+  current: true,
+  prepare: async () => {},
+  fetch: async () => {},
+  onCurrent: (_: () => void) => {},
+  transcribe: async () => (await Bun.sleep(ms), { text, doubtful: false }),
+});
 
 /** A WAV of `seconds` of silence, mono 16-bit at `rate` (16 kHz, as a voice writes one). */
 export function silentWav(seconds: number, rate = 16000) {

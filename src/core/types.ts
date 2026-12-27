@@ -17,8 +17,8 @@ export type { Language } from './locale';
 export type { SetupCheck, SetupId, SetupItem } from '../../plugin/skills/demo/lib/setup.ts';
 
 /**
- * How Obeya hears speech: Parakeet (NVIDIA's Parakeet TDT 0.6B v3, int8, through onnx-asr and ONNX
- * Runtime on the CPU), on every platform; or Whisper (mlx-whisper on Apple Silicon, faster-whisper
+ * How Obeya hears speech: Parakeet (Moondream's Parakeet Ultra, trained further from NVIDIA's
+ * Parakeet TDT 0.6B v3, int8, through onnx-asr and ONNX Runtime on the CPU), on every platform; or Whisper (mlx-whisper on Apple Silicon, faster-whisper
  * elsewhere).
  */
 export type ListenBackend = 'parakeet' | 'mlx' | 'faster';
@@ -2360,6 +2360,8 @@ export interface CloudVoiceView {
  */
 export interface VoiceSpeed {
   backend: ListenBackend;
+  /** The revision of the model measured, where Obeya fixes one: another's time says nothing of it. */
+  revision?: string;
   seconds: number;
   slow: boolean;
 }
@@ -2377,6 +2379,8 @@ export interface VoiceRecognitionParts {
   /** Measured on this machine; `measuring` while it is. */
   speed?: VoiceSpeed | 'measuring';
   cloud?: CloudVoiceView;
+  /** The model Obeya heard with before is there and hears until the one still to fetch is. */
+  former?: true;
 }
 
 export interface VoiceSetupView {
