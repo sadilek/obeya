@@ -906,30 +906,31 @@ Every card works in the folder itself, any number at once. Nothing lands: approv
 in the folder at the same time and that the card lists what it changed; a demo is needed only where
 something can be seen (an HTML artifact for a draft).
 
-**Each card's changes.** Obeya keeps a manifest of the folder (path, size, mtime, ctime, inode),
-skipping what Finder, Drive and office suites keep for themselves. A tool call that may write (not
-Read, Grep, Glob and the like) opens a window from its `PreToolUse` to its `PostToolUse` hook; the
-folder is read before and after, and each change goes to the cards whose windows were open at its
-ctime, which no tool sets (a deleted file by its directory's). So a change is a card's own even while
-others, a scanner or the sync client change the folder; one outside every window is no card's, and
-one during two cards' calls is listed by both and undone by neither. A shell command whose line
-writes no file (each of its commands only reads, prints or waits, such as `sleep 30; wc -l
-out/export.csv`, and no output goes into a file) opens a window too, but what changes in it alone may
-come from another program (a nightly export landing while the agent waits for it): the card keeps it
-apart as uncertain, below its own changes under "Changed meanwhile, perhaps by another
-program", never as its result, its size or what discarding puts back. A writing call open at the
-same time, of any card, takes the change instead; the card's own later change of such a file makes
-it the card's, from as it was then; an uncertain change of a file the card changed leaves its entry
-as it was, so undo finds it changed since. A command that may write keeps all it changes, whoever
-else wrote meanwhile. The window opens at a time read
-off the ctime of a file Obeya writes then, since Linux stamps ctime from a coarse clock up to 10 ms
-behind the system clock. An editing tool's call reads only its file; a script's call reads the whole
-folder (0.3 s for 4,615 files). Background work keeps a window open; the end of a turn closes any
-left open. A file only in the cloud (dataless) is never read, hashed or copied, which would download
-it. Per path, a card's change runs from before its first change to after its last (added, changed,
-moved, deleted; a moved directory is one move), with a hash of what it wrote, kept after the card is
-done. Agents that only read (the Coordinator, project agents) are not followed. A Codex worker's calls are
-followed through its hooks the same way (see Codex).
+**Each card's changes.** Obeya keeps a manifest of the folder (path, size, mtime, ctime, inode, time
+of creation), skipping what Finder, Drive and office suites keep for themselves. A tool call that
+may write (not Read, Grep, Glob and the like) opens a window from its `PreToolUse` to its
+`PostToolUse` hook; the folder is read before and after, and each change goes to the cards whose
+windows were open at its ctime, which no tool sets (a deleted file by its directory's). So a change
+is a card's own even while others, a scanner or the sync client change the folder; one outside every
+window is no card's, and one during two cards' calls is listed by both and undone by neither. A
+shell command whose line writes no file (each of its commands only reads, prints or waits, such as
+`sleep 30; wc -l out/export.csv`, and no output goes into a file) opens a window too, but what
+changes in it alone may come from another program (a nightly export landing while the agent waits
+for it): the card keeps it apart as uncertain, below its own changes under "Changed meanwhile,
+perhaps by another program", never as its result, its size or what discarding puts back. A writing
+call open at the same time, of any card, takes the change instead; the card's own later change of
+such a file makes it the card's, from as it was then; an uncertain change of a file the card changed
+leaves its entry as it was, so undo finds it changed since. A command that may write keeps all it
+changes, whoever else wrote meanwhile. The window opens at a time read off the ctime of a file Obeya
+writes then, since Linux stamps ctime from a coarse clock up to 10 ms behind the system clock. An
+editing tool's call reads only its file; a script's call reads the whole folder (0.3 s for 4,615
+files). Background work keeps a window open; the end of a turn closes any left open. A file only in
+the cloud (dataless) is never read, hashed or copied, which would download it. Per path, a card's
+change runs from before its first change to after its last (added, changed, moved, deleted; a moved
+directory is one move), with a hash of what it wrote, kept after the card is done. A move is told by
+the inode together with the time of creation: ext4 gives a deleted file's inode to the next file
+created, which is no move of it. Agents that only read (the Coordinator, project agents) are not
+followed. A Codex worker's calls are followed through its hooks the same way (see Codex).
 
 The card shows the list in the place of its branch ("Changed in the folder: 4 files +12 −1 ·
 Undo: full"), whose size shows it over the page with diffs of the text files whose

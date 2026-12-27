@@ -1,12 +1,12 @@
 // A folder without git as a repository (design: Folders without git). Every card works in the
 // folder itself, beside other cards, the owner and whatever syncs it; nothing lands. What a card
-// changes is told from a manifest of the folder (path, size, mtime, inode; a hash only of what
-// changed), taken again after each of its tool calls that may write: a change goes to the card
-// whose call ran when it happened (its ctime, which no tool sets), so the changes of the others
-// stay theirs; one during a call that writes nothing (a command that only reads or waits) is kept
-// apart as uncertain, as another program may have made it. Undo puts back what the card changed: from a clone of the folder taken at its start
-// where the file system clones (APFS, btrfs, XFS), else from copies of what its editing tools
-// overwrote and of the folder's text files.
+// changes is told from a manifest of the folder (path, size, mtime, inode, time of creation; a hash
+// only of what changed), taken again after each of its tool calls that may write: a change goes to
+// the card whose call ran when it happened (its ctime, which no tool sets), so the changes of the
+// others stay theirs; one during a call that writes nothing (a command that only reads or waits) is
+// kept apart as uncertain, as another program may have made it. Undo puts back what the card
+// changed: from a clone of the folder taken at its start where the file system clones (APFS, btrfs,
+// XFS), else from copies of what its editing tools overwrote and of the folder's text files.
 
 import { constants, mkdirSync, realpathSync, statSync, type Stats, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, unlink, utimes } from 'node:fs/promises';
@@ -29,6 +29,8 @@ export interface Entry {
   /** When it last changed in any way, as only the file system sets it: what tells whose change it was. */
   ctime: number;
   ino: number;
+  /** When it was created; none where the file system does not say. */
+  born?: number;
   dir?: true;
   /** Its bytes are only in the cloud (a dataless file of a file provider): it is never read or copied, which would download it. */
   cloud?: true;
@@ -52,15 +54,25 @@ const dataless = (s: Stats) => process.platform === 'darwin' && s.isFile() && s.
 /** Whether a file's contents changed between two looks at it, by its size and modification time. */
 const differs = (a: Entry, b: Entry) => a.size !== b.size || a.mtime !== b.mtime;
 
+/**
+ * Whether what is now `b` is what was `a`, at another path. The inode alone does not tell: ext4
+ * gives a deleted file's to the next one created. That one is created after `a` last changed, which
+ * nothing is that was there already; its own time of creation may still move, as macOS sets it back
+ * along with an earlier mtime.
+ */
+const same = (a: Entry, b: Entry) =>
+  a.ino === b.ino && !!a.dir === !!b.dir && (a.born === undefined || b.born === undefined || a.born === b.born || b.born < a.ctime);
+
 /** Whether `a` and `b` have the same size and, to within a millisecond, the same modification time. */
 const sameStamp = (a: Entry, b: Entry) => a.size === b.size && Math.abs(a.mtime - b.mtime) < 1;
 
 async function entryAt(path: string): Promise<Entry | null> {
   try {
     const s = await lstat(path);
-    if (s.isDirectory()) return { size: 0, mtime: s.mtimeMs, ctime: s.ctimeMs, ino: s.ino, dir: true };
+    const born = s.birthtimeMs > 0 ? { born: s.birthtimeMs } : {};
+    if (s.isDirectory()) return { size: 0, mtime: s.mtimeMs, ctime: s.ctimeMs, ino: s.ino, ...born, dir: true };
     if (!s.isFile() && !s.isSymbolicLink()) return null;
-    return { size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs, ino: s.ino, ...(dataless(s) ? { cloud: true as const } : {}) };
+    return { size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs, ino: s.ino, ...born, ...(dataless(s) ? { cloud: true as const } : {}) };
   } catch {
     return null;
   }
@@ -127,9 +139,9 @@ function ancestors(path: string): string[] {
 
 /**
  * What changed from `last` to `next` (only at `only`, where given): added, deleted, modified (size
- * or mtime), and moved (a deleted and an added one with the same inode, or for a file the same size
- * and mtime). What moved with a directory is the directory's move. A deleted one happened when its
- * nearest directory still there last changed.
+ * or mtime), and moved (a deleted and an added one that are the `same`, or for a file have the same
+ * size and mtime). What moved with a directory is the directory's move. A deleted one happened when
+ * its nearest directory still there last changed.
  */
 export function compare(last: Manifest, next: Manifest, only?: Iterable<string>): RawChange[] {
   const keys = only ? new Set(only) : new Set([...last.keys(), ...next.keys()]);
@@ -164,7 +176,7 @@ export function compare(last: Manifest, next: Manifest, only?: Iterable<string>)
   const byIno = new Map<number, RawChange[]>();
   for (const d of deleted) if (d.before!.ino) byIno.set(d.before!.ino, [...(byIno.get(d.before!.ino) ?? []), d]);
   for (const add of [...added]) {
-    const del = byIno.get(add.after!.ino)?.find((d) => !!d.dir === !!add.dir && deleted.includes(d));
+    const del = byIno.get(add.after!.ino)?.find((d) => same(d.before!, add.after!) && deleted.includes(d));
     if (del) take(add, del);
   }
   // a copy that kept its time and size, then the original deleted (a sync client's move, say)

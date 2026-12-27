@@ -62,6 +62,31 @@ describe('the manifest', () => {
     expect(changes.sort()).toEqual(['moved Nachlass → Erbe', 'moved Scan.pdf → Steuer/2025-Scan.pdf']);
   });
 
+  test('a new file or directory that got the inode of a deleted one is no move of it', () => {
+    const old = { size: 5, mtime: 10, ctime: 20, ino: 9, born: 10 };
+    const kindsOf = (before: Manifest, after: Manifest) => compare(before, after).map((c) => `${c.kind} ${c.path}`);
+    const at = (path: string, e: typeof old & { dir?: true }): Manifest => new Map([[path, e]]);
+    expect(kindsOf(at('a', old), at('b', { size: 6, mtime: 30, ctime: 30, ino: 9, born: 30 }))).toEqual(['added b', 'deleted a']);
+    expect(kindsOf(at('a', { ...old, dir: true }), at('b', { size: 5, mtime: 30, ctime: 30, ino: 9, born: 30, dir: true }))).toEqual(['added b', 'deleted a']);
+    // moved and written
+    expect(kindsOf(at('a', old), at('b', { ...old, size: 6, mtime: 30, ctime: 30 }))).toEqual(['moved b']);
+    // moved and given an earlier mtime, which on macOS sets the time of creation back too
+    expect(kindsOf(at('a', old), at('b', { ...old, mtime: 3, ctime: 30, born: 3 }))).toEqual(['moved b']);
+    // a file system that does not say when a file was created
+    const { born: _, ...unsaid } = old;
+    expect(compare(new Map([['a', unsaid]]), new Map([['b', { ...unsaid, size: 6, mtime: 30, ctime: 30 }]])).map((c) => c.kind)).toEqual(['moved']);
+  });
+
+  test('a file moved, written and given an earlier time is still a move', async () => {
+    const before = await walk(folder);
+    await later();
+    const to = join(folder, 'Steuer', 'Scan.pdf');
+    renameSync(join(folder, 'Scan.pdf'), to);
+    writeFileSync(to, bytes(6000, 4));
+    utimesSync(to, 1e9, 1e9);
+    expect(compare(before, await walk(folder)).map((c) => `${c.kind} ${c.from} → ${c.path}`)).toEqual(['moved Scan.pdf → Steuer/Scan.pdf']);
+  });
+
   test('a file written twice and then deleted by the card is no change of it', () => {
     const e = { size: 1, mtime: 1, ctime: 1, ino: 9 };
     const list: Parameters<typeof merge>[0] = [];
@@ -130,6 +155,22 @@ describe('undo', () => {
     } else expect(report.lost.sort()).toEqual(['Scan.pdf', 'Zähler.png']);
     // what was left stays the card's
     expect(await kinds('a')).toEqual([...(view.undo === 'full' ? [] : ['modified Zähler.png', 'deleted Scan.pdf']), 'modified Nachlass/Liste.txt']);
+  });
+
+  test('a file created right after another was deleted, whose inode ext4 gives it, is deleted by undo, not renamed to the other', async () => {
+    ws.lease('a');
+    await later();
+    await call('a', 'Bash', { command: 'rm Scan.pdf && echo Hallo > Brief.txt' }, () => {
+      rmSync(join(folder, 'Scan.pdf'));
+      writeFileSync(join(folder, 'Brief.txt'), 'Hallo\n');
+    });
+    expect(await kinds('a')).toEqual(['added Brief.txt', 'deleted Scan.pdf']);
+    const report = await ws.undo('a');
+    expect(report.undone).toContain('Brief.txt');
+    expect(existsSync(join(folder, 'Brief.txt'))).toBe(false);
+    // back only as it was: from the clone where there is one
+    if (existsSync(join(folder, 'Scan.pdf'))) expect(new Uint8Array(readFileSync(join(folder, 'Scan.pdf')))).toEqual(bytes(5000, 3));
+    else expect(report.lost).toEqual(['Scan.pdf']);
   });
 
   test('without a clone, moves, what the editing tools overwrite and the text files come back; a script\'s binary does not', async () => {
