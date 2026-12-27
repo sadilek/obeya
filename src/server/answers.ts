@@ -8,12 +8,14 @@
 // it read and computed, and the thread's output directory holds the files its answers come with.
 // The owner can move a thread onto a Question card of its own, where their words go straight to
 // that agent.
+// The same agent does errands: something small the owner wants done at once ("push"), which runs as a
+// look-up does, its answer saying whether it is done.
 
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
 import { oneAtATime } from '../core/one-at-a-time';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AnswerFile, AnswerRef, CardEvent, Item, Talk, TalkRef } from '../core/types';
+import type { AnswerFile, AnswerRef, CardEvent, Errand, ErrandOutcome, Item, Talk, TalkRef } from '../core/types';
 import { pausable, pausableNow } from '../core/card';
 import { type Briefing, type Hear, INFORM_RULES, inform, Interrupted, type OwnerAnswer } from './advisor';
 import { BadRequest, type Board, notPaused, pauseRefused, replyNote } from './board';
@@ -35,6 +37,8 @@ export interface AnswerOptions {
   pathFor: (card: Item | undefined) => string;
   /** The commands its settings ask before (`AgentSpec.askBefore`). */
   askBefore?: (card: Item | undefined) => string[];
+  /** Where an errand about the card, or in the repository `repo`, is done: the owner's checkout, and what its settings ask before. */
+  checkout: (card: Item | undefined, repo?: string) => { id: string; path: string; askBefore: () => string[] };
   /** The task the card's worker gets at its start. */
   startBrief: (card: Item) => string | undefined;
   /** The project agent of a project answers what is asked about it and its workstreams. */
@@ -69,6 +73,8 @@ interface Running {
   talks: number[];
   session?: string;
   files: AnswerFile[];
+  /** It does an errand, or one joined it. */
+  errand: boolean;
   hear?: Hear;
   /** Ends the look-up at once, for the owner's stop. */
   end: AbortController;
@@ -114,6 +120,8 @@ export class Answers {
   private turnEnds = new Map<string, AbortController>();
   /** Question cards whose agent the owner let go on after a pause: its next turn hears so. */
   private resumed = new Set<string>();
+  /** Question cards whose agent a restart cut off: its next turn hears so. */
+  private restarted = new Set<string>();
   /** Exchanges whose look-up the owner let go on after stopping it: it goes on in its session, which hears so. */
   private goingOn = new Set<number>();
 
@@ -136,8 +144,11 @@ export class Answers {
     for (const run of this.running.values()) run.end.abort();
   }
 
-  /** Looks up the question of an exchange with the Coordinator; a follow-up goes on in its thread. */
-  lookUp(talkId: number) {
+  /**
+   * Looks up the question of an exchange with the Coordinator, or does its errand; a follow-up goes
+   * on in its thread. `restarted`: Obeya's restart cut it off, so an errand may have happened in part.
+   */
+  lookUp(talkId: number, restarted = false) {
     if (this.closed || this.busy.has(talkId)) return;
     const t = this.o.board.sheet.exchange(talkId);
     // words joined to a later look-up are answered with it
@@ -148,7 +159,7 @@ export class Answers {
     const card = root.movedTo ? this.o.board.item(root.movedTo) : undefined;
     if (card?.kind === 'question') {
       if (!t.movedTo) this.o.board.sheet.moveThread(thread, card.id);
-      if (!(this.o.board.thread(card.id).pending ?? []).some((p) => p.talk === talkId)) this.ask(card.id, t.said, { images: this.o.imageFiles?.(t.images), spoken: true, talk: talkId });
+      if (!(this.o.board.thread(card.id).pending ?? []).some((p) => p.talk === talkId)) this.ask(card.id, this.wordsOf(t), { images: this.o.imageFiles?.(t.images), spoken: true, talk: talkId });
       return;
     }
     const follow = t.id !== thread;
@@ -158,7 +169,10 @@ export class Answers {
     // (the look-up the followed words went into, if they went into another)
     let stopped = follow && t.follows !== undefined ? this.o.board.sheet.exchange(t.follows) : undefined;
     while (stopped?.joinedInto) stopped = this.o.board.sheet.exchange(stopped.joinedInto);
-    if (stopped?.stopped && !stopped.joinedInto) this.absorb([stopped.id], talkId, t, stopped.session);
+    const goesOn = !!stopped?.stopped && !stopped.joinedInto;
+    if (goesOn) this.absorb([stopped!.id], talkId, t, stopped!.session);
+    // an errand of its own, or the one its words let go on
+    const errand = t.errand ?? (goesOn ? stopped!.errand : undefined);
     this.busy.add(talkId);
     // a walkthrough the look-up began before a restart: the one it tells now takes its place
     const prepared = this.prepared.get(talkId);
@@ -176,18 +190,35 @@ export class Answers {
     if (change) this.switchModel(thread, project, change.to);
     // looked up for an action: Obeya takes it with the answer, which brings what it needs
     const step = t.then ? stepNote(t.then) : '';
-    const fresh = `${this.message(root.said, root.question!, about, project, root.askedIn)}${follow ? '' : step}`;
+    const task = errand && this.errandNote(errand, about);
+    const said = this.wordsOf(t);
+    const fresh = `${this.message(this.wordsOf(root), root.question!, about, project, root.askedIn, root.errand && (follow ? `The errand, as you understood it then: ${root.errand.task}` : task))}${follow ? '' : step}`;
     // written in the project's sheet: Obeya did not read the words, so the agent passes on what asks Obeya
     const asked = t.askedIn ? { images: this.o.imageFiles?.(t.images) ?? [], from: t.askedIn } : undefined;
     // following up on a question not answered yet (Obeya restarted while words joined its look-up): it answers both
     const unanswered = follow && t.follows !== undefined && this.o.board.sheet.exchange(t.follows)?.answer === undefined;
     const question = t.askedIn ? undefined : t.question;
-    const next = unanswered ? added(t.said, question, stopped?.stopped ? 'stopped' : 'restarted') : followUp(t.said, question, false);
-    const goOn = (offer ? message : next) + step;
+    const next = unanswered ? added(said, question, stopped?.stopped ? 'stopped' : 'restarted', task) : followUp(said, question, false, task);
+    // what may have been done in part: an errand, or words straight to a project's agent that may hold one
+    const acts = !!errand || !!t.askedIn;
+    const letGoOn = this.goingOn.delete(talkId);
+    const cutOff = acts && (restarted || letGoOn || (goesOn && !!stopped!.errand));
+    const goOn = [offer ? message : next, cutOff ? ONCE : ''].filter(Boolean).join('\n\n') + step;
     // let go on after the owner stopped it: the session it read in goes on, and hears so
-    const again = this.goingOn.delete(talkId) && t.session ? `${STOPPED_RESUMED}\n\n${t.askedIn ? `They wrote: "${t.said}"` : `The question, as Obeya understood it: ${t.question}`}${step}` : undefined;
+    // so does an errand a restart cut off, whose agent knows best how far it got
+    const again = !t.session
+      ? undefined
+      : errand && (letGoOn || restarted)
+        ? `${letGoOn ? STOPPED_ERRAND : RESTARTED_ERRAND}\n\nThe owner said: "${said}"\n\n${task}\n\n${ONCE}${step}`
+        : letGoOn
+          ? `${STOPPED_RESUMED}\n\n${t.askedIn ? `They wrote: "${t.said}"\n\n${ONCE}` : `The question, as Obeya understood it: ${t.question}`}${step}`
+          : undefined;
+    const first = cutOff ? `${fresh}\n\n${ONCE}` : fresh;
+    // a session that began and broke off may have done part of it already
+    const retold = (message: string, failed: boolean) => ({ message: acts && failed && !message.includes(ONCE) ? `${message}\n\n${ONCE}` : message, images });
+    const images = (offer && !asked) || errand ? this.o.imageFiles?.(t.images) : undefined;
     // the exchanges this turn answers: its own, and those whose words join it while it reads; the last shows the answer
-    const run: Running = { talks: [talkId], files: [], end: new AbortController() };
+    const run: Running = { talks: [talkId], files: [], errand: !!errand, end: new AbortController() };
     const last = () => run.talks.at(-1)!;
     this.queue(thread, () => {
       // stopped while it waited for its turn, or its canvas was deleted meanwhile
@@ -200,7 +231,9 @@ export class Answers {
         project,
         ...(asked ? { asked } : {}),
         model: change?.to ?? root.threadModel,
-        images: offer && !asked ? this.o.imageFiles?.(t.images) : undefined,
+        images,
+        ...this.placeOf(root, errand, about),
+        errand: () => run.errand,
         onTool,
         onSession: (id) => {
           run.session = id;
@@ -218,24 +251,26 @@ export class Answers {
         onLimit: (until, outage, again) => {
           this.o.board.waitsForLimit({ talk: last() }, until, outage);
           const t = this.o.board.t;
-          if (reading && until !== undefined && !again) this.o.board.log(reading, 'state', 'obeya', outage ? t.answer.unreachable(t.when(until)) : t.answer.limited(t.when(until)));
+          if (reading && until !== undefined && !again) this.o.board.log(reading, 'state', 'obeya', (run.errand ? (outage ? t.answer.errandUnreachable : t.answer.errandLimited) : outage ? t.answer.unreachable : t.answer.limited)(t.when(until)));
         },
         signal: run.end.signal,
         ...(again
           ? {
               resume: t.session,
               message: again,
-              fallback: () => ({ message: follow ? `${fresh}\n\n${this.history(thread)}\n\n${goOn}` : fresh }),
+              fallback: () => retold(follow ? `${fresh}\n\n${this.history(thread)}\n\n${goOn}` : fresh, true),
             }
           : follow
             ? {
                 resume,
                 message: goOn,
-                fallback: () => ({ message: `${fresh}\n\n${this.history(thread)}\n\n${goOn}` }),
+                fallback: (failed) => retold(`${fresh}\n\n${this.history(thread)}\n\n${goOn}`, failed),
               }
-            : { message: fresh }),
+            : { message: first }),
       })
-        .catch((e): OwnerAnswer | Interrupted | ModelStop => (e instanceof Interrupted || e instanceof ModelStop ? e : { text: this.o.board.t.answer.failed(messageOf(e)) }))
+        .catch((e): OwnerAnswer | Interrupted | ModelStop => 
+          e instanceof Interrupted || e instanceof ModelStop ? e : { text: (run.errand ? this.o.board.t.answer.errandFailed : this.o.board.t.answer.failed)(messageOf(e)) },
+        )
         .then((a) => {
           this.running.delete(thread);
           // stopped by the owner: no answer, and a walkthrough it began goes with the turn
@@ -255,7 +290,7 @@ export class Answers {
           // asked on another card than the words it began with, or in the sheet: the answer stands there
           const card = answered.cardId && this.o.board.item(answered.cardId) ? answered.cardId : undefined;
           if (reading && reading !== card) this.dropLive(reading, thread);
-          this.deliver(answered.id, thread, by, answered.question ?? t.question!, a, card, project);
+          this.deliver(answered.id, thread, by, answered.question ?? t.question!, { ...a, outcome: run.errand ? (a.outcome ?? UNTOLD) : t.askedIn ? a.outcome : undefined }, card, project);
         });
     }).finally(() => {
       for (const x of run.talks) this.busy.delete(x);
@@ -271,7 +306,9 @@ export class Answers {
   private join(talkId: number, t: Exchange, thread: number): boolean {
     const run = this.running.get(thread);
     if (!run?.hear || t.follows === undefined || !run.talks.includes(t.follows)) return false;
-    if (!run.hear(`${added(t.said, t.askedIn ? undefined : t.question, 'reading')}${t.then ? stepNote(t.then) : ''}`)) return false;
+    const about = this.agentFor(this.o.board.sheet.exchange(thread) ?? t).about;
+    if (!run.hear(`${added(this.wordsOf(t), t.askedIn ? undefined : t.question, 'reading', t.errand && this.errandNote(t.errand, about))}${t.then ? stepNote(t.then) : ''}`)) return false;
+    if (t.errand) run.errand = true;
     const before = [...run.talks];
     run.talks.push(talkId);
     this.busy.add(talkId);
@@ -292,6 +329,8 @@ export class Answers {
       sheet.step(talkId, [...earlier.map((x) => x!.then!), ...(t.then ? [t.then] : [])].join('\n'), earlier[0]!.thenPlace ?? t.thenPlace);
       for (const x of earlier) sheet.step(x!.id, null);
     }
+    const errand = t.errand ? undefined : before.map((id) => sheet.exchange(id)?.errand).findLast((e) => e);
+    if (errand) sheet.passErrand(talkId, errand);
     sheet.join(before, talkId, session);
   }
 
@@ -341,10 +380,11 @@ export class Answers {
    * message of its conversation; `talk`: asked in Obeya's sheet as a follow-up of its thread, whose
    * exchange gets the answer too. Words that come while it reads go into the turn it is in, which
    * answers them too: the agent gets them with its next step, or at once while it waits for its
-   * background work; once its answer is given, they go in with the next turn. `walkthrough`: the words are "Show as
+   * background work; once its answer is given, they go in with the next turn. `aloud`: said in the
+   * conversation mode. `walkthrough`: the words are "Show as
    * walkthrough" on one of its answers: what the agent hears instead, and the walkthrough prepared.
    */
-  ask(cardId: string, text: string, { images = [], spoken = false, replyTo, talk, walkthrough }: { images?: string[]; spoken?: boolean; replyTo?: number; talk?: number; walkthrough?: { heard: string; prepared: Told; files: AnswerFile[] } }) {
+  ask(cardId: string, text: string, { images = [], spoken = false, aloud = false, replyTo, talk, walkthrough }: { images?: string[]; spoken?: boolean; aloud?: boolean; replyTo?: number; talk?: number; walkthrough?: { heard: string; prepared: Told; files: AnswerFile[] } }) {
     const card = this.questionCard(cardId);
     const e = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: this.reading.has(cardId) && !this.listening.get(cardId)?.waiting && !talk });
     const quoted = replyTo ? this.o.board.quoted(cardId, replyTo) : undefined;
@@ -358,7 +398,10 @@ export class Answers {
       this.preparedOn.set(e.id, walkthrough.prepared);
       if (!this.reading.has(cardId)) this.showLive(cardId, 'talk', this.agentFor(this.o.board.sheet.exchange(thread.talk)!).by, thread.talk, walkthrough.files);
     }
-    const pending = [...(thread.pending ?? []), { text: spoken ? `(${SPOKEN}:) ${said}` : said, images, said: [e.id], ...(talk ? { talk } : {}) }];
+    // the errand Obeya read in them, passed on to the thread's agent
+    const errand = talk ? this.o.board.sheet.exchange(talk)?.errand : undefined;
+    const task = errand ? `\n\n${this.errandNote(errand, this.agentFor(this.o.board.sheet.exchange(thread.talk)!).about)}` : '';
+    const pending = [...(thread.pending ?? []), { text: `${spoken ? `(${SPOKEN}:) ` : ''}${said}${task}${aloud ? `\n\n${ALOUD}` : ''}`, images, said: [e.id], ...(talk ? { talk } : {}) }];
     // the owner's words let a paused agent go on, with what it had not answered yet, and one about to pause read on
     if (card.paused) this.goOn(cardId);
     else if (card.pausing) this.o.board.pauseTakenBack(cardId);
@@ -444,10 +487,12 @@ export class Answers {
         this.halt(i.id);
         continue;
       }
-      if (this.o.board.thread(i.id).pending?.length) this.queue(i.thread.talk, () => this.cardTurn(i.id));
-      else this.o.board.setThread(i.id, { thinking: false });
+      if (this.o.board.thread(i.id).pending?.length) {
+        this.restarted.add(i.id);
+        this.queue(i.thread.talk, () => this.cardTurn(i.id));
+      } else this.o.board.setThread(i.id, { thinking: false });
     }
-    for (const id of this.o.board.sheet.lookingUp()) this.lookUp(id);
+    for (const id of this.o.board.sheet.lookingUp()) this.lookUp(id, true);
   }
 
   /**
@@ -553,9 +598,10 @@ export class Answers {
   /**
    * "Make it a card": the thread moves onto a Question card, near the card whose log holds it: the
    * question as its title, its exchanges as its conversation, the same agent going on. A thread that
-   * moved before has its card, put back from the archive if need be.
+   * moved before has its card, put back from the archive if need be. `errand`: for its errand to
+   * become a task, so the card is titled by that.
    */
-  toCard(thread: number): Item {
+  toCard(thread: number, errand = false): Item {
     const rows = this.o.board.sheet.thread(thread);
     const root = rows[0];
     if (!root?.question || root.id !== thread) throw new BadRequest('invalid', 'no looked-up thread');
@@ -568,10 +614,12 @@ export class Answers {
     const answered = rows.filter((r) => r.answer !== undefined);
     const files = answered.reduce((n, r) => n + (r.files?.length ?? 0), 0);
     const session = rows.findLast((r) => r.session)?.session;
-    const card = this.o.board.addQuestion(root.question, { talk: thread, answers: answered.length, files }, session, about?.repo, root.cardId ?? root.askedIn);
+    const title = (errand && rows.findLast((r) => r.errand)?.question) || root.question;
+    const card = this.o.board.addQuestion(title, { talk: thread, answers: answered.length, files }, session, about?.repo, root.cardId ?? root.askedIn);
     for (const r of rows) {
-      this.o.board.log(card.id, 'talk', 'owner', r.said, { images: r.images, at: r.at });
-      if (r.answer !== undefined) this.o.board.log(card.id, 'talk', r.answerBy ?? by, r.answer, { answer: answerRef(thread, r.files, r.continues), at: r.at });
+      const words = this.wordsOf(r);
+      if (words) this.o.board.log(card.id, 'talk', 'owner', words, { images: r.images, at: r.at });
+      if (r.answer !== undefined) this.o.board.log(card.id, 'talk', r.answerBy ?? by, r.answer, { answer: answerRef(thread, r.files, r.continues, r.errand?.outcome), at: r.at });
     }
     this.o.board.sheet.moveThread(thread, card.id);
     return this.o.board.item(card.id)!;
@@ -620,7 +668,11 @@ export class Answers {
     const words = taken.map((p) => p.text).join('\n\n');
     const heard = (p: { said: number[] }) => p.said.some((id) => taken.some((t) => t.said.includes(id)));
     const intro = this.message(root.said, root.question, about, project);
-    const resumed = this.resumed.delete(cardId) ? `${RESUMED}\n\n` : '';
+    const paused = this.resumed.delete(cardId);
+    const cutOff = this.restarted.delete(cardId) && !!this.o.board.row(cardId).session_id;
+    const resumed = paused || cutOff ? `${paused ? RESUMED : RESTARTED}\n\n` : '';
+    /** Whether the turn does an errand Obeya passed on: the owner asked for it in the sheet. */
+    const errand = () => taken.some((p) => p.talk && this.o.board.sheet.exchange(p.talk)?.errand);
     // "Show as walkthrough" among the words: its player shows already
     const asked = taken.flatMap((p) => p.said).filter((id) => this.preparedOn.has(id));
     const prepared = asked.length ? this.preparedOn.get(asked.at(-1)!) : undefined;
@@ -667,6 +719,8 @@ export class Answers {
         card: cardId,
         model: root.threadModel,
         images: taken.flatMap((p) => p.images),
+        ...this.placeOf(root, undefined, about),
+        errand,
         onTool: (name, input) => {
           if (!name.startsWith('mcp__')) this.o.board.log(cardId, 'activity', by, describeTool(name, input, this.o.board.t));
         },
@@ -677,8 +731,8 @@ export class Answers {
         resume: this.o.board.row(cardId).session_id ?? undefined,
         message: `${resumed}${followUp(words, undefined, true)}`,
         // with the words passed in meanwhile, which the session that failed had heard
-        fallback: () => ({
-          message: `${intro}\n\n${this.history(stored.talk, cardId)}\n\n${followUp(taken.map((p) => p.text).join('\n\n'), undefined, true)}`,
+        fallback: (failed) => ({
+          message: `${intro}\n\n${this.history(stored.talk, cardId)}\n\n${followUp(taken.map((p) => p.text).join('\n\n'), undefined, true)}${failed ? `\n\n${ONCE}` : ''}`,
           images: taken.flatMap((p) => p.images),
         }),
         signal: end.signal,
@@ -704,7 +758,7 @@ export class Answers {
         this.o.board.notify({ cardId, text: offer.question.text, inTalk: true });
         return;
       }
-      a = { text: this.o.board.t.answer.failed(messageOf(e)) };
+      a = { text: (errand() ? this.o.board.t.answer.errandFailed : this.o.board.t.answer.failed)(messageOf(e)) };
     } finally {
       for (const id of asked) this.preparedOn.delete(id);
       this.reading.delete(cardId);
@@ -717,7 +771,8 @@ export class Answers {
     // Obeya's reply to what the agent passed on stands there already, as the answer: the agent's
     // closing words fold under it, and nothing more comes up above the microphone
     const byObeya = a.passedOn !== undefined;
-    if (!byObeya) this.o.board.log(cardId, 'talk', by, text, { answer: answerRef(stored.talk, a.files) });
+    const outcome = byObeya ? undefined : (a.outcome ?? (errand() ? UNTOLD : undefined));
+    if (!byObeya) this.o.board.log(cardId, 'talk', by, text, { answer: answerRef(stored.talk, a.files, undefined, outcome) });
     else if (text) this.o.board.log(cardId, 'closing', by, text);
     const now = this.o.board.row(cardId).thread ? this.o.board.thread(cardId) : undefined;
     if (now) {
@@ -729,7 +784,7 @@ export class Answers {
     if (!byObeya) this.o.board.notify({ cardId, text, inTalk: true });
     // words that came from the sheet get Obeya's reply there as their answer
     const answer = byObeya ? a.passedOn!.join('\n\n') : text;
-    for (const p of taken) if (p.talk) this.answer(p.talk, root.question, answer, byObeya ? 'coordinator' : by, byObeya ? [] : a.files);
+    for (const p of taken) if (p.talk) this.answer(p.talk, root.question, answer, byObeya ? 'coordinator' : by, byObeya ? [] : a.files, outcome);
   }
 
   /**
@@ -745,8 +800,14 @@ export class Answers {
     message: string;
     resume?: string | undefined;
     model?: string;
-    fallback?: () => { message: string; images?: string[] };
+    /** `failed`: a session was there, and broke off or could not be resumed. */
+    fallback?: (failed: boolean) => { message: string; images?: string[] };
     card?: string;
+    /** Where it works, and the commands its settings ask before (`placeOf`). */
+    cwd: string;
+    askBefore: () => string[];
+    /** Whether the turn does an errand (`Briefing.errand`). */
+    errand: () => boolean;
     images?: string[];
     /** Written in a project's sheet (`from`), straight to its project agent, with these screenshot files. */
     asked?: { images: string[]; from: string };
@@ -787,6 +848,7 @@ export class Answers {
       return this.o.projectAgent(c.project!).inform(c.project!, `${c.message}\n\n${filesNote(dir)}`, c.onLimit, {
         onTool: c.onTool,
         dir,
+        errand: c.errand,
         ...(c.signal ? { signal: c.signal } : {}),
         ...(c.onWaiting ? { onWaiting: c.onWaiting } : {}),
         ...(c.onHearing ? { onHearing: c.onHearing } : {}),
@@ -800,10 +862,11 @@ export class Answers {
       inform({
         runtime: this.o.runtime,
         agent: c.model ? { harness: 'claude', model: c.model } : undefined,
-        cwd: this.o.pathFor(c.about),
+        cwd: c.cwd,
         system: `You are the Coordinator of Obeya, a canvas on which the owner directs coding agents; the owner knows you simply as Obeya.\n\n${INFORM_RULES}${rules}${toObeya ? `\n\n${TO_OBEYA}` : ''}`,
         message: [message, filesNote(dir), this.o.preferences?.() ?? ''].filter(Boolean).join('\n\n'),
         dir,
+        errand: c.errand,
         onTool: c.onTool,
         onSession: c.onSession,
         onLimit: c.onLimit,
@@ -813,19 +876,19 @@ export class Answers {
         tools: told ? [told.tool()] : [],
         ...(toObeya ? { toObeya: (request: string) => toObeya(c.card!, request) } : {}),
         ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
-        askBefore: () => this.o.askBefore?.(c.about) ?? [],
+        askBefore: c.askBefore,
         ...(c.signal ? { signal: c.signal } : {}),
         ...(c.onWaiting ? { onWaiting: c.onWaiting } : {}),
         ...(c.onHearing ? { onHearing: c.onHearing } : {}),
       });
-    const fresh = () => {
-      const f = c.fallback?.() ?? { message: c.message, images: c.images };
+    const fresh = (failed = false) => {
+      const f = c.fallback?.(failed) ?? { message: c.message, images: c.images };
       return ask(f.message, f.images);
     };
     if (!c.resume) return fresh();
     return ask(c.message, c.images, c.resume).catch((e) => {
       if (e instanceof Interrupted || e instanceof ModelStop) throw e;
-      return fresh();
+      return fresh(true);
     });
   }
 
@@ -836,11 +899,37 @@ export class Answers {
     else this.o.board.sheet.threadModel(thread, model);
   }
 
-  /** Who answers a thread: the project agent for a project or one of its workstreams, else a Coordinator turn. */
+  /** The owner's words of an exchange; for a step Obeya took up by itself, those it said it would take it after. */
+  private wordsOf(t: Talk): string {
+    const from = t.after?.from ?? t.answered;
+    return t.said || (from !== undefined ? (this.o.board.sheet.exchange(from)?.said ?? '') : '');
+  }
+
+  /** What the agent hears of an errand it does now: the task, and the repository it is about with the owner's checkout. */
+  private errandNote(errand: Errand, about: Item | undefined): string {
+    const { id, path } = this.o.checkout(about, errand.repo);
+    return `This is an errand, as your instructions describe them. What to do, as Obeya understood it: ${errand.task}\nWhere it is about a repository, that is ${id}, the owner's checkout of which is ${path}.\nDo it now, then call answer_owner once, with outcome.`;
+  }
+
+  /**
+   * Where the thread's agent works: a thread that began with an errand in the owner's checkout, any
+   * other where the repository is read, always the same for one thread (its session is kept by the
+   * directory). The commands asked before are those of the repository of the errand done now.
+   */
+  private placeOf(root: Exchange, errand: Errand | undefined, about: Item | undefined): { cwd: string; askBefore: () => string[] } {
+    const began = startsAsErrand(root);
+    const now = errand ?? (began ? root.errand : undefined);
+    return {
+      cwd: began ? this.o.checkout(about, root.errand!.repo).path : this.o.pathFor(about),
+      askBefore: now ? this.o.checkout(about, now.repo).askBefore : () => this.o.askBefore?.(about) ?? [],
+    };
+  }
+
+  /** Who answers a thread: the project agent for a project or one of its workstreams, else a Coordinator turn, which also does the errands that begin one. */
   private agentFor(root: Exchange): { by: By; about: Item | undefined; project: Item | undefined } {
     const about = root.about ? this.o.board.item(root.about) : undefined;
     const project = about?.kind === 'project' ? about : about?.parent ? this.o.board.item(about.parent) : undefined;
-    return { by: project?.plan ? 'project' : 'coordinator', about, project };
+    return { by: project?.plan && !startsAsErrand(root) ? 'project' : 'coordinator', about, project };
   }
 
   /** The session of the Question card a thread moved onto, archived or deleted since. */
@@ -866,9 +955,9 @@ export class Answers {
     const t = this.o.board.sheet.exchange(talkId);
     // in the log of the card that was open; with the thread moved onto a Question card meanwhile, there too
     const moved = t?.movedTo && this.o.board.item(t.movedTo)?.kind === 'question' ? t.movedTo : undefined;
-    this.o.board.sheet.answer(talkId, text, by, a.files);
+    this.o.board.sheet.answer(talkId, text, by, a.files, a.outcome);
     // an answer to words that went into the look-up answers its question too: it continues nothing
-    const ref = answerRef(thread, a.files, t?.addsTo ? undefined : t?.continues);
+    const ref = answerRef(thread, a.files, t?.addsTo ? undefined : t?.continues, a.outcome);
     if (card) {
       this.dropLive(card, thread);
       this.o.board.log(card, 'say', by, text, { answer: ref });
@@ -896,8 +985,8 @@ export class Answers {
   }
 
   /** An exchange from the sheet answered on its thread's Question card. */
-  private answer(talkId: number, question: string, text: string, by: By, files: AnswerFile[] = []) {
-    this.o.board.sheet.answer(talkId, text, by, files);
+  private answer(talkId: number, question: string, text: string, by: By, files: AnswerFile[] = [], outcome?: ErrandOutcome) {
+    this.o.board.sheet.answer(talkId, text, by, files, this.o.board.sheet.exchange(talkId)?.errand && outcome);
     this.o.onAnswer?.(talkId, question, text);
   }
 
@@ -923,10 +1012,11 @@ export class Answers {
     return i;
   }
 
-  private message(said: string, question: string, about: Item | undefined, project: Item | undefined, askedIn?: string): string {
+  /** `errand`: what stands for the question in a thread that began with one. */
+  private message(said: string, question: string, about: Item | undefined, project: Item | undefined, askedIn?: string, errand?: string): string {
     const parts = askedIn
       ? [`The owner wrote to you in the project's sheet in Obeya, where your answer stands below their words: "${said}"`]
-      : [`The owner said: "${said}"`, `The question, as you understood it then: ${question}`];
+      : [`The owner said: "${said}"`, errand ?? `The question, as you understood it then: ${question}`];
     if (about && about.kind !== 'project') {
       const state = about.queue ? 'planned, queued' : about.need ? `${about.state}: ${about.need}` : about.state;
       parts.push(
@@ -955,13 +1045,17 @@ export class Answers {
 }
 
 /** What the agent hears when the owner goes on: in Obeya's sheet (with the question as Obeya understood it) or on the Question card. */
-const followUp = (said: string, question: string | undefined, onCard: boolean) =>
+const followUp = (said: string, question: string | undefined, onCard: boolean, errand?: string) =>
   [
     onCard
       ? `The owner moved this conversation onto a card of its own, and goes on there; their words come to you directly:\n\n${said}`
       : `The owner follows up on your answer. They said: "${said}"`,
-    question ? `The question, as Obeya understood it: ${question}` : '',
-    'Answer it the same way: read and check what you need (what you read and computed before is still yours), then call answer_owner once.',
+    ...(errand
+      ? [errand]
+      : [
+          question ? `The question, as Obeya understood it: ${question}` : '',
+          'Answer it the same way: read and check what you need (what you read and computed before is still yours), then call answer_owner once.',
+        ]),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -970,14 +1064,14 @@ const followUp = (said: string, question: string | undefined, onCard: boolean) =
  * What the agent hears when the owner adds to what it looks up before it has answered: while it
  * reads, or (`restarted`) in a session resumed after Obeya restarted.
  */
-const added = (said: string, question: string | undefined, when: 'reading' | 'restarted' | 'stopped') =>
+const added = (said: string, question: string | undefined, when: 'reading' | 'restarted' | 'stopped', errand?: string) =>
   [
     when === 'reading'
       ? `While you look this up, the owner added to it. They said: "${said}"`
       : when === 'restarted'
         ? `Obeya restarted before you had answered. Meanwhile the owner added to what you were looking up. They said: "${said}"`
         : `The owner stopped you before you had answered. Stopping ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137). Now they go on with what you were looking up. They said: "${said}"`,
-    question ? `The question now, as Obeya understood it: ${question}` : '',
+    errand ?? (question ? `The question now, as Obeya understood it: ${question}` : ''),
     when === 'reading' ? 'Take this into what you look up: your one answer (answer_owner) answers it too.' : 'Read and check what you need (what you read and computed before is still yours), then call answer_owner once.',
   ]
     .filter(Boolean)
@@ -994,13 +1088,35 @@ const whileReading = (said: string, images: string[]) =>
 const meanwhile = (said: string) =>
   `While your background work runs, the owner wrote on the card; their words come to you at once:\n\n${said}\n\nYour answer (answer_owner, once, when you have it) answers these words too.`;
 
+/** What an agent hears whose turn was cut off, or begun before in a session that is gone: what was done is not done again. */
+const ONCE = 'Where something was to be done, some of it may have happened already: look at how things stand first, then do only what remains, so nothing happens twice. Where all of it happened, say so.';
+
 /** What the agent of a Question card hears when the owner lets it go on after a pause. */
 const RESUMED =
-  'The owner paused you while you worked on your answer and has now let you go on. Pausing ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137). What they asked is still unanswered.';
+  'The owner paused you while you worked on your answer and has now let you go on. Pausing ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137). What they asked is still unanswered. ' +
+  ONCE;
 
 /** What a look-up's agent hears when the owner lets it go on after stopping it. */
 const STOPPED_RESUMED =
   'The owner stopped you while you looked this up and has now let you go on. Stopping ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137). What they asked is still unanswered: read and check what you need (what you read and computed before is still yours), then call answer_owner once.';
+
+/** What an errand's agent hears when the owner lets it go on after stopping it, or after Obeya restarted. */
+const STOPPED_ERRAND =
+  'The owner stopped you while you did this errand and has now let you go on. Stopping ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137).';
+const RESTARTED_ERRAND = 'Obeya restarted while you did this errand, which ended your session at once: whatever you had running was stopped with it (a command still running shows exit code 137).';
+
+/** What the agent of a Question card hears when a restart cut it off. */
+const RESTARTED = `Obeya restarted while you worked on your answer, which ended your session at once: whatever you had running was stopped with it. What the owner asked is still unanswered. ${ONCE}`;
+
+/** What the agent of a Question card hears with words said in the conversation mode, where nobody read what was recognised. */
+const ALOUD =
+  '(They said this in the conversation mode, where nobody read what was recognised. Should it have you do something that is hard to take back (a push, a deletion, something published), say with answer_owner what you would do and ask for their yes; do it once they gave it.)';
+
+/** How an errand ended whose agent did not say. */
+const UNTOLD: ErrandOutcome = { done: false };
+
+/** Whether a thread began with an errand Obeya passed on; one the owner asked a project's agent for in its sheet stays with that agent. */
+const startsAsErrand = (root: Talk) => !!root.errand && !root.askedIn;
 
 /** Where the thread's files go, as every turn of it hears. */
 const filesNote = (dir: string) =>
@@ -1020,10 +1136,11 @@ const asWalkthrough = (question: string, answer: string) =>
 const asWalkthroughOf = (said: string, answer: string) =>
   `${said ? `The owner said to Obeya: "${clip(said, 2000)}". Obeya answered straight away, without looking anything up:` : 'Obeya told the owner, without being asked:'}\n<answer>\n${clip(answer, 6000)}\n</answer>\n\nTell that answer as a walkthrough, as your instructions describe, rather than as text: the same content, walked through. Check what it says where you walk through how something works, and correct it where it is wrong.`;
 
-const answerRef = (thread: number, files?: AnswerFile[], continues?: string): AnswerRef => ({
+const answerRef = (thread: number, files?: AnswerFile[], continues?: string, outcome?: ErrandOutcome): AnswerRef => ({
   thread,
   ...(files?.length ? { files } : {}),
   ...(continues ? { continues } : {}),
+  ...(outcome ? { outcome } : {}),
 });
 
 const fileList = (files?: AnswerFile[]) => (files?.length ? `\n(files: ${files.map((f) => `${f.name} – ${f.caption}`).join('; ')})` : '');
@@ -1048,8 +1165,12 @@ export function questionTask(board: Board, cardId: string, dirOf: (thread: numbe
       const shots = e.author === 'owner' ? (imageFiles?.(e.images) ?? []) : [];
       return `${e.author === 'owner' ? `The owner: "${e.text}"` : `Obeya: ${e.text}${fileList(e.answer?.files)}`}${shots.length ? `\n(screenshots: ${shots.join(', ')})` : ''}`;
     });
+  // an errand that turned out larger: what it was to do, as Obeya understood it, beside the owner's few words
+  const errand = board.sheet.thread(thread.talk).findLast((r) => r.errand)?.errand;
   return [
-    'This card was a question the owner looked up with Obeya and asked on, then made a task. Its conversation, oldest first:',
+    errand
+      ? `This card was something small the owner asked Obeya to do at once, without a task, then made a task: ${errand.task}${errand.outcome?.done ? '' : '\n\nIt was not done, or only in part: the conversation says how far it got. Look at how things stand, then do what remains.'}\n\nIts conversation, oldest first:`
+      : 'This card was a question the owner looked up with Obeya and asked on, then made a task. Its conversation, oldest first:',
     lines.join('\n\n'),
     `The files of its answers are in ${dirOf(thread.talk)}.`,
   ].join('\n\n');

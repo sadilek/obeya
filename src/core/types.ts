@@ -697,6 +697,27 @@ export interface AnswerRef {
   continues?: string;
   /** Its walkthrough plays while the agent still tells it: the answer's words take this message's place once they come. */
   live?: true;
+  /** It tells how an errand ended. */
+  outcome?: ErrandOutcome;
+}
+
+/**
+ * Something small Obeya's agent did, or did not, without a task (an errand). `label`: a few words
+ * on what was not done ("Not pushed"); none where its agent ended without saying.
+ */
+export interface ErrandOutcome {
+  done: boolean;
+  label?: string;
+}
+
+/**
+ * Something small the owner asked for that Obeya's agent does itself, without a task ("push"): what
+ * it is to do, standing on its own, and the repository it is about where Obeya named one.
+ */
+export interface Errand {
+  task: string;
+  repo?: string;
+  outcome?: ErrandOutcome;
 }
 
 /** A few lines of HTML the idea's agent writes to show how something would look; the card shows it in a sandboxed frame. */
@@ -1450,8 +1471,9 @@ export interface Talk {
   undone?: boolean;
   /** Screenshots that came with the command; they went to the cards it created or concerned. */
   images?: string[];
-  /** A question the Coordinator looks up; its answer comes later. */
+  /** A question the Coordinator looks up, or the title of an errand its agent does (`errand`); the answer comes later. */
   question?: string;
+  errand?: Errand;
   answer?: string;
   /** Who answered: the Coordinator, or the project agent of the workstream asked about. */
   answerBy?: 'coordinator' | 'project';

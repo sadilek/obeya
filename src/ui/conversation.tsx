@@ -15,7 +15,7 @@ import { PlayMark, StopMark } from './parts';
 import { holdsNotes } from '../core/queue';
 import { Body, Inline } from './markdown';
 import { NamedCards, ReplyBody } from './cardLink';
-import { goToMessage, Msg, onSought, Quote, Reading, tellable, useAnswer } from './message';
+import { answerWho, goToMessage, Msg, onSought, Quote, Reading, tellable, useAnswer } from './message';
 import { useReportedHeight } from './frame';
 import { cardDraft, giveBack, questionsKey, updateDraft, useDraft } from './draft';
 import { eventQuote, type Reply, setReply } from './reply';
@@ -451,7 +451,7 @@ function Message({
     <Msg
       by={ownerSide(e) ? 'owner' : author}
       className={[q && 'q', turn.end && `ended ${turn.end}`, fresh && 'fresh', unread ? 'unread' : onDelete && 'held'].filter(Boolean).join(' ')}
-      who={`${t.author[author]}${e.kind === 'question' ? ` · ${t.talk.question}` : e.kind === 'review' ? ` · ${t.talk.handover}` : ''}`}
+      who={answer.outcome ? answerWho('coordinator', answer.outcome) : `${t.author[author]}${e.kind === 'question' ? ` · ${t.talk.question}` : e.kind === 'review' ? ` · ${t.talk.handover}` : ''}`}
       at={e.at}
       ev={e.id}
       // an answer whose walkthrough plays before its words: the answer to reply to is still to come
@@ -507,6 +507,7 @@ function Message({
       )}
       <Mocks mocks={e.mocks} />
       {answer.files}
+      {answer.asTask}
       <Shots ids={e.images} />
       <Steps steps={turn.then ? [...steps, ...turn.then.steps] : steps} />
       {unread && <div className="hint unread-mark">{unread}</div>}

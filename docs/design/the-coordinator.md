@@ -3,9 +3,9 @@
 A chapter of the [design doc](../design.md), whose header says how it is written.
 
 The Coordinator is read-only agent turns on the read tree of the card's repository (the home
-repository's without a card), one decision at a time (look-ups excepted, see Looked-up questions).
-It schedules the cards, reads the owner's commands (see Commands to the Coordinator), looks things
-up, and learns the owner's rules.
+repository's without a card), one decision at a time (look-ups and errands excepted, see Looked-up
+questions and Errands). It schedules the cards, reads the owner's commands (see Commands to the
+Coordinator), looks things up, does what is small at once, and learns the owner's rules.
 
 ### Scheduling
 
@@ -396,7 +396,7 @@ Where an answer explains how something works or what happens when (a flow throug
 thing after another, what a change does, how two variants differ), the look-up agent tells it as a
 short walkthrough with slides and narration instead of a block of text, and it plays while the
 agent still writes it. The agent judges which questions need one; the Coordinator's look-ups and
-the project agents alike can tell one. Every text answer has "Show as walkthrough" in its head,
+the project agents alike can tell one. Every text answer but an errand's has "Show as walkthrough" in its head,
 beside "Make it a card", on hover (always on a screen without hover): in Obeya's sheet, in the
 conversation of the card it was asked on and on a Question card, built once for all three. It counts
 as the owner's words "Show as walkthrough", replying to the answer, with Obeya's reply "I'll tell the
@@ -581,6 +581,40 @@ owner and unlike it; a click opens the sheet. The sheet then opens at the first 
 answers that waited are in Obeya's sheet. The conversation grows in the sheet, without a scrollbar
 of its own.
 
+### Errands
+
+Something small the owner wants done („push“, „schließ das Issue 12“, „leg den Ordner an“) the
+quick turn passes to the agent that looks things up, which does it: no card, no workspace, no demo, no
+approval. It is an errand where the owner's words name the whole action, its result fits in a
+sentence or two, there is nothing to review, and no file in a repository changes: pushing commits
+that exist, issues and pull requests, a new empty repository, files and programs outside the
+repositories. Anything else is a new card, as is what is in doubt. The owner's word overrides that
+judgement both ways („mach das direkt“, „mach eine Aufgabe daraus“), except that a change to a
+repository's files stays a task.
+
+An errand is a look-up in all else: it starts after the undo window, a follow-up on a looked-up
+answer is done by the agent that found it, words added while it runs go into it, it has the same
+bubble ("doing it …") with the stop mark and "Resume", the same thread, files and Question card, and it
+may carry a step the Coordinator takes once it is done (a new repository, then its canvas). A thread
+that begins with one runs in the owner's own checkout, not the read tree, since that is where the
+commits to push are, under the commands that repository's settings ask before.
+
+The agent checks only what the action itself needs; it builds and tests nothing. Its answer has to
+say whether the errand is done: the head over it reads "✓ Done" in green in place of Obeya's name,
+or, in amber, what was not done in the agent's few words ("Not pushed"). It stops, without a way around, when
+the errand turns out larger than the words (the remote has commits of its own, a decision is the
+owner's, a repository's file would have to change) or a command is refused for want of a permission,
+and says what it did already and what a task would do. An answer that does not say how it ended, and
+a turn that failed, count as not done. Under an errand not done stands "Start as task": the
+thread becomes a Question card and at once a started task (see Question cards), titled by the errand,
+whose worker hears what was to be done, that some of it may have happened, and the conversation. The
+owner may as well say it („mach eine Aufgabe daraus“), of any looked-up answer.
+
+A push must not happen twice. So an agent that a restart, a stop or a broken-off session cut off
+hears, before it goes on, that some of the errand may have happened and that it is to look how things
+stand first; so do a Question card's agent and a project's, whose conversations may hold an errand
+in the owner's own words.
+
 ### Coordinator memory
 
 The owner's commands go to one ongoing session per canvas, so it understands „die andere auch“. It
@@ -647,6 +681,14 @@ passed the words on through `to_obeya` hears that the owner finds the link under
 
 ### Decisions
 
+- **Small things are done at once, without a card** (owner, 2026-12-27, see Errands): "push" made a
+  task with a workspace, a demo and an approval, for something the owner had decided by saying it.
+  Rejected: the quick turn doing it itself (it answers in seconds because it only reads, and could
+  not stop at a surprise or be asked on), and only dropping the demo for such tasks (the approval of
+  something already done is what was in the way).
+- **An errand changes no file in a repository** (owner, 2026-12-27), a typo included, also when the
+  owner says to do it directly: what reaches `main` is what the owner approved. Rejected: letting
+  small text changes through, where small is a matter of judgement and nobody would have looked.
 - **Wishes go out as a prefilled GitHub issue the owner submits** (2026-10-16), so Obeya holds no
   token. Rejected: posting through gh (publishes with only Obeya's preview as the check), a hosted
   endpoint (a service to run, spam, privacy), mail (manual attachments, exposes an address). Obeya

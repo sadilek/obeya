@@ -113,6 +113,7 @@ const de = {
       drop: (t: string) => `Soll ich die Idee „${t}“ wirklich verwerfen?`,
       merge: (t: string, of: string[]) => `Soll ich ${of.map((x) => `„${x}“`).join(' und ')} wirklich zu „${t}“ zusammenlegen?`,
       configure: (deletes: string[]) => (deletes.length ? `Soll ich die Konfiguration wirklich ändern und dabei die Leinwand ${deletes.map((x) => `„${x}“`).join(' und ')} löschen?` : 'Soll ich die Konfiguration wirklich ändern?'),
+      errand: (t: string) => `Soll ich das jetzt machen: ${t}?`,
       waitFor: (t: string, then: string) => `Soll ich wirklich auf „${t}“ warten und dann Folgendes tun: ${then}?`,
       other: 'Soll ich das wirklich tun?',
     },
@@ -164,6 +165,10 @@ const de = {
     limited: (when: string) => `Das Nutzungslimit ist erreicht. Obeya schlägt das ${when} von selbst nach.`,
     /** On the card the question was asked on: an outage stopped the look-up, which Obeya tries again by itself. */
     unreachable: (when: string) => `Claude ist gerade nicht erreichbar, meist eine Störung bei Anthropic (status.claude.com). Obeya schlägt das ${when} von selbst nach.`,
+    /** The same for an errand: something small Obeya does at once, without a task. */
+    errandFailed: (why: string) => `Das hat nicht geklappt (${why}). Ob schon etwas davon passiert ist, weiß ich nicht.`,
+    errandLimited: (when: string) => `Das Nutzungslimit ist erreicht. Obeya erledigt das ${when} von selbst.`,
+    errandUnreachable: (when: string) => `Claude ist gerade nicht erreichbar, meist eine Störung bei Anthropic (status.claude.com). Obeya erledigt das ${when} von selbst.`,
     asIdea: 'Als Idee weiter besprochen.',
     asTask: 'Als Aufgabe gestartet: Der Agent beginnt mit diesem Verlauf.',
     /** "Show as walkthrough": the owner's words, as the button says, and Obeya's reply. */
@@ -856,6 +861,7 @@ const en: Messages = {
       drop: (t: string) => `Shall I really drop the idea “${t}”?`,
       merge: (t: string, of: string[]) => `Shall I really merge ${of.map((x) => `“${x}”`).join(' and ')} into “${t}”?`,
       configure: (deletes: string[]) => (deletes.length ? `Shall I really change the configuration, and delete the canvas ${deletes.map((x) => `“${x}”`).join(' and ')}?` : 'Shall I really change the configuration?'),
+      errand: (t: string) => `Shall I do this now: ${t}?`,
       waitFor: (t: string, then: string) => `Shall I really wait for “${t}” and then do this: ${then}?`,
       other: 'Shall I really do that?',
     },
@@ -894,6 +900,9 @@ const en: Messages = {
     failed: (why: string) => `I could not answer the question (${why}).`,
     limited: (when: string) => `The usage limit is reached. Obeya looks this up by itself ${when}.`,
     unreachable: (when: string) => `Claude cannot be reached right now, usually an outage at Anthropic (status.claude.com). Obeya looks this up by itself ${when}.`,
+    errandFailed: (why: string) => `That did not work (${why}). Whether some of it happened already, I do not know.`,
+    errandLimited: (when: string) => `The usage limit is reached. Obeya does this by itself ${when}.`,
+    errandUnreachable: (when: string) => `Claude cannot be reached right now, usually an outage at Anthropic (status.claude.com). Obeya does this by itself ${when}.`,
     asIdea: 'Discussed further as an idea.',
     asTask: 'Started as a task: its agent begins with this conversation.',
     walkthroughAsked: enLabels.walkthrough,

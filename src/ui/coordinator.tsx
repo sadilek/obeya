@@ -8,7 +8,7 @@ import type { Item, Preference, RepoRef, Reshare, SettingProposal, Talk, TalkQuo
 import { api, ApiError, failText } from './api';
 import { useAct } from './act';
 import { Body, Inline, plain } from './markdown';
-import { AnswerFiles, Continues, Msg, Quote, Reading, ThreadCard } from './message';
+import { AnswerFiles, answerWho, Continues, Msg, Quote, Reading, StartAsTask, ThreadCard } from './message';
 import { WalkthroughButton } from './walkthrough';
 import { isWalkthrough } from '../core/walkthrough';
 import { type Reply, setReply, talkEv, talkQuote } from './reply';
@@ -365,7 +365,9 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
               </a>
             </div>
           );
-        if (x.answered !== undefined && took.get(x.answered) === x) return null;
+        // its reply stands at the end of the answer; an errand it had done then follows here
+        const inAnswer = x.answered !== undefined && took.get(x.answered) === x;
+        if (inAnswer && !x.question) return null;
         const step = took.get(x.id);
         return (
           <Fragment key={x.id}>
@@ -384,7 +386,7 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
                 {asked && <div className="hint">{t.coordinator.askedIn(plain(asked.title))}</div>}
               </Msg>
             )}
-            {x.askedIn || (x.modelQuestion && !x.question) ? null : x.heldUntil ? (
+            {x.askedIn || inAnswer || (x.modelQuestion && !x.question) ? null : x.heldUntil ? (
               <Msg by="coordinator" className="thinking" who={t.author.coordinator}>
                 <div className="hint">{(x.heldByOutage ? t.coordinator.heldUnreachable : t.coordinator.held)(clock(x.heldUntil))}</div>
               </Msg>
@@ -427,12 +429,12 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
                       </button>
                     }
                   >
-                    <div className="hint">{t.coordinator.lookUpStopped}</div>
+                    <div className="hint">{x.errand ? t.coordinator.errandStopped : t.coordinator.lookUpStopped}</div>
                   </Msg>
                 )}
                 {x.question && x.answer === undefined && !x.joinedInto && !x.stopped && !x.files?.length && (
-                  <Msg by={x.askedIn ? 'project' : 'coordinator'} className="thinking" who={t.author[x.askedIn ? 'project' : 'coordinator']} head={!x.movedTo && <StopLookUp talk={x.id} />}>
-                    <div className="hint">{x.limitedUntil ? (x.limitedByOutage ? t.coordinator.lookUpUnreachable : t.coordinator.lookUpLimited)(clock(x.limitedUntil)) : t.coordinator.lookingUp}</div>
+                  <Msg by={x.askedIn ? 'project' : 'coordinator'} className="thinking" who={t.author[x.askedIn ? 'project' : 'coordinator']} head={!x.movedTo && <StopLookUp talk={x.id} errand={!!x.errand} />}>
+                    <div className="hint">{x.limitedUntil ? limited(x)(clock(x.limitedUntil)) : x.errand ? t.coordinator.doing : t.coordinator.lookingUp}</div>
                   </Msg>
                 )}
                 {/* its walkthrough plays here from its first slide on, and plays on as the answer's words come in above it */}
@@ -440,12 +442,12 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
                   <Msg
                     by={x.answerBy ?? 'coordinator'}
                     className={fresh.includes(x.id) || (step && fresh.includes(step.id)) ? 'fresh' : undefined}
-                    who={t.author[x.answerBy ?? 'coordinator']}
+                    who={answerWho(x.answerBy ?? 'coordinator', x.answer !== undefined ? x.errand?.outcome : undefined)}
                     ev={talkEv({ talk: x.id, part: 'answer' })}
                     onReply={x.answer !== undefined ? reply('answer', x.answerBy ?? 'coordinator', x.answer) : undefined}
                     head={
                       x.answer === undefined ? (
-                        <StopLookUp talk={x.id} />
+                        <StopLookUp talk={x.id} errand={!!x.errand} />
                       ) : x.thread !== undefined && (
                         <>
                           <ThreadCard thread={x.thread} onOpen={onOpen} />
@@ -454,8 +456,9 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
                       )
                     }
                   >
-                    {x.answer !== undefined ? <Body md={x.answer} /> : <div className="hint">{t.coordinator.lookingUp}</div>}
+                    {x.answer !== undefined ? <Body md={x.answer} /> : <div className="hint">{x.errand ? t.coordinator.doing : t.coordinator.lookingUp}</div>}
                     {x.thread !== undefined && <AnswerFiles thread={x.thread} files={x.files} />}
+                    {x.thread !== undefined && x.answer !== undefined && x.errand?.outcome?.done === false && <StartAsTask thread={x.thread} onOpen={onOpen} />}
                     {step && x.answer !== undefined && (
                       <div className={`took${step.undone ? ' undone' : ''}`}>
                         <ReplyBody md={step.reply!} created={step.created} items={items} onOpen={onOpen} />
@@ -478,17 +481,21 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
 
 /**
  * Whether an exchange of the sheet has a text answer "Show as walkthrough" can tell: a looked-up
- * answer without a walkthrough (its thread not on a Question card), or a reply that only answers.
+ * answer without a walkthrough (its thread not on a Question card, and not what an errand came to),
+ * or a reply that only answers.
  */
 const tellable = (x: Talk, items: Item[]) =>
   x.thread !== undefined
-    ? x.answer !== undefined && !x.files?.some((f) => isWalkthrough(f.name)) && !(x.movedTo && items.some((i) => i.id === x.movedTo))
+    ? x.answer !== undefined && !x.errand?.outcome && !x.files?.some((f) => isWalkthrough(f.name)) && !(x.movedTo && items.some((i) => i.id === x.movedTo))
     : !!x.replyOnly && !!x.reply && !x.undone && !x.heldUntil;
 
+/** What a look-up, or an errand, says while the usage limit or an outage holds it. */
+const limited = (x: Talk) => (x.errand ? (x.limitedByOutage ? t.coordinator.errandUnreachable : t.coordinator.errandLimited) : x.limitedByOutage ? t.coordinator.lookUpUnreachable : t.coordinator.lookUpLimited);
+
 /** On a look-up still running, faint until the pointer is on it: halts it at once; "Resume" lets it go on. */
-function StopLookUp({ talk }: { talk: number }) {
+function StopLookUp({ talk, errand }: { talk: number; errand: boolean }) {
   return (
-    <button className="turn-pause" title={t.coordinator.stopLookUpHint} aria-label={t.pause.halt} onClick={() => void api.stopLookUp(talk).catch(() => {})}>
+    <button className="turn-pause" title={errand ? t.coordinator.stopErrandHint : t.coordinator.stopLookUpHint} aria-label={t.pause.halt} onClick={() => void api.stopLookUp(talk).catch(() => {})}>
       <StopMark />
     </button>
   );

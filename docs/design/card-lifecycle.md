@@ -281,7 +281,8 @@ start where the work was off main already, and otherwise leaves the card live, s
 Merged (or landed on `main`) → `live`. The demo stays on the card. The worker hears that its work is
 on main and may finish what waited for that (see After landing).
 
-Work that changed nothing in the repository (a demo, an analysis, an answer) has nothing to land:
+Work that changed nothing in the repository (a demo, an analysis, an answer) has nothing to land,
+and hands over without a demo where there is nothing to show (see Demos):
 when the handover finds no commits of the card's own (measured as in Scheduling) and nothing
 uncommitted, the button reads "Close" with a line that no pull request follows, and approving makes
 the card `done` ("Done"). The handover's answer tells the worker what the button will do, as

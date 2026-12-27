@@ -901,6 +901,8 @@ function talkRoutes(x: Routing) {
   return area({
     // "Make it a card": a looked-up thread moves onto a Question card
     '/api/c/:canvas/threads/:thread/card': { POST: on((c, req) => c.answers.toCard(Number(req.params.thread))) },
+    // "Start as a task" at an errand's answer: the thread becomes a task with its conversation, and starts
+    '/api/c/:canvas/threads/:thread/task': { POST: on((c, req) => click(c, c.threadAsTask(Number(req.params.thread)))) },
     // "Show as walkthrough": the answer told again, as the next answer, in the sheet or in a card's conversation
     '/api/c/:canvas/talk/:talk/walkthrough': { POST: on((c, req) => c.answers.showAsWalkthrough(Number(req.params.talk))) },
     '/api/c/:canvas/cards/:id/events/:ev/walkthrough': { POST: on((c, req) => c.answers.showEventAsWalkthrough(req.params.id!, Number(req.params.ev))) },

@@ -230,6 +230,7 @@ ${idea.idea.brief}` : '',
         'Where either would do, record the video: watching the work happen is what the owner enjoys most.',
         "Where the work itself is a file for the owner (a document, a report, a spreadsheet in the repository), name it in ready_for_review's files: the card shows it beside the demo.",
         'A change to documents alone (Markdown, reStructuredText, AsciiDoc, nothing else on the branch) needs no demo: the card shows the change formatted, which is what the owner reads, so hand it over without one.',
+        ...(card.prototypeOf ? [] : ['Work that changed nothing in the repository (something set up on the machine or on GitHub, an answer in a few sentences) needs one only where there is something to see: otherwise your summary says what was done and how you checked it.']),
       ].join(' '),
     );
     return parts.join('\n\n');

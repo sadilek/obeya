@@ -8,7 +8,7 @@ import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { type Language, ownersLanguage } from '../core/locale';
-import type { AnswerFile, Question } from '../core/types';
+import type { AnswerFile, ErrandOutcome, Question } from '../core/types';
 import { type AgentRuntime, type AgentTool, BackgroundWait, type OnLimit } from './runtime';
 import { clip, oneLine } from '../core/text';
 import { type Forward, toObeyaTool } from './to-obeya';
@@ -22,6 +22,8 @@ export interface OwnerAnswer {
    * agent gave none of its own, and `text` holds its closing words (empty without any).
    */
   passedOn?: string[];
+  /** How the errand ended that the turn was for (`Briefing.errand`), or one the owner asked for in their words to it. */
+  outcome?: ErrandOutcome;
 }
 
 export interface Briefing {
@@ -45,6 +47,8 @@ export interface Briefing {
   askBefore?: () => string[];
   /** The output directory of the thread: the answer may come with files in it. */
   dir?: string;
+  /** Whether the turn does an errand now (words that ask for one may join it): its answer says how that ended. */
+  errand?: () => boolean;
   /** Tools besides answer_owner (a walkthrough's). */
   tools?: AgentTool[];
   /** Passes on what the owner's words ask of Obeya (`to_obeya`, on a Question card); Obeya's reply answers them, unless the agent adds an answer of its own. */
@@ -170,17 +174,25 @@ export function inform(b: Briefing): Promise<OwnerAnswer> {
           {
             name: 'answer_owner',
             // the same description for every thread of a session resumed for each (a project agent's): the message names its directory
-            description: `Your answer to the owner, in the owner's language: text in full (markdown, short paragraphs or a list; it stands in the card's log).${b.dir ? ` files: files of yours in your output directory (the message names it) the answer comes with (in the owner's language too), each with its path and a one-line caption in the owner's language; the owner sees them under the text (a page or an image shown inline, any other file to open).` : ''}`,
-            schema: b.dir ? { text: z.string(), files: z.array(z.object({ path: z.string(), caption: z.string() })).max(MAX_FILES).optional() } : { text: z.string() },
-            run: ({ text, files }) => {
+            description: `Your answer to the owner, in the owner's language: text in full (markdown, short paragraphs or a list; it stands in the card's log).${b.dir ? ` files: files of yours in your output directory (the message names it) the answer comes with (in the owner's language too), each with its path and a one-line caption in the owner's language; the owner sees them under the text (a page or an image shown inline, any other file to open).` : ''} outcome: only after an errand: done, or not_done where any of it is left. label, with not_done: what was not done, in two to four words in the owner's language, as a heading over your answer (“Not pushed”, „Nicht gepusht“).`,
+            schema: {
+              text: z.string(),
+              ...(b.dir ? { files: z.array(z.object({ path: z.string(), caption: z.string() })).max(MAX_FILES).optional() } : {}),
+              outcome: z.enum(['done', 'not_done']).optional(),
+              label: z.string().optional(),
+            },
+            run: ({ text, files, outcome: how, label }) => {
               // the words themselves come with the step that brought them, or with this one
               const unheard = !answer && (unseen || added.length > 0);
               unseen = false;
               if (unheard) return 'Nothing was shown yet: the owner wrote to you while you worked, and you have their words only now. Call answer_owner again with an answer that answers them too.';
-              if (!b.dir || files === undefined) return settle({ text: String(text).trim() });
+              if (!answer && !how && b.errand?.()) return 'Nothing was shown yet: this was an errand, so say in outcome how it ended (done or not_done, with label). Call answer_owner again.';
+              const named = clip(oneLine(String(label ?? '')).replace(/[.!]$/, ''), 60);
+              const outcome = how ? { outcome: { done: how === 'done', ...(how === 'not_done' && named ? { label: named } : {}) } } : {};
+              if (!b.dir || files === undefined) return settle({ text: String(text).trim(), ...outcome });
               const checked = answerFiles(b.dir, files);
               if (typeof checked === 'string') return `${checked} Nothing was shown yet: call answer_owner again.`;
-              return settle({ text: String(text).trim(), ...(checked.length ? { files: checked } : {}) });
+              return settle({ text: String(text).trim(), ...(checked.length ? { files: checked } : {}), ...outcome });
             },
           },
           ...(b.tools ?? []),
@@ -261,13 +273,26 @@ export function answerFiles(dir: string, list: unknown): AnswerFile[] | string {
   return wrong.length ? `${wrong.join('; ')}: the files of an answer are in its output directory ${root}.` : files;
 }
 
+/**
+ * How an agent that answers the owner does an errand: something small they want done at once, which
+ * Obeya passed to it as one, or which they ask of it directly (on a Question card, in a project's sheet).
+ */
+const ERRAND_RULES = `
+An errand is something small the owner wants done at once, without a task: push, close an issue, create a folder. The message says when you have one; the owner's words straight to you may hold one too. Do it yourself, then say with answer_owner in one or two sentences what is done, with outcome.
+- Check only what the action itself needs (for a push, which commits go out). Nothing is built, tested or demonstrated for it.
+- It changes no file in a repository and makes no commit there: that is a task, which the owner approves. Everything else is open to it: pushing commits and tags that exist, deleting merged branches, issues and pull requests, creating an empty repository, files and programs outside the repositories.
+- When it turns out larger than the owner's words (the push is refused because the remote has other commits, a decision is theirs, a file in a repository would have to change), or a command is refused, stop there: do not work around it. Answer with outcome not_done: what stood in the way, what you did already, and what you would do as a task. The owner can start that task right at your answer, with this conversation.
+`.trim();
+
 /** How to answer a question of the owner's, the same for every agent that answers one. */
 export const INFORM_RULES = `
-The owner asked a question about the canvas, spoken or typed. Obeya's quick reading of every command could not answer it from the cards alone and passed it to you; the owner heard that the answer comes in a moment. Take the time to look it up: the repository's docs and plan docs, CLAUDE.md, the code, and what the message gives you. You have the tools a worker has: what the answer depends on beyond the text (the git history, files on this machine and their dates, a release, pull request or CI run on GitHub with gh, a page on the web), check rather than guess.
+The owner asked a question about the canvas, spoken or typed, or has an errand for you (below). Obeya's quick reading of every command could not answer it from the cards alone and passed it to you; the owner heard that the answer comes in a moment. For a question, take the time to look it up: the repository's docs and plan docs, CLAUDE.md, the code, and what the message gives you. You have the tools a worker has: what the answer depends on beyond the text (the git history, files on this machine and their dates, a release, pull request or CI run on GitHub with gh, a page on the web), check rather than guess.
 - "What would the agent do on this card?": the message holds the task the card's worker gets at its start. Derive from it, the plan doc and the repository's instructions the concrete steps the worker would take, in order, and what it would ask the owner. Say what it would change, and where the plan leaves it open.
 - Answer what was asked, concretely and grounded in what you read; name the source (plan doc section, file). Say where you are guessing. Never answer that you cannot know: say what the sources say.
 - The owner does not read code: no code blocks, file paths only where they help.
 Read and check what you need, then answer what the owner asks of you with answer_owner, once, and end your turn.
+
+${ERRAND_RULES}
 `.trim();
 
 /**

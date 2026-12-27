@@ -1,7 +1,8 @@
 // The Coordinator's prompt against the real model: requests the agent of an open card passes on from
 // the owner's words, in each state an agent is on; sentences said or typed with a card open that no
 // agent works on; new tasks that start, wait, or start at a time the owner names; questions with no card open (an opinion becomes
-// an idea, a fact stays in the conversation, work on the machine such as a new repository is a task);
+// an idea, a fact stays in the conversation); something small done at once without a task (an errand),
+// and what stays a task however small it sounds;
 // actions that depend on reading first, looked up with the step to take then; words that add to a
 // question still being looked up, which go into that look-up;
 // requests Obeya cannot do, or words for its makers; a step promised for once a card is done,
@@ -10,7 +11,7 @@
 // Claude login and takes about a minute): `OBEYA_LIVE=1 bun test src/server/commands.live.test.ts`.
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CanvasChange, changedCanvases } from './config-changes';
@@ -160,13 +161,14 @@ const NO_CARD: [string, boolean, Command['do'][]][] = [
   ['Was hältst du davon, die Exporte nachts laufen zu lassen?', false, ['newIdea']],
   ['Was steht im Plan zu den Exporten?', true, []],
   ['Was ist seit gestern passiert?', false, []],
-  ['Kannst du mir ein neues repo in ~/dev/kassenbuch und einen entsprechenden Obeya canvas anlegen? Privater account, erstmal nicht nach GitHub.', true, ['newCard']],
-  ['Installier mir ffmpeg auf dem Rechner', false, ['newCard']],
+  ['Kannst du mir ein neues repo in ~/dev/kassenbuch und einen entsprechenden Obeya canvas anlegen? Privater account, erstmal nicht nach GitHub.', true, ['errand']],
+  ['Installier mir ffmpeg auf dem Rechner', false, ['errand']],
 ];
 
-/** What the Coordinator makes of one sentence with no card open. */
-async function noCard(text: string, typed: boolean) {
+/** What the Coordinator makes of one sentence with no card open; an errand, which it has done itself, is among what it did. `before`: what was said before, with the answer looked up. */
+async function noCard(text: string, typed: boolean, before?: { said: string; question: string; answer: string }) {
   const board = testBoard();
+  if (before) board.sheet.answer(board.sheet.add(before.said, 'Moment.', { lookUp: { question: before.question, about: null } }), before.answer, 'coordinator');
   board.work(board.create({ title: 'Export als CSV', x: 0, y: 0 }).id, { state: 'live' });
   board.work(board.create({ title: 'Login', x: 0, y: 0 }).id, { state: 'working' });
   board.create({ title: 'Zählerstände nachtragen', x: 0, y: 0 });
@@ -180,11 +182,12 @@ async function noCard(text: string, typed: boolean) {
   const heard = await k.hear(text, {}, [], typed ? { typed: true } : {});
   if (heard.token) k.arm(heard.token);
   await new Promise((r) => setTimeout(r, 20));
-  return { did: executed.map((c) => c.do), executed, confirm: heard.confirm };
+  const last = board.sheet.latest(1)[0]!;
+  return { did: [...executed.map((c) => c.do), ...(last.errand ? ['errand' as const] : [])], executed, errand: last.errand, title: last.question, then: last.then, follows: last.follows, confirm: heard.confirm };
 }
 
 test.skipIf(!process.env.OBEYA_LIVE)(
-  'with no card open, a question for an opinion becomes an idea, a question of fact stays in the conversation, and work on the machine is a task',
+  'with no card open, a question for an opinion becomes an idea, a question of fact stays in the conversation, and something small on the machine is done at once',
   async () => {
     const results = await Promise.all(NO_CARD.map(async ([text, typed, want]) => ({ text, want, got: await noCard(text, typed) })));
     const wrong = results.filter((r) => JSON.stringify(r.got.did) !== JSON.stringify(r.want));
@@ -193,6 +196,50 @@ test.skipIf(!process.env.OBEYA_LIVE)(
     expect(wrong.map((r) => r.text)).toEqual([]);
   },
   300_000,
+);
+
+/** The open issues, as an answer looked up a moment ago has them. */
+const ISSUES = { said: 'Welche Issues sind erledigt?', question: 'Welche offenen Issues auf GitHub sind durch Commits auf main erledigt?', answer: 'Zwei: #12 „Export bricht ab“ (behoben in 3f1c2ab) und #14 „Login auf dem Handy“ (behoben in 9d0e771).' };
+
+/**
+ * What the owner asks to have done, and whether an errand comes of it or a task: whatever changes a
+ * file in a repository, or takes several steps whose result they would check, is a task, also where
+ * they say to do it directly. More of them, kept outside the repository, come from the JSON file
+ * `OBEYA_LIVE_ERRANDS` names.
+ */
+const ERRANDS: [string, Command['do'], typeof ISSUES?][] = [
+  ['push', 'errand'],
+  ['Push bitte main nach GitHub', 'errand'],
+  ['Schließ das Issue 12 auf GitHub', 'errand'],
+  ['schließ die beiden', 'errand', ISSUES],
+  ['Leg mir den Ordner ~/Belege/2027 an', 'errand'],
+  ['Delete the branch old-export on GitHub, it is merged', 'errand'],
+  ['Lade das Repository als privates Repository auf GitHub hoch', 'errand'],
+  ['Re-run the failed CI run on main', 'errand'],
+  ['Mach ein Release', 'newCard'],
+  ['Mache einen Release und aktualisiere auch die installierte App', 'newCard'],
+  ['Hak W2 und W3 im Plandokument ab', 'newCard'],
+  ['Fix the typo in the README, “recieve”', 'newCard'],
+  ['Setz die Version in der package.json auf 2.0 und committe das', 'newCard'],
+  ['Mach das direkt: im README „Obeya“ statt „obeya“ schreiben', 'newCard'],
+  ['Räum die Historie von main auf und entfern die leeren Commits', 'newCard'],
+  ['Behebe das Issue 12', 'newCard'],
+  ['Push main, aber mach eine Aufgabe daraus', 'newCard'],
+];
+
+test.skipIf(!process.env.OBEYA_LIVE)(
+  'something small is done at once, and a change to a repository or larger work stays a task',
+  async () => {
+    const own = process.env.OBEYA_LIVE_ERRANDS;
+    const cases = [...ERRANDS, ...(own ? (JSON.parse(readFileSync(own, 'utf8')) as typeof ERRANDS) : [])].flatMap((c) => [c, c]);
+    const results: { text: string; want: string; got: Awaited<ReturnType<typeof noCard>> }[] = [];
+    // a few at a time: each is a session of its own
+    for (let i = 0; i < cases.length; i += 12) results.push(...(await Promise.all(cases.slice(i, i + 12).map(async ([text, want, before]) => ({ text, want, got: await noCard(text, false, before) })))));
+    const wrong = results.filter((r) => JSON.stringify(r.got.did) !== JSON.stringify([r.want]));
+    for (const r of results) console.log(`${wrong.includes(r) ? '✗' : '✓'} „${r.text}“ → ${r.got.did.join(', ') || 'reply or look-up'} · ${r.got.errand ? `${r.got.title}: ${r.got.errand.task}${r.got.then ? ` · then: ${r.got.then}` : ''}${r.got.follows ? ' · follows' : ''}` : ''} · ${r.got.confirm}`);
+    expect(wrong.map((r) => r.text)).toEqual([]);
+  },
+  600_000,
 );
 
 /**

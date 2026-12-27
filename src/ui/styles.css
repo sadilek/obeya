@@ -973,6 +973,10 @@ textarea.p-body:focus { border-color: var(--muted); }
 .talk .msg .p-table table { font-size: 13.5px; }
 .talk .msg .who { font-size: 11px; font-weight: 600; color: var(--idea); }
 .talk .msg .who .t { color: var(--muted); font-weight: 400; margin-left: 4px; }
+/* how an errand of Obeya's ended, in place of who tells it: done, or something still open */
+.talk .msg .who .outcome.done { word-spacing: 2px; color: color-mix(in srgb, var(--approved) 85%, var(--ink)); }
+.talk .msg .who .outcome.open { color: color-mix(in srgb, var(--waiting) 75%, var(--ink)); }
+.talk .msg .btn.as-task { display: block; margin: 10px 0 4px; padding: 6px 12px; font-size: 13px; }
 .talk .msg.by-owner { align-self: flex-end; background: color-mix(in srgb, var(--working) 9%, var(--card)); }
 .talk .msg.by-owner .who { color: var(--working); }
 /* replying to one message (message.tsx): a button in its head, and the

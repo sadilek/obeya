@@ -344,6 +344,8 @@ export const api = {
   act: <T = void>(id: string, a: CardAction) => call<T>('POST', cardAt(id, '/act'), a),
   /** "Make it a card": a looked-up thread moves onto a Question card, which comes back. */
   threadCard: (thread: number) => call<Item>('POST', at(`/threads/${thread}/card`)),
+  /** "Start as task" at an errand's answer: its thread becomes a task, which comes back, starting. */
+  threadTask: (thread: number) => call<Item>('POST', at(`/threads/${thread}/task`)),
   walkthrough: (talk: number) => call<{ thread: number; file: string }>('POST', at(`/talk/${talk}/walkthrough`)),
   cardWalkthrough: (card: string, ev: number) => call<{ thread: number; file: string }>('POST', at(`/cards/${card}/events/${ev}/walkthrough`)),
   /** Opens an answer's file with the system's app, or without `file` the thread's directory. */

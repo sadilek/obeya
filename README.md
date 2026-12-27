@@ -33,6 +33,9 @@ you like. When the result is a layout or several variants side by side, the demo
 at instead. A report or another file the agent made for you shows beside its conversation. A
 change to documents alone comes without a demo.
 
+Small things need no card. Say "push" or "close issue 12", and Obeya does it at once and tells you
+when it is done.
+
 You approve the demo or say what to change. If your feedback is about one moment in the video,
 pause it there and type or say it. The agent gets that frame and the sentence narrated there along
 with your words.

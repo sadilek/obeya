@@ -752,6 +752,7 @@ describe('workers', () => {
   test("the nudge repeats a refusal of Obeya's tools the worker may never have read", async () => {
     const c = manual();
     await workers.start(c.id);
+    fake.commit(c.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'Fertig.' })).toStartWith('Not handed over: every handover brings a demo');
     expect(await runtime.last.call('report', { status: 'Fertig' })).toBe('Shown on the card.');
     runtime.last.emit({ type: 'text', text: 'Fertig.' });

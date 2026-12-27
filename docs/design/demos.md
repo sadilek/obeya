@@ -682,7 +682,9 @@ branch changes nothing but prose (Markdown, reStructuredText, AsciiDoc; a file r
 counts by both its names): Obeya reads that from the branch's change, not from the worker's word,
 and the card then lays out its change beside the conversation, the list open and its first file's
 changes formatted, as for a folder card without a demo. The worker is told such a change needs no
-demo; a branch with no change at all still needs one. While the worker works again or waits on a question, the card shows the last
+demo. Nor is one refused whose branch changes nothing at all (something installed, a server set up),
+read from the branch as well: there the summary is the result, and the worker brings a demo where
+there is something to see or an analysis to lay out. A prototype always needs one. While the worker works again or waits on a question, the card shows the last
 demo without autoplay, with a hint that it is the last handover's and the agent is on the task
 again; sharing stays beside it. Demos stay in
 the demo directory, never in git; a pull request links a demo only once it is shared (see Sharing a demo).
@@ -898,6 +900,9 @@ translate or install, the first-fullscreen hint), which would catch taps meant f
   file included, still needs a demo. Rejected: leaving out the demo for a small diff by the worker's
   judgement (one line of code can change behaviour, and the owner does not read code), and a
   repository setting for the form of demos.
+- **Work that changed nothing in the repository needs no demo** (owner, 2026-12-27): workers made a
+  page that said in other words what the summary said. It still waits for the approval, since it is
+  larger than what Obeya does at once (see Errands in The Coordinator).
 - **The demo report has no lists of what was shown, not shown and noticed** (2026-10-05): the owner
   never read the first two and rarely made a card of a finding. What matters goes into the summary;
   a problem worth a card is a proposal.

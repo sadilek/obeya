@@ -90,6 +90,15 @@ export type Command = (
   | { do: 'stopWaiting'; card: string }
   /** Planned tasks nobody has worked on (`others`) merged into `card`, which stays, titled `title`; the others go. */
   | { do: 'merge'; card: string; others: string[]; title: string }
+  /**
+   * Something small the Coordinator's agent does itself, without a card: `title` a few words, `text`
+   * the task in full. `about`: the card it is about, `repo` the repository; `follows`: the looked-up
+   * answer (an exchange) whose agent does it; `easyToUndo`: words said aloud need no yes for it;
+   * `then`: the step the Coordinator takes once it is done.
+   */
+  | { do: 'errand'; title: string; text: string; about?: string; repo?: string; follows?: number; easyToUndo?: true; then?: string; place?: Place }
+  /** The thread of a looked-up answer or an errand (an exchange of it) becomes a task with its conversation, started. */
+  | { do: 'asTask'; talk: number }
   /** A planned task nobody has worked on, deleted. */
   | { do: 'delete'; card: string }
   /** Taken off the canvas into its archive, as the archive takes cards (`archiveRefusal`). */
@@ -227,6 +236,8 @@ export interface AfterAnswer {
   question: string;
   answer: string;
   then: string;
+  /** Not a question but an errand: how it ended. */
+  errand?: string;
   /** The owner's words and the Coordinator's reply that said it would look it up, and when. */
   said: string;
   promised: string;
@@ -318,7 +329,7 @@ type More = { wish?: string; cannot?: boolean; canvas?: string };
 type Decision = { commands: Command[]; confirm: string; lookUp?: LookUp } & More;
 
 /** The actions `act` takes, as the Coordinator names them. */
-const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'run_on', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'outside_skill', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'archive', 'wait_for', 'stop_waiting', 'wish'] as const;
+const ACTIONS = ['new_card', 'new_idea', 'review_pr', 'start', 'run_on', 'dequeue', 'note', 'answer', 'feedback', 'approve', 'accept', 'dismiss', 'keep', 'revise', 'stop', 'pause', 'resume', 'snooze', 'wake', 'discuss', 'build', 'split_off', 'plan_doc', 'prototype', 'park', 'drop', 'remember', 'work_retro', 'outside_skill', 'group', 'ungroup', 'rename_group', 'merge', 'delete', 'archive', 'wait_for', 'stop_waiting', 'errand', 'as_task', 'wish'] as const;
 
 /** What `act` gets for one action. */
 const ACTION = z.object({
@@ -347,10 +358,13 @@ const ACTION = z.object({
   machine: z.string().optional(),
   model: z.string().optional(),
   effort: z.enum(AGENT_EFFORTS).optional(),
+  follows: z.string().optional(),
+  then: z.string().optional(),
+  easy_to_undo: z.boolean().optional(),
 });
 type ActionArgs = z.infer<typeof ACTION>;
 /** An action on a card the owner names (`card`), as `Commander.cardCommand` takes it. */
-type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'run_on' | 'wait_for' | 'stop_waiting' | 'remember' | 'work_retro' | 'outside_skill' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'archive' | 'review_pr' | 'new_idea' | 'new_card'> };
+type CardArgs = ActionArgs & { do: Exclude<ActionArgs['do'], 'wish' | 'run_on' | 'wait_for' | 'stop_waiting' | 'errand' | 'as_task' | 'remember' | 'work_retro' | 'outside_skill' | 'group' | 'ungroup' | 'rename_group' | 'merge' | 'delete' | 'archive' | 'review_pr' | 'new_idea' | 'new_card'> };
 
 /** Actions in one command, at most: "start all queued cards" may name many. */
 const MAX_ACTIONS = 20;
@@ -389,6 +403,9 @@ type Pending = Waiting & { due?: number; timer?: ReturnType<typeof setTimeout>; 
  * may be any of these, long after the conversation.
  */
 const GRAVE: Command['do'][] = ['approve', 'stop', 'delete', 'dismiss', 'discard', 'drop', 'merge', 'configure', 'waitFor'];
+
+/** Whether a command from words said aloud waits for that yes: an errand unless it is easy to undo. */
+const grave = (c: Command) => GRAVE.includes(c.do) || (c.do === 'errand' && !c.easyToUndo);
 
 /** A command whose undo window ends sooner than this is not offered for undo again. */
 const UNDO_SHOWN_MS = 1000;
@@ -542,7 +559,7 @@ export class Commander {
 
   /** The actions of the command that waits as `token` that words said aloud need a yes for. */
   grave(token: string): Command[] {
-    return this.waiting.get(token)?.commands.filter((c) => GRAVE.includes(c.do)) ?? [];
+    return this.waiting.get(token)?.commands.filter(grave) ?? [];
   }
 
   /** Reads the words of exchange `talk` and acts on them; nothing when the usage limit kept the Coordinator from reading them. */
@@ -612,6 +629,10 @@ export class Commander {
       // a new card lands where the owner was on the canvas; a follow-up goes beside the card it follows
       if (focus.place && ((c.do === 'newCard' && !c.from) || c.do === 'newIdea' || c.do === 'reviewPr')) c = { ...c, place: focus.place };
       if (c.do === 'reviewPr') return { ...c, spoken: !input.typed };
+      if (c.do === 'errand') {
+        const about = c.about ?? card ?? (focus.project && this.o.board.item(focus.project) ? focus.project : undefined);
+        return { ...c, ...(about ? { about } : {}), ...(focus.place ? { place: focus.place } : {}) };
+      }
       // a card made from spoken words says so; one from typed words, or from a step the Coordinator takes up without new words, does not
       if ((c.do === 'newCard' || c.do === 'newIdea') && !input.typed && !input.after && !input.answered) c = { ...c, spoken: true };
       const told =
@@ -885,6 +906,10 @@ export class Commander {
         this.stopWaiting(command.card);
         return [];
       }
+      if (command.do === 'errand') {
+        this.sendOut(command, talk);
+        return [];
+      }
       const r = await this.o.execute(command);
       const ids = typeof r === 'string' ? [r] : Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string') : [];
       if (!ids.length) return [];
@@ -939,6 +964,16 @@ export class Commander {
     const before = this.o.board.sheet.waiting().find((x) => x.id === talk)?.waiting ?? [];
     // several steps on one card each stand
     this.o.board.sheet.wait(talk, [...before, { card: card.id, title: card.title, state: c.state, then: c.then }]);
+  }
+
+  /** Has the agent that looks things up do the errand of exchange `talk`, whose answer says how it ended. */
+  private sendOut(c: Extract<Command, { do: 'errand' }>, talk: number | undefined) {
+    if (talk === undefined) throw new Error(`no conversation for the errand: ${c.title}`);
+    const { sheet } = this.o.board;
+    sheet.errand(talk, { task: c.text, ...(c.repo ? { repo: c.repo } : {}) }, c.title, c.about ?? null);
+    if (c.follows) this.o.board.followTalk(talk, c.follows);
+    if (c.then) sheet.step(talk, c.then, c.place);
+    this.o.lookUp?.(talk);
   }
 
   /** It no longer waits on the card, after whichever exchange it said so. */
@@ -1045,7 +1080,7 @@ export class Commander {
       images: x.images ?? [],
       // the cards it creates land where the owner was when they asked for them, not where they look now
       focus: { ...(card ? { card } : {}), ...(x.thenPlace ? { place: x.thenPlace } : {}) },
-      input: { answered: { from: x.id, question: x.question, answer: x.answer, then: x.then, said: x.said, promised: x.reply ?? '', at: x.at } },
+      input: { answered: { from: x.id, question: x.question, answer: x.answer, then: x.then, ...(x.errand ? { errand: ended(x) } : {}), said: x.said, promised: x.reply ?? '', at: x.at } },
       at: new Date().toISOString(),
     };
     const heard = await this.readAfterHeld(talk, h);
@@ -1136,6 +1171,8 @@ export class Commander {
             `- merge: planned tasks that are one task (dictated twice, say, or follow-ups that belong together) become one. cards: their numbers, the one that stays first (it keeps its place and group); title: a new title for the merged task, short and precise, that covers what all of them are about. Their texts go into it unchanged, each under its title, and the others go. delete: a planned task the owner no longer wants (card). Both only on planned tasks nobody has worked on yet (no branch; queued only while waiting behind other cards, and for delete also while Obeya still checks it), merge only within one repository; a merged task waits for what any of them waited for; a proposal is dismissed instead, an idea dropped. confirm e.g. ${say.merge}`,
             "- archive: take cards off the canvas into its archive, where the owner finds them and can bring them back („archiviere die fertigen Karten“, „räum die erledigten weg“). cards: their numbers. It takes finished cards (live, done) whose agent is done, a project whose work is done (with its workstreams), a parked or dropped idea without a prototype on the canvas, and a stopped task whose workspace holds no work; not a card marked to check by hand, nor a workstream on its own. For all finished cards, name every one in the list of finished cards that the archive takes.",
             '- On a prototype (a card marked prototype of an idea): build (the idea is built on this prototype\'s branch; its other prototypes are thrown away; not once the idea becomes a project: then the workstream its plan doc builds on the prototype gets its branch once the project stands, and the other prototypes are thrown away), drop (the prototype is thrown away into the archive). approve on a prototype also throws it away.',
+            `- errand (no card needed): something small that an agent of yours does at once, without a card, a demo or an approval („push“, „schließ das Issue 12“, „leg den Ordner ~/Belege/2027 an“); your instructions say what is one. „push“ alone is the commits on the main branch that its remote does not have, of the repository the talk is about, else the first. A new repository with nothing to work on in it yet, and a canvas for it, is one too: the errand makes the repository (in the folder that holds the owner's others, where they name none), then: the canvas. title: what is done, in two to five words (it heads the task where the errand turns out larger). text: what to do, in full and standing on its own: what this conversation says „das“ is, names, numbers, branches, paths; reading or checking it needs belongs to it, without a look_up before. card: the card it is about, where there is one${repos.length > 1 ? ', repo: the repository it is about (an id from the list)' : ''}. follows: the tag (A12) of the looked-up answer the words follow up on („schließ die beiden“ after an answer about issues): the agent that found it does it, with all it knows. easy_to_undo: true where the owner can reverse the result in a moment (a folder created, a label set); never for a push, a deletion or anything published. then: a step only you can take once it is done, as with look_up (a canvas for the new repository: configure). One errand in an act, which may hold several small things. confirm e.g. ${say.errand}`,
+            '- as_task (no card): what you looked up or an errand becomes a task with the conversation so far, started at once („mach eine Aufgabe daraus“ after an errand that was not done, or an answer). follows: the tag of its answer (A12).',
             `- wish (no card): the owner wants Obeya's makers told something about Obeya itself: a wish, something missing, a bug („Obeya, Feedback: …“, „Sag den Entwicklern …“, „Wunsch an Obeya: …“). text: what they want the makers to know, in their words. It opens a draft for the owner to check and send on GitHub themselves; nothing goes out. Feedback on a card's work is feedback, and the developers of the repository's own app are the agents (a new card), not this. confirm e.g. ${say.wish}`,
             "Texts for a card's agent (note, answer, feedback) and for revise in the owner's own words, not rephrased: all they said, or with several actions in one sentence the part for that action. Other texts (a new card's body, a rule, talk to an idea) as the owner meant them (fix obvious recognition errors).",
           ].join('\n'),
@@ -1414,6 +1451,10 @@ export class Commander {
         return this.mergeCommand(a);
       case 'archive':
         return this.archiveCommand(a);
+      case 'errand':
+        return this.errandCommand(a, all);
+      case 'as_task':
+        return this.asTaskCommand(a);
       case 'review_pr':
         return this.reviewPrCommand(a);
       case 'new_idea':
@@ -1724,6 +1765,35 @@ export class Commander {
     return cards;
   }
 
+  /** The exchange whose looked-up answer (or errand) `tag` names, or why there is none. */
+  private answerOf(tag: string | undefined): number | string {
+    const id = tag ? fromAnswerTag(tag) : undefined;
+    return id && this.o.board.sheet.exchange(id)?.thread ? id : `unknown answer ${tag ?? '(none named)'}: follows takes the tag of an answer you looked up (A12)`;
+  }
+
+  private errandCommand(a: ActionArgs, all: ActionArgs[]): Command | string {
+    if (all.filter((x) => x.do === 'errand').length > 1) return 'one errand in an act: put all of it into one text';
+    const title = clip(oneLine(a.title ?? ''), TITLE_MAX);
+    const text = a.text?.trim();
+    if (!title || !text) return `the ${title ? 'text (what to do, in full)' : 'title (a few words on what is done)'} is missing`;
+    const about = a.card ? this.cardOf(a.card) : undefined;
+    if (a.card && (!about || !this.o.board.item(about))) return `no card ${a.card} on this canvas`;
+    if (a.repo && !this.hasRepo(a.repo)) return this.unknownRepo([a.repo]);
+    const follows = a.follows ? this.answerOf(a.follows) : undefined;
+    if (typeof follows === 'string') return follows;
+    const then = a.then?.trim();
+    return { do: 'errand', title, text, ...(about ? { about } : {}), ...(a.repo ? { repo: a.repo } : {}), ...(follows ? { follows } : {}), ...(a.easy_to_undo ? { easyToUndo: true as const } : {}), ...(then ? { then } : {}) };
+  }
+
+  private asTaskCommand(a: ActionArgs): Command | string {
+    const talk = this.answerOf(a.follows);
+    if (typeof talk === 'string') return talk;
+    const x = this.o.board.sheet.exchange(talk)!;
+    const card = x.movedTo ? this.o.board.item(x.movedTo) : undefined;
+    if (card && card.kind !== 'question') return `it is the card ${cardTag(card.number!)} "${card.title}" already`;
+    return { do: 'asTask', talk };
+  }
+
   /** Whether the canvas has the repository `id`. */
   private hasRepo(id: string): boolean {
     return this.o.board.canvas.repos.some((r) => r.id === id);
@@ -1845,13 +1915,13 @@ export class Commander {
                 const open = t.cardId ? items.find((i) => i.id === t.cardId) : undefined;
                 const later =
                   t.answer !== undefined
-                    ? ` → the answer ${answerTag(t.id)} you looked up${t.follows ? ` (following up on ${answerTag(t.follows)})` : ''}: "${full.has(t) ? t.answer : clip(oneLine(t.answer), 400)}"${t.then ? ` (you are about to take the step you looked it up for: ${t.then})` : ''}`
+                    ? ` → ${t.errand ? `the errand ${ended(t)}, as the answer ${answerTag(t.id)} says` : `the answer ${answerTag(t.id)} you looked up`}${t.follows ? ` (following up on ${answerTag(t.follows)})` : ''}: "${full.has(t) ? t.answer : clip(oneLine(t.answer), 400)}"${t.then ? ` (you are about to take the step you looked it up for: ${t.then})` : ''}`
                     : t.joinedInto
                       ? ` (the owner's next words went into this look-up: the answer ${answerTag(t.joinedInto)} answers both)`
                       : t.stopped
-                        ? ' (you were looking it up; the owner stopped it before its answer came)'
+                        ? ` (you were ${t.errand ? 'doing' : 'looking'} it${t.errand ? '' : ' up'}; the owner stopped it before its answer came)`
                         : t.question
-                          ? ' (you were looking it up; no answer came)'
+                          ? ` (you were ${t.errand ? 'doing' : 'looking'} it${t.errand ? '' : ' up'}; no answer came)`
                           : '';
                 if (t.moved) return `- ${when(t.at)} the card "${t.moved.title}" moved to the canvas "${t.moved.canvasName}", in a new repository, and is built there`;
                 const words = t.after
@@ -1914,8 +1984,8 @@ export class Commander {
       ...news,
       ...(input.answered
         ? [
-            `No words of the owner's this time: you take up a step you said you would take once you had looked something up. ${when(input.answered.at)} the owner ${input.answered.said ? `said: "${input.answered.said}"` : 'asked'}, and you answered: "${input.answered.promised}", looking up: "${input.answered.question}", to then: ${input.answered.then}`,
-            `The answer ${answerTag(input.answered.from)} is in (the owner sees it too): ${input.answered.answer}`,
+            `No words of the owner's this time: you take up a step you said you would take once ${input.answered.errand ? 'an errand was done' : 'you had looked something up'}. ${when(input.answered.at)} the owner ${input.answered.said ? `said: "${input.answered.said}"` : 'asked'}, and you answered: "${input.answered.promised}", ${input.answered.errand ? 'the errand' : 'looking up'}: "${input.answered.question}", to then: ${input.answered.then}`,
+            `${input.answered.errand ? `The errand ${input.answered.errand}. ` : ''}The answer ${answerTag(input.answered.from)} is in (the owner sees it too): ${input.answered.answer}`,
             "Take that step now with act, as you said you would, from what the answer says. Where the answer does not allow it (the look-up failed, or found nothing to act on), tell the owner with reply instead. Your confirm (or reply) stands at the end of the answer the owner has just read, as what was done with it, and reaches them as a notice from which they can take the actions back: one short sentence on what you did (or why not), naming the cards by their titles.",
           ]
         : input.after
@@ -1961,7 +2031,7 @@ export class Commander {
         : []),
       ...(shots
         ? [
-            `The owner attached ${shots === 1 ? 'a screenshot' : `${shots} screenshots`} (shown below). Obeya gives ${shots === 1 ? 'it' : 'them'} to every new_card, new_idea, start, note, answer, feedback, discuss and revise action you take for this message; a title for a new card may say what ${shots === 1 ? 'it shows' : 'they show'}.`,
+            `The owner attached ${shots === 1 ? 'a screenshot' : `${shots} screenshots`} (shown below). Obeya gives ${shots === 1 ? 'it' : 'them'} to every new_card, new_idea, start, note, answer, feedback, discuss, revise and errand action you take for this message; a title for a new card may say what ${shots === 1 ? 'it shows' : 'they show'}.`,
           ]
         : []),
       focused && (input.after || input.answered) ? `They said it with this card open: ${describe(focused)}` : focused ? `The owner has this card open, so "it", "this" and a bare answer refer to it: ${describe(focused)}${this.report(focused)}` : project ? `The owner is looking at the project ${tag(project.id)} "${project.title}".` : `No card is open: the owner speaks to you, in your conversation in Obeya's sheet, which shows only what was said with no card open.${input.after || input.answered ? '' : lastInSheet(this.o.board.sheet.lastShown(), items)}`,
@@ -1971,11 +2041,11 @@ export class Commander {
         : []),
       ...(projects.length ? [`Projects with workstreams to start:\n${projects.join('\n')}`] : []),
       ...(reading.length
-        ? [`Questions an agent is looking up for you now, its answer still to come (a follow-up names its tag in follows to go into that look-up):\n${reading.map((t) => `- ${answerTag(t.id)} (${when(t.at)}) “${t.question}”`).join('\n')}`]
+        ? [`Questions an agent is looking up for you now, and errands it does, the answer still to come (a follow-up names its tag in follows to go into that look-up or errand):\n${reading.map(asked).join('\n')}`]
         : []),
       ...(stopped.length
         ? [
-            `Questions whose look-up the owner stopped before its answer came (words that go on with one, „mach weiter damit“, follow up on its tag in follows: its agent goes on from where it stopped and answers both):\n${stopped.map((t) => `- ${answerTag(t.id)} (${when(t.at)}) “${t.question}”`).join('\n')}`,
+            `Questions whose look-up the owner stopped before its answer came, and errands they stopped (words that go on with one, „mach weiter damit“, follow up on its tag in follows: its agent goes on from where it stopped and answers both):\n${stopped.map(asked).join('\n')}`,
           ]
         : []),
       ...(this.waits().length
@@ -2013,11 +2083,18 @@ function languageNote(words: string, before: Language): string {
   return '';
 }
 
+/** How an errand ended, as the Coordinator reads it. */
+export const ended = (t: Pick<Talk, 'errand'>) => (t.errand?.outcome?.done ? 'is done' : `was not done, or not all of it${t.errand?.outcome?.label ? ` (${t.errand.outcome.label})` : ''}`);
+
+/** A look-up or errand whose answer is still to come, as the Coordinator reads it. */
+const asked = (t: Talk) => `- ${answerTag(t.id)} (${when(t.at)}) ${t.errand ? 'errand ' : ''}“${t.question}”`;
+
 /** A command that has not run yet, as the Coordinator reads it: what it creates by its title, else its action and card. */
 function pendingLine(c: Command, tag: (id: string) => string): string {
   const group = (c.do === 'newCard' || c.do === 'newIdea') && c.group ? ` (group "${c.group}")` : '';
   if (c.do === 'newCard') return `new_card "${c.title}"${c.start ? ' (started)' : ''}${group}`;
   if (c.do === 'newIdea') return `new_idea "${c.title}"${group}`;
+  if (c.do === 'errand') return `errand "${c.title}"`;
   const cards = 'card' in c && c.card ? [c.card] : 'cards' in c ? c.cards : [];
   return `${c.do}${cards.length ? ` ${cards.map(tag).join(', ')}` : ''}`;
 }
@@ -2209,7 +2286,7 @@ export function lastInSheet(t: Talk | undefined, items: Item[]): string {
   const last = t.movedTo
     ? `the thread ${answerTag(t.id)}${said}, which went onto the Question card "${items.find((i) => i.id === t.movedTo)?.title ?? ''}" and goes on there`
     : t.answer !== undefined
-      ? `the answer ${answerTag(t.id)}${t.answerBy === 'project' ? " a project's agent" : ' you'} looked up${said}, ending: “${ending(t.answer, 400)}”`
+      ? `the answer ${answerTag(t.id)}${t.answerBy === 'project' ? " a project's agent" : ' you'} looked up${t.errand ? ` (an errand, which ${ended(t)})` : ''}${said}, ending: “${ending(t.answer, 400)}”`
       : t.question && !t.stopped
         ? `your reply${said}: “${ending(t.reply ?? '', 400)}”, its answer ${answerTag(t.id)} still to come`
         : `your reply${said}: “${ending(t.reply ?? '', 400)}”`;
@@ -2254,7 +2331,7 @@ function when(iso: string): string {
 }
 
 /** Examples of the confirmations the Coordinator speaks, and the owner's words for its cards, per language. */
-const CONFIRM: Record<Language, { act: string; runOn: string; words: string; remember: string; retro: string; reviewPr: string; group: string; merge: string; configure: string; lookUp: string; lookUpThen: string; idea: string; wish: string }> = {
+const CONFIRM: Record<Language, { act: string; runOn: string; words: string; remember: string; retro: string; reviewPr: string; group: string; merge: string; configure: string; lookUp: string; lookUpThen: string; errand: string; idea: string; wish: string }> = {
   de: {
     act: '"Neue Aufgabe „Zählerstände als CSV“, der Agent fängt an." / "„Rabatt“ freigegeben, und die Folgeaufgabe „Archiv“ ist angelegt." / "An den Agenten von „Export“ weitergegeben."',
     runOn: '„Neue Aufgabe „Zählerstände als CSV“, der Agent fängt auf der gpu-box mit Fable an.“',
@@ -2267,6 +2344,7 @@ const CONFIRM: Record<Language, { act: string; runOn: string; words: string; rem
     configure: '„Das Repository shop-web kommt auf die Leinwand Shop.“ / „shop-web bekommt einen dritten Klon; seine Agenten starten neu, sobald sie pausieren.“',
     lookUp: '„Ich schaue im Plan nach.“ / „Moment, ich lese nach, was der Agent bei „…“ tun würde.“',
     lookUpThen: '„Ich lese die offenen Issues auf GitHub und lege dann für jedes eine Aufgabe an.“',
+    errand: '„Ich pushe main.“ / „Ich schließe das Issue 12.“',
     idea: '„Neue Idee „Erlaubte Datenbankabfragen“, zum Durchdenken mit dir.“',
     wish: '„Der Entwurf für die Macher von Obeya ist offen: prüf ihn und schick ihn auf GitHub ab.“',
   },
@@ -2282,6 +2360,7 @@ const CONFIRM: Record<Language, { act: string; runOn: string; words: string; rem
     configure: '“The repository shop-web joins the canvas Shop.” / “shop-web gets a third clone; its agents restart once they paused.”',
     lookUp: '“Let me look at the plan.” / “One moment, I am reading what the agent would do on “…”.”',
     lookUpThen: '“I am reading the open issues on GitHub and will then create a task for each.”',
+    errand: '“I am pushing main.” / “I am closing issue 12.”',
     idea: '“New idea “Allowed database queries”, to think through with you.”',
     wish: '“The draft for Obeya’s makers is open: check it and submit it on GitHub.”',
   },
@@ -2298,7 +2377,7 @@ For each message, call act, reply or look_up once, then end your turn:
 - look_up, when the answer needs reading or checking: what an agent would do on a card ("Was würde der Agent hier machen, wenn ich starte?"), what the plan says, how or why something works, what is on the machine or on GitHub (which file is newest, whether a script ran, what a release holds). Never reply that you cannot know or predict it; look it up. The answer follows in a few seconds. Also when the actions the owner asks for depend on such reading (a task for each open GitHub issue): look_up with then, and you take the actions yourself once the answer is in; confirm names both, the reading and the actions to follow.
 All three take confirm: one short sentence in the owner's language (two at most for an answer or several actions) the owner hears back, saying what will happen, naming the cards (${CONFIRM[language].act}). No preamble, no questions back unless you use reply. ${ownersLanguage(language)} A new card's or idea's title is in the owner's language too.
 ${LANGUAGES.map((l) => CONFIRM[l].words).join('\n')}
-A card's agent is Claude Code with the shell, git, gh and the web, on the machine its repository's workers run on: with the owner's permission it does any work there, in its repository or outside it (create a new repository, install a tool, convert files, run a script). Work the owner asks to have done is new_card, also when it is no change to code.
+A card's agent is Claude Code with the shell, git, gh and the web, on the machine its repository's workers run on: with the owner's permission it does any work there, in its repository or outside it (create a new repository, install a tool, convert files, run a script). What the owner asks to have done is new_card, also when it is no change to code, unless it is an errand (act with errand), which an agent of yours does at once, without a card, a demo or an approval. It is an errand where all of this holds: their words name the whole action, its result fits in a sentence or two, there is nothing in it for them to review, and no file in a repository changes: pushing commits that exist, closing an issue or dismissing an alert on GitHub, uploading a repository there, a new empty one, a folder or program outside the repositories. Any change to a repository's files is new_card, however small (a checkbox in a plan doc, a version number, a typo), so nothing reaches main without the owner's approval; so are a rewrite of its history and work of several steps whose result they would want to check (a release, a review, an analysis). In doubt it is new_card. The owner's word overrules you: „mach das direkt“ makes it an errand, though never a change to a repository's files; „mach eine Aufgabe daraus“ a card.
 What the owner wants Obeya's makers told (a wish for Obeya, a bug in it) is act with wish: it opens the owner's draft for them, which they send themselves. When what they ask of you is something Obeya itself has no feature for (on its canvas, with its cards, in how it tells them things), reply that it cannot, with wish: the owner gets a link to send that to the makers. What an agent can work out or make on the machine (a report or a chart from data there, such as the agents' session logs or the git history) is look_up or new_card, also where Obeya shows nothing of it.
 Questions about Obeya's configuration (which canvases and repositories it serves, their settings, clones, port) you answer with reply after reading it with config; a change to it the owner asks for is configure.
 When the owner wants something kept for all future work ("Merk dir …", "ab jetzt immer …", "nie wieder …"), that is remember, not a note to the open card's agent. Decide where it goes: only a rule on how the agents work with the owner through Obeya, whatever the repository, is one of the owner's rules (no repos); anything about a repository (named, "hier", "in diesem Repo", or about its code, UI, wording, tests, tools or product) goes into that repository's CLAUDE.md: pass repos. Leave the place out of the rule's text, and say in confirm where it went (for a CLAUDE.md: into the repository's card ${MESSAGES[ui].quote(MESSAGES[ui].claudeMd.title)}, which writes it into the file).

@@ -31,7 +31,7 @@ import { DEMO_LOOK_MS } from './shared-pages';
 import { fromJson, toJson, type StoredContribution } from './row';
 import type { ChangeRoute } from '../core/types';
 import { MAX_MESSAGE_CHARS } from '../core/types';
-import { type Command, Commander, type Executed, type Heard, reaches } from './commands';
+import { type Command, Commander, ended, type Executed, type Heard, reaches } from './commands';
 import type { Config } from './config';
 import type { Store } from './db';
 import { Entries, type EntryRepo } from './entries';
@@ -260,7 +260,7 @@ export interface Listener {
   /** The Coordinator's reply to words said aloud (`CommanderOptions.aloud`). */
   reply: (heard: Heard, card: string | undefined, talk: number | undefined) => boolean;
   /** The answer to a question asked aloud was looked up: it is told in the conversation, unless that ended (false). */
-  answered: (question: string, answer: string) => boolean;
+  answered: (question: string, answer: string, errand?: string) => boolean;
 }
 
 export class CanvasRuntime {
@@ -513,6 +513,10 @@ export class CanvasRuntime {
       // a question about a card whose repository does not run is looked up in the home repository
       pathFor: (card) => (card && this.runs(card) ? this.repoOf(card) : this.repos[0]!).read.path,
       askBefore: (card) => (card && this.runs(card) ? this.repoOf(card) : this.repos[0]!).adapter.askBefore,
+      checkout: (card, repo) => {
+        const r = (repo && this.repo(repo)) || (card && this.runs(card) ? this.repoOf(card) : this.repos[0]!);
+        return { id: r.ref.id, path: r.info.path, askBefore: () => r.adapter.askBefore };
+      },
       startBrief: (card) => (this.runs(card) ? this.repoOf(card).workers.startBrief(card) : undefined),
       projectAgent: (project) => this.repoOf(project).projectAgents,
       ...(deps.permissionMode ? { permissionMode: deps.permissionMode } : {}),
@@ -525,7 +529,7 @@ export class CanvasRuntime {
         if (this.commander.answerIn(talk)) return false;
         // asked in a project's sheet, the question went to its project agent without Obeya reading it
         const asked = board.sheet.exchange(talk);
-        const aloud = !!asked?.aloud && !!this.conversation?.answered(question, answer);
+        const aloud = !!asked?.aloud && !!this.conversation?.answered(question, answer, asked.errand && ended(asked));
         const sheet = asked?.askedIn;
         const project = sheet ? board.item(sheet)?.title : undefined;
         // which conversation it stands in: a bare „ja“ there answers it, one in another does not
@@ -534,7 +538,7 @@ export class CanvasRuntime {
         this.commander.tell(
           project !== undefined
             ? `The owner asked the project agent of "${project}" in its sheet: “${question}”. Its answer ${answerTag(talk)} was shown to them there: ${answer}`
-            : `The answer ${answerTag(talk)} you looked up for the owner's question “${question}” came in and was shown to them ${where}: ${answer}`,
+            : `The answer ${answerTag(talk)} ${asked?.errand ? `to the errand “${question}”, which ${ended(asked)},` : `you looked up for the owner's question “${question}”`} came in and was shown to them ${where}: ${answer}`,
         );
         return aloud;
       },
@@ -1850,6 +1854,12 @@ export class CanvasRuntime {
     if (said.aloud || !pending || open <= 0) this.markAloud(cardId, !!said.aloud);
   }
 
+  /** Whether `text`, going to the card's agent now, was said in the conversation mode (`heardOn`). */
+  private justAloud(cardId: string, text: string): boolean {
+    const said = this.said.get(cardId);
+    return !!said?.aloud && said.text.trim() === text.trim();
+  }
+
   /**
    * By card, how many of the things said aloud its agent may still pass on (unknown after a restart: at
    * least one). One goes where a request was refused for want of a spoken yes: the owner knows, and with
@@ -2070,7 +2080,7 @@ export class CanvasRuntime {
         return this.board.startAt(cardId, a.at === null ? null : this.until(a.at));
       case 'message':
         // a note to a Question card is a question to its agent
-        if (card?.kind === 'question') return this.answers.ask(cardId, text.trim(), { images, spoken: !!a.spoken, replyTo });
+        if (card?.kind === 'question') return this.answers.ask(cardId, text.trim(), { images, spoken: !!a.spoken, aloud: this.justAloud(cardId, text), replyTo });
         return this.repoOf(cardId).workers.message(cardId, text.trim(), images, !!a.spoken, replyTo, this.spot(a.spot), this.decisions(a.findings), this.comments(a.comments));
       case 'release':
         return this.repoOf(cardId).workers.released(cardId, !!a.now);
@@ -2141,7 +2151,7 @@ export class CanvasRuntime {
       case 'discard':
         return this.ideas.discard(cardId);
       case 'ask':
-        return this.answers.ask(cardId, text.trim(), { images, spoken: !!a.spoken, replyTo });
+        return this.answers.ask(cardId, text.trim(), { images, spoken: !!a.spoken, aloud: this.justAloud(cardId, text), replyTo });
       case 'consult': {
         // the agent passes a request on in its words; the Coordinator reads the owner's own beside them
         this.heardOn(cardId, { text: text.trim(), spoken: !!a.spoken });
@@ -2232,6 +2242,16 @@ export class CanvasRuntime {
     this.board.setThread(cardId, { thinking: false, pending: [], tasked: e.id });
     this.board.work(cardId, { kind: 'task', state: 'planned', session_id: null, model: null, paused: null, pausing: null });
     this.coordinator.request(cardId);
+  }
+
+  /**
+   * "Start as a task" at the answer of a thread not on a card of its own yet (an errand that turned
+   * out larger): it goes onto one and becomes a task, as above. One that is a task already stays as it is.
+   */
+  threadAsTask(thread: number): Item {
+    const card = this.answers.toCard(thread, true);
+    if (card.kind === 'question') this.questionAsTask(card.id);
+    return this.board.item(card.id) ?? card;
   }
 
   /** Deletes a card of the owner's, stopping its worker first; a prototype is discarded into the archive instead. */
@@ -2510,6 +2530,11 @@ export class CanvasRuntime {
         // screenshots said with the start belong to the task, so the worker gets them with it
         if ((c.do === 'start' || c.do === 'force') && c.images?.length) this.ideas.addTaskImages(c.card, c.images);
         return done(this.act(c.card, { action: c.do }));
+      case 'asTask': {
+        const thread = this.board.sheet.exchange(c.talk)?.thread;
+        if (thread === undefined) throw new BadRequest('invalid', 'no looked-up thread');
+        return this.threadAsTask(thread).id;
+      }
       case 'configure':
         // the canvases it names and leaves out are deleted, as with their bin in the dialog; any other missing now keeps it from saving
         return done('changes' in c ? this.deps.config?.change(c.changes, { deletes: c.deletes ?? [] }) : this.deps.config?.save(c.canvases, { deletes: c.deletes ?? [] }));

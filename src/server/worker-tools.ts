@@ -616,7 +616,7 @@ export class WorkerTools {
           ] satisfies AgentTool[])),
       {
         name: 'ready_for_review',
-        description: `Hand the finished work to the owner, after committing it, running the checks and making the demo (a change to documents alone needs none). The summary (in ${language}) is what this handover tells the owner beyond what the card's conversation already holds: on your first handover, what changed from the user's point of view and what they really need to know (something left open or not verified, a decision you took for them), in a few short paragraphs at most; on a later one, only what your last handover and your replies since have not said yet, often a sentence. Obeya keeps your handovers and replies together as the card's report for whoever reads it later. A problem you noticed outside the task goes to propose_card, not into the summary, as does a follow-up to your task that is due only later (start_at). The demo: a video's directory and chapter titles in scene order, or an HTML artifact's directory, with its report (in the language of its narration); without a new one, the demo already on the card stands. Then end your turn.`,
+        description: `Hand the finished work to the owner, after committing it, running the checks and making the demo (a change to documents alone needs none, nor work that changed nothing in the repository and has nothing to show). The summary (in ${language}) is what this handover tells the owner beyond what the card's conversation already holds: on your first handover, what changed from the user's point of view and what they really need to know (something left open or not verified, a decision you took for them), in a few short paragraphs at most; on a later one, only what your last handover and your replies since have not said yet, often a sentence. Obeya keeps your handovers and replies together as the card's report for whoever reads it later. A problem you noticed outside the task goes to propose_card, not into the summary, as does a follow-up to your task that is due only later (start_at). The demo: a video's directory and chapter titles in scene order, or an HTML artifact's directory, with its report (in the language of its narration); without a new one, the demo already on the card stands. Then end your turn.`,
         schema: {
           summary: z.string(),
           demo: z
@@ -860,9 +860,11 @@ export class WorkerTools {
     // without a new demo, the one on the card stands, unless it only came with a question as drafts
     const asked = !!row.demo && draftsOnly(fromJson(row.demo));
     const kept = !d && !!row.demo && !asked;
+    // work that changed nothing in the repository may have nothing to show: its summary tells what was done; a prototype is there to be shown
+    const nothingChanged = !git.work && !row.prototype_of;
     // in a folder without git the card's change list shows what changed, where often nothing can be shown on screen
-    if (!d && !kept && !approved && !this.folder && !prose)
-      return `Not handed over: every handover brings a demo${row.demo ? ' (the one you showed with your question is not one)' : ''}, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc). Record it with ${this.w.brief.demoSkill(cardId)}, or make an HTML artifact when the result is something to look at, then call ready_for_review again with it.`;
+    if (!d && !kept && !approved && !this.folder && !prose && !nothingChanged)
+      return `Not handed over: every handover brings a demo${row.demo ? ' (the one you showed with your question is not one)' : ''}, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc) or your branch changes nothing. Record it with ${this.w.brief.demoSkill(cardId)}, or make an HTML artifact when the result is something to look at, then call ready_for_review again with it.`;
     const demo = d && this.demoOf(d, row, x, facts);
     if (typeof demo === 'string') return demo;
     x.handOver();

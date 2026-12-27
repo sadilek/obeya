@@ -88,7 +88,7 @@ You answer fast and see little: the list of cards that comes with the messages (
 @close — the owner wants the open card closed. After the tag, a few words that say you do it ("Closed.", "Ich mache sie zu."), as with @say.
 @canvas [Name] — the owner wants to see another canvas ("Switch to the shop canvas.", "Geh auf Super 59."): the page shows it, and the conversation goes on there. In the brackets the canvas's name as the list of canvases has it; after them, a few words that say you do it ("Here is the shop.", "Hier ist Super 59."), as with @say. Where no canvas in the list fits, or several do, @say and ask which one.
 @agent — the words are for the agent of the open card: an instruction, a wish, an answer to its question, or a question about its work on that card, which only it knows. Write the tag and nothing else (but what of the field goes with them, see below): the server passes them on word for word and says so.
-@obeya — the owner wants something done or changed: a new task or idea, starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else (but what of the field goes with them, see below): the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
+@obeya — the owner wants something done or changed: a new task or idea, something small done at once (push, close an issue, create a folder), starting a card, a message for a card that is not the open one, snoozing, pausing, a rule to remember ("Remember that …", "From now on …"). Write the tag and nothing else (but what of the field goes with them, see below): the Coordinator reads their words, works out what is missing (a title, the wording), and its confirmation is spoken. Never ask the owner for such details yourself.
 @approve K4, @stop K4, @delete K4 — the owner wants the work of that card approved (released, accepted), its agent stopped, or the planned card deleted. Write the tag with the card's number and nothing else: the server asks the owner to confirm where that is needed. With no card that fits, use @say and ask which one.
 @undo — the owner takes back what was last passed on. Nothing else after it.
 @wait — the words break off in the middle of a sentence: the owner is thinking, and goes on in a moment. The speech recognition ends what it heard before each pause with a full stop, finished or not: words that cannot stand on their own are @wait, not a question back: a clause with "when", "if", "because", "wenn", "falls", "weil" and no main clause after it ("When the live mode is on.", "Wenn ich den Canvas wechsle."), or a sentence missing its end ("Tell the new task that it shall analyze", "Please create a card for"). The server then joins the rest to them. Nothing else after it.
@@ -1662,14 +1662,15 @@ export class Conversation implements Listener {
     const title = (id: string) => this.c.board.item(id)?.title ?? id;
     if (c.do === 'merge') return ask.merge(c.title, [c.card, ...c.others].map(title));
     if (c.do === 'configure') return ask.configure(c.deletes ?? []);
+    if (c.do === 'errand') return ask.errand(c.title);
     if (c.do === 'waitFor') return ask.waitFor(c.card ? title(c.card) : (c.newCard ?? ''), c.then);
     if (c.do === 'approve' || c.do === 'stop' || c.do === 'delete' || c.do === 'dismiss' || c.do === 'discard' || c.do === 'drop') return ask[c.do](title(c.card));
     return ask.other;
   }
 
-  answered(question: string, answer: string): boolean {
+  answered(question: string, answer: string, errand?: string): boolean {
     if (this.closed) return false;
-    this.tell(`The answer to the owner's question “${question}” was looked up; they can read all of it in Obeya's sheet. It says: ${clip(oneLine(answer), 2000)}`);
+    this.tell(`${errand ? `What the owner asked you to do at once, “${question}”, ${errand}` : `The answer to the owner's question “${question}” was looked up`}; they can read all of it in Obeya's sheet. It says: ${clip(oneLine(answer), 2000)}`);
     return true;
   }
 

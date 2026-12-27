@@ -11,7 +11,7 @@ import { Images } from './images';
 import type { Listener } from './listeners';
 import { artifact, until } from './testing';
 import { ANSWERED } from './to-obeya';
-import { board, dir, eachStateTest, handedOver, manual, rebuild, runtime, state, workers } from './workers-fixture';
+import { board, dir, eachStateTest, fake, handedOver, manual, rebuild, runtime, state, workers } from './workers-fixture';
 
 eachStateTest();
 
@@ -749,6 +749,7 @@ describe('handing over with a demo', () => {
     await runtime.last.call('ask', { question: 'Welche Richtung?', demo: drafts });
     const question = board.events(c.id).findLast((e) => e.kind === 'question')!;
     workers.answer(c.id, 'A');
+    fake.commit(c.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'Richtung A umgesetzt.' })).toContain('the one you showed with your question is not one');
     expect(state(c.id)).toBe('working');
     const result = artifact();
@@ -870,7 +871,8 @@ describe('handing over with a demo', () => {
     const d = manual();
     await workers.start(d.id);
     expect(runtime.last.inbox[0]).toContain('How to run the app: bun start');
-    expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc). Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
+    fake.commit(d.id, 'src/a.ts');
+    expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc) or your branch changes nothing. Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
     expect(state(d.id)).toBe('working');
   });
 
@@ -899,6 +901,7 @@ describe('handing over with a demo', () => {
     expect(runtime.last.inbox[0]).not.toContain('How to run the app:');
     expect(runtime.last.inbox[0]).toContain('Where either would do, record the video');
     expect(runtime.last.inbox[0]).not.toContain('no_demo');
+    fake.commit(c.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'Gibt es schon.' })).toContain('Not handed over: every handover brings a demo, unless');
     expect(state(c.id)).toBe('working');
     expect(await runtime.last.call('ready_for_review', { summary: 'Gibt es schon.', demo: artifact() })).toContain('End your turn');
@@ -908,6 +911,21 @@ describe('handing over with a demo', () => {
     workers.message(c.id, 'Wo genau?');
     expect(await runtime.last.call('ready_for_review', { summary: 'In der Kopfzeile.' })).toContain('End your turn');
     expect(state(c.id)).toBe('waiting:demo');
+  });
+
+  test('work that changed nothing in the repository is handed over without one, and still waits for approval; a prototype needs one', async () => {
+    const c = manual();
+    await workers.start(c.id);
+    expect(runtime.last.inbox[0]).toContain('Work that changed nothing in the repository');
+    expect(await runtime.last.call('ready_for_review', { summary: 'The alert is dismissed.' })).toContain('Obeya sees no change on your branch: approving closes the card, and nothing lands.');
+    expect(state(c.id)).toBe('waiting:review');
+    expect(board.item(c.id)!.demo).toBeUndefined();
+    runtime.last.emit({ type: 'idle' });
+    await workers.stop(c.id);
+    const p = board.addPrototype(c.id, 'Prototype', 'show it');
+    await workers.start(p.id);
+    expect(runtime.last.inbox[0]).not.toContain('Work that changed nothing in the repository');
+    expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toStartWith('Not handed over: every handover brings a demo');
   });
 });
 

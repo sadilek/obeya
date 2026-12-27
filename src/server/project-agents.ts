@@ -49,6 +49,7 @@ export class ProjectAgents {
       onWaiting?: Briefing['onWaiting'];
       onHearing?: Briefing['onHearing'];
       images?: string[];
+      errand?: Briefing['errand'];
       toObeya?: Forward;
       tools?: AgentTool[];
       rules?: string;

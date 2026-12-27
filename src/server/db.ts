@@ -721,6 +721,8 @@ export const MIGRATIONS = [
   // files of the inbox whose card is made (inbox.ts), with what is written into them; they stay, so
   // nobody still at a file makes its card again
   'CREATE TABLE inbox_made (id TEXT PRIMARY KEY, result TEXT NOT NULL);',
+  // something small the owner asked for that Obeya's agent does without a task (`Talk.errand`)
+  'ALTER TABLE talk ADD COLUMN errand TEXT;',
 ];
 
 /** An issue or pull request of a repository's forge that Obeya proposes by itself, as it stood at the last look. */

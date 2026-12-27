@@ -217,8 +217,9 @@ owner says it should wait („nur notieren“, „für später“, „noch nicht
 time for („Anfang Dezember“, „in zwei Wochen“) is planned and snoozed until then, starting by itself
 at the time like a planned card the owner snoozed (see Snoozing a card); a day without an hour means
 08:00 that day. Work on the machine
-that changes no code (creating a repository, installing a tool, converting files) is a card too: its
-agent has the shell and asks the owner's permission.
+that changes no code (installing a tool chain, converting a folder of recordings) is a card too: its
+agent has the shell and asks the owner's permission. Only what is small and leaves nothing to review
+is done at once, without a card (see Errands in The Coordinator).
 
 A new card or idea lands in view, centred where the pointer was when the owner stopped speaking or
 sent the words, else in the middle of the view, moved to the nearest free spot wholly in view; with a
@@ -332,7 +333,9 @@ bei GitHub, erstelle für jedes eine eigene Karte“, „starte die Aufgaben, de
 ist“). The Coordinator then looks it up (see Looked-up questions) with the step to take once the
 answer is in, and says both („Ich lese die offenen Issues auf GitHub und lege dann für jedes eine
 Aufgabe an.“); the look-up agent hears the step, so its answer brings what the step needs (each
-issue's number, title, link and what it asks for), but takes no action itself. Once the answer is
+issue's number, title, link and what it asks for), but takes no action itself. An errand may carry a
+step the same way (create the repository, then add its canvas); one not done has the Coordinator
+reply instead. Once the answer is
 in, the Coordinator takes the step up as it takes up a wait: an exchange without words of the
 owner's, where the asking one was (the sheet, or the card then open), its actions with one
 confirmation as a notice with "Undo", its new cards starting like any new card. Where the answer
@@ -616,7 +619,8 @@ back with "Undo" before the agent read them give back what they took and the typ
 Words said into the room are misheard more easily than a button is missed, so what is hard to take
 back needs a yes: approving, stopping, deleting, and the Coordinator's other actions of that weight
 (dismissing a proposal, dropping an idea, discarding a prototype, merging tasks, changing the
-configuration, and a step it is to take by itself once a card gets somewhere). The server reads out
+configuration, an errand unless the Coordinator marks it as easy to take back, such as a new
+folder, and a step it is to take by itself once a card gets somewhere). The server reads out
 the question, naming every such action and its card, whatever the Coordinator wrote, and itself
 judges the answer, no model. Nothing but agreement within 45 s of the question's end is a yes: "Yes,
 but later", a no, another of these actions ("Delete it" to the question about approving), other words
@@ -640,6 +644,9 @@ Obeya (see Passing a request on to Obeya). Words said aloud are marked as such o
 restart too, and what the owner types while the agent is still at work on them, or has not read them
 yet, does not lift that, since the agent may pass on either. With the conversation over by then, such an action is not taken
 and the reply says what to click.
+
+Words said aloud that go straight to a Question card's agent carry the remark that nobody read what
+was recognised, so it asks for a yes itself before a push or a deletion.
 
 #### Starting and ending
 

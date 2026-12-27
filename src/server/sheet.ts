@@ -1,6 +1,6 @@
 import type { ModelOffer } from './row';
 import type { Database } from 'bun:sqlite';
-import { type AnswerFile, type Talk, type TalkAfter, type TalkCard, type TalkMoved, type TalkQuote, type TalkRef, type TalkWait } from '../core/types';
+import { type AnswerFile, type Errand, type ErrandOutcome, type Talk, type TalkAfter, type TalkCard, type TalkMoved, type TalkQuote, type TalkRef, type TalkWait } from '../core/types';
 import type { Place } from '../core/layout';
 import type { Wish } from '../core/wish';
 
@@ -122,6 +122,17 @@ export class Sheet {
     this.changed();
   }
 
+  /** The exchange's command has its agent do an errand, titled `title`, about the card `about`: it runs like a question looked up. */
+  errand(id: number, errand: Errand, title: string, about: string | null) {
+    this.db.query('UPDATE talk SET errand = $errand, question = $title, about = $about WHERE id = $id').run({ id, errand: JSON.stringify(errand), title, about });
+    this.changed();
+  }
+
+  /** The exchange's words went into the errand of an earlier one: its answer tells how that ended. */
+  passErrand(id: number, errand: Errand) {
+    this.db.query('UPDATE talk SET errand = $errand WHERE id = $id').run({ id, errand: JSON.stringify(errand) });
+  }
+
   /**
    * Words the Coordinator was reading when Obeya stopped: they get `reply`; returns them. Words the
    * usage limit holds wait on; words asked in a project's sheet the Coordinator never reads.
@@ -208,12 +219,15 @@ export class Sheet {
 
   /**
    * The answer to a looked-up question, with its files; one for the sheet (no card was open, and its
-   * thread is on no Question card) waits there unread.
+   * thread is on no Question card) waits there unread. `outcome`: how the errand it tells of ended.
    */
-  answer(id: number, answer: string, by: 'coordinator' | 'project', files: AnswerFile[] = []) {
+  answer(id: number, answer: string, by: 'coordinator' | 'project', files: AnswerFile[] = [], outcome?: ErrandOutcome) {
     this.db
-      .query('UPDATE talk SET answer = $answer, answer_by = $by, files = $files, unread = card_id IS NULL AND card IS NULL WHERE id = $id')
-      .run({ id, answer, by, files: files.length ? JSON.stringify(files) : null });
+      .query(
+        `UPDATE talk SET answer = $answer, answer_by = $by, files = $files, unread = card_id IS NULL AND card IS NULL,
+         errand = CASE WHEN $outcome IS NULL THEN errand ELSE json_set(COALESCE(errand, json_object('task', question)), '$.outcome', json($outcome)) END WHERE id = $id`,
+      )
+      .run({ id, answer, by, files: files.length ? JSON.stringify(files) : null, outcome: outcome ? JSON.stringify(outcome) : null });
     this.changed();
   }
 
@@ -411,6 +425,7 @@ interface TalkRow {
   then_place: string | null;
   reply_only: number | null;
   aloud: 'command' | 'answered' | null;
+  errand: string | null;
 }
 
 const toTalk = (r: TalkRow): Talk => ({
@@ -423,6 +438,7 @@ const toTalk = (r: TalkRow): Talk => ({
   ...(r.card_id ? { cardId: r.card_id } : {}),
   ...(r.undone ? { undone: true } : {}),
   ...(r.question ? { question: r.question } : {}),
+  ...(r.errand ? { errand: JSON.parse(r.errand) as Errand } : {}),
   ...(r.answer !== null ? { answer: r.answer } : {}),
   ...(r.answer_by ? { answerBy: r.answer_by } : {}),
   ...(r.unread ? { unread: true } : {}),

@@ -1048,6 +1048,22 @@ describe('an order to the Coordinator', () => {
     expect(next).not.toContain('New task “Excel”');
   });
 
+  test('to push needs a spoken yes; the agent does it then, and Obeya tells how it ended', async () => {
+    const page = await converse();
+    await page.say('Push main');
+    await asked(2);
+    write('@obeya');
+    await decides('act', { actions: [{ do: 'errand', title: 'Push main', text: 'Push the open commits.' }], confirm: 'I am pushing main.' });
+    await page.says('Shall I do this now: Push main?');
+    expect(runtime.withTool('answer_owner')).toHaveLength(0);
+    await page.say('Yes');
+    await until(() => runtime.withTool('answer_owner').length === 1);
+    const agent = runtime.withTool('answer_owner')[0]!;
+    agent.call('answer_owner', { text: 'Two commits are on GitHub.', outcome: 'done' });
+    agent.emit({ type: 'idle' });
+    await until(() => answerers()[0]!.inbox.some((m) => m.includes('What the owner asked you to do at once, “Push main”, is done; they can read all of it in Obeya\'s sheet. It says: Two commits are on GitHub.')));
+  });
+
   test('waits while the owner speaks, and then for no longer than it would have', async () => {
     const page = await converse();
     await page.say('Make a card for Excel');

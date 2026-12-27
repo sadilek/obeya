@@ -3,7 +3,7 @@
 // above its words, as chat apps do.
 
 import { createContext, type ReactNode, useContext, useRef, useState } from 'react';
-import type { AnswerFile, CardEvent, Item } from '../core/types';
+import type { AnswerFile, CardEvent, ErrandOutcome, Item } from '../core/types';
 import { answerFile, api } from './api';
 import { useReportedHeight } from './frame';
 import { plain } from './markdown';
@@ -244,41 +244,74 @@ export function ThreadCard({ thread, card, onOpen }: { thread: number; card?: It
   );
 }
 
+/** Who an answer is from; in its place how the errand ended that it tells of. */
+export const answerWho = (by: 'coordinator' | 'project', outcome?: ErrandOutcome): ReactNode =>
+  outcome ? <span className={`outcome ${outcome.done ? 'done' : 'open'}`}>{outcome.done ? `✓ ${t.answer.done}` : outcome.label || t.answer.notDone}</span> : t.author[by];
+
+/** Under the answer of an errand that was not done, or not all of it: it goes on as a task that knows the conversation. */
+export function StartAsTask({ thread, onOpen }: { thread: number; onOpen: (i: Item) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn primary as-task"
+      title={t.answer.startTaskHint}
+      disabled={busy}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        setBusy(true);
+        api
+          .threadTask(thread)
+          .then(onOpen)
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      }}
+    >
+      {t.question.asTask}
+    </button>
+  );
+}
+
 /** The cards on the canvas, and how to open one (closing the card open), for a looked-up answer in a card's log. */
 export const Cards = createContext<{ items: Item[]; open: (i: Item) => void }>({ items: [], open: () => {} });
 
 /**
  * Whether a message of a card's conversation is a text answer "Show as walkthrough" can tell: a
- * looked-up answer without a walkthrough, or a reply of Obeya's that only answers.
+ * looked-up answer without a walkthrough (not what an errand came to, a sentence or two), or a
+ * reply of Obeya's that only answers.
  */
 export const tellable = (e: CardEvent) =>
-  !!e.text && !e.answer?.live && (e.answer ? !e.answer.files?.some((f) => isWalkthrough(f.name)) : e.author === 'coordinator' && !!e.reply && !e.wish);
+  !!e.text && !e.answer?.live && !e.answer?.outcome && (e.answer ? !e.answer.files?.some((f) => isWalkthrough(f.name)) : e.author === 'coordinator' && !!e.reply && !e.wish);
 
 /**
  * What an answer in a card's conversation adds to it: in its head "Make it a card" (a looked-up one,
  * on a card that is not the thread's own) and "Show as walkthrough" (`hint`: it stays in view, the
  * newest answer's, until the owner has used it once), and a looked-up one's files under the text.
  */
-export function useAnswer(e: CardEvent, hint?: boolean): { head?: ReactNode; files?: ReactNode; continues?: ReactNode } {
+export function useAnswer(e: CardEvent, hint?: boolean): { head?: ReactNode; files?: ReactNode; continues?: ReactNode; outcome?: ErrandOutcome; asTask?: ReactNode } {
   const { items, open } = useContext(Cards);
   const walk = tellable(e) && <WalkthroughButton of={{ card: e.cardId, ev: e.id }} hint={hint} />;
   if (!e.answer) return walk ? { head: walk } : {};
-  const { thread, files, continues, live } = e.answer;
+  const { thread, files, continues, live, outcome } = e.answer;
   // its walkthrough plays while its agent tells on: the answer's words, and with them its head, come later
   if (live) return { files: <AnswerFiles thread={thread} files={files} /> };
   const host = items.find((i) => i.id === e.cardId);
   const own = host?.thread?.talk === thread;
   // a thread on a Question card goes on there: its answers are told as walkthroughs there
   const moved = own ? undefined : items.find((i) => i.kind === 'question' && i.thread?.talk === thread);
+  // an errand that became a task
+  const task = own ? undefined : items.find((i) => i.kind === 'task' && i.thread?.talk === thread);
   return {
     head: (
       <>
-        {!own && <ThreadCard thread={thread} card={moved} onOpen={open} />}
+        {!own && <ThreadCard thread={thread} card={moved ?? task} onOpen={open} />}
         {!moved && walk}
       </>
     ),
     files: <AnswerFiles thread={thread} files={files} />,
     ...(continues ? { continues: <Continues question={continues} /> } : {}),
+    ...(outcome ? { outcome } : {}),
+    // on the thread's own card, the card has the button
+    ...(outcome && !outcome.done && !own && !moved && !task ? { asTask: <StartAsTask thread={thread} onOpen={open} /> } : {}),
   };
 }
 
