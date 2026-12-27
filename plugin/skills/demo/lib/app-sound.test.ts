@@ -87,6 +87,17 @@ describe('what the app says in the video', () => {
     expect(sound.spans()).toHaveLength(3);
   });
 
+  test('a clip started while the page holds its sound has its bytes and words once it sounds', async () => {
+    const sound = new AppSound();
+    const wav = Buffer.from('a clip');
+    // the page tells what it plays before that sounds: it holds its sound while the owner speaks
+    sound.take({ page: 'a', type: 'clip', id: 1, wav: wav.toString('base64'), text: 'All right, doing it.' });
+    sound.take({ page: 'a', type: 'on', id: 1, at: 101_000, offset: 0, seconds: 1, rate: 1 });
+    const [clip] = sound.placed(100, 110, []);
+    expect(clip!.text).toBe('All right, doing it.');
+    expect(await Promise.race([clip!.heard.bytes, Bun.sleep(100)])).toEqual(wav);
+  });
+
   test('a sentence spoken over the app is named with its scene and both times', () => {
     const said = [{ who: 'app' as const, text: 'One moment.', pieces: [{ at: 61.2, offset: 0, seconds: 1.5, rate: 1 }] }];
     const at = (from: number, to: number) => [{ scene: 2, title: 'By voice', text: 'I ask.', from, to }];

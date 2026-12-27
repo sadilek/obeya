@@ -99,6 +99,8 @@ const LEVEL = -19;
 export class AppSound {
   readonly #heard: Heard[] = [];
   readonly #lines: { text: string; wav: Buffer }[] = [];
+  /** Clips told of before they sound: a page that holds its sound (the owner speaks) starts them already. */
+  readonly #ahead: SoundEvent[] = [];
 
   /** Every page of `ctx` tells what it plays, and has the stand-in for a microphone. */
   async listen(ctx: BrowserContext) {
@@ -138,8 +140,11 @@ export class AppSound {
       const from = e.at / 1000;
       const to = e.seconds === null ? Infinity : from + Math.max(0, e.seconds - e.offset) / e.rate;
       h.stretches.push({ from, to, offset: e.offset, rate: e.rate });
-    } else if (!known) return;
-    else if (e.type === 'off') end(known, e.at / 1000);
+      const ahead = this.#ahead.findIndex((x) => x.type === 'clip' && x.page === e.page && x.id === e.id);
+      if (ahead >= 0) this.take(this.#ahead.splice(ahead, 1)[0]!, frame, load);
+    } else if (!known) {
+      if (e.type === 'clip') this.#ahead.push(e);
+    } else if (e.type === 'off') end(known, e.at / 1000);
     else {
       if (e.text) known.text = e.text;
       if (e.wav !== undefined) known.arrived(Buffer.from(e.wav, 'base64'));
