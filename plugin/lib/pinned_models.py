@@ -30,6 +30,9 @@ COPY = os.environ.get("OBEYA_MODEL_COPY") or PINS["copy"]
 #: Hugging Face has this long to say that it has a file. Its library alone tries for six and a half
 #: minutes where nothing answers.
 ANSWER_SECONDS = 10
+#: Its file store (Xet) is a server of its own, which may be unreachable where Hugging Face answers (a
+#: firewall, say): given up on after 39 s at most with these, after minutes without.
+XET = {"HF_XET_CLIENT_CONNECT_TIMEOUT": "10s", "HF_XET_CLIENT_RETRY_MAX_ATTEMPTS": "2", "HF_XET_CLIENT_RETRY_MAX_DURATION": "30s"}
 #: The copy's connection may be silent this long, and this many tries in a row may bring nothing.
 SILENT_SECONDS, TRIES = 20, 3
 CHUNK = 1 << 20
@@ -76,6 +79,8 @@ def _cache(model: dict) -> str:
 
 
 def _from_hugging_face(model: dict, path: str) -> None:
+    for name, value in XET.items():
+        os.environ.setdefault(name, value)
     from huggingface_hub import get_hf_file_metadata, hf_hub_download, hf_hub_url
 
     repo, revision = model["repo"], model["revision"]

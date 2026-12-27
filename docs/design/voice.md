@@ -101,7 +101,8 @@ tokenizer. Each file is asked of Hugging Face first, and on any failure there co
 without a question and to the same place in the Hugging Face cache, so whatever reads it notices no
 difference. A file of the copy is checked by size and SHA-256 before it takes that place; a download
 that breaks off goes on where it was. Hugging Face has 10 s to say that it has a file: its own
-library tries for 393 s where nothing answers. Only when both fail does the owner see a message, which
+library tries for 393 s where nothing answers. Its file store, a server of its own, is given up on
+within 39 s. Only when both fail does the owner see a message, which
 names both reasons. The English Kokoro voice and Piper are fixed to no revision and have no copy.
 
 A machine that heard with v3 before goes on with whatever file of it is there while Ultra downloads in
