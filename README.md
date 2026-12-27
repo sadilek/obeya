@@ -66,6 +66,10 @@ turn, the card waits. Once they comment or push, the agent reviews the pull requ
 issues and pull requests can also show up on the canvas as proposals, if you turn that on for a
 repository: an issue you accept becomes a task or an idea, a pull request a review card.
 
+An agent you use outside Obeya, in a terminal or an editor, can put a card on your canvas too: install
+the skill "obeya-card" under "Configuration", then ask the agent for a card. It arrives as a proposal
+and starts once you accept it.
+
 You talk to Obeya itself, by voice or in writing. It takes your instructions, splits large tasks
 into packages that run in parallel, and learns your preferences. It queues cards whose changes would
 collide, and an arrow you draw from one card to another makes the second wait for the first. Ask
