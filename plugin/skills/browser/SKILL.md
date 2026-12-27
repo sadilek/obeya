@@ -122,6 +122,10 @@ console.log(await page.evaluate(() => getSelection()?.toString()));
 await browser.close();
 ```
 
+For a page as a phone shows it, take one of Playwright's devices, which the same module exports
+(`devices`): `browser.newPage(devices['Pixel 7'])`. A small `viewport` alone is a narrow desktop window
+with a mouse, and a page that asks for touch (`pointer: coarse`) shows its desktop view in it.
+
 A plain `chromium.launch()` works too, on every system, and starts the same browser as the commands;
 so do `launchPersistentContext()` and `launchServer()`. A `channel` or `executablePath` names another;
 on a Mac the user's own Chrome (`channel: 'chrome'`) does not open for them while a script runs it.
