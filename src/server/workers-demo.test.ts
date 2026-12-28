@@ -683,6 +683,17 @@ describe('handing over with a demo', () => {
     expect(board.item(c.id)!.demos!.map((d) => d.n)).toEqual([1]);
   });
 
+  test('a replaced demo that names no handover, as those from before v0.3.0, gets the last one before the new, by which it is shared', async () => {
+    const c = await started();
+    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const handover = board.events(c.id).findLast((e) => e.kind === 'review')!;
+    const { handover: _, at: __, ...old } = JSON.parse(board.row(c.id).demo!);
+    board.work(c.id, { demo: JSON.stringify(old) as never });
+    workers.message(c.id, 'Den Button ausrichten.');
+    await runtime.last.call('ready_for_review', { summary: 'Ausgerichtet.', demo: demo(demoDir()) });
+    expect(board.item(c.id)!.demos).toMatchObject([{ kind: 'html', handover: handover.id, at: handover.at }]);
+  });
+
   test('a demo handed over before Obeya kept copies is gone once a later one is rendered into its directory', async () => {
     rebuild({ keptDemos: undefined });
     const c = await started();

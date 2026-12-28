@@ -234,8 +234,8 @@ opens a window on it. If you run `bun start` while the app runs, it says where O
 prints a new link that signs another browser in. An Obeya that is older than the one that last ran
 on the home (an app not yet updated after a newer checkout, for example) leaves the database alone
 and tells you to update. The other way round, an update from before v0.14.0 needs
-[v0.18.0](https://github.com/sadilek/obeya/releases/tag/v0.18.0) started once in between; Obeya
-leaves the database alone and says so.
+[v0.18.0](https://github.com/sadilek/obeya/releases/tag/v0.18.0) started once in between, with every
+canvas's repositories in place; Obeya leaves the database alone and says so.
 
 Agents run on the Claude Code, Codex or Gemini login of the machine, or on any model the machine's OpenCode reaches (a local one on Ollama or LM Studio, say). OpenCode's
 agents run in a sandbox that keeps what they write inside their workspace: on macOS as it is, on Linux

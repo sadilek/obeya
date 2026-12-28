@@ -24,7 +24,8 @@ fails, the Obeya before it can still open the database. An Obeya older than the 
 opened before v0.14.0 is left alone too, and the message (the app's in a dialog) names v0.18.0 to
 start once in between: that release was the last to convert what older ones kept in shapes of their
 own, and opening the database without it would lose, without a word, which workstream old cards
-belong to or what a shared page shows.
+belong to or what a shared page shows. v0.18.0 converts part of that canvas by canvas as each starts, so
+a repository missing then keeps the old shapes.
 
 A page hears of changes over a WebSocket: its canvas's snapshot after every change, a card's new log
 lines, what is server-wide (a waiting restart, a newer version, the usage limits, what waits for the
