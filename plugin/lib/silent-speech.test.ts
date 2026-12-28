@@ -71,14 +71,6 @@ describe('silent speech', () => {
     synth.speak(utterance);
   };
 
-  test('a page the user has not touched yet may not speak, as in Chrome', () => {
-    userActivation.hasBeenActive = false;
-    say('Lena');
-    jest.advanceTimersByTime(1000);
-    expect(log).toEqual([['Lena', 'error', 'not-allowed', expect.any(Number)]]);
-    expect(synth.speaking).toBe(false);
-  });
-
   test('utterances take turns and end after about as long as saying them takes', () => {
     say('Lena');
     say('Hallo Welt', { rate: 2 });

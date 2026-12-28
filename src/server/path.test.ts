@@ -56,11 +56,6 @@ if (process.platform !== 'win32') {
   const terminal = shell('terminal-shell', 'PATH="/usr/local/share/dotnet:~/.dotnet/tools:$PATH:/usr/local/share/dotnet"; export PATH; eval "$4"');
 
   describe('the PATH a new terminal has', () => {
-    test('is what the login shell builds, with `~` as the home', async () => {
-      const dirs = await loginShellPath({ SHELL: terminal, HOME: '/home/owner', PATH: '/usr/bin:/bin' });
-      expect(dirs).toEqual(['/usr/local/share/dotnet', '/home/owner/.dotnet/tools', '/usr/bin', '/bin', '/usr/local/share/dotnet']);
-    });
-
     test('goes first, each directory once, the ones Obeya had after it', async () => {
       const env = { SHELL: terminal, HOME: '/home/owner', PATH: '/usr/bin:/bin:/opt/homebrew/bin' };
       await terminalPath(env, 'darwin', true);

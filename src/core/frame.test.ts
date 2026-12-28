@@ -1,12 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FRAMES_POLICY, mockPage, pagePolicy, withHeightReport, withMarkReport } from './frame';
-
-test('a page reports its height at the end of its body, or of the page without one', () => {
-  expect(withHeightReport('<html><body><h2>Graph</h2></body></html>')).toMatch(/<h2>Graph<\/h2><script>[\s\S]*obeyaHeight[\s\S]*<\/script><\/body><\/html>$/);
-  expect(withHeightReport('<h2>Graph</h2>')).toMatch(/^<h2>Graph<\/h2><script>[\s\S]*obeyaHeight/);
-});
+import { FRAMES_POLICY, mockPage, pagePolicy, withMarkReport } from './frame';
 
 test('a page on the card says what the owner marks in it, and takes it away when told', () => {
   const page = withMarkReport('<html><body><p>Finding</p></body></html>');

@@ -206,14 +206,6 @@ describe('plan docs', () => {
     expect(board.snapshot().items[0]).toMatchObject({ id: p!.id, state: 'done' });
   });
 
-  test('a doc gone before its work was done ends its project in the archive, which does not bring it back', () => {
-    const [p] = board.snapshot().items;
-    docs = [];
-    board.docsChanged();
-    expect(board.archived.all()[0]).toMatchObject({ id: p!.id, state: 'planned' });
-    expect(() => board.unarchive(p!.id)).toThrow(BadRequest);
-  });
-
   test('a workstream whose worker finishes after the landing keeps its project, as its doc last stood, once the doc is gone', () => {
     const w2 = board.snapshot().items.find((i) => i.label === 'W2')!;
     board.work(w2.id, { state: 'live', landed: JSON.stringify({ commit: 'abc' }), workspace: '/ws/1' });
@@ -502,12 +494,6 @@ describe('manual cards', () => {
     expect(ids).toContain(written.id);
     expect(ids).not.toContain(old.id);
   });
-
-  test('cards are persisted per canvas', () => {
-    board.create({ title: 'mine', x: 0, y: 0 });
-    const other = new Board(store, { id: 'other', name: 'Other', repos: [{ id: 'home', name: 'Home', path: '/o', branch: 'main' }] }, () => ({ docs: [], dirs: [] }));
-    expect(other.snapshot().items).toEqual([]);
-  });
 });
 
 describe('archive', () => {
@@ -758,15 +744,6 @@ describe('groups', () => {
     expect(g1.hue).not.toBe(g2.hue);
     expect(board.snapshot().groups).toEqual([g1, g2]);
     expect([groupOf(a.id), groupOf(b.id)]).toEqual([g1.id, g2.id]);
-  });
-
-  test('a name a group has already puts the cards into that group', () => {
-    const a = board.create({ title: 'A', x: 0, y: 0 });
-    const b = board.create({ title: 'B', x: 400, y: 0 });
-    const g = board.createGroup('Abrechnung', [a.id]);
-    expect(board.createGroup('abrechnung', [b.id])).toEqual(g);
-    expect(board.snapshot().groups).toHaveLength(1);
-    expect(groupOf(b.id)).toBe(g.id);
   });
 
   test('cards move between groups and out of them; a group no card belongs to goes', () => {

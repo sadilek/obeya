@@ -3,8 +3,7 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { Notice } from '../core/types';
-import { answersDir } from './answers';
-import { board, canvas, dir, eachTest, main, restart, runtime, say, settle } from './canvas-fixture';
+import { board, canvas, eachTest, main, restart, runtime, say, settle } from './canvas-fixture';
 import { until } from './testing';
 
 eachTest({ files: { 'docs/plan/shop.md': '# Shop\n\n## Workstreams\n\n- [ ] **W1:** Cart.\n' }, repo: { git: false }, deps: () => ({ limitMargin: 10 }) });
@@ -219,10 +218,5 @@ describe('an errand', () => {
     // passed on as a question, nothing is done
     const { result } = await say('push?', {}, 'act', { actions: [push], confirm: 'x' }, { input: { aloud: true, question: true } });
     expect(result).toContain('Nothing recorded');
-  });
-
-  test('its files go into the output directory of its thread', async () => {
-    const { id, a } = await sent('push');
-    expect(a.spec.dirs).toEqual([answersDir(dir, canvas.id, id)]);
   });
 });

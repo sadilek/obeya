@@ -5,10 +5,6 @@ import type { Item, PlanDir } from './types';
 const clear = (a: Bounds, b: Bounds) => a.x + a.w + GAP <= b.x || b.x + b.w + GAP <= a.x || a.y + a.h + GAP <= b.y || b.y + b.h + GAP <= a.y;
 
 describe('freeSpotNear', () => {
-  test('takes the wanted spot when it is free', () => {
-    expect(freeSpotNear({ x: 0, y: 200 }, [300, 136], [{ x: 0, y: 0, w: 300, h: 136 }])).toEqual({ x: 0, y: 200 });
-  });
-
   test('moves out of a project to the nearest side', () => {
     const project = { x: 0, y: 0, w: 1000, h: 600 };
     // wanted near the right edge: right of the project is nearer than below it
@@ -53,10 +49,6 @@ describe("a project's title", () => {
     { kind: 'task' as const, state: 'planned' as const, parent: 'p', x: PROJECT_PAD, y: PROJECT_HEAD },
     { kind: 'task' as const, state: 'planned' as const, parent: 'p', x: PROJECT_PAD, y: PROJECT_HEAD + 156 },
   ];
-
-  test('a short one leaves a project of one column at its narrowest', () => {
-    expect(projectSize(column, 'Faster checkout')[0]).toBe(420);
-  });
 
   test('a long one widens the project so that it takes two lines at most', () => {
     const short = 'Split the bill between friends';

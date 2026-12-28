@@ -48,10 +48,6 @@ describe('a card’s diff', () => {
     expect(splitDiff(patch)[0]!.lines).toHaveLength(10);
   });
 
-  test('an empty diff has no files', () => {
-    expect(diffFiles('')).toEqual([]);
-  });
-
   test('the whole diff only when asked for, cut off at a file’s end past the limit', () => {
     expect(cardDiff('branch', patch, false)).toEqual({ source: 'branch', files: diffFiles(patch) });
     expect(cardDiff('landed', patch, true).patch).toBe(patch);

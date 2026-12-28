@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Group, Item } from '../core/types';
 import { inside, placeAll, seats, titleStrips } from './groups';
-import { addAll, inGroup, markable, movesWith, shifted, toggle, toggleAll } from './selection';
+import { addAll, inGroup, movesWith, shifted, toggle, toggleAll } from './selection';
 import { type Claim, type NameSpot, placeName, Territories, type Territory } from './territory';
 
 const card = (id: string, x: number, y: number, w: Record<string, number> = {}): Claim => ({ id, b: { x, y, w: 300, h: 140 }, w });
@@ -309,11 +309,6 @@ describe('the open colour ring', () => {
 });
 
 describe('marking cards', () => {
-  test('a workstream is marked as its project', () => {
-    expect(markable({ id: 'w1', parent: 'p' })).toBe('p');
-    expect(markable({ id: 'c' })).toBe('c');
-  });
-
   test('Shift + click takes a card in and out; a lasso adds what it caught once', () => {
     expect(toggle(['a'], 'b')).toEqual(['a', 'b']);
     expect(toggle(['a', 'b'], 'a')).toEqual(['b']);

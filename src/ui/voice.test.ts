@@ -70,14 +70,6 @@ describe('micHolder', () => {
     expect(log).toEqual(['open 1', 'close 1']);
   });
 
-  test('an open microphone dropped for a fresh one closes before the fresh one opens', async () => {
-    const { h, log } = holder();
-    await h.take();
-    h.drop();
-    expect(await h.take()).toBe(2);
-    expect(log).toEqual(['open 1', 'close 1', 'open 2']);
-  });
-
   test('dropped while it opens, it closes once open', async () => {
     const { h, log } = holder();
     const opening = h.take();

@@ -90,19 +90,9 @@ describe('the demo overlay', () => {
     }
   });
 
-  // Chrome's JPEGs are 4:2:0, which ffmpeg 6 cropped to even heights only: no frame read its time.
-  test.skipIf(!Bun.which('ffmpeg'))('a frame as Chrome encodes it tells when it was painted', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clock-'));
-    try {
-      const size = { width: 800, height: 600 };
-      expectPaintTimes([await shoot(page, path.join(dir, '000000.jpg'), size)], dir, size);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   // A sharp take asks for two pixels per point; Chrome's screencast sent phone-sized frames at one
-  // per point, read at the place of two, and every frame's clock was garbage.
+  // per point, read at the place of two, and every frame's clock was garbage. And Chrome's JPEGs are
+  // 4:2:0, which ffmpeg 6 cropped to even heights only: no frame read its time.
   test.skipIf(!Bun.which('ffmpeg'))('a phone-sized frame tells when it was painted at one pixel per point and at two', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clock-'));
     const phone = { width: 393, height: 852 };

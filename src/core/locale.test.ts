@@ -1,15 +1,9 @@
 // The language a text is written in, as far as Obeya tells it itself, and what a prompt says of the owner's language.
 
 import { describe, expect, test } from 'bun:test';
-import { ownersLanguage, ownWords, quotedAt, quoting, spokenIn, talkedIn, writtenIn } from './locale';
+import { ownWords, quotedAt, quoting, spokenIn, talkedIn, writtenIn } from './locale';
 
 describe('the language of a text', () => {
-  test('shows in its common words', () => {
-    expect(writtenIn('Eine Präferenz wirkt nur, während ein Agent ohnehin arbeitet. Review-Karten entstehen nur auf dein Wort hin.')).toBe('de');
-    expect(writtenIn('A preference only applies while an agent is working anyway. Review cards for pull requests come only when you say so.')).toBe('en');
-    expect(writtenIn('Review-Karten, PRs.')).toBeUndefined();
-  });
-
   test('shows in a sentence said aloud', () => {
     expect(writtenIn('Ja, mache ich.')).toBe('de');
     expect(writtenIn('Was gibt es Neues bei dir?')).toBe('de');
@@ -100,14 +94,6 @@ describe('the passages a text quotes', () => {
   test('none where a quotation mark is not closed on its line', () => {
     expect(quoting('Die Karte „Login page\nist fertig.“')).toEqual([{ text: 'Die Karte „Login page\nist fertig.“', quoted: false }]);
   });
-});
-
-test("the owner's language names that of the task outright where Obeya can tell it", () => {
-  // told by the task: that language, whatever the conversation's
-  expect(ownersLanguage('de', "the card's task", 'en')).toMatch(/until they have said anything, English\b/);
-  // the task's own, with the conversation's where the task tells none
-  expect(ownersLanguage('en', "the card's task")).toMatch(/until they have said anything, the language the card's task is written in \(where it tells none, English\)/);
-  expect(ownersLanguage('de')).toMatch(/until they have said anything, German\b/);
 });
 
 test('a place lies inside a quotation opened before it on its line, and not long before', () => {

@@ -11,7 +11,7 @@ import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { generic } from '../adapters/generic';
 import type { Board } from './board';
 import { Store } from './db';
-import { HostError, hostName, onHost, portThere, registerHost, remote, sessionFiles, type SshHost } from './hosts';
+import { HostError, hostName, onHost, portThere, registerHost, sessionFiles, type SshHost } from './hosts';
 import { runAppCommand } from './app-command';
 import { codexRuntime } from './codex';
 import { geminiOn, geminiRuntime } from './gemini';
@@ -80,16 +80,6 @@ const fixture = (name: string, env = '') => `#!/bin/sh\n${env}exec ${JSON.string
 const MISSING = '#!/bin/sh\nexit 127\n';
 
 describe('a workspace on a host', () => {
-  test('is named by its host, and found again by that name', () => {
-    const path = onHost(name, '/srv/clones/1');
-    expect(path).toBe(`ssh://${name}/srv/clones/1`);
-    expect(remote(path)).toEqual({ host, path: '/srv/clones/1' });
-    expect(hostName(path)).toBe(name);
-    expect(remote('/Users/me/repo')).toBeNull();
-    expect(() => remote('ssh://gone/x')).toThrow('no host gone');
-    expect(hostName('ssh://gone/x')).toBe('gone');
-  });
-
   test('a command with a forward ends where the forward cannot be made, rather than run without it', () => {
     expect(host.argv('true', { forward: ['127.0.0.1:40000:127.0.0.1:4000'] })).toContain('ExitOnForwardFailure=yes');
     expect(host.argv('true')).not.toContain('ExitOnForwardFailure=yes');

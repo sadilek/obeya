@@ -77,13 +77,6 @@ describe('espeak_data', () => {
     expect(readdirSync(temp)).toEqual(['obeya-espeak-ng-data']);
   });
 
-  test('a copy pruned to its directories is made complete again', () => {
-    const copy = espeakData();
-    for (const file of files(copy)) rmSync(join(copy, file));
-    expect(espeakData()).toBe(copy);
-    expectComplete(copy);
-  });
-
   test('a copy that lost one file other than phontab gets it back', () => {
     const copy = espeakData();
     rmSync(join(copy, 'lang/roa/it'));

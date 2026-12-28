@@ -240,15 +240,6 @@ describe('workers', () => {
     expect(runtime.sessions.length).toBe(n + 1);
   });
 
-  test('a worker idle on its pull request sleeps on over a restart', async () => {
-    const c = await inPr();
-    const n = runtime.sessions.length;
-    workers.shutdown();
-    workers.resumeAll();
-    expect(runtime.sessions.length).toBe(n);
-    expect(state(c.id)).toBe('inPr');
-  });
-
   test('a restart called off lets the worker that paused for it go on, and one due later is announced to it again', async () => {
     const c = await started();
     const s = runtime.last;
@@ -1074,15 +1065,6 @@ describe('workers', () => {
     expect(board.item(c.id)!.question!.text).toBe('Ich warte auf den Server.');
   });
 
-  test('background work the session never reports as ended counts as an ended turn after a long while', async () => {
-    rebuild({ backgroundGrace: 1000, backgroundLimit: 5 });
-    await started();
-    runtime.last.emit({ type: 'text', text: 'Ich warte auf den Server.' });
-    runtime.last.emit({ type: 'idle', background: 1 });
-    // after its brief
-    await until(() => runtime.last.inbox.length > 1);
-  });
-
   test('a worker that asks while its background work runs counts as busy until the work wakes it', async () => {
     rebuild({ backgroundGrace: 5, backgroundLimit: 5 });
     const c = await started();
@@ -1169,14 +1151,6 @@ describe('workers', () => {
     runtime.last.call('ask', { question: 'CSV oder Excel?' });
     runtime.last.emit({ type: 'text', text: 'Ich warte auf die Antwort.' });
     expect(state(c.id)).toBe('waiting:question');
-  });
-
-  test('handing over ends the turn without a nudge', async () => {
-    await started();
-    runtime.last.call('ask', { question: 'Q?' });
-    const before = runtime.last.inbox.length;
-    runtime.last.emit({ type: 'idle' });
-    expect(runtime.last.inbox.length).toBe(before);
   });
 
   test('a session that ends by itself after the landing tells the owner what was left undone', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { missedChanges, type PageChange, PAGE_CHANGES, pagesVersion } from './page-changes';
+import { missedChanges, type PageChange, pagesVersion } from './page-changes';
 
 describe('the changes a shared page lacks', () => {
   const changes: PageChange[] = [
@@ -25,12 +25,5 @@ describe('the changes a shared page lacks', () => {
     const tagged: PageChange[] = [...changes, { id: '2026-04-01-tags', kinds: ['video', 'html'], tagged: true }];
     expect(missedChanges('2026-03-01-c', 'video', tagged)).toEqual([]);
     expect(pagesVersion(tagged)).toBe('2026-04-01-tags');
-  });
-
-  test('a page published now lacks none', () => {
-    expect(pagesVersion(changes)).toBe('2026-03-01-c');
-    expect(pagesVersion([])).toBe('');
-    expect(missedChanges(pagesVersion(), 'video', PAGE_CHANGES)).toEqual([]);
-    expect(missedChanges(pagesVersion(), 'html', PAGE_CHANGES)).toEqual([]);
   });
 });

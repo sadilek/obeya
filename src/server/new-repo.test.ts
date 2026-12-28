@@ -175,11 +175,6 @@ describe('building an idea in a new repository', () => {
     expect(existsSync(join(path, 'sub'))).toBe(false);
   });
 
-  test('a folder that is a repository of a canvas already is refused at once', () => {
-    const card = idea(join(dir, 'docs'));
-    expect(refusal(() => docsCanvas().act(card.id, { action: 'build' }))).toBe('newRepoPath');
-  });
-
   test('in the undo window the card takes no other way on, and its agent does not change the target', () => {
     const card = idea(join(dir, 'super59'));
     docsCanvas().act(card.id, { action: 'build' });

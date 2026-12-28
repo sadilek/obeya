@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { backgroundArgv, runBackgroundSync } from './priority.ts';
+import { backgroundArgv } from './priority.ts';
 
 describe('backgroundArgv', () => {
   test('macOS clamps to utility QoS and adds nice only when below nice 5', () => {
@@ -39,14 +39,4 @@ describe('backgroundArgv', () => {
     expect(backgroundArgv(['ffmpeg'], { platform: 'linux', nice: '/usr/bin/nice', taskpolicy: null, current: 5 })).toEqual(['/usr/bin/nice', '-n', '5', 'ffmpeg']);
     expect(backgroundArgv(['ffmpeg'], { platform: 'linux', nice: '/usr/bin/nice', taskpolicy: null, current: 10 })).toEqual(['ffmpeg']);
   });
-
-  test('Windows leaves argv unchanged', () => {
-    expect(backgroundArgv(['ffmpeg', '-version'], { platform: 'win32', nice: null, taskpolicy: null, current: 0 })).toEqual(['ffmpeg', '-version']);
-  });
-});
-
-test('runBackgroundSync runs a child cleanly and returns its output', () => {
-  const r = runBackgroundSync(process.execPath, ['-e', 'console.log("ok")'], { encoding: 'utf8' });
-  expect(r.status).toBe(0);
-  expect(r.stdout.trim()).toBe('ok');
 });

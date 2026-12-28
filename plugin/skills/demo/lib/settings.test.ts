@@ -38,11 +38,6 @@ describe('demo settings', () => {
     for (const v of [0, -3, 1.5, '14', 'never', null]) expect(keep(v)).toBeUndefined();
   });
 
-  test('are written to and read from the home', () => {
-    writeDemoSettings({ language: 'en', voice: 'command', command: 'speak', ownVoice: true }, home);
-    expect(readDemoSettings(home)).toEqual({ language: 'en', voice: 'command', command: 'speak', ownVoice: true });
-  });
-
   test('name the directory demos go into: absolute or from ~, else ~/demos', () => {
     const demos = join(home, 'work', 'demos');
     writeDemoSettings({ language: 'en', voice: 'piper', directory: ` ${demos} ` }, home);

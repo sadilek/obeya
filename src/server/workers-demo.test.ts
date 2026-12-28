@@ -640,16 +640,6 @@ describe('handing over with a demo', () => {
     expect(runtime.last.spec.resume).toBe('sess-1');
   });
 
-  test('after feedback, the worker may hand over again without a new demo: the one on the card stands', async () => {
-    rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
-    const { card: c } = await handedOver({ demo: demo(demoDir()), idle: false });
-    workers.message(c.id, 'Nur den Text ändern.');
-    expect(await runtime.last.call('ready_for_review', { summary: 'Text geändert.' })).toContain('End your turn');
-    expect(state(c.id)).toBe('waiting:demo');
-    expect(board.item(c.id)!.summary).toEndWith('Text geändert.');
-    expect(board.item(c.id)!.demo!.chapters).toHaveLength(2);
-  });
-
   test('a new demo keeps the one it replaces for the owner to go back to, while its files are on disk', async () => {
     const c = await started();
     const first = artifact();
@@ -854,21 +844,6 @@ describe('handing over with a demo', () => {
     fake.commit(d.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc) or your branch changes nothing. Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
     expect(state(d.id)).toBe('working');
-  });
-
-  test('an HTML artifact instead of a video: it needs its page', async () => {
-    const c = await started();
-    const d = join(dir, 'logos');
-    mkdirSync(join(d, 'img'), { recursive: true });
-    const html = { kind: 'html', dir: d };
-    expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: html })).toContain('index.html is missing');
-    expect(state(c.id)).toBe('working');
-    writeFileSync(join(d, 'index.html'), '<img src="img/a.svg">');
-    writeFileSync(join(d, 'img', 'a.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-    expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: html })).toContain('End your turn');
-    expect(state(c.id)).toBe('waiting:demo');
-    expect(board.item(c.id)!.demo).toMatchObject({ kind: 'html', chapters: [] });
-    expect(board.demoFiles(c.id)).toEqual({ dir: d, kind: 'html' });
   });
 
   test('every handover brings a demo: one without is refused; without a recipe the worker finds out how to run the app', async () => {

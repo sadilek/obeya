@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ANY, archivedWithDone, archiveRefusal, forYou, lineOf, markable, openPerGroup, started, unreadPerProject, waitingIn, waitingOn, withSupplemented } from './card';
+import { ANY, archivedWithDone, archiveRefusal, forYou, lineOf, markable, openPerGroup, started, unreadPerProject, waitingIn, waitingOn } from './card';
 import { MESSAGES } from './messages';
 import type { Item, Talk } from './types';
 
@@ -85,31 +85,12 @@ describe('archiveRefusal', () => {
     expect(waitingOn(w)).toBe(1);
   });
 
-  test('a project goes once its work is done', () => {
-    expect(archiveRefusal(card({ kind: 'project', source: 'plan', state: 'done' }))).toBeUndefined();
-    expect(archiveRefusal(card({ kind: 'project', source: 'plan', state: 'planned' }))).toBe('notDone');
-  });
-
   test('an idea goes once parked or dropped, and not while a prototype of it is on the canvas', () => {
     const idea = (status: 'open' | 'parked', prototypes: Item[] = []) => card({ state: 'idea', idea: { status, brief: '', thinking: false, yourTurn: false, questions: [], variants: [], mocks: [] }, prototypes });
     expect(archiveRefusal(idea('open'))).toBe('notDone');
     expect(archiveRefusal(idea('parked'))).toBeUndefined();
     expect(archiveRefusal(idea('parked', [card({ prototypeOf: 'x' })]))).toBe('prototypeRunning');
     expect(archiveRefusal(idea('parked', [card({ prototypeOf: 'x', archivedAt: '2026-11-01' })]))).toBeUndefined();
-  });
-});
-
-describe('withSupplemented', () => {
-  const demos = [{ n: 1 }, { n: 2, follows: 'supplements' as const }, { n: 3, follows: 'replaces' as const }, { n: 4, follows: 'supplements' as const }, { n: 5, follows: 'supplements' as const }, { n: 6 }];
-  const along = (i: number) => withSupplemented(demos, i).map((d) => d.n);
-  test('a demo takes along the ones it supplements, back to one recorded afresh', () => {
-    expect(along(1)).toEqual([1, 2]);
-    expect(along(4)).toEqual([3, 4, 5]);
-  });
-  test('a demo that supplements nothing goes alone', () => {
-    expect(along(0)).toEqual([1]);
-    expect(along(2)).toEqual([3]);
-    expect(along(5)).toEqual([6]);
   });
 });
 

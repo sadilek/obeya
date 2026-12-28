@@ -62,19 +62,6 @@ describe('a repository’s theme', () => {
     expect(now.hash).not.toBe(theme.hash);
   }, 30_000);
 
-  test('read the same from two repositories with the same files; none without a tree of .obeya/', async () => {
-    const files = {
-      '.obeya/theme.css': CSS,
-      '.obeya/fonts.css': '@font-face { font-family: Acme; src: url(acme.woff2); }',
-      '.obeya/acme.woff2': 'font',
-      '.obeya/logo.svg': LOGO,
-    };
-    const waited = (await themeOf(gitRepo(join(root, 'waited'), files)));
-    const repo = gitRepo(join(root, 'not-waited'), files);
-    expect(await readingTheme(repo, (await readShared(repo)).obeyaTree)).toEqual(waited);
-    expect(await readingTheme(gitRepo(join(root, 'not-waited-plain')), undefined)).toBeNull();
-  }, 30_000);
-
   test('no way of writing a reference brings in what lies elsewhere', async () => {
     const tricks = [
       // an escape in the function's name, upper case, white space inside

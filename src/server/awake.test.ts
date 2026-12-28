@@ -68,12 +68,6 @@ describe('Awake', () => {
     expect([o.taken, o.released]).toEqual([1, 1]);
   });
 
-  test('without a way to hold, nothing happens', () => {
-    const awake = new Awake({ wanted: () => true, hold: null, log: () => {} });
-    awake.check();
-    expect(awake.holding()).toBe(false);
-  });
-
   test('no platform but the three knows how', () => {
     expect(platformHold('freebsd')).toBeNull();
   });

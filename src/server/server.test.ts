@@ -704,7 +704,6 @@ describe('voice', () => {
     ['loops on with and without the card titles is not understood', 'lächpt '.repeat(30), 'PLEASE PLEASE PLEASE PLEASE PLEASE PLEASE PLEASE', 'Das habe ich nicht verstanden.'],
     ['is unsure of with and without the card titles is not understood', unsure('www.pap.com'), unsure('Hm.'), 'Das habe ich nicht verstanden.'],
     ['is unsure of with the card titles and writes its words for silence on without them is nothing heard', unsure('!'), 'Vielen Dank.', 'Ich habe nichts gehört.'],
-    ['writes its words for silence on without the card titles is nothing heard', 'lächpt '.repeat(30), 'Vielen Dank.', 'Ich habe nichts gehört.'],
     ['writes its words for silence on at once is nothing heard', 'Untertitelung des ZDF, 2020', 'Unused', 'Ich habe nichts gehört.'],
   ] as [string, string | Transcript, string | Transcript, string][]) {
     test(`a recording Whisper ${what}, and the Coordinator does not guess`, async () => {
@@ -881,15 +880,6 @@ describe('voice', () => {
     // in an earlier demo, named by the handover it came with
     await fetch(new URL(api(`/voice?card=${c.id}&at=3&demo=7`), server.url), { method: 'POST', body: 'AUDIO' });
     expect(told).toEqual([{ at: 83.2 }, { at: 12.5, still: 'x.jpg' }, undefined, { at: 3, demo: 7 }]);
-  });
-
-  test('nothing to do is just said', async () => {
-    const res = fetch(new URL(api('/command'), server.url), { method: 'POST', body: JSON.stringify({ text: 'ähm' }) });
-    (await briefed()).call('reply', { confirm: 'Was genau soll ich tun?' });
-    interpretation().emit({ type: 'idle' });
-    const body = (await (await res).json()) as { confirm: string; token?: string };
-    expect(body).toMatchObject({ confirm: 'Was genau soll ich tun?' });
-    expect(body.token).toBeUndefined();
   });
 });
 

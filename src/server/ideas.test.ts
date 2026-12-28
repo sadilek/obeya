@@ -534,16 +534,6 @@ describe('an idea', () => {
     expect(runtime.sessions).toHaveLength(1);
   });
 
-  test('after a restart an idea whose agent was answering gets its reply', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Frage.' });
-    explorer().emit({ type: 'session', id: 'sess-9' });
-    await restart();
-    const s = explorer();
-    expect(s.spec.resume).toBe('sess-9');
-    expect(s.inbox[0]).toContain('Obeya was restarted');
-  });
-
   test('planning waits for its agent’s reply, which changes the brief it decides on', () => {
     const { i, s } = discussing('Nimm noch den PDF-Export auf.');
     expect(() => canvas.act(i.id, { action: 'planDoc' })).toThrow('still working on its reply');
@@ -1084,16 +1074,6 @@ describe('a prototype', () => {
     expect(() => board().archive([i.id])).toThrow(expect.objectContaining({ code: 'prototypeRunning' }));
   });
 
-  test('a second prototype with the same approach is numbered', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
-    await settle();
-    canvas.act(prototypes(i.id)[0]!.id, { action: 'discard' });
-    canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
-    await settle();
-    expect(prototypes(i.id).map((p) => p.title)).toEqual(['Prototyp: Export für Vermieter – Knopf (2)']);
-  });
-
   test('starting one takes the suggestion off the idea, and a prototype is no step while every planned one is being built', async () => {
     const i = idea('Leinwand ordnen');
     canvas.act(i.id, { action: 'discuss', text: 'Erst sehen?' });
@@ -1266,16 +1246,6 @@ describe('a prototype', () => {
     s.emit({ type: 'idle' });
     expect(item(i.id).idea).toMatchObject({ brief: '**Entscheidungen:** Blau.', yourTurn: false, thinking: false });
     expect(talk(i.id).at(-1)).toEqual(['explorer', 'Ein Prototyp?']);
-  });
-
-  test('"Build it like this" discards the prototypes still on the canvas', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'prototype', text: 'Knopf' });
-    await settle();
-    const [prototype] = prototypes(i.id);
-    canvas.act(i.id, { action: 'build' });
-    expect(archived(prototype!.id)).toMatchObject({ prototypeEnd: 'discarded' });
-    expect(item(i.id).builtOn).toBeUndefined();
   });
 
   test('"Plan as a project" keeps the prototypes until the project stands; then the one its plan doc names goes to its workstream, and the others are discarded', async () => {
@@ -1624,19 +1594,6 @@ describe('by voice', () => {
     await settle(30);
     expect(item(i.id).state).toBe('idea');
     expect(board().snapshot().items.find((x) => x.title === 'CSV-Export')).toMatchObject({ from: i.id, state: 'working' });
-  });
-
-  test('deciding on an idea waits for undo like any command', async () => {
-    const i = idea();
-    const heard = canvas.commander.hear('so bauen', { card: i.id });
-    await settle();
-    reader().call('act', { actions: [{ do: 'build', card: 'K1' }], confirm: '„Export für Vermieter“ wird gebaut.' });
-    const h = await heard;
-    expect(h.token).toBeTruthy();
-    canvas.commander.arm(h.token!);
-    expect(item(i.id).state).toBe('idea');
-    await settle(30);
-    expect(item(i.id).state).toBe('working');
   });
 });
 

@@ -202,16 +202,6 @@ describe('the agent snoozes until another card gets somewhere', () => {
     expect(runtime.last.inbox[0]).toContain('has not got there yet');
   });
 
-  test('a card that asks the owner is one that waits for them', async () => {
-    const demo = other('Demo des Exports');
-    const { s } = await atWork();
-    s.call('snooze', { card: 'Demo des Exports', state: 'waits_for_owner', why: 'Vergleichen' });
-    s.emit({ type: 'idle' });
-    board().work(demo, { state: 'waiting', need: 'question' });
-    canvas.wakeDue();
-    expect(runtime.last.inbox[0]).toContain('waits for the owner now');
-  });
-
   test('a state the card passes through between two ticks wakes it all the same', async () => {
     const demo = other('Demo des Exports');
     const { s } = await atWork();

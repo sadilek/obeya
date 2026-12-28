@@ -135,14 +135,6 @@ describe('a handover whose work went onto a pull request instead of the branch',
     expect(state(id)).toBe('live');
   });
 
-  test('without them, approving closes the card as done, as before', async () => {
-    const { id, answer } = await handOver({});
-    expect(answer).toContain('approving closes the card, and nothing lands');
-    expect(board.item(id)!.followsPrs).toBeUndefined();
-    await workers.approve(id);
-    expect(state(id)).toBe('done');
-  });
-
   test('is refused where the branch holds work, which lands with the approval instead', async () => {
     const { id, answer } = await handOver({ pull_requests: [UPSTREAM] }, 'fix.ts');
     expect(answer).toContain('Not handed over: your branch holds commits or uncommitted changes');

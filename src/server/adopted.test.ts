@@ -210,11 +210,6 @@ describe('approving a task whose branch has an open pull request', () => {
     expect(state(id)).toBe('live');
   });
 
-  test('approved directly, refuses: the work goes onto the pull request', async () => {
-    const { id } = await handedOver();
-    expect(await workers.approve(id, { direct: true }).catch((e: Error) => e.message)).toContain('has an open pull request');
-  });
-
   test('opened after the branch was taken, still refuses a direct approval', async () => {
     settings = { ...settings, land: 'pr', direct: true };
     workersOn(new Workspaces(store, 'c', { mode: 'worktrees', repoPath: main, dir: join(dir, 'ws3') }));

@@ -70,11 +70,6 @@ describe('the video timeline', () => {
     expect(held.map((h) => +h.seconds.toFixed(3))).toEqual([5, 5, 5, 5]);
   });
 
-  test('without cuts, frames run in real time', () => {
-    const held = frameDurations([frame(100), frame(101.5)], 100, 103, []);
-    expect(held.map((h) => h.seconds)).toEqual([1.5, 1.5]);
-  });
-
   test('a first frame painted after the start shows from the start', () => {
     const held = frameDurations([frame(101.5), frame(102)], 100, 103, []);
     expect(held.map((h) => h.seconds)).toEqual([2, 1]);

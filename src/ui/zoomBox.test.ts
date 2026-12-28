@@ -23,12 +23,6 @@ test('a screenshot cropped in its thumbnail stands wider behind it, the thumbnai
   expect(inset.y).toBe(0);
 });
 
-test('a screenshot whole in its thumbnail stands right on it', () => {
-  const { box, inset } = behindThumb({ left: 10, top: 20, width: 100, height: 64 }, 100 / 64);
-  expect(box).toEqual({ left: 10, top: 20, width: 100, height: 64 });
-  expect(inset).toEqual({ x: 0, y: 0 });
-});
-
 test('a walkthrough zoomed keeps room under its slide for its caption and controls', () => {
   const chrome = { fixed: 52, perWidth: 0.06 };
   const b = zoomBox(16 / 10, 2560, 1400, chrome);

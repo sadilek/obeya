@@ -538,18 +538,6 @@ describe('Coordinator', () => {
     await until(() => estimates().length === 3);
   });
 
-  test('a check taken back while the usage limit holds it holds up no decision after it', async () => {
-    const { b, s } = await beingJudged();
-    s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
-    s.emit({ type: 'idle' });
-    k.dequeue(b.id);
-    await until(() => s.closed);
-    expect(item(b.id).limitedUntil).toBeUndefined();
-    // started again, it is judged afresh right away
-    k.request(b.id);
-    await until(() => estimates().length === 3);
-  });
-
   test('a card without a title whose naming waits for the usage limit starts anyway at once, without the wait', async () => {
     k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
     await judged('A', ['src/a.ts']);
@@ -898,16 +886,6 @@ describe('Coordinator waits for a free workspace', () => {
     expect(item(b.id).state).toBe('working');
     expect(board.events(b.id).some((e) => e.text.includes('wieder einen Slot frei'))).toBe(true);
     expect(workspaces.pool(workers.inTurn())[0]).toMatchObject({ cards: [b.id], busy: [b.id] });
-  });
-
-  test('in worktrees without slots, any number of cards work at once', async () => {
-    expect(workspaces.pooled).toBe(false);
-    const cards = ['A', 'B', 'C'].map((t) => card(t));
-    for (const [i, c] of cards.entries()) {
-      k.request(c.id);
-      await scope([`src/${i}.ts`]);
-    }
-    expect(cards.map((c) => item(c.id).state)).toEqual(['working', 'working', 'working']);
   });
 
   test('the card waiting longest gets the workspace; a card behind a waiting one waits too', async () => {

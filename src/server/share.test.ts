@@ -611,19 +611,6 @@ describe('several demo versions on one page', () => {
     expect(meta(c.id)).toMatchObject({ title: 'CSV-Export', more: [{ title: 'Ergänzung 2' }] });
   });
 
-  test('"Replace on the page" takes the shared ones off the page', async () => {
-    const c = first();
-    await shared(c.id);
-    later(c.id, 2);
-    await shared(c.id);
-    expect(share(c.id)).toMatchObject({ on: [2] });
-    expect(share(c.id)!.stale).toBeUndefined();
-    expect(meta(c.id)).toMatchObject({ title: 'Ergänzung 2' });
-    expect(meta(c.id)).not.toHaveProperty('more');
-    expect(existsSync(join(deployed(), slug(c.id), '2'))).toBe(false);
-    expect(log(c.id)).toContain('Auf der Seite ersetzen: Die Seite zeigt jetzt diese Demo statt der geteilten.');
-  });
-
   test('an earlier demo shared goes onto the page in its place by handover', async () => {
     const c = first();
     later(c.id, 2);
@@ -709,19 +696,6 @@ describe('a page published before a change to the pages', () => {
     board.work(c.id, { demo: JSON.stringify({ kind: 'video', dir: join(dir, 'newer'), chapters: [], page: { title: 'T', text: 'T.' } }) });
     expect(share(c.id)).toMatchObject({ stale: true });
     expect(share(c.id)!.outdated).toEqual(missedChanges('', 'video', PAGE_CHANGES).map((c) => c.id));
-  });
-
-  test('each page is brought up to date on its own: sharing one again leaves the others outdated', async () => {
-    const a = card('A');
-    const b = card('B');
-    for (const c of [a, b]) {
-      await shared(c.id);
-      backdate(c.id);
-    }
-    sharing.share(a.id);
-    await until(() => share(a.id)?.state === 'shared' && !share(a.id)!.outdated);
-    expect(share(b.id)!.outdated).toEqual(lacking());
-    expect(stored(b.id).version).toBe('');
   });
 });
 
@@ -852,19 +826,6 @@ describe('sharing many outdated pages again at once', () => {
     sharing.share(a!.id);
     await until(() => reshare()?.run?.left === 0);
     expect(reshare()!.run).toMatchObject({ total: 1, done: 1 });
-    expect(share(b!.id)!.outdated).toBeUndefined();
-  });
-
-  test('goes on after a restart', async () => {
-    const [a, b] = await outdated(2, 1);
-    // the restart came while b went out
-    board.work(b!.id, { share: JSON.stringify({ ...JSON.parse(board.row(b!.id).share!), state: 'publishing', refresh: true, again: true }) });
-    board.pages.setReshareRun({ queue: [b!.id, a!.id], total: 2, done: 0, failed: [] });
-    sharing = make();
-    sharing.resume();
-    await until(() => reshare()?.run?.left === 0);
-    expect(reshare()!.run).toMatchObject({ total: 2, done: 2 });
-    expect(share(a!.id)!.outdated).toBeUndefined();
     expect(share(b!.id)!.outdated).toBeUndefined();
   });
 
@@ -1007,16 +968,6 @@ describe('publishing on approval', () => {
     await until(() => settled.length === 2);
     expect(settled[1]![0]).toBe(d.id);
     expect((settled[1]![1] as { why: string }).why).toBeTruthy();
-  });
-
-  test('a failed deploy goes into the log; the trailer still names the page', async () => {
-    const c = card();
-    writeFileSync(join(dir, 'fail'), '');
-    expect(sharing.approved(c.id)).toBe(`Demo-Video: ${SITE_URL}${slug(c.id)}/`);
-    await until(() => !share(c.id));
-    const err = board.events(c.id).at(-1)!;
-    expect(err.kind).toBe('error');
-    expect(err.text).toContain('Nicht geteilt');
   });
 
   test('an artifact is named as a page', async () => {

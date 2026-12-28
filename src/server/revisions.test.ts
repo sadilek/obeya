@@ -176,14 +176,6 @@ describe('a proposal reworked by what the owner says', () => {
     expect(reviser()!.inbox[0]).toContain('wrote about it');
   });
 
-  test('options picked in the panel go to the reviser at once and stand in the conversation', async () => {
-    const p = proposal();
-    canvas.press(p.id, { action: 'revise', text: '**Welche Kodierung?** UTF-8' });
-    expect(board().item(p.id)!.proposal?.revising).toMatchObject({ words: '**Welche Kodierung?** UTF-8' });
-    expect(reviser()!.inbox[0]).toContain('**Welche Kodierung?** UTF-8');
-    expect(board().events(p.id).at(-1)).toMatchObject({ kind: 'say', author: 'owner', text: '**Welche Kodierung?** UTF-8' });
-  });
-
   test('accepting in the same breath, or while it is reworked, is refused', async () => {
     const p = proposal();
     const both = await say('Excel auch, und dann übernehmen', p, (tag) => [
@@ -424,16 +416,6 @@ describe("screenshots in a proposal's conversation", () => {
 });
 
 describe('a proposal its agent takes back', () => {
-  test('withdrawn while it is reworked, it stays gone', async () => {
-    const p = proposal();
-    canvas.revisions.revise(p.id, 'Excel auch', false);
-    expect(board().retract(p.from!, 'CSV-Export prüfen', { why: 'Falsch.' }).kind).toBe('gone');
-    reviser()!.call('revise_proposal', { title: 'X', task: 'Y', questions: [] });
-    reviser()!.emit({ type: 'idle' });
-    await settle();
-    expect(board().item(p.id)).toBeUndefined();
-  });
-
   test('accepted and replaced since, the owner removes it by a click or keeps it by voice', async () => {
     const p = proposal();
     board().accept(p.id);

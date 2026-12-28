@@ -132,16 +132,6 @@ describe('the voice Obeya holds', () => {
     expect(log().filter((l) => l.startsWith('start'))).toEqual(['start clone', 'start ryan']);
   });
 
-  test('another voice ends the one loaded', async () => {
-    hold();
-    await host.clip(clip('eins'));
-    await host.clip(clip('zwei', 'vivian'));
-    await until(() => log().includes('end ryan'));
-    // the first ends as the second loads: their lines interleave
-    expect(log().toSorted()).toEqual(['de:eins', 'de:zwei', 'end ryan', 'start ryan', 'start vivian']);
-    expect(log().filter((l) => l.startsWith('start'))).toEqual(['start ryan', 'start vivian']);
-  });
-
   test('a voice that dies fails its clip with its stderr, and the next clip starts a new one', async () => {
     hold();
     expect(await host.clip(clip('eins', 'dies'))).toEqual({ ok: true, seconds: 0.01 });

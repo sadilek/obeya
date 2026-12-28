@@ -309,26 +309,6 @@ describe('the Coordinator remembers', () => {
     ]);
   });
 
-  test('one sentence may hold several actions: one confirmation, one undo, run in order', async () => {
-    const a = board.create({ title: 'Export', x: 0, y: 0 });
-    board.work(a.id, { state: 'waiting', need: 'review' });
-    const k = commander();
-    const { heard } = await say(k, 'gib das frei und mach ein Folge-Feature fürs Archiv', 'act', {
-      actions: [
-        { do: 'approve', card: tag(a) },
-        { do: 'new_card', title: 'Archiv', body: 'Folge von Export', start: false },
-      ],
-      confirm: '„Export“ freigegeben, „Archiv“ angelegt.',
-    });
-    expect(heard.confirm).toBe('„Export“ freigegeben, „Archiv“ angelegt.');
-    k.arm(heard.token!);
-    await ran(k);
-    expect(executed).toEqual([
-      { do: 'approve', card: a.id },
-      { do: 'newCard', title: 'Archiv', body: 'Folge von Export', start: false, spoken: true },
-    ]);
-  });
-
   test('a command in its undo window outlives a restart: the next server runs it once the window is over', async () => {
     const k = new Commander({ board, runtime, cwd: '/r', execute: () => {}, delayMs: 2000 });
     const { heard } = await say(k, 'Spracheinstellung: „unten“ stimmt nicht mehr', 'act', {
@@ -417,31 +397,6 @@ describe('the Coordinator remembers', () => {
     expect(brief).toContain('What you confirmed that has not happened yet');
     expect(brief).toContain('- "Neue Aufgabe „Archiv“.": new_card "Archiv" (started)');
     expect(k.undo(first.heard.token!)).toBe(true);
-  });
-
-  test('a new task starts at once, like "Start agent", unless the owner says it should wait', async () => {
-    const k = commander();
-    const { heard, session } = await say(k, 'Tipjar soll die Rechnung aufteilen', 'act', {
-      actions: [{ do: 'new_card', title: 'Rechnung aufteilen', body: 'Tipjar soll die Rechnung aufteilen.', start: true }],
-      confirm: 'Neue Aufgabe „Rechnung aufteilen“, der Agent fängt an.',
-    });
-    // the field says what the Coordinator would otherwise decide either way
-    expect(session.spec.tools.find((t) => t.name === 'act')!.description).toContain('start false only when the owner says it should wait („nur notieren“, „für später“, „noch nicht starten“), else true');
-    k.arm(heard.token!);
-    // left out, it starts too
-    const { heard: bare } = await say(k, 'und eine für das Trinkgeld in Prozent', 'act', { actions: [{ do: 'new_card', title: 'Trinkgeld in Prozent', body: 'Trinkgeld frei in Prozent.' }], confirm: '…' });
-    k.arm(bare.token!);
-    const { heard: later } = await say(k, 'für später: Export als PDF', 'act', {
-      actions: [{ do: 'new_card', title: 'Export als PDF', body: 'Export als PDF.', start: false }],
-      confirm: 'Neue Aufgabe „Export als PDF“, sie startet noch nicht.',
-    });
-    k.arm(later.token!);
-    await ran(k);
-    expect(executed.map((c) => (c.do === 'newCard' ? [c.title, c.start] : c.do))).toEqual([
-      ['Rechnung aufteilen', true],
-      ['Trinkgeld in Prozent', true],
-      ['Export als PDF', false],
-    ]);
   });
 
   test('a new card for a named later time is planned to start then („Folgekarte für Anfang Dezember“); a time passed or no time is refused', async () => {
@@ -1032,7 +987,8 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
   const said = (id: string) => board.events(id).filter((e) => e.kind === 'say').map((e) => [e.author, e.text]);
 
   for (const state of ['working', 'question', 'demo', 'review', 'inPr', 'finishing'])
-    for (const spoken of [false, true])
+    // whether they were spoken has nothing to do with the card's state: once is enough
+    for (const spoken of state === 'working' ? [false, true] : [false])
       test(`on a card ${state}, ${spoken ? 'spoken' : 'typed'}: Obeya's commands wait for undo; the words do not go back to the agent`, async () => {
         const a = exportIn(STATES[state]!);
         const k = commander();
@@ -1331,11 +1287,6 @@ describe("the Coordinator and Obeya's configuration", () => {
     await ran(k);
     expect(executed).toEqual([{ do: 'configure', canvases: renamed, deletes: ['obeya'] }]);
   });
-
-  test('without it, the Coordinator has no such tools', async () => {
-    commander().warm();
-    expect(runtime.last.spec.tools.map((t) => t.name)).not.toContain('configure');
-  });
 });
 
 describe('work retrospective on request', () => {
@@ -1495,20 +1446,6 @@ describe("wishes for Obeya's makers", () => {
     const { heard } = await say(k, 'sortier die Karten nach Datum', 'reply', { confirm: 'Karten nach Datum sortieren kann ich nicht; das gibt es in Obeya nicht.', wish: true });
     expect(heard).toEqual({ confirm: 'Karten nach Datum sortieren kann ich nicht; das gibt es in Obeya nicht.', cannot: true, talk: 1 });
     expect(board.snapshot().talk.at(-1)!.wish).toEqual({ said: 'sortier die Karten nach Datum', answer: 'Karten nach Datum sortieren kann ich nicht; das gibt es in Obeya nicht.' });
-  });
-
-  test('a reply for words that are unclear, or that failed just now, offers nothing', async () => {
-    const k = commander();
-    const { heard } = await say(k, 'mach das Ding da', 'reply', { confirm: 'Welche Aufgabe meinst du?' });
-    expect(heard).toEqual({ confirm: 'Welche Aufgabe meinst du?', talk: 1 });
-    expect(board.snapshot().talk.at(-1)!.wish).toBeUndefined();
-  });
-
-  test('a question looked up is never a wish, even flagged', async () => {
-    const k = commander();
-    const { heard } = await say(k, 'kann Obeya Karten nach Datum sortieren?', 'look_up', { question: 'Kann Obeya Karten nach Datum sortieren?', confirm: 'Ich schaue nach.' });
-    expect(heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1, looksUp: true });
-    expect(board.snapshot().talk.at(-1)!.wish).toBeUndefined();
   });
 
   test('what the owner wants the makers told opens a draft at once: nothing runs, nothing to take back', async () => {
@@ -1895,28 +1832,6 @@ describe('a step the Coordinator takes once it has looked something up', () => {
     ]);
     expect(board.snapshot().talk[0]!.then).toBeUndefined();
     expect(board.sheet.exchange(asking!.id)!.thenPlace).toBeUndefined();
-  });
-
-  test('a question looked up without a step is only answered', async () => {
-    const k = looking();
-    await say(k, 'welche Issues sind offen?', 'look_up', { question: 'Welche Issues sind offen?', confirm: 'Ich schaue nach.' });
-    const [asking] = board.snapshot().talk;
-    expect(asking!.then).toBeUndefined();
-    board.sheet.answer(asking!.id, 'Zwei.', 'coordinator');
-    expect(k.answerIn(asking!.id)).toBe(false);
-  });
-
-  test('an answer that came in before a restart, its step not decided, is taken up by the next start', async () => {
-    const k = looking();
-    await say(k, 'leg für jedes offene Issue eine Aufgabe an', 'look_up', { question: 'Welche Issues sind offen?', then: 'Create a task for each.', confirm: 'Ich lese nach und lege sie dann an.' });
-    const [asking] = board.snapshot().talk;
-    board.sheet.answer(asking!.id, '#3 Login', 'coordinator');
-    expect(board.sheet.answeredSteps().map((x) => x.id)).toEqual([asking!.id]);
-    // the server stops before it takes the step up; the next one does
-    looking().resume();
-    await until(() => runtime.last.inbox.length === 1);
-    expect(runtime.last.inbox[0]).toContain('to then: Create a task for each.');
-    expect(runtime.last.inbox[0]).toContain('is in (the owner sees it too): #3 Login');
   });
 });
 

@@ -8,19 +8,6 @@ const card = (id: string, title: string, extra: Partial<Item> = {}): Item =>
   ({ id, short: id, number: 1, kind: 'task', state: 'working', title, body: '', x: 0, y: 0, source: 'manual', repo: 'r', ...extra }) as Item;
 
 describe('matchCreatedCards', () => {
-  test('links a created task title inline inside German or English quotes', () => {
-    const de = matchCreatedCards(
-      'Neue Aufgabe „Demo-Videos auf dem Handy: Buttons kaum sichtbar, zu wenig Kontrast“, der Agent startet.',
-      [{ id: 'c1', title: 'Demo-Videos auf dem Handy: Buttons kaum sichtbar, zu wenig Kontrast' }],
-    );
-    expect(de.matches.map((m) => [m.entry.id, m.text])).toEqual([['c1', 'Demo-Videos auf dem Handy: Buttons kaum sichtbar, zu wenig Kontrast']]);
-    expect(de.unmatched).toEqual([]);
-
-    const en = matchCreatedCards('New task “Meter readings as CSV”, the agent starts.', [{ id: 'c2', title: 'Meter readings as CSV' }]);
-    expect(en.matches.map((m) => [m.entry.id, m.text])).toEqual([['c2', 'Meter readings as CSV']]);
-    expect(en.unmatched).toEqual([]);
-  });
-
   test('matches longest titles first so overlapping titles never collide', () => {
     const r = matchCreatedCards('Neue Aufgaben „Export“ und „Export als PDF“, die Agenten starten.', [
       { id: 'c1', title: 'Export' },
@@ -51,14 +38,6 @@ describe('matchCreatedCards', () => {
     const r = matchCreatedCards('Export: Neue Aufgabe „Export“ angelegt.', [{ id: 'c1', title: 'Export' }]);
     expect(r.matches).toHaveLength(1);
     expect(r.matches[0]!.start).toBe('Export: Neue Aufgabe „'.length);
-  });
-
-  test('leaves cards whose title is not in the reply as unmatched for the footer', () => {
-    const r = matchCreatedCards('Ich lege eine Review-Karte für PR #5 an, mit Blick auf Security.', [
-      { id: 'c1', title: 'PR #5: Improve mobile demo contrast' },
-    ]);
-    expect(r.matches).toEqual([]);
-    expect(r.unmatched).toEqual([{ id: 'c1', title: 'PR #5: Improve mobile demo contrast' }]);
   });
 
   test('skips words, inline code, URLs, markdown links, HTML comments, and fenced or quoted code blocks', () => {

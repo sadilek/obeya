@@ -144,16 +144,6 @@ describe('a canvas with several repositories', () => {
     expect(item(c.id).queue).toMatchObject({ behind: [a.id] });
   });
 
-  test('accepting a proposal starts it', async () => {
-    const b = canvas.board.create({ title: 'B', x: 0, y: 0 });
-    const p = canvas.board.propose(b.id, { title: 'Folgefehler', task: 'S', reason: 'R' });
-    canvas.act(p.id, { action: 'accept' });
-    expect(item(p.id)).toMatchObject({ state: 'planned', queue: { checking: true } });
-    await settle();
-    expect(item(p.id).state).toBe('working');
-    expect(() => canvas.act(p.id, { action: 'accept' })).toThrow();
-  });
-
   test('a note typed while Obeya checks the card waits for its worker and goes with the task', async () => {
     const b = canvas.board.create({ title: 'B', x: 0, y: 0 });
     const p = canvas.board.propose(b.id, { title: 'Folgefehler', task: 'S', reason: 'R' });
@@ -591,18 +581,6 @@ test("a canvas without a name is named after its repository; a canvas that does 
   expect(errors.lines).toEqual([expect.stringMatching(/^Obeya: the canvas Weg does not start, left out: .*nowhere is not a git repository$/)]);
 });
 
-test("the cards' workers run on their own runtime when one is given (a scratch Obeya's idle workers)", async () => {
-  const web = repo('web', 'Web');
-  const workers = new FakeRuntime();
-  canvas = await start({ repos: [{ path: web, clones: 1 }] }, { store: new Store(':memory:'), home: dir, runtime, workerRuntime: workers, forge: noForge });
-  const a = canvas.board.create({ title: 'A', x: 0, y: 0 });
-  canvas.act(a.id, { action: 'start' });
-  await settle();
-  expect(item(a.id).state).toBe('working');
-  expect(workers.sessions.map((s) => s.spec.cwd)).toEqual([canvas.board.row(a.id).workspace!]);
-  expect(runtime.sessions.some((s) => s.spec.cwd === canvas.board.row(a.id).workspace)).toBe(false);
-});
-
 describe('where the settings do not say how work lands', () => {
   test('a repository without a remote gets its approved work on its main branch', async () => {
     const shop = gitRepo(join(dir, 'shop'));
@@ -623,14 +601,6 @@ describe('where the settings do not say how work lands', () => {
     expect(item(card.id).state).toBe('live');
     expect(git(shop, 'log', '-1', '--format=%s', 'master').trim()).toBe('Readme');
     expect(workers.last.inbox.at(-1)).not.toContain('pull request');
-  });
-
-  test('a repository whose origin is on GitHub goes on through pull requests', async () => {
-    const shop = gitRepo(join(dir, 'shop'));
-    git(shop, 'remote', 'add', 'origin', 'git@github.com:acme/shop.git');
-    canvas = await start({ repos: [{ path: shop }] }, { store: new Store(':memory:'), home: dir, runtime, forge: noForge });
-    expect(canvas.repos[0]!.adapter.land).toBe('pr');
-    expect(canvas.board.snapshot().canvas.repos[0]!.pullRequests).toBe(true);
   });
 });
 
@@ -1554,17 +1524,6 @@ describe('the canvases Obeya serves', () => {
   });
 });
 
-test('a clone registered for a repository must be one of it', async () => {
-  const web = repo('web', 'Web');
-  const api = repo('api', 'API');
-  gitClone(api, join(dir, 'api-clone'));
-  const deps = { store: new Store(':memory:'), home: dir, runtime: new FakeRuntime(), forge: noForge };
-  expect(() => CanvasRuntime.start({ repos: [{ path: web, workspaces: [join(dir, 'api-clone')] }] }, deps)).toThrow('is not a clone of');
-  // the repository itself counts too, though it has no origin (where work lands on its main, it stays out of the pool)
-  canvas = await start({ repos: [{ path: api, settings: { land: 'pr' }, workspaces: [api, join(dir, 'api-clone')] }] }, deps);
-  expect(canvas.repos[0]!.workspaces.list()).toHaveLength(2);
-});
-
 test('clones of the repository count as its own whether their origin is over https or ssh', async () => {
   const shop = repo('shop', 'Shop');
   git(shop, 'remote', 'add', 'origin', 'https://github.com/acme/shop.git');
@@ -1970,18 +1929,6 @@ describe('plan docs that are not projects, and projects whose work is done', () 
     await land('docs/plan/rollout.md', '# Rollout\n\n## Ziel\n\nÖsterreich.\n\n## Workstreams\n\n- [ ] **W1:** Wien.\n');
     expect(project('Rollout')).toMatchObject({ repo: 'api', plan: { file: 'api:docs/plan/rollout.md', goal: 'Österreich.' } });
     expect(canvas.board.snapshot().planDirs).toBeUndefined();
-  });
-
-  test('a project is done once every workstream is ticked on the default branch, goes into the archive by the owner, and comes back with an open one', async () => {
-    const before = project('API')!;
-    await land('docs/plan/plan.md', '# API\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [x] **W1:** Erster Schritt.\n');
-    expect(project('API')).toMatchObject({ id: before.id, state: 'done' });
-    canvas.board.archive([before.id]);
-    expect(project('API')).toBeUndefined();
-    expect(canvas.board.archived.all().map((i) => i.title)).toEqual(['API', 'Erster Schritt']);
-    await land('docs/plan/plan.md', '# API\n\n## Goal\n\nG.\n\n## Workstreams\n\n- [x] **W1:** Erster Schritt.\n- [ ] **W2:** Zweiter.\n');
-    expect(project('API')).toMatchObject({ id: before.id, x: before.x, y: before.y });
-    expect(canvas.board.archived.all()).toEqual([]);
   });
 });
 

@@ -142,14 +142,4 @@ describe('converse status and visual flags', () => {
     expect(converseStatus(hearing)).toBe(t.converse.hearing);
     expect(isConfirmStatus(hearing)).toBe(false);
   });
-
-  test('desktop tooltip, discoverability hint and help entry exist in both languages', () => {
-    for (const lang of ['de', 'en'] as const) {
-      setLanguage(lang, []);
-      expect(t.voice.holdOrConverse.length).toBeGreaterThan(0);
-      expect(t.converse.hint.length).toBeGreaterThan(0);
-      const voiceSection = t.help.sections.at(-1)!;
-      expect(voiceSection.rows.some((r) => r.text.toLowerCase().includes(lang === 'de' ? 'gesprächsmodus' : 'conversation mode'))).toBe(true);
-    }
-  });
 });

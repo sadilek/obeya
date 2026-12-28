@@ -546,7 +546,7 @@ export async function claudeModels(cwd: string, there?: SshHost): Promise<Claude
  * family it lists, by its id or under the alias (it may list a new Fable by its id while `fable`
  * still names the one before).
  */
-export function aliasesOf(listed: ClaudeListed[]): Partial<Record<AgentModel, string>> {
+function aliasesOf(listed: ClaudeListed[]): Partial<Record<AgentModel, string>> {
   const out: Partial<Record<AgentModel, string>> = {};
   const number = (id: string) => (modelVersion(id) ?? '0').split('.').map(Number);
   const newer = (a: number[], b: number[]) => (a[0] ?? 0) - (b[0] ?? 0) || (a[1] ?? 0) - (b[1] ?? 0);

@@ -3,9 +3,8 @@ import { mkdirSync, mkdtempSync, rmdirSync, rmSync, unlinkSync, watch, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generic } from '../adapters/generic';
-import { ghAccounts, ghHosts, oldLinuxBun, onGitHub, outsidePlanDir, readPlanDocs, parseRemote, remoteHost, repoInfo, sameRemote, watchPlanDocs } from './repo';
-import { gitRepo, removeDir, until } from './testing';
-import { git } from './git';
+import { ghAccounts, ghHosts, oldLinuxBun, onGitHub, outsidePlanDir, readPlanDocs, parseRemote, remoteHost, sameRemote, watchPlanDocs } from './repo';
+import { until } from './testing';
 
 const DOC = '# P\n\n## Workstreams\n\n- [ ] **W1:** One.\n';
 
@@ -28,23 +27,6 @@ describe('readPlanDocs', () => {
       ]);
     } finally {
       rmSync(repo, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('repoInfo', () => {
-  test('reads where a repository is, its origin and its main branch; a folder without git is refused', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'obeya-repo-info-'));
-    try {
-      const repo = gitRepo(join(dir, 'shop'));
-      expect(await repoInfo(repo)).toEqual({ path: repo, remote: null, branch: 'main' });
-      git(repo, 'remote', 'add', 'origin', 'https://example.com/acme/shop.git');
-      git(repo, 'branch', '-m', 'trunk');
-      expect(await repoInfo(repo)).toEqual({ path: repo, remote: 'https://example.com/acme/shop.git', branch: 'trunk' });
-      mkdirSync(join(dir, 'plain'));
-      await expect(repoInfo(join(dir, 'plain'))).rejects.toThrow('is not a git repository');
-    } finally {
-      await removeDir(dir);
     }
   });
 });

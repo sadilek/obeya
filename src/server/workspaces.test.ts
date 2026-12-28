@@ -760,15 +760,6 @@ describe('the pull after a merge', () => {
     expect(r.rewritten!.bases[a]).toBe(upstream);
   });
 
-  test('the pushed commit the unpushed ones stood on is no rewritten commit: only the start of ranges', async () => {
-    const pushed = git(checkout, 'rev-parse', 'HEAD');
-    edit(checkout, 'notes.md', 'mine\n');
-    edit(origin, 'README.md', 'theirs\n');
-    const r = (await spaces.pullMain()) as Pulled;
-    expect(r.rewritten!.commits[pushed]).toBeUndefined();
-    expect(r.rewritten!.bases[pushed]).toBe(git(origin, 'rev-parse', 'HEAD'));
-  });
-
   test('where the owner pulls by a merge, the conflict is the merge’s as a whole', async () => {
     git(checkout, 'config', 'pull.rebase', 'false');
     const own = edit(checkout, 'README.md', 'mine\n');

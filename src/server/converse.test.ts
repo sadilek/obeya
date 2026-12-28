@@ -1435,7 +1435,10 @@ describe('the routing eval, through the fake answerer', () => {
     none: { reply: () => '@none', went: async (page) => (await until(() => page.of('nothing').length), expect(page.said()).toEqual([])) },
   };
 
-  test.each(ROUTE_CASES.map((c) => [c.said, c] as const))('%s', async (_said, c) => {
+  // The test writes the route it then sees, so of the sentences without a field one for each route is
+  // enough here; all of them are asked of real models by `scripts/converse-routes.ts`.
+  const driven = ROUTE_CASES.filter((c, i) => c.field || i === ROUTE_CASES.findIndex((o) => !o.field && o.routes[0] === c.routes[0]));
+  test.each(driven.map((c) => [c.said, c] as const))('%s', async (_said, c) => {
     const ids = {
       export: await working('CSV export'),
       login: await handed('Login fix'),
@@ -2043,13 +2046,6 @@ describe('an answerer with a rate limit', () => {
     const make = canvas.answerer.bind(canvas);
     spyOn(canvas, 'answerer').mockImplementation((system, seed) => Object.assign(make(system, seed), { room }));
   }
-
-  test('is asked at the first short pause while it has room to spare, as before', async () => {
-    limited(() => 4);
-    const page = await converse();
-    page.draft('What is running?');
-    expect(await asked(2)).toContain('The owner says (in English): What is running?');
-  });
 
   test('with little room left, is asked only of the words that count, once the owner is done', async () => {
     let room = 3;

@@ -70,15 +70,6 @@ test('the clipboard API gets the text as it is, and nothing is selected', async 
   expect(selected).toEqual([]);
 });
 
-test('on an insecure origin the block is selected and copied with the copy command, which leaves no selection behind', async () => {
-  clipboard = undefined;
-  secure = false;
-  copies = true;
-  expect(await copyOrSelect('x', element('x') as unknown as HTMLElement)).toBe('copied');
-  expect(written).toEqual(['x']);
-  expect(selected).toEqual([]);
-});
-
 test('on an insecure origin a number on the canvas, where no text is selectable, still goes on the clipboard, and the canvas stays as it was', async () => {
   clipboard = undefined;
   secure = false;

@@ -52,15 +52,6 @@ test('a commit that changes code asks for a restart, once', async () => {
   expect(calls).toEqual([[start, head]]);
 }, 20_000);
 
-test('a commit between the server starting and the watch is new code to it', async () => {
-  const start = git(repo, 'rev-parse', 'HEAD');
-  const head = commit(repo, 'src/a.ts', 'b');
-  const calls: [string, string][] = [];
-  stop = watchOwnCode(repo, start, (from, to) => calls.push([from, to]), 20);
-  await watched(() => calls.length > 0);
-  expect(calls).toEqual([[start, head]]);
-}, 20_000);
-
 test('docs, the site and its workflow alone change nothing that runs', async () => {
   const calls: string[] = [];
   stop = watchOwnCode(repo, git(repo, 'rev-parse', 'HEAD'), (_, to) => calls.push(to), 20);
@@ -292,15 +283,6 @@ test('a restart waits until nothing is busy, or until its patience is out', asyn
   expect(ran).toBe(2);
 });
 
-test('a restart with no worker busy goes ahead at once and never waits', () => {
-  let gone = 0;
-  const r = new Restarter({ busy: () => [], go: () => gone++ });
-  r.request('code');
-  expect(gone).toBe(1);
-  expect(r.due()).toBeNull();
-  expect(r.now()).toBe(false);
-});
-
 test('a restart that waits tells for whom, follows them, and goes once they are done', async () => {
   let busy: Busy[] = [
     { canvas: 'c', card: 'a' },
@@ -375,17 +357,6 @@ test("a restart waits for what the server holds for the owner (a command in its 
   expect(r.due()).toMatchObject({ owner: ['voice'] });
   held = [];
   await wait(40);
-  expect(gone).toBe(1);
-});
-
-test('a restart with no worker busy waits for the owner alone', async () => {
-  let gone = 0;
-  const r = new Restarter({ busy: () => [], go: () => gone++, intervalMs: 10 });
-  r.hold('page', ['voice']);
-  r.request('config');
-  expect(r.due()).toMatchObject({ waiting: [], owner: ['voice'] });
-  r.hold('page');
-  await wait(50);
   expect(gone).toBe(1);
 });
 

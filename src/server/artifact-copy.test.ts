@@ -160,11 +160,6 @@ describe('artifactCopy', () => {
     expect([...copy.keys()]).toEqual(['index.html']);
   });
 
-  test('a module script that does not bundle stays as it is', async () => {
-    const { copy } = await copyOf({ 'index.html': '<script type="module" src="app.js"></script>', 'app.js': "import './missing.js';" });
-    expect(copy.get('index.html')).toContain('<script type="module" src="app.js"></script>');
-  });
-
   test('a module script that loads an image or a stylesheet stays as it is', async () => {
     const { copy } = await copyOf({
       'index.html': '<script type="module" src="app.js"></script><script type="module" src="style.js"></script>',

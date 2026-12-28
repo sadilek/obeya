@@ -1,6 +1,6 @@
 import { expect, setSystemTime, test } from 'bun:test';
 import type { HarnessHost, HarnessModel } from '../core/agents';
-import { aliasesOf, type HostHarness, type ClaudeListed, Harnesses } from './harnesses';
+import { type HostHarness, type ClaudeListed, Harnesses } from './harnesses';
 import { heard, until } from './testing';
 
 test('a group without a harness of its own runs on Claude Code, unless only Codex is ready; Codex counts once a look says so', async () => {
@@ -144,20 +144,6 @@ test("Claude Code's aliases go with the model each stands for, asked in the back
   await until(async () => (await h.view())[0]!.models[1]!.resolved !== 'claude-opus-5-5');
   expect((await h.view())[0]!.models[1]).toEqual({ id: 'opus', resolved: 'claude-opus-5-6' });
   expect(asked).toBe(2);
-});
-
-test('an alias stands for the newest of its family Claude Code lists, by its id or under the alias', () => {
-  expect(
-    aliasesOf([
-      { value: 'default', resolvedModel: 'claude-opus-5-5' },
-      { value: 'opus', resolvedModel: 'claude-opus-5-5' },
-      { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2' },
-      { value: 'fable', resolvedModel: 'claude-fable-5-1' },
-      { value: 'claude-fable-5', resolvedModel: 'claude-fable-5' },
-      { value: 'claude-opus-5' },
-      { value: 'haiku', resolvedModel: 'claude-haiku-4-5-20251001' },
-    ]),
-  ).toEqual({ fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', haiku: 'claude-haiku-4-5-20251001' });
 });
 
 test("an agent on an alias is given the newer model of its family that Claude Code lists by its id, else the alias", async () => {

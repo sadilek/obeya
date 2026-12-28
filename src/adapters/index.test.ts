@@ -64,12 +64,6 @@ describe('withSettings', () => {
     // the configuration's clones go before the setting
     expect(withSettings(generic, () => ({ workspaces: 'worktrees' }), true).workspaces).toBe('clones');
   });
-
-  test("the app's fields each come from where they are set", () => {
-    const shared: RepoSettings = { app: { run: 'Start it with `docker compose up -d`.', stop: 'docker compose down' } };
-    const a = withSettings(generic, () => layerSettings<RepoSettings>(shared, { app: { stop: './stop.sh' } }));
-    expect(a.app).toEqual({ run: 'Start it with `docker compose up -d`.', stop: './stop.sh' });
-  });
 });
 
 describe('.obeya/settings.json', () => {

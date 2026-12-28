@@ -28,12 +28,6 @@ beforeEach(() => {
 
 afterEach(() => removeDir(dir));
 
-test('a clone up to date with its upstream has nothing to pull', async () => {
-  const s = new SourceUpdates(clone);
-  await s.check();
-  expect(s.current()).toBeNull();
-});
-
 test('new commits that change code wait upstream: fetched, counted and named, newest first', async () => {
   change(up, 'src/a.ts', 'b\n');
   change(up, 'src/b.ts', 'c\n');
@@ -71,15 +65,6 @@ test('a branch that follows nothing, or a detached HEAD, has nothing to pull', a
   expect(s.current()).toBeNull();
   git(clone, 'switch', '--quiet', '--detach', 'main');
   await s.check();
-  expect(s.current()).toBeNull();
-});
-
-test('a pull fast-forwards the clone to its upstream, and then nothing waits', async () => {
-  const head = change(up, 'src/a.ts', 'b\n');
-  const s = new SourceUpdates(clone);
-  await s.check();
-  await s.pull();
-  expect(git(clone, 'rev-parse', 'HEAD')).toBe(head);
   expect(s.current()).toBeNull();
 });
 

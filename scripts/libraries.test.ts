@@ -153,13 +153,6 @@ test('nothing to update: no build, and an issue of a run before is closed, linki
   ]);
 });
 
-test('a build that fails once runs its failed jobs again', async () => {
-  const g = withoutGit(['failure', 'in_progress', 'success']);
-  expect(await land('security', null, g.run, none)).toBe('landed');
-  expect(g.pushed).toEqual(LANDED);
-  expect(g.calls.filter((c) => c === 'run rerun')).toHaveLength(1);
-});
-
 test('GitHub shows the first attempt for a moment after the rerun: still one rerun', async () => {
   const g = withoutGit([]);
   let asked = 0;

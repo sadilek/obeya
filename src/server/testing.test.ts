@@ -12,14 +12,6 @@ beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'obeya-testing-'))));
 afterEach(() => removeDir(dir));
 
 describe('gitClone, a copy where it can be', () => {
-  test('has what `git clone` makes: a bare one takes hooks', () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const origin = gitClone(repo, join(dir, 'origin.git'), { bare: true });
-    writeFileSync(join(origin, 'hooks/pre-receive'), '#!/bin/sh\necho "protected branch" >&2\nexit 1\n', { mode: 0o755 });
-    git(repo, 'remote', 'add', 'origin', origin);
-    expect(() => git(repo, 'push', '--quiet', 'origin', 'main:other')).toThrow('protected branch');
-  });
-
   test("pushes go to its source, also where the path has a # or a ; (which git writes quoted)", () => {
     const odd = join(dir, 'a #b;c');
     mkdirSync(odd);

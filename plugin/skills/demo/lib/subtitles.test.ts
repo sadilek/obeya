@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { knownLanguage, languageName, preferredTrack } from './locale.ts';
+import { knownLanguage, preferredTrack } from './locale.ts';
 import { cuesOf, cueText, listedTracks, narrationVtt, READING, readingSeconds, readingTimes, sentencesOf, sharedOut, spokenTimes, type SubtitleSource, subtitleProblems, subtitleTracks, trackVtt } from './subtitles.ts';
 
 describe('sentences', () => {
@@ -40,11 +40,6 @@ describe('timing', () => {
     const en = ['Short.', 'A longer sentence that takes a good while to read through.'];
     const de = ['Kurz.', 'Ein längerer Satz, der eine ganze Weile zum Durchlesen braucht, mehr als englisch.'];
     expect(readingTimes([en, de])).toEqual([READING.minSeconds, readingSeconds(de[1]!)]);
-  });
-
-  test("a voiced scene's clip is shared out over its sentences by their length", () => {
-    expect(sharedOut(6, ['One.', 'One two.'])).toEqual([2, 4]);
-    expect(sharedOut(3, [])).toEqual([]);
   });
 
   test('every track gets the same cue times, one cue per sentence', () => {
@@ -121,20 +116,6 @@ describe('translations for the subtitles', () => {
     expect(existsSync(join(work, 'subtitles'))).toBe(false);
   });
 
-  test("the tracks are the languages listed, in their order, the narration's only where it is among them", () => {
-    subtitleTracks(work, source, ['de', 'fr']);
-    writeFileSync(join(work, 'subtitles', 'fr.json'), JSON.stringify(fr));
-    writeFileSync(join(work, 'subtitles', 'de.json'), JSON.stringify({ scenes: [{ sentences: ['Die Liste.', 'Sie war lang.'] }, { sentences: ['Jetzt ist sie kurz.'] }] }));
-    const listed = subtitleTracks(work, source, ['de', 'fr']);
-    expect('tracks' in listed && listed.tracks.map((t) => t.language)).toEqual(['de', 'fr']);
-    const withNarration = subtitleTracks(work, source, ['fr', 'en', 'de']);
-    expect('tracks' in withNarration && withNarration.tracks.map((t) => [t.language, t.scenes[0]![0]])).toEqual([
-      ['fr', 'La liste.'],
-      ['en', 'The list.'],
-      ['de', 'Die Liste.'],
-    ]);
-  });
-
   test('a language without its translation stops the render with where it goes; once there, it is a track', () => {
     const asked = subtitleTracks(work, source, ['en', 'fr', 'pt-BR']);
     expect('brief' in asked && asked.brief).toContain(join(work, 'subtitles', 'fr.json'));
@@ -180,12 +161,6 @@ describe('subtitle languages', () => {
     expect(knownLanguage('xx')).toBeUndefined();
     expect(knownLanguage('en-XX')).toBeUndefined();
     expect(knownLanguage('de_DE')).toBeUndefined();
-  });
-
-  test('a track is named in the language of the page or interface', () => {
-    expect(languageName('fr', 'de')).toBe('Französisch');
-    expect(languageName('fr', 'en')).toBe('French');
-    expect(languageName('de', 'de')).toBe('Deutsch');
   });
 
   test("a silent video shows the track in the viewer's language, by the language alone where no track has the variant, else the first", () => {

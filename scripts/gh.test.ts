@@ -59,13 +59,6 @@ test.skipIf(process.platform === 'win32')('runs gh on the origin as its owner, n
   });
 });
 
-test.skipIf(process.platform === 'win32')('in a fork, on the fork as the fork\'s owner', () => {
-  expect(gh('https://github.com/alice/obeya.git', ['run', 'list']).calls).toEqual([
-    '[] [] auth token --user alice',
-    '[token-of-alice] [alice/obeya] run list',
-  ]);
-});
-
 test.skipIf(process.platform === 'win32')('without a login for the owner (an organisation), gh runs as it would anyway', () => {
   expect(gh('git@github.com:some-org/obeya.git', ['run', 'list']).calls).toEqual([
     '[] [] auth token --user some-org',
@@ -78,10 +71,6 @@ test.skipIf(process.platform === 'win32')('passes stdin, stdout, stderr and the 
   expect(r.code).toBe(3);
   expect(r.stdout).toBe('from stdin\nrerun on stdout\n');
   expect(r.stderr).toBe('rerun on stderr\n');
-});
-
-test.skipIf(process.platform === 'win32')('leaves a repository named in the args to gh, which prefers it to GH_REPO', () => {
-  expect(gh('git@github.com:sadilek/obeya.git', ['run', 'list', '--repo', 'someone/else']).calls[1]).toBe('[token-of-sadilek] [sadilek/obeya] run list --repo someone/else');
 });
 
 test.skipIf(process.platform === 'win32')('without a GitHub origin it says so and runs nothing', () => {

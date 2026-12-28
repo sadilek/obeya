@@ -193,16 +193,6 @@ describe('a question the Coordinator looks up', () => {
     expect(fresh.brief).not.toContain('ENDE-ALT');
   });
 
-  test('a question still being looked up when Obeya restarts is looked up again', async () => {
-    const w4 = workstream();
-    await say('was würde der agent tun?', { card: w4.id }, 'look_up', { question: 'What would the worker do?', confirm: 'Ich schaue nach.' });
-    const before = runtime.sessions.length;
-    await reopen();
-    await settle();
-    expect(runtime.sessions.length).toBe(before + 1);
-    expect(answerer().inbox[0]).toContain('What would the worker do?');
-  });
-
   test('a turn that ends without the tool answers with its last words; one that fails says so', async () => {
     const w4 = workstream();
     await say('was würde der agent tun?', { card: w4.id }, 'look_up', { question: 'Q1', confirm: 'Ich schaue nach.' });

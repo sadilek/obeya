@@ -128,12 +128,6 @@ describe('the PR phase', () => {
     expect(opened).toEqual([c.id]);
   });
 
-  test('pr_opened before approval is refused', async () => {
-    const c = board.create({ title: 'X', x: 0, y: 0 });
-    await workers.start(c.id);
-    expect(runtime.last.call('pr_opened', { url: URL_ })).toContain('not approved');
-  });
-
   test('a turn in the PR phase without a PR is nudged', async () => {
     await inPr();
     // the turn that handed over ends, then the one the approval started

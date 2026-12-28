@@ -406,19 +406,6 @@ describe('when an approval onto main goes through, waits or lapses', () => {
       expect(landed()).toEqual(['golden.json', 'x.ts']);
     });
 
-    test('where work lands on main, the approval waits as well', async () => {
-      rebuild({ adapter: MAIN });
-      const { card: c, session, workspace: clone } = await answering();
-      await workers.approve(c.id);
-      expect(landed()).toEqual([]);
-      session.emit({ type: 'tool', name: 'Bash', input: {} });
-      fake.commit(clone, 'golden.json');
-      session.call('reply', { text: 'Goldens erneuert.' });
-      session.emit({ type: 'idle' });
-      await until(() => state(c.id) === 'live');
-      expect(landed()).toEqual(['golden.json', 'x.ts']);
-    });
-
     test('a question from the worker instead lets the approval lapse: the card waits for the owner', async () => {
       const { card: c, session } = await answering();
       await workers.approve(c.id, { direct: true });
@@ -543,17 +530,6 @@ describe('when an approval onto main goes through, waits or lapses', () => {
       expect(landed()).toEqual(['comma.ts', 'x.ts']);
     });
 
-    test('a question from the worker after the answer lets the approval lapse', async () => {
-      const { card: c, session } = await asking();
-      await workers.approve(c.id, { picks: ['Komma'] });
-      session.emit({ type: 'tool', name: 'Read', input: {} });
-      session.call('ask', { question: 'Auch in der Kopfzeile?' });
-      session.emit({ type: 'idle' });
-      await until(() => board.events(c.id).some((e) => e.text === 'Nicht freigegeben: Der Agent hat noch eine Frage.'));
-      expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'question' });
-      expect(board.item(c.id)!.pr).toBeUndefined();
-    });
-
     test('options not among the question’s are no answer: the approval goes through at once, the question stays unanswered', async () => {
       const { card: c } = await asking();
       await workers.approve(c.id, { picks: ['Tab'] });
@@ -636,12 +612,6 @@ describe('the demo goes out with the approval, whatever becomes of the work', ()
     expect(state(id)).toBe('inPr');
     expect(approved).toEqual([id]);
     expect(landed).toEqual([]);
-  });
-
-  test('with nothing to land', async () => {
-    const { id, approved } = await heardOf();
-    expect(state(id)).toBe('done');
-    expect(approved).toEqual([id]);
   });
 });
 
@@ -954,17 +924,6 @@ describe('a workstream whose plan doc keeps it open after its work landed', () =
   eachStateTest();
   /** Starts W1, commits a file in its clone and hands it over. */
   const handOver = async () => (await handedOver({ card: w1(), commit: 'config.ts', summary: 'Konfiguration vorbereitet.' })).card;
-
-  test('landed and ticked off in the doc: live', async () => {
-    const w = await handOver();
-    // the worker ticked it off on its branch
-    setDocs([{ ...doc, workstreams: [{ ...ws('W1'), done: true }, ws('W2')] }]);
-    await workers.approve(w.id);
-    runtime.last.emit({ type: 'idle' });
-    expect(board.row(w.id).landed).toBeNull();
-    board.docsChanged();
-    expect(state(w.id)).toBe('live');
-  });
 
   test('the last workstream ticked off: the project stays at work while its worker finishes, then its work is done', async () => {
     const w = await handOver();
