@@ -7,7 +7,7 @@
 // last `DESK_MS`, or one on a paired device that is in view (a phone in their hand). The first push goes out at once; what starts waiting within `WINDOW_MS` after it
 // goes out as one push at the end of that minute.
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Language } from '../core/locale';
 import { MESSAGES, type Messages } from '../core/messages';
@@ -122,10 +122,7 @@ export class Push {
       const file = this.home && join(this.home, KEY_FILE);
       if (file && existsSync(file)) return vapidOf(JSON.parse(readFileSync(file, 'utf8')) as JsonWebKey);
       const jwk = await newVapidJwk();
-      if (file) {
-        writeFileSync(file, `${JSON.stringify(jwk)}\n`, { mode: 0o600 });
-        chmodSync(file, 0o600);
-      }
+      if (file) writeFileSync(file, `${JSON.stringify(jwk)}\n`, { mode: 0o600 });
       return vapidOf(jwk);
     })());
   }

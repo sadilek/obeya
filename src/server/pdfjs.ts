@@ -3,6 +3,7 @@
 // Bun bundles a page into one script. Embedded like the icons, so the compiled binary carries them.
 
 import { PDFJS_BASE } from '../core/files';
+import { serveEmbedded } from './embedded-file';
 import pdfjs from 'pdfjs-dist/legacy/build/pdf.min.mjs' with { type: 'file' };
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs' with { type: 'file' };
 import jbig2 from 'pdfjs-dist/wasm/jbig2.wasm' with { type: 'file' };
@@ -50,11 +51,4 @@ const FILES: Record<string, string> = {
 };
 
 /** The file of pdf.js the request names (`<PDFJS_BASE><name>`), or 404. */
-export function servePdfjs(req: Request): Response {
-  const at = new URL(req.url).pathname;
-  const name = at.startsWith(PDFJS_BASE) ? at.slice(PDFJS_BASE.length) : '';
-  const path = Object.hasOwn(FILES, name) ? FILES[name] : undefined;
-  if (!path) return new Response('not found', { status: 404 });
-  const type = name.endsWith('.wasm') ? 'application/wasm' : /\.m?js$/.test(name) ? 'text/javascript; charset=utf-8' : 'application/octet-stream';
-  return new Response(Bun.file(path), { headers: { 'content-type': type, 'cache-control': 'max-age=31536000, immutable' } });
-}
+export const servePdfjs = (req: Request): Response => serveEmbedded(req, PDFJS_BASE, FILES);

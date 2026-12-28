@@ -8,6 +8,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import type { DemoKind } from '../core/types';
 import { listedTracks, trackFile } from '../../plugin/skills/demo/lib/subtitles.ts';
 import { messageOf } from '../core/text';
+import { exists } from './path';
 
 /**
  * A file of a demo's directory by its path there: the file itself where it is one and lies inside the
@@ -61,7 +62,7 @@ export async function captionTracks(dir: string): Promise<CaptionTrack[]> {
   }
   const listed = namedTracks(narration);
   if (!listed) return [{ file: 'captions.vtt' }];
-  const there = await Promise.all(listed.map((t) => stat(join(dir, t.file)).then(() => true, () => false)));
+  const there = await Promise.all(listed.map((t) => exists(join(dir, t.file))));
   return listed.filter((_, i) => there[i]);
 }
 

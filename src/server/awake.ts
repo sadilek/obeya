@@ -14,7 +14,7 @@ export interface Held {
   /** Whether it still holds: a process that keeps it may have ended. */
   alive(): boolean;
   /** Why it stopped holding, once it no longer does. */
-  why?(): string;
+  why(): string;
 }
 
 /** Takes the assertion; `null` where this machine offers none. */
@@ -115,7 +115,7 @@ export class Awake {
     if (this.o.wanted()) this.lastWanted = now;
     const keep = now - this.lastWanted < this.o.lingerMs;
     if (this.held && !this.held.alive()) {
-      this.o.log(`Obeya: could not keep this machine awake: ${this.held.why?.() ?? 'the assertion ended'}`);
+      this.o.log(`Obeya: could not keep this machine awake: ${this.held.why()}`);
       this.held = null;
       this.notBefore = now + RETRY_MS;
     }

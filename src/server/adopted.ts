@@ -85,7 +85,7 @@ export class AdoptedBranches {
   async lookUp(cardId: string): Promise<AdoptedPr | null> {
     const stored = fromJson(this.o.board.row(cardId).adopted);
     if (!stored) return null;
-    if (!this.o.forge?.branchPr) return stored.pr ?? null;
+    if (!this.o.forge) return stored.pr ?? null;
     let pr: AdoptedPr | null;
     try {
       pr = await this.o.forge.branchPr(this.o.repoPath ?? '.', stored.branch);

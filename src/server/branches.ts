@@ -101,17 +101,19 @@ export async function readBranches(cwd: string, tags = false): Promise<Branches 
 /** What every card's branch begins with. */
 export const CARD_BRANCH = 'obeya/';
 
-/** `obeya/<slug>` from a card title, kept short and unique by the card id. */
-export function branchName(title: string, cardId: string): string {
-  const slug = title
+/** `s` in lower-case ASCII letters, digits and hyphens, for a name: accents off, ß as ss. */
+export const asciiSlug = (s: string) =>
+  s
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/ß/g, 'ss')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 40)
-    .replace(/-$/, '');
+    .replace(/^-|-$/g, '');
+
+/** `obeya/<slug>` from a card title, kept short and unique by the card id. */
+export function branchName(title: string, cardId: string): string {
+  const slug = asciiSlug(title).slice(0, 40).replace(/-$/, '');
   return `${CARD_BRANCH}${slug || 'card'}-${cardId.slice(0, 6)}`;
 }
 

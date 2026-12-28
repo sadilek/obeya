@@ -28,14 +28,12 @@ import { HarnessSession, type Message } from './harness-session';
 import { HookServer } from './hook-server';
 import { LOST, portThere, sessionFiles, type SshHost } from './hosts';
 import { RpcConnection, RpcError, type RpcProcess } from './json-rpc';
-import { which } from './path';
+import { type Env, which } from './path';
 import { CODEX_SESSION, endSignal, HOOK_WAIT_S, inputSchema, ownersWord, refusalSaid, stepWords, type AgentRuntime, type AgentSpec, cleanEnv, lostEvent, stderrTail, withStderr } from './runtime';
 import { refuseLongWait, WAIT_REFUSED } from './shell';
 import { codexCost, type CodexTokens } from './prices';
 import { spawnOptions, spawnOutput, startArgv, startProcess } from './spawn';
 import { type PlanLimits, severityOf, type UsageSource } from './usage';
-
-type Env = Record<string, string | undefined>;
 
 /** The Codex CLI the agents run on: the one `OBEYA_CODEX` names, else `codex` on the PATH; null where there is none. */
 export function codexExecutable(env: Env = process.env): string | null {

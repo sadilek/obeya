@@ -16,7 +16,7 @@ import { Store } from './db';
 import type { ContributionInfo, Forge, PrStatus } from './forge';
 import * as folderProcesses from './folder-processes';
 import { PrWatcher } from './pr-watcher';
-import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, noContributions, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 import { git, gitOrNull, gitRun, useGitLogin } from './git';
@@ -29,6 +29,7 @@ function fakeForge(head: () => string) {
   const status: PrStatus = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: '', author: 'amerlander', viewer: 'owner', checks: [{ name: 'test', state: 'success' }], comments: [] };
   const info: ContributionInfo = { title: 'Watcher polls gh in the background', author: 'amerlander', state: 'OPEN', head: '', canModify: true, headRepo: 'https://github.com/amerlander/app.git', headRef: 'bg-poll' };
   const forge: Forge = {
+    ...noContributions,
     status: async () => ({ ...status, head: status.head || head() }),
     body: async () => '',
     setBody: async () => {},

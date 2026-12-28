@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES } from '../core/types';
 import { BadRequest } from './board';
 
-export { MAX_IMAGES };
 const NAME = /^[0-9a-f-]{36}\.(png|jpg|gif|webp)$/;
 
 export class Images {

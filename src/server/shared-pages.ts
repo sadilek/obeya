@@ -312,7 +312,6 @@ export class PageNotice {
         });
         if (moved) {
           this.looked++;
-          this.notice = null;
           this.redraw();
         }
       } while (this.lookAgain);

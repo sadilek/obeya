@@ -3,7 +3,7 @@
 import { cardEnv } from './card-mark';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { afterAll, afterEach, beforeAll, beforeEach, jest, type Mock, spyOn } from 'bun:test';
-import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -30,8 +30,18 @@ import type { Transcriber } from './voice';
 import { answerTailscale } from './fixtures/fake-tailscale';
 import type { TailscaleCli } from './tailscale';
 
-/** The calls of a forge that only review cards and taking back an approval make, for a fake forge of a test that has none. */
-export const noContributions: Pick<Forge, 'urlOf' | 'contribution' | 'comment' | 'requestChanges' | 'close'> = { urlOf: async () => '', contribution: async () => ({}) as never, comment: async () => {}, requestChanges: async () => {}, close: async () => {} };
+/** The calls of a forge that only review cards, adopted branches, the proposals of its entries and taking back an approval make, for a fake forge of a test that has none. */
+export const noContributions: Omit<Forge, 'status' | 'body' | 'setBody' | 'merge' | 'open' | 'visibility'> = {
+  urlOf: async () => '',
+  contribution: async () => ({}) as never,
+  comment: async () => {},
+  requestChanges: async () => {},
+  close: async () => {},
+  branchPr: async () => null,
+  mayMerge: async () => null,
+  entries: async () => ({ entries: [] }),
+  entry: async () => null,
+};
 
 /** A forge for tests that never reach a pull request. */
 export const noForge: Forge = { status: async () => ({}) as never, body: async () => '', setBody: async () => {}, merge: async () => {}, open: async () => '', ...noContributions };
@@ -942,12 +952,7 @@ export function gitSh(): string {
  */
 export function fakeProgram(dir: string, name: string, body: string): string {
   mkdirSync(dir, { recursive: true });
-  if (process.platform !== 'win32') {
-    const program = join(dir, name);
-    writeFileSync(program, `#!/bin/sh\n${body}\n`);
-    chmodSync(program, 0o755);
-    return program;
-  }
+  if (process.platform !== 'win32') return executable(join(dir, name), `#!/bin/sh\n${body}\n`);
   const script = join(dir, `${name}.sh`);
   writeFileSync(script, `${body}\n`);
   return bunProgram(dir, name, `const r = Bun.spawnSync([${JSON.stringify(gitSh())}, ${JSON.stringify(script)}, ...process.argv.slice(2)], { stdio: ['inherit', 'inherit', 'inherit'] });\nprocess.exit(r.exitCode ?? 1);\n`);

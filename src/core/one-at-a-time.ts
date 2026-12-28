@@ -15,6 +15,16 @@ export function oneAtATime<K, T>(running: Map<K, Promise<unknown>>, key: K, fn: 
   return next;
 }
 
+/** `oneAtATime` for one line of work: what it returns runs each call once those before it have settled, whether they failed or not. */
+export function inTurn(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (fn) => {
+    const next = last.then(fn);
+    last = next.catch(() => {});
+    return next;
+  };
+}
+
 /** Calls under way by key: a `Map`, or a `WeakMap` for keys that are objects. */
 interface Running<K, T> {
   get(key: K): Promise<T> | undefined;

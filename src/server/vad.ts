@@ -4,6 +4,7 @@
 // carries it.
 
 import { VAD_BASE } from '../core/converse';
+import { serveEmbedded } from './embedded-file';
 import vad from '@ricky0123/vad-web/dist/bundle.min.js' with { type: 'file' };
 import worklet from '@ricky0123/vad-web/dist/vad.worklet.bundle.min.js' with { type: 'file' };
 import model from '@ricky0123/vad-web/dist/silero_vad_v6.onnx' with { type: 'file' };
@@ -23,11 +24,4 @@ const FILES: Record<string, string> = {
 };
 
 /** The file the request names (`<VAD_BASE><name>`), or 404. */
-export function serveVad(req: Request): Response {
-  const at = new URL(req.url).pathname;
-  const name = at.startsWith(VAD_BASE) ? at.slice(VAD_BASE.length) : '';
-  const path = Object.hasOwn(FILES, name) ? FILES[name]! : undefined;
-  if (!path) return new Response('not found', { status: 404 });
-  const type = name.endsWith('.wasm') ? 'application/wasm' : /js$/.test(name) ? 'text/javascript; charset=utf-8' : 'application/octet-stream';
-  return new Response(Bun.file(path), { headers: { 'content-type': type, 'cache-control': 'max-age=31536000, immutable' } });
-}
+export const serveVad = (req: Request): Response => serveEmbedded(req, VAD_BASE, FILES);

@@ -34,12 +34,10 @@ import { claudeExecutable, machineClaude, runClaudeHere } from './claude';
 import { codexExecutable, CodexLogins, type CodexLoginState, runCodex } from './codex';
 import { findCodex, findGemini, findOpencode, type HarnessFound, type Harnesses } from './harnesses';
 import { geminiExecutable } from './gemini';
-import { extendPath, freshPath, which } from './path';
+import { type Env, extendPath, freshPath, which } from './path';
 import { failureText, spawnOptions, startArgv } from './spawn';
 import { ownerLanguage } from './settings';
 import type { VoiceSetup } from './voice-setup';
-
-type Env = Record<string, string | undefined>;
 
 /** The Claude Code the Agent SDK brings, which Obeya was checked with. */
 export const CHECKED_CLAUDE: string = sdk.claudeCodeVersion;

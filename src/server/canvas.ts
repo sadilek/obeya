@@ -72,6 +72,7 @@ import { defaultBranchCommit, useBranchSetting } from './branches';
 import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
+import { inTurn } from '../core/one-at-a-time';
 import { messageOf, oneLine } from '../core/text';
 import { signal } from '../core/signal';
 import { type WishDraft, type WishInput, writeWish } from './wish';
@@ -1166,16 +1167,14 @@ export class CanvasRuntime {
       this.cancelPending();
     }
     for (const r of next.repos) this.useBranch(r);
-    const applied = this.applying.then(async () => {
+    return this.applying(async () => {
       const reads = await this.readRepos(next);
       if (!this.shutDown) return this.applyRead(next, reads);
     });
-    this.applying = applied.catch(() => {});
-    return applied;
   }
 
   /** The configurations being applied (`apply`), one after the other. */
-  private applying: Promise<void> = Promise.resolve();
+  private readonly applying = inTurn();
 
   /** `apply`, with what was read of the repositories of `next`. */
   private applyRead(next: CanvasConfig, reads: RepoReads): Promise<void> | undefined {

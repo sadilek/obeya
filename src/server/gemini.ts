@@ -48,7 +48,7 @@ import { HookServer } from './hook-server';
 import { HostError, LOST, portThere, remote, section, sectionsOf, sessionFiles, sh, type SshHost } from './hosts';
 import { localRun } from './local-runs';
 import { RpcError } from './json-rpc';
-import { exists, which } from './path';
+import { type Env, exists, which } from './path';
 import { realPath, realPathsThere } from './real-path';
 import { geminiCost, type GeminiTokens } from './prices';
 import { type AgentRuntime, type AgentSpec, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalSaid, stepWords, lostEvent, stderrTail, withStderr } from './runtime';
@@ -56,8 +56,6 @@ import { hostSandbox, osSandbox, type Sandbox } from './sandbox';
 import { FOREGROUND_SLEEP_LIMIT, foregroundSleep, WAIT_REFUSED } from './shell';
 import { failureText, spawnOptions, spawnOutput, startArgv } from './spawn';
 import { type PlanLimits, severityOf, type UsageSource } from './usage';
-
-type Env = Record<string, string | undefined>;
 
 /** The Antigravity CLI the agents run on: the one `OBEYA_AGY` names, else `agy` on the PATH or where its installer puts it; null where there is none. */
 export async function geminiExecutable(env: Env = process.env): Promise<string | null> {

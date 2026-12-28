@@ -29,10 +29,7 @@ export class SourceUpdates extends Watched<SourceUpdate> {
   private pulling = false;
   private readonly git: Git;
 
-  constructor(
-    readonly checkout: string,
-    private o: { fetchEveryMs?: number } = {},
-  ) {
+  constructor(readonly checkout: string) {
     super();
     this.git = async (...args) => {
       // a remote that asks for a password asks no one: the fetch fails and is tried again next time
@@ -44,7 +41,7 @@ export class SourceUpdates extends Watched<SourceUpdate> {
   /** Looks now, and again every hour; returns what stops it. */
   start(): () => void {
     void this.check();
-    this.timer = setInterval(() => void this.check(), this.o.fetchEveryMs ?? FETCH_EVERY_MS);
+    this.timer = setInterval(() => void this.check(), FETCH_EVERY_MS);
     this.timer.unref();
     return () => clearInterval(this.timer);
   }

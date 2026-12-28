@@ -61,7 +61,7 @@ const MANAGER_COMMANDS = new Set(['x', 'exec', 'dlx', 'install', 'add', 'remove'
 const MOST_FILES = 200;
 
 /** A file larger than this is not read: no one reads it to trust it. */
-const MOST_BYTES = 2_000_000;
+export const MOST_BYTES = 2_000_000;
 
 const JS = /\.[cm]?[jt]sx?$/i;
 
@@ -302,5 +302,3 @@ export const filesIn =
       return null;
     }
   };
-
-export { MOST_BYTES };

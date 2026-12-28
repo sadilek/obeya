@@ -350,13 +350,8 @@ export function repoMark(repo: string): Promise<string> {
   let mark = marks.get(key);
   if (!mark) {
     mark = (async () => {
-      let root = '';
-      if (!isFolder(key)) {
-        try {
-          const roots = await gitTry(key, 'rev-list', '--max-parents=0', 'HEAD');
-          if (roots !== null) root = roots.split('\n').sort()[0] ?? '';
-        } catch {}
-      }
+      const roots = isFolder(key) ? null : await gitTry(key, 'rev-list', '--max-parents=0', 'HEAD');
+      const root = roots?.split('\n').sort()[0];
       return createHash('sha256').update(root ? `commit:${root}` : `path:${key}`).digest('hex').slice(0, 16);
     })();
     marks.set(key, mark);
@@ -395,6 +390,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
   const root = site.url.replace(/\/+$/, '');
   const unlisted = !!opts.unlisted;
   const origin = new URL(site.url).origin;
+  const max = site.maxFile ?? MAX_FILE;
   /** The address search engines list an artifact under, on a listed site; none for a page of it besides its `index.html` (`sub` null). */
   const canonicalOf = (slug: string, sub: string | null): { canonical?: string } => (unlisted || sub === null ? {} : { canonical: pageUrl(site, slug) + artifactPath(sub) });
   /** Where the manifest is on the site: at its root, or in the unlisted site's secret directory. */
@@ -534,6 +530,17 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     await mkdir(dirname(join(dir, manifestAt)), { recursive: true });
     await writeFile(join(dir, manifestAt), JSON.stringify({ deploy, machine, at: new Date().toISOString(), pages } satisfies Manifest, null, 1));
     return deploy;
+  };
+
+  /** Refuses a file over the site's limit. */
+  const fits = (file: string, size: number) => {
+    if (size > max) throw new Refused(t.fileTooLarge(file, (size / 1024 / 1024).toFixed(1), String(Math.round((max / 1024 / 1024) * 10) / 10)));
+  };
+
+  /** Writes the page around a demo in today's template, with the theme it went out with. */
+  const writeIndex = async (slug: string, meta: Meta, read: (dir: string) => VersionFiles) => {
+    const theme = await readFile(join(dir, slug, PAGE_THEME), 'utf8').catch(() => undefined);
+    await writeFile(join(dir, slug, 'index.html'), pageHtml(site, slug, meta, read, { unlisted, ...(theme ? { theme } : {}) }));
   };
 
   /** A page of the directory as the manifest lists it. */
@@ -701,7 +708,6 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     });
     if (!open.length) return;
     log(t.isolated(open.length));
-    const max = site.maxFile ?? MAX_FILE;
     for (const { slug, m, subs } of open) {
       const target = join(dir, slug);
       // what changes of it, set aside first
@@ -745,10 +751,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
       const meta: Meta = { ...m, isolated: true };
       const read = await versionsFiles(target, meta);
       // the page around names the ZIP
-      if (subs.some((sub) => read(sub).zip)) {
-        const theme = await readFile(join(target, PAGE_THEME), 'utf8').catch(() => undefined);
-        await writeFile(join(target, 'index.html'), pageHtml(site, slug, meta, read, { unlisted, ...(theme ? { theme } : {}) }));
-      }
+      if (subs.some((sub) => read(sub).zip)) await writeIndex(slug, meta, read);
       await writeFile(join(target, 'meta.json'), JSON.stringify(meta, null, 2));
       const rev = was?.rev ?? 0;
       const newer = (live.pages[slug]?.rev ?? 0) > rev;
@@ -953,12 +956,9 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             const copy = html ? await artifactCopy(d.dir, files, origin, { page: aloneUrl(site, slug, sub), ...canonicalOf(slug, sub), held }) : new Map<string, string>();
             const heldZip = withheldZip(d.dir, held);
             const out = files.filter((f) => !held.includes(f));
-            const max = site.maxFile ?? MAX_FILE;
             const sizes: [string, number][] = heldZip ? [[ARTIFACT_ZIP, heldZip.length]] : [];
             for (const f of out) sizes.push([f, copy.has(f) ? Buffer.byteLength(copy.get(f)!) : (await stat(join(d.dir, f))).size]);
-            for (const [f, size] of sizes) {
-              if (size > max) throw new Refused(t.fileTooLarge(f, (size / 1024 / 1024).toFixed(1), String(Math.round((max / 1024 / 1024) * 10) / 10)));
-            }
+            for (const [f, size] of sizes) fits(f, size);
             return { d, sub, html, files, out, copy, heldZip };
           }),
         );
@@ -1075,9 +1075,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             const tags = want.get(slug)!;
             const meta: Meta = { ...before, ...(Object.values(tags).some((v) => v.length) ? { tags } : {}) };
             await writeFile(join(target, 'meta.json'), JSON.stringify(meta, null, 2));
-            // the page around its files in today's template, with the theme it went out with
-            const theme = await readFile(join(target, PAGE_THEME), 'utf8').catch(() => undefined);
-            await writeFile(join(target, 'index.html'), pageHtml(site, slug, meta, await versionsFiles(target, meta), { unlisted, ...(theme ? { theme } : {}) }));
+            await writeIndex(slug, meta, await versionsFiles(target, meta));
             return { ...(await entryOf(slug)), rev };
           },
         });
@@ -1086,12 +1084,10 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
     replace: (pages, shared, log = () => {}) =>
       attempt(async (gone) => {
         const want = new Map(pages.map((p) => [checkSlug(p.slug, unlisted), p.files]));
-        const max = site.maxFile ?? MAX_FILE;
         for (const [slug, files] of want)
           for (const [f, from] of Object.entries(files)) {
             if (!isPath(f) || f === 'meta.json') throw new Refused(`not a file of the demo: ${slug}/${f}`);
-            const size = (await stat(from)).size;
-            if (size > max) throw new Refused(t.fileTooLarge(`${slug}/${f}`, (size / 1024 / 1024).toFixed(1), String(Math.round((max / 1024 / 1024) * 10) / 10)));
+            fits(`${slug}/${f}`, (await stat(from)).size);
           }
         const said = await change({
           slugs: [...want.keys()],

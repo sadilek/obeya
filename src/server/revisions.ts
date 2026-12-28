@@ -7,10 +7,10 @@
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { ownersLanguage } from '../core/locale';
-import type { Item, Question, Revising } from '../core/types';
+import { type Item, MAX_IMAGES, type Question, type Revising } from '../core/types';
 import { formatQuestion } from '../core/card';
 import { BadRequest, type Board } from './board';
-import { imageNote, MAX_IMAGES } from './images';
+import { imageNote } from './images';
 import { type AgentRuntime, readSession } from './runtime';
 import { toObeyaTool } from './to-obeya';
 import { messageOf } from '../core/text';

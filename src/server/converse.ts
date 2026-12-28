@@ -304,15 +304,15 @@ const IDLE_LOOK_MS = 250;
 const voices = new WeakMap<Speaker, Voice>();
 const voiceOf = (speaker: Speaker) => voices.get(speaker) ?? voices.set(speaker, new Voice(speaker)).get(speaker)!;
 
-/** The sentences Obeya says without a model in `language`, which are spoken once. */
-const fixedLines = (language: Language) => {
-  const l = MESSAGES[language].converse;
-  return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.toAgentWith(1), l.toObeyaWith(1), l.agreed, l.left, l.undone, l.nothingToUndo, l.which, l.again, l.failed, l.limit];
-};
-/** Those spoken ahead, as the conversation starts or the owner turns to the language. */
+/** The sentences Obeya says without a model in `language` that are spoken ahead, as the conversation starts or the owner turns to the language. */
 const aheadLines = (language: Language) => {
   const l = MESSAGES[language].converse;
   return [l.greeting, l.bridge, l.toAgent, l.toObeya, l.toAgentWith(1), l.toObeyaWith(1), l.agreed, l.left, l.undone];
+};
+/** All of them, which are spoken once. */
+const fixedLines = (language: Language) => {
+  const l = MESSAGES[language].converse;
+  return [...aheadLines(language), l.nothingToUndo, l.which, l.again, l.failed, l.limit];
 };
 
 /** One owner's conversation on one canvas, as long as the page holds its stream open. */
@@ -1771,16 +1771,19 @@ export class Conversation implements Listener {
     return `[The usage of the subscriptions, now ${time(new Date().toISOString())}:\n${plans.join('\n')}]`;
   }
 
+  private saidLast(): string {
+    return this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
+  }
+
   private fallbackSeed(): string {
     const cards = this.c.commander.digest().join('\n');
-    const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
     // and the open card's text as last sent: the backend that takes over did not hear it, and it is not sent again while it stays the same
-    return `[The cards now:\n${cards || '(none)'}]\n${this.glanced}${this.fielded}${recent}`;
+    return `[The cards now:\n${cards || '(none)'}]\n${this.glanced}${this.fielded}${this.saidLast()}`;
   }
 
   private warm(answerer: Talker) {
     this.cards = this.glanced = this.fielded = this.canvases = '';
-    const recent = this.recent.length ? `[What was said last:\n${this.recent.join('\n')}]\n` : '';
+    const recent = this.saidLast();
     return answerer.ask(this, () => `${this.context({})}${recent}[The conversation ${recent ? 'goes on' : 'begins'}. Reply with "@none".]`);
   }
 

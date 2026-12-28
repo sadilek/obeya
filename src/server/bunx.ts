@@ -12,14 +12,13 @@
 import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Env } from './path';
 
 /** The directory under Obeya's home where its runs through bunx keep their copies on Windows. */
 export const BUNX_DIR = 'bunx';
 
 /** What in that directory is not a bunx copy (the temp files of the tools run) goes once it is this old. */
 const STALE = 24 * 60 * 60_000;
-
-type Env = Record<string, string | undefined>;
 
 /** Whether the argv runs a package through bunx (as `scriptArgv` makes it: Obeya's own Bun with `x`). */
 export const isBunx = (argv: string[]) => argv[0] === process.execPath && argv[1] === 'x';

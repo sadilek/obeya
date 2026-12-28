@@ -14,7 +14,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CardDiff, DiffFile, FolderChange, FolderChanges } from '../core/diff';
 import { cardDiff } from '../core/diff';
 import type { PoolHost } from '../core/types';
-import { shared } from '../core/one-at-a-time';
+import { inTurn, shared } from '../core/one-at-a-time';
 import { messageOf } from '../core/text';
 import type { Store } from './db';
 import { spawnOutput } from './spawn';
@@ -462,7 +462,7 @@ export class FolderWorkspaces implements CardWorkspaces {
   private last: Manifest = new Map();
   private baseline: Promise<void>;
   private windows: Window[] = [];
-  private chain: Promise<unknown> = Promise.resolve();
+  private readonly serial = inTurn();
   /** A reading of the whole folder that has not started yet: later calls that ended share it. */
   private pending: { started: boolean; done: Promise<void> } | null = null;
   private ready = new Map<string, Promise<void>>();
@@ -771,12 +771,6 @@ export class FolderWorkspaces implements CardWorkspaces {
     return null;
   }
 
-  private serial<T>(f: () => Promise<T>): Promise<T> {
-    const r = this.chain.then(f);
-    this.chain = r.catch(() => {});
-    return r;
-  }
-
   /** Reads the whole folder once more; calls that end before that reading starts share it. */
   private scanAll(): Promise<void> {
     if (this.pending && !this.pending.started) return this.pending.done;
@@ -989,10 +983,7 @@ export class FolderWorkspaces implements CardWorkspaces {
       try {
         touch(t.path);
         if (t.dir) await mkdir(join(this.root, t.path), { recursive: true });
-        else {
-          await mkdir(join(this.root, parentOf(t.path)), { recursive: true });
-          await put((await this.copyOf(cardId, [t.was, t.path], t.before))!, t.path);
-        }
+        else await put((await this.copyOf(cardId, [t.was, t.path], t.before))!, t.path);
         report.undone.push(t.path);
       } catch (e) {
         console.error(`putting back ${t.path}:`, messageOf(e));

@@ -4,7 +4,7 @@
 
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { type Item, UNDO_HOLD_MS } from '../core/types';
+import { type Item, MAX_IMAGES, UNDO_HOLD_MS } from '../core/types';
 import { validPicks } from '../core/answer';
 import { buildableOn, openQuestions, plannableAsProject } from '../core/card';
 import { clip, messageOf, oneLine, plainText } from '../core/text';
@@ -17,7 +17,7 @@ import type { Coordinator } from './coordinator';
 import type { Store } from './db';
 import { fromJson, type StoredDemo, type StoredNewRepo, toJson } from './row';
 import type { Explorers } from './explorers';
-import { type Images, MAX_IMAGES } from './images';
+import type { Images } from './images';
 import { type ClonedRepo, cloneRepo, ghNewRepo, type GithubForNewRepo, makeRepo, type MadeRepo, newRepoPath, newRepoSource } from './new-repo';
 import { expandHome } from '../../plugin/skills/demo/lib/settings.ts';
 import { realPath } from './path';
@@ -126,14 +126,6 @@ export class IdeaActions {
     return this.board.canvas.id;
   }
 
-  private get repos() {
-    return this.o.repos();
-  }
-
-  private repoOf(card: Pick<Item, 'repo'> | string) {
-    return this.o.repoOf(card);
-  }
-
   /** Looks for prototypes whose idea's project now stands (`settlePrototypes`), once what changed the board is through. */
   settleLater() {
     if (this.settleSoon) return;
@@ -169,7 +161,7 @@ export class IdeaActions {
     else if (start && proposal.startAt && Date.parse(proposal.startAt) > Date.now())
       this.board.snooze(cardId, { until: proposal.startAt, by: 'agent', start: true, ...(proposal.reason ? { why: clip(oneLine(proposal.reason), 200) } : {}) });
     else if (start) {
-      if (proposal.startAt) this.repoOf(cardId).workers.startsAt(cardId, proposal.startAt, 'agent', true);
+      if (proposal.startAt) this.o.repoOf(cardId).workers.startsAt(cardId, proposal.startAt, 'agent', true);
       this.coordinator.request(cardId);
     }
   }
@@ -270,7 +262,7 @@ export class IdeaActions {
   /** Refuses a folder that is a repository of a canvas already: the card is to be built there instead. */
   private taken(path: string) {
     const real = realPath(path);
-    for (const c of this.o.canvases?.() ?? [{ repos: this.repos, board: this.board }]) {
+    for (const c of this.o.canvases?.() ?? [{ repos: this.o.repos(), board: this.board }]) {
       const r = c.repos.find((x) => realPath(x.info.path) === real);
       if (r) throw new BadRequest('newRepoPath', this.board.t.newRepo.taken(path, c.board.canvas.name));
     }
@@ -299,9 +291,9 @@ export class IdeaActions {
       if (here < 0) throw new Error(`the canvas ${this.id} is not in the configuration`);
       const source = target.from?.trim() ? newRepoSource(target.from, t) : null;
       // on GitHub as the account set for the card's repository on this machine, else gh's active one (Automatic for the clone then too)
-      const mine = this.repos.find((r) => r.ref.id === card.repo) ?? this.repos[0];
+      const mine = this.o.repos().find((r) => r.ref.id === card.repo) ?? this.o.repos()[0];
       const account = source && 'github' in source && mine ? config.current()[here]?.repos.find((r) => resolve(expandHome(r.path)) === resolve(mine.info.path))?.githubAccount : undefined;
-      const repo: MadeRepo | ClonedRepo = source ? await cloneRepo(path, source, t, this.o.github ?? ghNewRepo(), account) : makeRepo(path, t);
+      const repo: MadeRepo | ClonedRepo = source ? await cloneRepo(path, source, t, this.o.github ?? ghNewRepo(), account) : await makeRepo(path, t);
       undo.push(repo.undo);
       // a clone takes minutes: the owner may have parked, dropped or deleted the card meanwhile, and moved canvases around
       const still = this.board.item(cardId);
@@ -351,7 +343,7 @@ export class IdeaActions {
 
   /** The new repository joined this canvas: the card works in it, an idea built as "Build it like this" builds it. */
   private joined(cardId: string, path: string, repo: MadeRepo | ClonedRepo) {
-    const r = this.repos.find((x) => x.info.path === path);
+    const r = this.o.repos().find((x) => x.info.path === path);
     if (!r) throw new Error(`${path} does not run on the canvas`);
     const card = this.board.item(cardId)!;
     const target = this.board.newRepo(cardId)!;
@@ -455,7 +447,7 @@ export class IdeaActions {
       throw new BadRequest('projectPending', 'the idea becomes a project: the workstream its plan doc builds on the prototype gets its branch once the project stands');
     if (!planning) throw new BadRequest('ideaGone', 'the prototype’s idea is no longer on the canvas, and no project of it is');
     const idea = this.settledIdea(prototype.prototypeOf!);
-    const { workers } = this.repoOf(prototype);
+    const { workers } = this.o.repoOf(prototype);
     return workers.buildOn(prototype.id, idea).then(() => {
       this.decided(idea, undefined, { answer: this.board.t.idea.buildOnAnswer(prototype.title), log: this.board.t.idea.buildOnLog(prototype.title) });
       this.coordinator.request(idea.id);
@@ -476,7 +468,7 @@ export class IdeaActions {
       if (!project) continue;
       const prototypes = items.filter((i) => i.prototypeOf === ideaId);
       // a repository still starting settles them once it is up
-      if (prototypes.some((p) => !this.repos.some((r) => r.ref.id === p.repo))) continue;
+      if (prototypes.some((p) => !this.o.repos().some((r) => r.ref.id === p.repo))) continue;
       const open = items.filter((i) => i.parent === project.id && i.kind === 'task' && i.state !== 'live' && i.state !== 'done');
       const build = prototypeBuild(open, prototypes);
       const t = this.board.t.idea;
@@ -491,7 +483,7 @@ export class IdeaActions {
       this.settling.add(ideaId);
       let built: Promise<unknown>;
       try {
-        built = this.repoOf(prototype).workers.buildOn(prototype.id, ws, named, 'obeya');
+        built = this.o.repoOf(prototype).workers.buildOn(prototype.id, ws, named, 'obeya');
       } catch (e) {
         built = Promise.reject(e);
       }
@@ -507,12 +499,12 @@ export class IdeaActions {
           const tries = (this.settleTries.get(ideaId) ?? 0) + 1;
           this.settleTries.set(ideaId, tries);
           if (tries < SETTLE_TRIES)
-            return void this.repoOf(prototype).workers.prepared().then(() => {
+            return void this.o.repoOf(prototype).workers.prepared().then(() => {
               this.settling.delete(ideaId);
               this.settleLater();
             });
           this.board.log(ws.id, 'error', 'obeya', messageOf(e));
-          for (const p of this.board.items().filter((i) => i.prototypeOf === ideaId && i.id !== prototype.id)) this.repoOf(p).workers.endPrototype(p.id, 'discarded', 'obeya');
+          for (const p of this.board.items().filter((i) => i.prototypeOf === ideaId && i.id !== prototype.id)) this.o.repoOf(p).workers.endPrototype(p.id, 'discarded', 'obeya');
         },
       );
     }
@@ -520,7 +512,7 @@ export class IdeaActions {
 
   /** The idea's prototypes still on the canvas go into the archive as discarded. */
   private discardPrototypes(ideaId: string) {
-    for (const p of this.board.items().filter((i) => i.prototypeOf === ideaId)) this.repoOf(p).workers.endPrototype(p.id, 'discarded', 'obeya');
+    for (const p of this.board.items().filter((i) => i.prototypeOf === ideaId)) this.o.repoOf(p).workers.endPrototype(p.id, 'discarded', 'obeya');
   }
 
   /** The idea is decided for building: its agent's conversation ends, the brief becomes the task, with the options picked as decided, the other prototypes are discarded. */
@@ -547,7 +539,7 @@ export class IdeaActions {
     if (task && task.state !== 'idea') return this.planTaskDoc(task);
     const card = this.settledIdea(cardId);
     const idea = this.board.idea(cardId);
-    const dir = this.repoOf(card).adapter.planDocs.dir;
+    const dir = this.o.repoOf(card).adapter.planDocs.dir;
     const outside = this.outsidePlanDoc(card);
     const prototypes = this.board.items().filter((i) => i.prototypeOf === cardId);
     const t = this.board.t.idea;
@@ -588,7 +580,7 @@ export class IdeaActions {
     if (!plannableAsProject(card))
       throw new BadRequest('notPlannable', 'only an idea, or a planned task of your own nobody has worked on yet, can be planned as a project');
     const t = this.board.t.idea;
-    const dir = this.repoOf(card).adapter.planDocs.dir;
+    const dir = this.o.repoOf(card).adapter.planDocs.dir;
     const outside = this.outsidePlanDoc(card);
     this.board.work(card.id, { becomes_project: 1, ...outside?.row, body: [t.planDocTask(dir, true, outside?.file), t.planDocCard(card.title), card.body.trim()].filter(Boolean).join('\n\n') });
     this.board.decide({ project_id: null, card_id: card.id, question: t.howOnTask(card.title), answer: t.planDocAnswer });
@@ -603,7 +595,7 @@ export class IdeaActions {
    * owner has approved the card (`linkOrigins`). None for a plan directory in the repository.
    */
   private outsidePlanDoc(card: Item): { file: string; row: { plan_docs: string } } | undefined {
-    const r = this.repoOf(card);
+    const r = this.o.repoOf(card);
     const outside = outsidePlanDir(r.adapter.planDocs.dir);
     // in a folder without git nothing lands either: the doc is there as soon as it is written
     const dir = outside ?? (r.info.folder ? r.adapter.planDocs.dir.replace(/[/\\]+$/, '') : null);
@@ -614,7 +606,7 @@ export class IdeaActions {
     const given = new Set(this.o.store.withPlanDocs(this.id).flatMap((row) => fromJson(row.plan_docs!).map(pathOfRef)));
     let file = `${dir}/${name}.md`;
     for (let n = 2; existsSync(at(file)) || given.has(file); n++) file = `${dir}/${name}-${n}.md`;
-    const ref = r.ref.id === this.repos[0]!.ref.id ? file : `${r.ref.id}:${file}`;
+    const ref = r.ref.id === this.o.repos()[0]!.ref.id ? file : `${r.ref.id}:${file}`;
     return { file, row: { plan_docs: toJson([ref]) } };
   }
 
@@ -639,7 +631,7 @@ export class IdeaActions {
   prototype(cardId: string, what: string, chosen?: string[]) {
     const card = this.board.ideaCard(cardId);
     // a prototype is a branch thrown away or built on: a folder without git has none
-    if (this.repoOf(card).info.folder) throw new BadRequest('inFolder', 'a folder without git has no prototypes: its cards change the folder itself');
+    if (this.o.repoOf(card).info.folder) throw new BadRequest('inFolder', 'a folder without git has no prototypes: its cards change the folder itself');
     const { variants = [] } = this.board.idea(cardId);
     const t = this.board.t.idea;
     const running = new Set(this.board.items().flatMap((i) => (i.prototypeOf === cardId && i.variant ? [i.variant] : [])));
@@ -662,7 +654,7 @@ export class IdeaActions {
         taken.add(title);
         const prototype = this.board.addPrototype(cardId, title, run.task, run.variant || undefined);
         try {
-          void this.repoOf(prototype).workers.start(prototype.id).catch((e: unknown) => this.board.log(prototype.id, 'error', 'obeya', messageOf(e)));
+          void this.o.repoOf(prototype).workers.start(prototype.id).catch((e: unknown) => this.board.log(prototype.id, 'error', 'obeya', messageOf(e)));
         } catch (e) {
           this.board.remove(prototype.id);
           if (createdIds.length) {
@@ -732,7 +724,7 @@ export class IdeaActions {
 
   /** The owner discards a prototype: it goes into the archive as discarded. */
   discard(cardId: string) {
-    return this.repoOf(this.prototypeCard(cardId)).workers.endPrototype(cardId, 'discarded');
+    return this.o.repoOf(this.prototypeCard(cardId)).workers.endPrototype(cardId, 'discarded');
   }
 
   shutdown() {

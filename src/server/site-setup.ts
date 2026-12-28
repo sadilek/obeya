@@ -5,6 +5,7 @@
 import { basename, resolve } from 'node:path';
 import type { PersonalSiteView, SiteSetupJob, DemoSite } from '../core/config';
 import { BadRequest } from './board';
+import { asciiSlug } from './branches';
 import { allowPrivate, connect, connectionCode, envFileFor, hostDeploy, newToken, type PersonalSite, personalDemoSite, readPersonal, shareApproved, type SiteHost, writeEnv, writePersonal } from './personal-site';
 import { siteMissing } from './site';
 import { cloudflareAccounts, type Exec, setupCloudflare, setupGithub, SetupRefused } from './site-hosts';
@@ -97,7 +98,7 @@ export class SiteSetup {
     if (readPersonal(this.o.home)) throw new BadRequest('invalid', 'this machine has a personal demo site already; remove it first');
     this.run(PERSONAL, host, async (log) => {
       // at GitHub, a private repository keeps the site unlisted; a public one lists its files, so its site is listed
-      const name = host === 'cloudflare' ? `obeya-${slug(this.o.user ?? '') || 'demos'}`.slice(0, 50) : 'obeya-demos';
+      const name = host === 'cloudflare' ? `obeya-${asciiSlug(this.o.user ?? '') || 'demos'}`.slice(0, 50) : 'obeya-demos';
       const r = await this.atHost(host, { name, private: !open, account, token }, log);
       const site: PersonalSite = { host, url: r.url, project: r.project, ...(open ? {} : { secret: newToken(128) }) };
       if (r.env) writeEnv(this.o.home, (site.env = envFileFor(r.url, host)), r.env);
@@ -169,7 +170,7 @@ export class SiteSetup {
     const account = accountOf(input);
     const token = tokenOf(input);
     const title = typeof name === 'string' && name.trim() ? name.trim() : basename(path);
-    const project = `${slug(title) || 'demos'}-demos`.slice(0, 50);
+    const project = `${asciiSlug(title) || 'demos'}-demos`.slice(0, 50);
     this.run(path, host, async (log) => {
       // listed: the repository behind it at GitHub may be public, as everything on the site is
       const r = await this.atHost(host, { name: project, private: false, account, token }, log);
@@ -248,11 +249,3 @@ function tokenOf(input: unknown): Record<string, string> | undefined {
   if (id && !/^[a-f0-9]{32}$/.test(id)) throw new BadRequest('invalid', 'a Cloudflare account id is 32 hexadecimal characters');
   return { CLOUDFLARE_API_TOKEN: token.trim(), ...(id ? { CLOUDFLARE_ACCOUNT_ID: id } : {}) };
 }
-
-const slug = (s: string) =>
-  s
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');

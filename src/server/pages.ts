@@ -216,7 +216,9 @@ export class Pages {
           const c = this.byId.get(ws.data.canvas);
           if (seen && c) c.inView = seen;
         }
-      } catch {}
+      } catch (e) {
+        console.error("Obeya: a page's message failed:", e);
+      }
     },
   };
 

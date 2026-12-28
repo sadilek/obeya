@@ -235,6 +235,16 @@ function payload(c: CloudConverse, messages: ChatMessage[], maxTokens = MAX_TOKE
   return body;
 }
 
+/** Asks the service for an answer to `messages`, streamed; a redirect is not followed, as it would take the key elsewhere. */
+const post = (fetcher: typeof fetch, c: CloudConverse, messages: ChatMessage[], signal: AbortSignal, maxTokens?: number) =>
+  fetcher(`${c.baseUrl}/chat/completions`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { authorization: `Bearer ${c.key}`, 'content-type': 'application/json' },
+    body: JSON.stringify(payload(c, messages, maxTokens)),
+    signal,
+  });
+
 /** Parses an error body returned by an OpenAI-compatible API, redacting the API key if echoed back. */
 function apiError(status: number, body: string, key = ''): string {
   let parsed: { error?: unknown; message?: unknown; detail?: unknown } = {};
@@ -305,22 +315,11 @@ export async function testConverseCloud(c: CloudConverse, fetcher: typeof fetch 
   let firstAt: number | undefined;
   let res: Response;
   try {
-    res = await fetcher(`${c.baseUrl}/chat/completions`, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { authorization: `Bearer ${c.key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(
-        payload(
-          c,
-          [
-            { role: 'system', content: 'Reply with "@none" and nothing else.' },
-            { role: 'user', content: 'Ping.' },
-          ],
-          32,
-        ),
-      ),
-      signal: AbortSignal.timeout(CLOUD_CONVERSE_TIMEOUT_MS),
-    });
+    const ping: ChatMessage[] = [
+      { role: 'system', content: 'Reply with "@none" and nothing else.' },
+      { role: 'user', content: 'Ping.' },
+    ];
+    res = await post(fetcher, c, ping, AbortSignal.timeout(CLOUD_CONVERSE_TIMEOUT_MS), 32);
   } catch (e) {
     const timeout = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
     throw new CloudError(name, timeout ? `no answer within ${CLOUD_CONVERSE_TIMEOUT_MS / 1000} s` : messageOf(e).replaceAll(c.key, '[redacted]'));
@@ -374,13 +373,7 @@ export class CloudAnswerer implements Talker {
       const sent: ChatMessage[] = [...this.messages, { role: 'user', content: message }];
       const at = this.budget.sending(tokensOf(sent, MAX_TOKENS));
       try {
-        const res = await this.fetcher(`${this.config.baseUrl}/chat/completions`, {
-          method: 'POST',
-          redirect: 'manual',
-          headers: { authorization: `Bearer ${this.config.key}`, 'content-type': 'application/json' },
-          body: JSON.stringify(payload(this.config, sent)),
-          signal,
-        });
+        const res = await post(this.fetcher, this.config, sent, signal);
         this.budget.read(res.headers, at);
         if (res.status >= 300 && res.status < 400) return { error: `${this.label}: ${res.status}: redirects are not followed`, status: res.status };
         if (!res.ok) {
@@ -409,7 +402,7 @@ export class CloudAnswerer implements Talker {
         const timedOut = timeout.aborted;
         return { error: `${this.label}: ${timedOut ? `no answer within ${CLOUD_CONVERSE_TIMEOUT_MS / 1000} s` : messageOf(e).replaceAll(this.config.key, '[redacted]')}` };
       } finally {
-        if (this.active?.by === by) this.active = undefined;
+        this.active = undefined;
       }
     });
     this.last = run;

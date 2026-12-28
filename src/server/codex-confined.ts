@@ -4,8 +4,9 @@
 // writes its sessions under ~/.codex), so agents run it outside theirs, which their harness then asks
 // the owner about. A run that Codex confines itself needs no such question.
 
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { exists } from './path';
 import { plainCommands, readsOnly, writesNoFile } from './shell';
 
 /** Codex's sandboxes that write at most into the directory it works in (and the temporary one). */
@@ -217,7 +218,7 @@ export function configuredSandbox(toml: string | undefined): string | undefined 
 export async function codexConfiguration(cwd: string, codexHome: string): Promise<string | undefined | null | false> {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     const own = join(dir, '.codex');
-    if (resolve(own) !== resolve(codexHome) && (await stat(own).then(() => true, () => false))) return false;
+    if (resolve(own) !== resolve(codexHome) && (await exists(own))) return false;
     if (dirname(dir) === dir) break;
   }
   try {

@@ -9,10 +9,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { SandboxManager, type SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime';
 import { messageOf } from '../core/text';
 import { HostError, LOST, sh, type SshHost } from './hosts';
-import { which } from './path';
+import { type Env, which } from './path';
 import { failureText, spawnOutput } from './spawn';
-
-type Env = Record<string, string | undefined>;
 
 /** Something to start in the sandbox: its command line, the places it may write to, its directory and environment. */
 export interface Sandboxed {

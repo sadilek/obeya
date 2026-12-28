@@ -33,6 +33,7 @@ import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
 import type { UsageLimit } from '../core/types';
 import { within } from '../core/late';
+import { inTurn } from '../core/one-at-a-time';
 import { messageOf } from '../core/text';
 import { shared } from '../core/one-at-a-time';
 import { AcpConnection, type AcpPermissionOption, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
@@ -43,15 +44,13 @@ import { HarnessSession, type Message } from './harness-session';
 import { HookServer } from './hook-server';
 import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, section, sectionsOf, sessionFiles, sh, type SshHost } from './hosts';
 import { RpcError } from './json-rpc';
-import { which } from './path';
+import { type Env, which } from './path';
 import { realPath, realPathsThere } from './real-path';
 import { type PlanLimits, severityOf, type UsageSource } from './usage';
 import { type AgentRuntime, type AgentSpec, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalSaid, stepWords, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
 import { FOREGROUND_SLEEP_LIMIT, foregroundSleep, WAIT_REFUSED } from './shell';
 import { endTree, failureText, OWN_GROUP, spawnOptions, startArgv, startProcess } from './spawn';
-
-type Env = Record<string, string | undefined>;
 
 /** A message waiting for the session, in the order it came. */
 type Queued = Message & { at: number };
@@ -617,22 +616,20 @@ const opencodeDir = (dir: string) => dirs.get(dir) ?? (dirs.set(dir, new Opencod
 class OpencodeDir {
   /** The skill directories of the plugins sessions loaded so far: a session's skills stay for the next one. */
   private skills = new Set<string>();
-  private writing: Promise<unknown> = Promise.resolve();
+  private readonly writing = inTurn();
 
   constructor(readonly dir: string) {}
 
   /** Writes what the directory holds, with the skills of `plugins` among them; the owner's providers it took. */
   prepare(plugins: string[]): Promise<Record<string, unknown>> {
     for (const p of plugins) this.skills.add(join(p, 'skills'));
-    const done = this.writing.then(async () => {
+    return this.writing(async () => {
       await mkdir(join(this.dir, 'plugins'), { recursive: true });
       const own = await ownProviders();
       await this.write('opencode.json', configFile(own, [...this.skills]));
       await this.write(join('plugins', 'obeya.js'), PLUGIN);
       return own;
     });
-    this.writing = done.catch(() => {});
-    return done;
   }
 
   private async write(name: string, text: string) {
@@ -653,7 +650,7 @@ class OpencodeDir {
  */
 class HostOpencodeDir {
   private skills = new Set<string>();
-  private writing: Promise<unknown> = Promise.resolve();
+  private readonly writing = inTurn();
   private where: Promise<string> | undefined;
 
   constructor(private host: SshHost) {}
@@ -670,7 +667,7 @@ class HostOpencodeDir {
   /** Writes what the directory holds, with `skills` (directories there) among the skills; its path there. */
   prepare(skills: string[]): Promise<string> {
     for (const d of skills) this.skills.add(d);
-    const done = this.writing.then(async () => {
+    return this.writing(async () => {
       const dir = await this.dir();
       // a line break after each, so the next mark starts a line of its own after a file without a last one
       const read = CONFIG_FILES.map((f) => `[ -f "$c"/${sh(f)} ] && { ${section(f)}; cat "$c"/${sh(f)}; echo; }`);
@@ -698,8 +695,6 @@ class HostOpencodeDir {
       if (w.code !== 0) throw new Error(`Obeya's OpenCode configuration on ${this.host.name} could not be written: ${failureText(w)}`);
       return dir;
     });
-    this.writing = done.catch(() => {});
-    return done;
   }
 }
 

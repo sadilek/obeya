@@ -218,7 +218,6 @@ export class Entries {
     const still = this.still(kind, repo.id);
     let list: ForgeEntries;
     try {
-      if (!this.o.forge.entries) throw new Error('this forge lists no issues or pull requests');
       list = await this.o.forge.entries(repo.path, kind);
       if (still()) await this.take(repo, kind, list, still);
     } catch (e) {
@@ -417,7 +416,7 @@ export class Entries {
     const repo = this.o.repos().find((x) => x.id === r.repo);
     const still = this.still(r.kind, r.repo);
     try {
-      const e = repo && (await this.o.forge.entry?.(repo.path, r.kind, r.url));
+      const e = repo && (await this.o.forge.entry(repo.path, r.kind, r.url));
       if (!still()) return;
       if (!e) return void this.unread.add(r.url);
       const row = this.o.store.forgeEntries(this.canvas).find((x) => x.url === r.url);

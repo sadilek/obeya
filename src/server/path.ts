@@ -1,8 +1,8 @@
 // The PATH the programs Obeya checks and starts are looked up on: what a process started from the
 // desktop may lack (on a Mac and on Linux the PATH a new terminal has, which the owner's login shell
 // builds), and on Windows what an installer added since Obeya started (an installation Obeya ran,
-// or one the owner ran by hand), which only a new process would get from the registry. And a path
-// as the file system resolves it.
+// or one the owner ran by hand), which only a new process would get from the registry. And whether a
+// path is there, and how the file system resolves it.
 
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -11,7 +11,8 @@ import { delimiter, join } from 'node:path';
 import { shared } from '../core/one-at-a-time';
 import { output } from '../../plugin/skills/demo/lib/setup.ts';
 
-type Env = Record<string, string | undefined>;
+/** A process's environment. */
+export type Env = Record<string, string | undefined>;
 
 /** A path as the file system resolves it (links followed); as given where it does not exist. */
 export function realPath(path: string): string {

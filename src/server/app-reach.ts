@@ -124,7 +124,6 @@ export interface AppReachOptions {
   ours: (cookie: string) => boolean;
   /** Whether a request names the owner to this Obeya (its key, a browser's session). */
   owner: (req: Request) => boolean;
-  sweepMs?: number;
 }
 
 export class AppReach {
@@ -369,7 +368,7 @@ export class AppReach {
   /** Looks every while whether the apps still answer, as long as there are any. */
   private sweepLater() {
     if (this.sweeper || !this.exposures.size) return;
-    this.sweeper = setInterval(() => void this.sweep(), this.o.sweepMs ?? SWEEP_MS);
+    this.sweeper = setInterval(() => void this.sweep(), SWEEP_MS);
     this.sweeper.unref();
   }
 

@@ -20,6 +20,7 @@ import { cardTag } from '../core/card-number';
 import type { CanvasConfig } from '../core/config';
 import { clip, messageOf, oneLine } from '../core/text';
 import type { Item, Outside, Overlap } from '../core/types';
+import { BODY_MAX, NOTE_MAX, TITLE_MAX } from './board';
 import type { CanvasRuntime } from './canvas';
 import { slug } from './canvas-config';
 import type { Store } from './db';
@@ -40,9 +41,6 @@ export const INBOX_POLL_MS = 3000;
 const WRITING_MS = 10_000;
 /** The largest file Obeya reads: a card's text is far smaller. */
 const FILE_MAX = 1_000_000;
-const TITLE_MAX = 200;
-const TEXT_MAX = 20_000;
-const NOTE_MAX = 2000;
 
 /** A file in the inbox (design: Cards from outside); fields it does not know stay in it untouched. */
 export const INBOX_FILE = z
@@ -118,7 +116,6 @@ export class Inbox {
       configured?: () => CanvasConfig[];
       url?: () => string | undefined;
       userHome?: string;
-      pollMs?: number;
       log?: (line: string) => void;
     },
   ) {
@@ -131,7 +128,7 @@ export class Inbox {
     void mkdir(this.dir, { recursive: true })
       .catch((e) => this.o.log?.(`Obeya: the inbox ${this.dir} cannot be made: ${messageOf(e)}`))
       .then(() => this.look());
-    this.timer = setInterval(() => void this.look(), this.o.pollMs ?? INBOX_POLL_MS);
+    this.timer = setInterval(() => void this.look(), INBOX_POLL_MS);
     return this;
   }
 
@@ -285,7 +282,7 @@ export class Inbox {
     const outside: Outside = { ...(f.from?.trim() ? { from: clip(oneLine(f.from), 60) } : {}), ...(folder ? { folder: await this.shown(folder) } : {}) };
     const p = {
       title: clip(oneLine(f.title), TITLE_MAX),
-      task: clip(f.text?.trim() ?? '', TEXT_MAX),
+      task: clip(f.text?.trim() ?? '', BODY_MAX),
       ...(f.reason?.trim() ? { reason: clip(f.reason.trim(), NOTE_MAX) } : {}),
       ...(f.idea ? { idea: true } : {}),
       ...(startAt !== undefined ? { startAt: new Date(startAt).toISOString() } : {}),

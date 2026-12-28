@@ -36,6 +36,7 @@ import { branchName } from './branches';
 import { gitAsync } from './git';
 import { originOf } from './forgejo';
 import { zip } from './zip';
+import { inTurn } from '../core/one-at-a-time';
 import { messageOf } from '../core/text';
 
 /**
@@ -75,12 +76,7 @@ export interface SharingOptions {
 }
 
 /** The pages of all canvases go out one at a time: a site directory takes one change at a time. */
-let chain: Promise<unknown> = Promise.resolve();
-const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-  const next = chain.then(fn, fn);
-  chain = next.catch(() => {});
-  return next;
-};
+const serial = inTurn();
 
 export class Sharing {
   /** Comments linking a review card's page under way, by card and page: one at a time. */

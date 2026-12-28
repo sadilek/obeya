@@ -1162,22 +1162,22 @@ export class Store {
   }
 
   card(id: string): CardRow | null {
-    return (this.db.query('SELECT * FROM cards WHERE id = $id').get({ id }) as CardRow | null) ?? null;
+    return this.db.query('SELECT * FROM cards WHERE id = $id').get({ id }) as CardRow | null;
   }
 
   /** The card an address names, by its id or its short code. */
   cardNamed(code: string): CardRow | null {
-    return this.card(code) ?? ((this.db.query('SELECT * FROM cards WHERE short = $s').get({ s: code.toLowerCase() }) as CardRow | null) ?? null);
+    return this.card(code) ?? (this.db.query('SELECT * FROM cards WHERE short = $s').get({ s: code.toLowerCase() }) as CardRow | null);
   }
 
   /** The card that works on a branch, archived ones too: the one that took it last, where several did. */
   cardOnBranch(branch: string): CardRow | null {
-    return (this.db.query('SELECT * FROM cards WHERE branch = $b AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1').get({ b: branch }) as CardRow | null) ?? null;
+    return this.db.query('SELECT * FROM cards WHERE branch = $b AND deleted_at IS NULL ORDER BY rowid DESC LIMIT 1').get({ b: branch }) as CardRow | null;
   }
 
   /** The card with the number, wherever it is: on any canvas, archived or deleted. */
   cardByNumber(n: number): CardRow | null {
-    return (this.db.query('SELECT * FROM cards WHERE number = $n').get({ n }) as CardRow | null) ?? null;
+    return this.db.query('SELECT * FROM cards WHERE number = $n').get({ n }) as CardRow | null;
   }
 
   insert(rows: NewRow[]): CardRow[] {
@@ -1268,7 +1268,7 @@ export class Store {
   }
 
   group(id: string): GroupRow | null {
-    return (this.db.query('SELECT * FROM groups WHERE id = $id').get({ id }) as GroupRow | null) ?? null;
+    return this.db.query('SELECT * FROM groups WHERE id = $id').get({ id }) as GroupRow | null;
   }
 
   addGroup(canvasId: string, name: string, hue: number): GroupRow {

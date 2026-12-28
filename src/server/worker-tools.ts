@@ -962,7 +962,7 @@ export class WorkerTools {
         const ours = !!this.o.remote && sameRepo(this.o.remote, ref.owner, ref.repo) && (!host || host === ref.host.toLowerCase());
         let may: boolean | null = null;
         try {
-          may = (await this.o.forge?.mayMerge?.(cwd, ref.url)) ?? null;
+          may = (await this.o.forge?.mayMerge(cwd, ref.url)) ?? null;
         } catch (e) {
           console.error(`permissions for ${ref.url}:`, messageOf(e));
         }

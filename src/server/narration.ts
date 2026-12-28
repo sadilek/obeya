@@ -117,7 +117,6 @@ export class NarrationHost {
        * it cannot (voice in through a cloud service). None: nothing hears here.
        */
       hear?: (wav: string, language: ClipRequest['language']) => Promise<[string, number][] | string>;
-      hearMs?: number;
     },
   ) {}
 
@@ -126,10 +125,9 @@ export class NarrationHost {
     if (!this.o.hear) return { unheard: 'Obeya hears nothing back here' };
     const file = join(tmpdir(), `obeya-hear-${crypto.randomUUID()}.wav`);
     writeFileSync(file, wav);
-    const ms = this.o.hearMs ?? HEAR_CLIP_MS;
     try {
-      const heard = await within(this.o.hear(file, language), ms);
-      if (heard === undefined) return { unheard: `hearing it back took longer than ${Math.round(ms / 1000)} s` };
+      const heard = await within(this.o.hear(file, language), HEAR_CLIP_MS);
+      if (heard === undefined) return { unheard: `hearing it back took longer than ${HEAR_CLIP_MS / 1000} s` };
       return typeof heard === 'string' ? { unheard: heard } : { timed: heard };
     } catch (e) {
       return { unheard: `hearing it back failed: ${messageOf(e)}` };

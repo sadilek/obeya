@@ -1002,8 +1002,7 @@ const appOf = (on: () => CanvasRuntime | undefined, id: string): App => ({
 
 /** What the owner says or types, for the open card's agent or the Coordinator. */
 function voiceRoutes(x: Routing) {
-  const { transcriber, restarter, on } = x;
-  const { usage } = x;
+  const { transcriber, restarter, on, usage } = x;
   const conversations =
     x.converse &&
     new Conversations({

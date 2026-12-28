@@ -25,7 +25,9 @@ import { sentencesOf } from '../../plugin/skills/demo/lib/subtitles.ts';
 
 /** Slides a walkthrough has at most. */
 export const MAX_SLIDES = 8;
-/** How long hearing a sentence back may take: a cold start of the recognition loads its model, about 1 GB. */
+/** How long a player's word on the slide it plays counts: it says so again while it plays. */
+const PLAYING_MS = 3000;
+/** How long hearing a sentence back may take before its words get starts by their length: a cold start of the recognition loads its model, about 1 GB. */
 export const HEAR_MS = 60_000;
 /** Lines a code slide shows at most. */
 export const MAX_CODE_LINES = 30;
@@ -72,10 +74,6 @@ export interface VoicingOptions {
    * second it starts at. Without it, or where it fails, a sentence's words get starts by their length.
    */
   hear?: (wav: string, language: Language) => Promise<[string, number][]>;
-  /** How long hearing a sentence may take before its words get starts by their length: the recognition may be loading. */
-  hearMs?: number;
-  /** How long a player's word on the slide it plays counts: it says so again while it plays. */
-  playingMs?: number;
   log?: (line: string) => void;
 }
 
@@ -174,7 +172,7 @@ export class Voicing {
     const now = Date.now();
     const heard = this.jobs.filter((j) => {
       const p = this.playing.get(j.w.file);
-      return p && now - p.at < (this.o.playingMs ?? 3000) && j.slide >= p.slide;
+      return p && now - p.at < PLAYING_MS && j.slide >= p.slide;
     });
     const from = heard.length ? heard : this.jobs;
     const newest = from.reduce((a, b) => (b.w.started > a.w.started ? b : a)).w;
@@ -207,7 +205,7 @@ export class Voicing {
     let words = estimatedStarts(sentence, seconds);
     if (this.o.hear) {
       try {
-        const heard = await within(this.o.hear(wav, w.language), this.o.hearMs ?? HEAR_MS);
+        const heard = await within(this.o.hear(wav, w.language), HEAR_MS);
         if (heard?.length) words = heardStarts(sentence, heard, seconds);
         else if (!heard) this.o.log?.(`Obeya: hearing a sentence of the walkthrough ${w.file} back took too long; its words start by their length`);
       } catch (e) {

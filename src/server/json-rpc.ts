@@ -3,10 +3,9 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { messageOf } from '../core/text';
+import type { Env } from './path';
 import { startHere, stderrTail, withStderr } from './runtime';
 import { endTree, OWN_GROUP, spawnOptions, startArgv } from './spawn';
-
-type Env = Record<string, string | undefined>;
 
 /** A failure the other side reported for a request, or one an answer to its own request ends in: a JSON-RPC error. */
 export class RpcError extends Error {

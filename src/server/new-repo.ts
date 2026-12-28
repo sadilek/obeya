@@ -6,7 +6,7 @@
 // the owner's account, with the original as the remote `upstream`. What it did can be taken back
 // while the steps after it (the canvas, the move) fail; a fork on GitHub stays.
 
-import { existsSync, mkdirSync, realpathSync, rmdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { BadRequest } from './board';
@@ -43,7 +43,7 @@ export const folderPath = (p: string) => p === '~' || p.startsWith('~/') || (pro
  * Makes the folder at `path` (absolute) a repository: created where it is missing, git set up where
  * it has none. A folder inside another repository is refused, since git there would find that one.
  */
-export function makeRepo(path: string, t: Words): MadeRepo {
+export async function makeRepo(path: string, t: Words): Promise<MadeRepo> {
   const existed = existsSync(path);
   if (existed && !statSync(path).isDirectory()) throw new BadRequest('newRepoPath', t.notFolder(path));
   if (existed) {
@@ -62,21 +62,13 @@ export function makeRepo(path: string, t: Words): MadeRepo {
     created = topCreated(path);
     mkdirSync(path, { recursive: true });
   }
-  const gitignore = `${path}/.gitignore`;
-  const hadIgnore = existsSync(gitignore);
-  const removeCreated = () => removeFolders(path, created);
-  const undo = () => {
-    if (created) return removeCreated();
-    rmSync(`${path}/.git`, { recursive: true, force: true });
-    if (!hadIgnore) rmSync(gitignore, { force: true });
-  };
   try {
-    setUpGit(path);
+    const git = setUpGit(path);
+    return { path, made: true, undo: () => (created ? removeFolders(path, created) : git.undo()) };
   } catch (e) {
-    if (created) removeCreated();
+    if (created) await removeFolders(path, created);
     throw e;
   }
-  return { path, made: true, undo };
 }
 
 /** Refuses a folder that does not exist yet where it would lie inside a repository: the nearest folder above it that exists decides. */
@@ -95,11 +87,11 @@ function topCreated(path: string): string {
 }
 
 /** Removes the folder `path`, then the folders above it up to `created` that Obeya created, as long as nothing else came into them. */
-function removeFolders(path: string, created: string | null) {
-  rmSync(path, { recursive: true, force: true });
-  for (let up = dirname(path); created && up.length >= created.length; up = dirname(up)) {
+async function removeFolders(path: string, created: string) {
+  await rm(path, { recursive: true, force: true });
+  for (let up = dirname(path); up.length >= created.length; up = dirname(up)) {
     try {
-      rmdirSync(up);
+      await rmdir(up);
     } catch {
       break;
     }
@@ -188,23 +180,16 @@ const FORK_READY_MS = 120_000;
  */
 export async function cloneRepo(path: string, source: Source, t: Words, github: GithubForNewRepo, account?: string): Promise<ClonedRepo> {
   const was = await stat(path).catch(() => null);
-  const existed = !!was;
   if (was && !was.isDirectory()) throw new BadRequest('newRepoPath', t.notFolder(path));
   if (was && (await readdir(path)).length) throw new BadRequest('newRepoPath', t.notEmpty(path));
   notInside(path, t);
-  const created = existed ? null : topCreated(path);
+  const created = was ? null : topCreated(path);
   // a project's files are many: removed without the server waiting; an empty folder the owner made stays, empty again.
   // Called once the clone stands, whose folder git made, or found empty, so all in it is the clone's
   const undo = async () => {
+    if (created) return removeFolders(path, created);
     await rm(path, { recursive: true, force: true });
-    if (existed) return mkdir(path);
-    for (let up = dirname(path); created && up.length >= created.length; up = dirname(up)) {
-      try {
-        await rmdir(up);
-      } catch {
-        break;
-      }
-    }
+    await mkdir(path);
   };
   let url = 'url' in source ? source.url : '';
   let env: Record<string, string> = {};

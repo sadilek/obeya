@@ -8,11 +8,13 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chosenConversationLanguage, chosenLanguage, conversationLanguageIn, OWNER_SETTINGS_FILE as SETTINGS_FILE, ownerLanguageIn, ownerSettingsWritten, systemLanguage } from '../../plugin/skills/demo/lib/language.ts';
+import { chosenConversationLanguage, chosenLanguage, OWNER_SETTINGS_FILE as SETTINGS_FILE, ownerSettingsWritten, systemLanguage } from '../../plugin/skills/demo/lib/language.ts';
 import { type Language, LANGUAGES } from '../core/locale';
 import { type CostsView, type LanguageView, type RemoteSetting, type Theme, THEMES, type ThemeView, type UsageMeterView } from '../core/types';
 import { AGENT_DEFAULTS, AGENT_EFFORTS, AGENT_MODELS, AGENT_ROLES, agentDefault, type AgentEffort, type AgentFallback, type AgentRole, type AgentSetting, type AgentsView, type Harness, HARNESS_NAMES, HARNESSES, type HarnessView, modelFits, storedModel } from '../core/agents';
 import { BadRequest } from './board';
+
+export { conversationLanguageIn as conversationLanguage, ownerLanguageIn as ownerLanguage } from '../../plugin/skills/demo/lib/language.ts';
 
 interface Settings {
   /** The interface's: Obeya's own words. */
@@ -65,12 +67,6 @@ export function languageView(home: string, system = systemLanguage()): LanguageV
   const conversationChosen = chosenConversationLanguage(home) ?? null;
   return { file: join(home, SETTINGS_FILE), chosen, system, language, conversationChosen, conversation: conversationChosen ?? language };
 }
-
-/** The interface language that applies: the owner's choice, else the system's. */
-export const ownerLanguage = ownerLanguageIn;
-
-/** The conversation language that applies: the owner's choice, else the interface language. */
-export const conversationLanguage = conversationLanguageIn;
 
 /**
  * Saves the owner's choice of the interface language (`language`) or the conversation language
@@ -270,11 +266,7 @@ export function remoteOf(input: unknown): RemoteSetting | null {
 /** How other devices reach Obeya, as the owner set it; `null`: they do not. */
 export const remoteSetting = (home: string): RemoteSetting | null => read(home).remote ?? null;
 
-/** Saves how other devices reach Obeya (`{ remote }`); `null` turns it off. Other settings in the file stay. */
-export function saveRemote(home: string, input: unknown): RemoteSetting | null {
-  const given = (input as { remote?: unknown } | null)?.remote;
-  const remote = given === null ? null : remoteOf(given);
-  if (given !== null && !remote) throw new BadRequest('invalid', 'remote must be null, { via: "tailscale" } or { via: "address", address }, each with an optional awake: "always"');
+/** Saves how other devices reach Obeya; `null` turns it off. Other settings in the file stay. */
+export function saveRemote(home: string, remote: RemoteSetting | null) {
   save(home, 'remote', remote, `other devices ${remote ? `reach it ${remote.via === 'tailscale' ? 'through Tailscale' : `at ${remote.address}`}` : 'do not reach it'},`);
-  return remote;
 }

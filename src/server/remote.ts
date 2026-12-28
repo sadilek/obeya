@@ -349,8 +349,10 @@ export class Access implements Gate {
   /** Saves the setting (`{ remote }`), makes the network as it says, and returns the section. */
   async save(input: unknown): Promise<AccessView> {
     const given = (input as { remote?: unknown } | null)?.remote;
-    if (given !== null && !remoteOf(given)) throw new BadRequest('invalid', 'remote must be null, { via: "tailscale" } or { via: "address", address }, each with an optional awake: "always"');
-    this.setting = this.home ? saveRemote(this.home, input) : remoteOf(given);
+    const remote = given === null ? null : remoteOf(given);
+    if (given !== null && !remote) throw new BadRequest('invalid', 'remote must be null, { via: "tailscale" } or { via: "address", address }, each with an optional awake: "always"');
+    if (this.home) saveRemote(this.home, remote);
+    this.setting = remote;
     this.problem = undefined;
     if (!this.setting) this.pairing = null;
     await this.apply(true);

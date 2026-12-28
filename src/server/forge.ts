@@ -103,13 +103,13 @@ export interface Forge {
    * in the one it is a fork of (the original); null where there is none. `AdoptedPr` says where it
    * is and whether the owner's account may merge it there.
    */
-  branchPr?(cwd: string, branch: string): Promise<AdoptedPr | null>;
+  branchPr(cwd: string, branch: string): Promise<AdoptedPr | null>;
   /** Whether the account Obeya acts as may merge the pull request at `url` (it may push to its repository); null where the forge cannot tell. */
-  mayMerge?(cwd: string, url: string): Promise<boolean | null>;
+  mayMerge(cwd: string, url: string): Promise<boolean | null>;
   /** The open issues or pull requests of the repository at `cwd`'s origin, newest first. */
-  entries?(cwd: string, kind: EntryKind): Promise<ForgeEntries>;
+  entries(cwd: string, kind: EntryKind): Promise<ForgeEntries>;
   /** One issue or pull request as it stands, its text included; null where it is gone (deleted, moved to another repository). */
-  entry?(cwd: string, kind: EntryKind, url: string): Promise<(ForgeEntry & { open: boolean; body: string }) | null>;
+  entry(cwd: string, kind: EntryKind, url: string): Promise<(ForgeEntry & { open: boolean; body: string }) | null>;
 }
 
 /** An open issue or pull request as the forge lists it (`Forge.entries`). */
@@ -227,22 +227,16 @@ export const routedForge = (github: Forge, forgejo: Forge, origin: (cwd: string)
       const f = await byOrigin(cwd);
       return f?.visibility ? f.visibility(cwd) : null;
     },
-    branchPr: async (cwd, branch) => {
-      const f = await byOrigin(cwd);
-      return f?.branchPr ? f.branchPr(cwd, branch) : null;
-    },
-    mayMerge: async (cwd, url) => {
-      const f = of(url);
-      return f.mayMerge ? f.mayMerge(cwd, url) : null;
-    },
+    branchPr: async (cwd, branch) => (await byOrigin(cwd))?.branchPr(cwd, branch) ?? null,
+    mayMerge: (cwd, url) => of(url).mayMerge(cwd, url),
     entries: async (cwd, kind) => {
       const f = await byOrigin(cwd);
-      if (!f?.entries) throw new Error('no forge at origin');
+      if (!f) throw new Error('no forge at origin');
       return f.entries(cwd, kind);
     },
     entry: async (cwd, kind, url) => {
       const f = await byOrigin(cwd);
-      if (!f?.entry) throw new Error('no forge at origin');
+      if (!f) throw new Error('no forge at origin');
       return f.entry(cwd, kind, url);
     },
   };
