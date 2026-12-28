@@ -13,7 +13,7 @@ import { placeOnScreen, useMenuClose } from './menu';
 import { waitedOn } from './queue';
 import { CardNumber } from './cardNumber';
 import { shortDay, stateLabel, t } from './strings';
-import { ArchiveIcon, PlayIcon, sameBounds, shownState, TalkIcon } from './parts';
+import { ArchiveIcon, placeIn, PlayIcon, sameBounds, shownState, TalkIcon } from './parts';
 
 /** How many of a project's workstreams its button starts: those planned and in no queue. */
 const startableIn = (kids: Item[]) => kids.filter((k) => k.state === 'planned' && !k.queue).length;
@@ -232,7 +232,7 @@ export const ProjectView = memo(
             {kids.map((k) => (
               <button
                 key={k.id}
-                ref={(el) => void (el ? els.set(k.id, el) : els.delete(k.id))}
+                ref={placeIn(els, k.id)}
                 className={needsYou(k) ? 'mark yours' : 'mark'}
                 title={plain(k.title)}
                 aria-label={plain(k.title)}
@@ -351,7 +351,6 @@ export function Sheet({
   const history = loaded && loaded.id === id ? loaded.h : null;
   // its conversation counts as in view once this opening's is there: answers that waited for it are marked then
   const talkLoaded = !!history && loaded!.opening === opening.n;
-  const ref = (key: string) => (el: HTMLElement | null) => void (el ? els.set(key, el) : els.delete(key));
   const [doc, setDoc] = useState<{ id: string; markdown: string } | null>(null);
   const [failed, setFailed] = useState(false);
   // read again whenever the project changes, which includes an edit of its doc
@@ -453,14 +452,14 @@ export function Sheet({
             </div>
           )}
           {history?.origin && (
-            <button className="origin" ref={ref(history.origin.id)} onClick={() => onOpen(history.origin!)}>
+            <button className="origin" ref={placeIn(els, history.origin.id)} onClick={() => onOpen(history.origin!)}>
               <span className="hint">{t.fromIdea}</span>
               <span>{plain(history.origin.title.replace(/^Plan-Doc:\s*/, ''))}</span>
             </button>
           )}
           <ol>
             {inOrder.map((k) => (
-              <li key={k.id} ref={ref(k.id)} className={`s-${k.state}`} onClick={() => onOpen(k)}>
+              <li key={k.id} ref={placeIn(els, k.id)} className={`s-${k.state}`} onClick={() => onOpen(k)}>
                 <span className="dot" />
                 <span className="w">{k.label}</span>
                 <span className="ws">

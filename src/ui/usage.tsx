@@ -9,8 +9,9 @@
 // one upright column, its tightest limit's (src/ui/barFit.ts, styles.css): both faces are drawn, the
 // bar's step picks one.
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PlanUsage, Usage, UsageLimit } from '../core/types';
+import { useNow } from './now';
 import { useKnown } from './stored';
 import { clock, countdown, money, snoozeWhen, t } from './strings';
 import { useMenuClose } from './menu';
@@ -25,16 +26,6 @@ export function elapsed(l: UsageLimit, now: number): number | undefined {
   const left = Date.parse(l.resetsAt) - now;
   if (Number.isNaN(left)) return undefined;
   return Math.min(100, Math.max(0, 100 - (left / length) * 100));
-}
-
-/** The time, anew every half minute, for the marks and countdowns that move with it. */
-function useNow() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 /** A limit as the list names it. */
@@ -84,7 +75,8 @@ function Meter({ limit, now }: { limit: UsageLimit; now: number }) {
 export function UsagePill({ usage }: { usage: Usage }) {
   // open by a click (a tap) until one elsewhere or Escape
   const [open, setOpen] = useState(false);
-  const now = useNow();
+  // anew every half minute, for the marks and countdowns that move with it
+  const now = useNow(30_000);
   const [paceKnown, knowPace] = useKnown(PACE_KNOWN);
   const ref = useRef<HTMLDivElement>(null);
   useMenuClose(open, ref, () => setOpen(false), true);

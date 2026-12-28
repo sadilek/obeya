@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type CanvasConfig, CLONES, type ResolvedCanvas } from '../core/config';
-import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, reconciled, withClones, withoutDeleted } from './configDraft';
+import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, reconciled, withClones } from './configDraft';
 import { memoryStorage } from './testing';
 
 
@@ -83,12 +83,6 @@ describe('withClones', () => {
 describe('deleting a canvas apart from the draft', () => {
   type R = { origin: string | null; canvas: CanvasConfig };
   const row = (name: string, origin: string | null): R => ({ origin, canvas: { name, repos: [{ path: `/r/${name}` }] } });
-
-  test('the other unsaved changes of the draft stay, waiting for Save', () => {
-    // Docs renamed, Wiki added, neither saved: Shop is deleted
-    const rows = [row('Shop', 'shop'), row('Developer docs', 'docs'), row('Wiki', null)];
-    expect(withoutDeleted(rows, 'shop')).toEqual([rows[1]!, rows[2]!]);
-  });
 
   test('a canvas deleted elsewhere leaves the draft; one the draft left out comes back at its place, since Save removes none', () => {
     const saved: CanvasConfig[] = [{ name: 'Shop', repos: [{ path: '/r/Shop' }] }, { name: 'Docs', repos: [{ path: '/r/Docs' }] }];

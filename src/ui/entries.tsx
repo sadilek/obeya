@@ -6,21 +6,19 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { type Bounds } from '../core/layout';
 import { entryProposal } from '../core/entries';
 import type { Entry, EntryAnchor, EntryKind, EntryLine, EntryList, Item, RepoRef } from '../core/types';
+import { useAct } from './act';
 import { api, failText } from './api';
 import { plain } from './markdown';
 import { useLatest } from './latest';
 import { useMenuClose } from './menu';
+import { useNow } from './now';
 import { usePageVisible } from './seen';
 import { INPUT } from './stalls';
 import { ago, t } from './strings';
 
 /** How long ago something was, kept current while it shows. */
 export function Ago({ at }: { at: string }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const h = setInterval(() => tick((n) => n + 1), 60_000);
-    return () => clearInterval(h);
-  }, []);
+  useNow(60_000);
   return <>{ago(at)}</>;
 }
 
@@ -257,27 +255,15 @@ export function useNotesSeen(canvas: string, anchors: EntryAnchor[], inView: Ent
 
 /** On the first card about an issue or pull request: the offer to propose new ones by itself. Either answer ends it on this canvas. */
 export function EntryOffer({ kind, onTurnOn, onDecline }: { kind: EntryKind; onTurnOn: () => Promise<void>; onDecline: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const go = (fn: () => Promise<void>) => async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await fn();
-    } catch (e) {
-      setError(failText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { status: error, busy, act } = useAct();
   return (
     <div className="entry-offer">
       <p>{t.entries.offer[kind]}</p>
       <div className="eo-acts">
-        <button className="btn small" disabled={busy} onClick={go(onTurnOn)}>
+        <button className="btn small" disabled={busy} onClick={() => void act(onTurnOn)}>
           {t.entries.turnOn}
         </button>
-        <button className="link" disabled={busy} onClick={go(onDecline)}>
+        <button className="link" disabled={busy} onClick={() => void act(onDecline)}>
           {t.entries.decline}
         </button>
       </div>

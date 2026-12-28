@@ -7,7 +7,7 @@
 // something within its reach changed, and its contour only when its field or a neighbour's did.
 
 import { contours } from 'd3-contour';
-import { type Bounds, centre, unionBounds } from '../core/layout';
+import { type Bounds, centre, overlaps, unionBounds } from '../core/layout';
 
 type Pt = { x: number; y: number };
 
@@ -502,7 +502,6 @@ function edgeBox(e: Edges, side: NameSide, along: number, w: number, h: number, 
 
 const clear = (b: Bounds, cards: Bounds[], pad: number) =>
   cards.every((c) => b.x + b.w + pad <= c.x || c.x + c.w + pad <= b.x || b.y + b.h + pad <= c.y || c.y + c.h + pad <= b.y);
-const crosses = (a: Bounds, b: Bounds) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 function within(r: [number, number][], x: number, y: number) {
   let odd = false;
@@ -637,7 +636,7 @@ function inside(outline: [number, number][], e: Edges, w: number, h: number, opt
   const others = [...(opts.holes ?? []), ...areas.map(({ r }) => r)];
   const score = (x: number, y: number) => {
     const box = { x: x - w / 2, y: y - h / 2, w, h };
-    return { box, titles: strips.filter((s) => crosses(box, s)).length, dist: len(x - e.cx, y - e.cy), blocked: others.some((r) => reaches(box, r)) };
+    return { box, titles: strips.filter((s) => overlaps(box, s)).length, dist: len(x - e.cx, y - e.cy), blocked: others.some((r) => reaches(box, r)) };
   };
   type Score = ReturnType<typeof score>;
   const better = (a: Score, b: Score) =>

@@ -41,14 +41,11 @@ export function pickedShots(key: string) {
   setDue(key);
 }
 
-/** The owner pasted a screenshot: they know, and the hint goes. */
+/** The owner pasted a screenshot or confirmed the hint: they know, and it goes for good. */
 export function pastedShots() {
   know(PASTE_KNOWN);
   if (due) setDue(null);
 }
-
-/** The owner confirmed the hint: it goes for good. */
-export const confirmPasteHint = pastedShots;
 
 /** Set once the owner pasted text outside a text field: the line under the microphone no longer names the key. */
 export const PASTE_TEXT_KNOWN = 'obeya-paste-text-known';

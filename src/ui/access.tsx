@@ -8,7 +8,7 @@ import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { encode } from 'uqr';
 import type { AccessView, DeviceView, RemoteSetting } from '../core/types';
 import { api } from './api';
-import { useAct } from './act';
+import { useAct, usePoll } from './act';
 import { Field, Head, Seg } from './config';
 import { clock, t, when } from './strings';
 import { Over } from './over';
@@ -25,22 +25,11 @@ function Coded({ text }: { text: string }) {
 /** The view of the section while `on`, looked at again every few seconds: Tailscale logged in meanwhile, a phone paired. */
 function useAccess(on: boolean): [AccessView | null, (v: AccessView) => void] {
   const [view, setView] = useState<AccessView | null>(null);
+  const load = () => api.access().then((v) => v.local && setView(v));
   useEffect(() => {
-    if (!on) return;
-    // an answer that comes once the section closed is dropped: a later opening asks afresh
-    let live = true;
-    const load = () => api.access().then((v) => live && v.local && setView(v));
-    load().catch(console.error);
-    const poll = async () => {
-      await load().catch(console.error);
-      if (live) timer = setTimeout(poll, 2500);
-    };
-    let timer = setTimeout(poll, 2500);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
+    if (on) load().catch(console.error);
   }, [on]);
+  usePoll(on, load, 2500);
   return [view, setView];
 }
 
@@ -145,12 +134,12 @@ function Reach({ view, onView }: { view: AccessView; onView: (v: AccessView) => 
 }
 
 /** A QR code of `text`, dark on white whatever the theme, so every camera reads it. */
-function Qr({ text, size = 220 }: { text: string; size?: number }) {
+function Qr({ text }: { text: string }) {
   const { data, size: n } = encode(text, { ecc: 'M', border: 3 });
   let d = '';
   data.forEach((row, y) => row.forEach((dark, x) => dark && (d += `M${x} ${y}h1v1h-1z`)));
   return (
-    <svg className="acc-qr" width={size} height={size} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" role="img" aria-label={text}>
+    <svg className="acc-qr" width={220} height={220} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" role="img" aria-label={text}>
       <rect width={n} height={n} fill="#fff" />
       <path d={d} fill="#000" />
     </svg>

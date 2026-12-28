@@ -16,5 +16,8 @@ export const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** `s` on one line without Markdown's marks (`*`, `_`, `` ` ``, `#`, `>`). */
 export const plainText = (s: string) => oneLine(s.replace(/[*_`#>]/g, ''));
 
+/** `s` as a regular expression that matches it literally: `RegExp.escape`, for code that also runs in the page, as Safari has it only from 18.2 on. */
+export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** What went wrong, from anything thrown. */
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));

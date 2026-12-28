@@ -22,7 +22,7 @@ export const toWorld = (cam: Cam, sx: number, sy: number) => ({ x: (sx - cam.x) 
 export const wheelPixels = (delta: number, mode: number) => delta * (mode === 1 ? 40 : mode === 2 ? 800 : 1);
 
 /** The most one wheel event zooms by, in pixels of delta: one notch of a mouse wheel is a step of about 15 %. */
-export const WHEEL_STEP = 12;
+const WHEEL_STEP = 12;
 
 /**
  * Zooming with Ctrl or ⌘ and the wheel, about the pointer. A trackpad's pinch comes as many small

@@ -6,9 +6,9 @@ import { useMemo, useState } from 'react';
 import { type DiffRow, foldUnchanged, type TextLine, textDiff } from '../core/diff';
 import { t } from './strings';
 
-export function TextDiff({ before, after, context = 3 }: { before: string[]; after: string[]; context?: number }) {
-  const key = JSON.stringify([before, after, context]);
-  const rows = useMemo(() => foldUnchanged(textDiff(before, after), context), [key]);
+export function TextDiff({ before, after }: { before: string[]; after: string[] }) {
+  const key = JSON.stringify([before, after]);
+  const rows = useMemo(() => foldUnchanged(textDiff(before, after)), [key]);
   // the folds unfolded, for the diff they were unfolded in (an edit makes another one)
   const [open, setOpen] = useState<{ key: string; rows: Set<number> }>({ key, rows: new Set() });
   const unfolded = open.key === key ? open.rows : new Set<number>();

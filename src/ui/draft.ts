@@ -25,7 +25,7 @@ export interface Draft {
   dictation: '' | 'listening' | 'writing';
   /** What the field says about the last dictation: nothing was heard, say. */
   note: string;
-  /** The options picked for each of the questions above the field, and which questions they are (`questionsKey`). */
+  /** The options picked for each of the questions above the field, and which questions they are (`useQuestions`): they count only while the same questions stand. */
   picks?: Picks;
   /** The message the words reply to (`reply.ts`). */
   reply?: Reply;
@@ -51,9 +51,6 @@ export interface Picks {
   of: string;
   picks: string[][];
 }
-
-/** Which questions picks belong to: they count only while the same questions stand. */
-export const questionsKey = (questions: unknown[]) => JSON.stringify(questions);
 
 type Kept = Pick<Draft, 'text' | 'images' | 'picks' | 'reply' | 'files' | 'pasted' | 'findings' | 'comments' | 'pastedAsFile' | 'dictated'>;
 const keptOf = ({ text, images, picks, reply, files, pasted, findings, comments, pastedAsFile, dictated }: Draft): Kept | null => {

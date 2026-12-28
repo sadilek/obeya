@@ -3,12 +3,12 @@
 
 import { createContext, type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Item, Mock, Question, Spot, TalkCard } from '../core/types';
+import type { BackgroundTask, ChangeRoute, CardEvent, Demo, Field, Item, Mock, Question, Spot, TalkCard } from '../core/types';
 import { finished, LOG_PAGE, openQuestions, parseQuestion, pausableNow, started, taskAuthor } from '../core/card';
 import { mockPage } from '../core/frame';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { answerText, toggle } from '../core/answer';
-import { api, type Field, onCardEvent, onCardEventGone, onReconnect, storedFile } from './api';
+import { api, onCardEvent, onCardEventGone, onReconnect, storedFile } from './api';
 import { linkStoredFiles } from './storedFiles';
 import { type Act, Addenda, type Tell } from './cardSheet';
 import { PlayMark, StopMark } from './parts';
@@ -17,7 +17,7 @@ import { Body, Inline } from './markdown';
 import { NamedCards, ReplyBody } from './cardLink';
 import { answerWho, goToMessage, Msg, onSought, Quote, Reading, tellable, useAnswer } from './message';
 import { useReportedHeight } from './frame';
-import { cardDraft, giveBack, questionsKey, updateDraft, useDraft } from './draft';
+import { cardDraft, giveBack, updateDraft, useDraft } from './draft';
 import { eventQuote, type Reply, setReply } from './reply';
 import { RunsOn } from './agentPick';
 import { Spent } from './costs';
@@ -27,6 +27,7 @@ import { imageUrl, Shots } from './shots';
 import { useStickToEnd } from './stickToEnd';
 import { dismissPlace, type Place, seekTo, usePlace, videoOf } from './spot';
 import { cameInView, useSeen } from './seen';
+import { useNow } from './now';
 import { SnoozeLine } from './snooze';
 import { clock as time, errorText, stamp, t } from './strings';
 import { worked as isWorked } from './cardState';
@@ -36,7 +37,7 @@ import { claudeLoginFailed, codexLoginLost, geminiLoginLost } from '../core/logi
 import { AllowWithoutSandbox, CodexLogin, Reauthenticate } from './reauthenticate';
 import { opencodeSandboxMissing } from '../core/agents';
 import { clip } from '../core/text';
-import { DecidedChip, useUnsentComments, useUnsentDecisions } from './review';
+import { DecidedChip, useUnsent } from './review';
 
 /** The conversation starts with the card's task, above the line that its agent started. */
 const taskSeeded = (item: Item) => (isWorked(item) || !!item.prototypeEnd) && item.brief === undefined && item.source !== 'plan' && (!!item.body.trim() || !!item.images?.length);
@@ -296,14 +297,7 @@ const QuestionCard = createContext(false);
 
 /** How long the agent's turn has gone on, the time running while it works and standing still while it is paused or held. */
 function TurnTime({ time }: { time?: Item['turnTime'] }) {
-  const [now, setNow] = useState(Date.now);
-  const runs = !!time?.since;
-  useEffect(() => {
-    if (!runs) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [runs]);
+  const now = useNow(1000, !!time?.since);
   if (!time) return null;
   const ms = time.ms + (time.since ? Math.max(0, now - Date.parse(time.since)) : 0);
   return <span className="t turn-time">{t.talk.turnFor(Math.floor(ms / 1000))}</span>;
@@ -583,14 +577,7 @@ function Steps({ steps }: { steps: CardEvent[] }) {
 
 /** The agent's background work that runs (a test run, a render, a watcher), each on one line with how long it has run, the time going on. */
 function Background({ tasks }: { tasks?: BackgroundTask[] }) {
-  const [now, setNow] = useState(Date.now);
-  const runs = !!tasks?.length;
-  useEffect(() => {
-    if (!runs) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [runs]);
+  const now = useNow(1000, !!tasks?.length);
   if (!tasks?.length) return null;
   return (
     <div className="background-work">
@@ -719,10 +706,8 @@ export function Talk({ item, past, field }: { item: Item; past?: boolean; field?
   const at = field && !field.listener && !options ? place : null;
   // a review card's field, where its agent hears the words: the owner's decisions on its findings, and comments on them, go with them
   const review = !!item.contribution && !!field && !field.listener && !finished(item.state);
-  const unsent = useUnsentDecisions(item);
-  const unsaid = useUnsentComments(item);
-  const decided = review ? unsent : {};
-  const comments = review ? unsaid : {};
+  const unsent = useUnsent(item);
+  const { decided, comments } = review ? unsent : { decided: {}, comments: {} };
   const deciding = Object.keys(decided).length > 0 || Object.keys(comments).length > 0;
   const send = async (words: string, images?: string[], to?: Reply['to'], spoken?: boolean) => {
     const replyTo = typeof to === 'number' ? to : undefined;
@@ -823,7 +808,7 @@ export function useOpenQuestions(item: Item, past = false) {
 export function useQuestions(draft: string, open: Question[], exchanges?: number[]) {
   const json = JSON.stringify(open);
   const questions = useMemo(() => JSON.parse(json) as Question[], [json]);
-  const key = (exchanges ? exchanges.join(',') + ':' : '') + questionsKey(questions);
+  const key = (exchanges ? exchanges.join(',') + ':' : '') + json;
   const saved = useDraft(draft).picks;
   const picks = saved?.of === key ? saved.picks : [];
   const choose = (i: number, o: string) =>

@@ -15,7 +15,7 @@ import { clock as time, t } from './strings';
  * agent's own changes wait for the approval (`held`), first what goes onto the PR with it: how many
  * commits, the text posted with them, and the findings it asks the contributor for.
  */
-export function PrBox({ pr, held, author, card, rollbackOf }: { pr: PullRequest; held?: HeldChanges; author?: string; card?: string; rollbackOf?: number }) {
+export function PrBox({ pr, held, rollbackOf }: { pr: PullRequest; held?: { changes: HeldChanges; author: string; card: string }; rollbackOf?: number }) {
   // a conflict says so on its own line
   const waits = pr.ready ? [] : (pr.waits ?? []).filter((w) => w !== 'conflict' || !pr.conflict);
   return (
@@ -28,16 +28,10 @@ export function PrBox({ pr, held, author, card, rollbackOf }: { pr: PullRequest;
       {held && (
         <div className="pr-held">
           <h5>
-            {t.review.heldHead(pr.number)} · {t.review.heldCommits(held.commits)}
+            {t.review.heldHead(pr.number)} · {t.review.heldCommits(held.changes.commits)}
           </h5>
-          {card ? (
-            <HeldText card={card} body={held.body} />
-          ) : (
-            <div className="pr-held-text">
-              <Body md={held.body} />
-            </div>
-          )}
-          {held.asks.length > 0 && author && <div className="pr-held-asks">{t.review.heldAsks(held.asks, author)}</div>}
+          <HeldText card={held.card} body={held.changes.body} />
+          {held.changes.asks.length > 0 && <div className="pr-held-asks">{t.review.heldAsks(held.changes.asks, held.author)}</div>}
         </div>
       )}
       {pr.into && <div className="q-text">{pr.into.conflict ? t.pr.intoConflict(pr.into.branch) : pr.into.blocked ? t.pr.intoBlocked(pr.into.branch, pr.into.blocked) : t.pr.into(pr.into.branch)}</div>}

@@ -205,7 +205,7 @@ function Splash({ offline }: { offline: boolean }) {
 }
 
 function Live({ canvases: loaded, start, seen }: { canvases: CanvasInfo[]; start?: Partial<CanvasFeed>; seen: { current: CanvasFeed | null } }) {
-  const feed = useCanvas(undefined, start);
+  const feed = useCanvas(start);
   seen.current = feed;
   const { snapshot, online, restart, update, source, usage, waiting, oldBun, canvases } = feed;
   if (!snapshot) return <Splash offline={!online} />;
@@ -386,6 +386,11 @@ function Canvas({
   // closing it asks first where a draft is not saved (`ConfigDialog`)
   const closeConfig = useRef(() => setCOn(false));
   const toggleConfig = () => (cOnRef.current ? closeConfig.current() : setCOn(true));
+  /** Opens the configuration at what `show` names: a section, a repository's setting. */
+  const openConfigAt = (show: () => void) => {
+    show();
+    setCOn(true);
+  };
   // asking Obeya about the configuration: its conversation in place of the dialog, ready to type into
   const talkFromConfig = () => {
     setCOn(false);
@@ -476,8 +481,7 @@ function Canvas({
       return open(i);
     }
     shut('search');
-    const p = i.parent ? byId(i.parent) : undefined;
-    return open(p?.collapsed ? p : i);
+    return open(standsFor(i));
   }
 
   /** Unfolds the card `i`; `quick` without the flight and the unfold, as after a reload. */
@@ -625,8 +629,7 @@ function Canvas({
     const i = byId(card);
     if (!i || (f?.type === 'card' && f.id === card)) return;
     if (f?.type === 'card') await closeCard({ keepUntitled: true, onward: true });
-    const p = i.parent ? byId(i.parent) : undefined;
-    await open(p?.collapsed ? p : i);
+    await open(standsFor(i));
   }
 
   /** Opens the proposal of an entry picked from its note's list, once the canvas has it. */
@@ -969,7 +972,6 @@ function Canvas({
   const conversingRef = useLatest(conversing);
   const toggleConverse = () => {
     if (!conversingRef.current) {
-      knowConverse();
       setConversing(true);
     } else if (converseRef.current.view?.over) {
       converseRef.current.retry();
@@ -1143,6 +1145,8 @@ function Canvas({
     const el = (e.target as Element).closest<HTMLElement>('.item');
     const note = (e.target as Element).closest<HTMLElement>('.plan-dir');
     const entryNote = (e.target as Element).closest<HTMLElement>('.entry-note');
+    // what every drag keeps of its press
+    const press = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab: toWorld(camRef.current, e.clientX, e.clientY), moved: false, frame: 0, last: 0 };
     if (note) {
       // it moves by its top left as it stands now: one above the projects stands on its bottom
       const repo = note.dataset.repo!;
@@ -1150,8 +1154,7 @@ function Canvas({
       const start = toWorld(camRef.current, r.left, r.top);
       const b = notes[planDirs!.findIndex((d) => d.repo === repo)]!;
       const content = unionBounds(placed.map((p) => p.b)) ?? b;
-      const grab = toWorld(camRef.current, e.clientX, e.clientY);
-      dragRef.current = { id: `note:${repo}`, note: repo, with: [], shift: false, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab, start, limit: dragLimit(content, b), moved: false, frame: 0, last: 0 };
+      dragRef.current = { id: `note:${repo}`, note: repo, with: [], shift: false, start, limit: dragLimit(content, b), ...press };
     } else if (entryNote) {
       // the proposals under it go along
       const kind = entryNote.dataset.kind as EntryKind;
@@ -1160,8 +1163,7 @@ function Canvas({
       const moving = new Set(along.map((w) => w.id));
       const b = unionBounds([entryNoteBox(a), ...along.map((w) => bounds(byId(w.id)!))])!;
       const content = unionBounds(placed.filter((p) => !moving.has(p.item.id)).map((p) => p.b)) ?? b;
-      const grab = toWorld(camRef.current, e.clientX, e.clientY);
-      dragRef.current = { id: `entries:${kind}`, entries: kind, with: along, shift: false, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab, start: { x: a.x, y: a.y }, limit: dragLimit(content, b), moved: false, frame: 0, last: 0 };
+      dragRef.current = { id: `entries:${kind}`, entries: kind, with: along, shift: false, start: { x: a.x, y: a.y }, limit: dragLimit(content, b), ...press };
     } else if (el && (!el.classList.contains('project') || (e.target as Element).closest('.head'))) {
       const i = byId(el.dataset.id!);
       if (!i) return;
@@ -1175,10 +1177,9 @@ function Canvas({
       const rest = onCanvas(itemsRef.current).filter((x) => !moving.has(x.id));
       const b = unionBounds([...moving].map((id) => bounds(byId(id)!)))!;
       const content = unionBounds(rest.map((x) => boundsOf(x, rest))) ?? b;
-      const grab = toWorld(camRef.current, e.clientX, e.clientY);
       // Shift + press would otherwise extend the page's text selection up to the pointer
       if (e.shiftKey) e.preventDefault();
-      dragRef.current = { id: i.id, with: along, shift: e.shiftKey, x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, grab, start: { x: i.x, y: i.y }, limit: dragLimit(content, b), moved: false, frame: 0, last: 0 };
+      dragRef.current = { id: i.id, with: along, shift: e.shiftKey, start: { x: i.x, y: i.y }, limit: dragLimit(content, b), ...press };
     } else if (e.shiftKey) {
       // Shift + press would otherwise extend the page's text selection up to the pointer
       e.preventDefault();
@@ -1611,10 +1612,7 @@ function Canvas({
                   const i = byId(id);
                   if (i) open(i).catch(console.error);
                 }}
-                onChange={() => {
-                  showCanvasesSection();
-                  setCOn(true);
-                }}
+                onChange={() => openConfigAt(showCanvasesSection)}
                 onHide={() => hideNote(d)}
               />
             ))}
@@ -1771,14 +1769,8 @@ function Canvas({
                   parent={openItem.parent ? itemOrArchived(openItem.parent) : undefined}
                   from={openItem.from ? itemOrArchived(openItem.from) : undefined}
                   onReadPlan={(project, mark) => readPlan(project, { mark })}
-                  onClones={(repo, field) => {
-                    showRepoClones({ canvas: snapshot.canvas.id, repo, field });
-                    setCOn(true);
-                  }}
-                  onDemoSites={() => {
-                    showDemosSection();
-                    setCOn(true);
-                  }}
+                  onClones={(repo, field) => openConfigAt(() => showRepoClones({ canvas: snapshot.canvas.id, repo, field }))}
+                  onDemoSites={() => openConfigAt(showDemosSection)}
                   onEdit={onEdit}
                   offer={offerOn(openItem)}
                   flush={flushEdit}
@@ -1810,15 +1802,11 @@ function Canvas({
             onClose={() => setPhoneOn(false)}
             onSection={() => {
               setPhoneOn(false);
-              showDevicesSection();
-              setCOn(true);
+              openConfigAt(showDevicesSection);
             }}
           />
         )}
-        <CoordinatorSheet on={kOn} canvas={snapshot.canvas.id} items={items} preferences={snapshot.preferences} settings={snapshot.settingProposals ?? []} repos={snapshot.canvas.repos} talk={snapshot.talk} reshare={snapshot.reshare} onOpen={(i) => void openFresh(i)} onTell={(text, images, replyTo, draft, spoken) => tellTyped(text, images, null, { replyTo, draft, spoken })} onConfig={(repo, setting) => {
-            showRepoClones({ canvas: snapshot.canvas.id, repo, field: 'settings', setting });
-            setCOn(true);
-          }} />
+        <CoordinatorSheet on={kOn} canvas={snapshot.canvas.id} items={items} preferences={snapshot.preferences} settings={snapshot.settingProposals ?? []} repos={snapshot.canvas.repos} talk={snapshot.talk} reshare={snapshot.reshare} onOpen={(i) => void openFresh(i)} onTell={(text, images, replyTo, draft, spoken) => tellTyped(text, images, null, { replyTo, draft, spoken })} onConfig={(repo, setting) => openConfigAt(() => showRepoClones({ canvas: snapshot.canvas.id, repo, field: 'settings', setting }))} />
         <PushToTalk
           phase={ptt.phase}
           level={ptt.level}
@@ -1866,10 +1854,7 @@ function Canvas({
             view={converse.view}
             onRetry={converse.retry}
             onOff={converse.off}
-            onSetUp={() => {
-              showVoiceSection();
-              setCOn(true);
-            }}
+            onSetUp={() => openConfigAt(showVoiceSection)}
           />
         </div>
       </div>

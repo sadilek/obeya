@@ -84,14 +84,15 @@ function zoomArea(el: HTMLElement, box: (w: number, h: number) => Box): Box {
  * `backdrop` greys the page behind it. `box`: where it stands zoomed in an area `w`×`h` (zoomArea);
  * `playing`: whether it plays, for which one Z takes.
  */
-export function useZoom<T extends HTMLElement = HTMLDivElement>(o: { box: (w: number, h: number) => Box; playing: () => boolean }) {
+export function useZoom(o: { box: (w: number, h: number) => Box; playing: () => boolean }) {
   const player = useRef<HTMLDivElement>(null);
-  const screen = useRef<T>(null);
+  const screen = useRef<HTMLElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ from: Box; to: Box; closing?: boolean } | null>(null);
   const [keyKnown, knowKey] = useKnown(ZOOM_KEY_KNOWN);
   const boxRef = useLatest(box);
   const opts = useLatest(o);
+  // it and `refit` read only refs, so the effects below keep the ones of their own render
   const toggle = () => {
     const cur = boxRef.current;
     const el = screen.current;
@@ -107,13 +108,12 @@ export function useZoom<T extends HTMLElement = HTMLDivElement>(o: { box: (w: nu
     setBox({ ...cur, closing: true });
     el.animate([{ transform: 'none' }, { transform: onto(back, cur.to) }], { duration: ZOOM_MS, easing: ZOOM_EASE, fill: 'forwards' }).onfinish = () => setBox(null);
   };
-  const toggleRef = useLatest(toggle);
   useEffect(() => {
     const z: Zoomable = {
       el: () => screen.current,
       zoomed: () => !!boxRef.current && !boxRef.current.closing,
       playing: () => opts.current.playing(),
-      toggle: () => toggleRef.current(),
+      toggle,
       keyed: knowKey,
     };
     zoomables.add(z);
@@ -133,17 +133,15 @@ export function useZoom<T extends HTMLElement = HTMLDivElement>(o: { box: (w: nu
     const cur = boxRef.current;
     if (cur && !cur.closing && screen.current) setBox({ ...cur, to: zoomArea(screen.current, opts.current.box) });
   };
-  const refitRef = useLatest(refit);
   // a resized window resizes the zoomed one; a wheel over it does not scroll what is behind
   useEffect(() => {
     if (!zoomed) return;
-    const resize = () => refitRef.current();
     const still = (e: Event) => e.preventDefault();
     const els = [screen.current, backdrop.current];
-    addEventListener('resize', resize);
+    addEventListener('resize', refit);
     els.forEach((el) => el?.addEventListener('wheel', still, { passive: false }));
     return () => {
-      removeEventListener('resize', resize);
+      removeEventListener('resize', refit);
       els.forEach((el) => el?.removeEventListener('wheel', still));
     };
   }, [zoomed]);

@@ -123,7 +123,7 @@ const projectOf = (i: Item, items: Item[], beside?: Item) => (i.parent && i.pare
  * it reads as that project's, the project left out on a card of the same project (`beside`); any
  * other card by its title.
  */
-export function queueName(i: Item, items: Item[], beside?: Item): string {
+function queueName(i: Item, items: Item[], beside?: Item): string {
   const project = projectOf(i, items, beside);
   return project ? `${plain(project.title)} · ${ownName(i)}` : ownName(i);
 }
@@ -135,7 +135,7 @@ const nameOf = (items: Item[], beside?: Item) => (id: string) => {
 };
 
 /** What a waiting card's line says it waits for: each card by `name`, and whether it has not been started. */
-export function waitedOn(ids: string[], items: Item[], name: (id: string) => string = nameOf(items)) {
+export function waitedOn(ids: string[], items: Item[], name: (id: string) => string) {
   return ids.map((id) => {
     const i = items.find((x) => x.id === id);
     return { title: name(id), notStarted: !!i && notStarted(i) };
@@ -152,7 +152,7 @@ export const forcedText = (q: Item['queue']) =>
   q && 'checking' in q ? t.queue.forcedUnchecked : q && 'behind' in q && q.behind.every((id) => q.manualWait?.includes(id)) ? t.queue.forcedDrawn : t.queue.forced;
 
 /** What a card waits for and why: the waits Obeya inferred with their reason, then those the owner's arrows hold it for. */
-export function waitText(q: Behind, items: Item[], name?: (id: string) => string): string {
+export function waitText(q: Behind, items: Item[], name: (id: string) => string): string {
   const drawn = q.behind.filter((id) => q.manualWait?.includes(id));
   const inferred = q.behind.filter((id) => !drawn.includes(id));
   if (!inferred.length) return `${t.queue.behind(waitedOn(drawn, items, name))} ${t.queue.drawn}`;

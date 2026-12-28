@@ -167,7 +167,7 @@ export function DepLinks({
   waits,
   lit,
   steps,
-  loops = [],
+  loops,
   standsFor,
   s,
   children,
@@ -176,10 +176,10 @@ export function DepLinks({
   waits: [string, string][];
   lit: [string, string][];
   steps?: Map<string, number>;
-  loops?: [string, string][];
+  loops: [string, string][];
   standsFor: (id: string) => string;
   s: number;
-  children?: (shift: (from: string, to: string) => Shift | undefined) => ReactNode;
+  children: (shift: (from: string, to: string) => Shift | undefined) => ReactNode;
 }) {
   const byId = new Map(placed.map((p) => [p.item.id, p.b]));
   // each wait once between the cards that show it, none from a project to its own workstream; the
@@ -226,7 +226,7 @@ export function DepLinks({
       {lines.map(({ k, cls, i, a, b, shift, opacity }) => (
         <path key={`${cls} ${k}`} className={cls} d={linkPath(a, b, head, shift)} strokeWidth={depWidth(s)} markerEnd={`url(#${cls}-arrow)`} style={{ stroke: `url(#dep-fade-${i})`, ...(opacity < 1 && { opacity }) }} />
       ))}
-      {children?.((from, to) => shifts.get(`${standsFor(from)} ${standsFor(to)}`))}
+      {children((from, to) => shifts.get(`${standsFor(from)} ${standsFor(to)}`))}
     </svg>
   );
 }

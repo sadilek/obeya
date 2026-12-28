@@ -2,6 +2,7 @@
 
 import { type Language, LANGUAGES } from './locale';
 import { MESSAGES, type Messages } from './messages';
+import { escapeRegExp } from './text';
 import type { Awaited, AwaitedState, CanvasSnapshot, CardEvent, CardState, Demo, EntryAnchor, Item, Question, Talk } from './types';
 
 /** How many lines of a card's log a page of it brings: the latest when the conversation opens, earlier ones as the owner scrolls back. */
@@ -145,12 +146,11 @@ export const ANY = '\0' as never;
  * in the language it was written in.
  */
 export function lineOf(...picks: ((m: Messages) => string)[]): (text: string) => boolean {
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = (says: string) => {
     const parts = says.split(ANY);
     while (parts.length > 1 && !parts.at(-1)!.trim()) parts.pop();
     parts.push(parts.pop()!.trimEnd());
-    return new RegExp(`^${parts.map(escape).join('.*?')}`, 's');
+    return new RegExp(`^${parts.map(escapeRegExp).join('.*?')}`, 's');
   };
   const patterns = [...new Set(LANGUAGES.flatMap((l) => picks.map((pick) => pick(MESSAGES[l]))))].map(pattern);
   return (text) => patterns.some((p) => p.test(text));

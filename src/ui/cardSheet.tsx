@@ -2,9 +2,9 @@
 // boxes and buttons several kinds of card have.
 
 import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import type { CardAction, CardPatch, ClonePool, Item, RepoRef } from '../core/types';
+import type { CardAction, CardPatch, ClonePool, Field, Item, RepoRef } from '../core/types';
 import { archiveRefusal, finishingUp, snoozable, stoppable } from '../core/card';
-import { api, type Field } from './api';
+import { api } from './api';
 import { CreatedCardLink, Naming } from './cardLink';
 import { CardIdRoom } from './cardNumber';
 import { Body, Inline, plain } from './markdown';

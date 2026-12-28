@@ -5,10 +5,10 @@
 
 import { useRef, useState } from 'react';
 import type { Place } from '../core/layout';
-import type { Item, Notice, TalkRef } from '../core/types';
+import type { Field, Item, Notice, TalkRef } from '../core/types';
 import { agentListens } from '../core/card';
 import { Aside } from './aside';
-import { api, ApiError, type Field, type Heard, type Where, failText } from './api';
+import { api, ApiError, type Heard, type Where, failText } from './api';
 import { clip } from '../core/text';
 import { cardDraft, putBack } from './draft';
 import { excerpt, plain } from './markdown';
@@ -83,7 +83,7 @@ export function useAck(aside = false) {
  * A notice as the line above the microphone shows it: an answer looked up comes in Markdown, the
  * line shows it plain, on one line and cut short; the sheet or the card has it in full.
  */
-export const noticeLine = (text: string) => clip(excerpt(text), 300);
+const noticeLine = (text: string) => clip(excerpt(text), 300);
 
 /** A notice above the microphone, naming the card `i` it is about. */
 export function showNotice(told: ReturnType<typeof useTold>, i: Item | undefined, n: Notice) {
@@ -159,7 +159,7 @@ export function tellers(byId: (id: string) => Item | undefined, told: ReturnType
       );
     }
   };
-  return { listening, tellAbout, tellTyped };
+  return { tellAbout, tellTyped };
 }
 
 /** Whom the microphone speaks to: the open card (its agent, where one listens), the open project, or the Coordinator. */

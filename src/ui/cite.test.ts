@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { citable, spot } from './cite';
+import { spot } from './cite';
 import { citeAt } from './draft';
+import { oneLine } from '../core/text';
 
 const q = '„so“ - ';
 const put = (text: string, caret: number) => {
@@ -25,7 +26,7 @@ test('from the middle of the text, the quote becomes the line after the cursor\'
 });
 
 test('the marked text is quoted on one line, without the spaces around it', () => {
-  expect(citable('  erster Satz.\n\n  zweiter   Satz ')).toBe('erster Satz. zweiter Satz');
+  expect(oneLine('  erster Satz.\n\n  zweiter   Satz ')).toBe('erster Satz. zweiter Satz');
 });
 
 test('the button stands beside the marking, inside the part of the window it is seen in', () => {

@@ -32,8 +32,11 @@ const firstLine = (md: string) =>
  */
 export const shownState = (i: Item) => (i.snoozed ? 'muted' : i.kind === 'question' ? 'question' : answering(i) ? 'working' : i.state);
 
+/** A card's or row's ref that keeps its element in `els` under `id`, for a card to unfold from and fold back into. */
+export const placeIn = (els: Map<string, HTMLElement>, id: string) => (el: HTMLElement | null) => void (el ? els.set(id, el) : els.delete(id));
+
 /** A card's pull requests still open as far as Obeya knows: its own and those in other repositories. */
-export const openPrs = (item: Item): PullRequest[] => [...(item.pr ? [item.pr] : []), ...(item.morePrs ?? [])].filter((p) => !p.merged && !p.closed);
+const openPrs = (item: Item): PullRequest[] => [...(item.pr ? [item.pr] : []), ...(item.morePrs ?? [])].filter((p) => !p.merged && !p.closed);
 
 /** A pull request's line on the canvas: its checks, a conflict, whether it is ready, and else what it waits for first. */
 const prShort = (p: PullRequest) => {
@@ -274,7 +277,7 @@ export const CardView = memo(
       <div
         className={cls}
         data-id={item.id}
-        ref={(el) => void (el ? els.set(item.id, el) : els.delete(item.id))}
+        ref={placeIn(els, item.id)}
         style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 2 }}
         onPointerEnter={() => onHover(item.id)}
         onPointerLeave={() => onHover(null)}

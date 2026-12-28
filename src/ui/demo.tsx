@@ -15,7 +15,7 @@ import { useReportedHeight } from './frame';
 import { useFullscreen } from './fullscreen';
 import { captionPages, cueWords, pageOf, spokenWord } from '../core/caption-pages';
 import { CAPTIONS_CHANGED, PLAYER_ICONS, PLAYER_KEYS, type PlayerWords, SEEK_KEYS_KNOWN, videoPlayer } from '../core/video-player';
-import { zoomedBox } from './walkthrough';
+import { ZoomButton, zoomedBox } from './walkthrough';
 import { plainKey, useZoom } from './zoom';
 import { showsVersions, watch } from './spot';
 import { stamp, t, uiLanguage } from './strings';
@@ -225,7 +225,7 @@ function DemoPlayer({
     if (column && (top < column.top || top > column.bottom - 80)) v.closest('.demo-view')?.querySelector('.demo-versions')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     return () => v.removeEventListener('loadedmetadata', go);
   }, [mark]);
-  const zoom = useZoom<HTMLElement>({
+  const zoom = useZoom({
     // the picture as large as fits with the caption, while it shows, and the controls under it
     box: (w, h) => {
       const v = video.current;
@@ -340,24 +340,7 @@ function DemoPlayer({
                   </svg>
                 </button>
               )}
-              <button
-                className="btn small wt-key wt-zoom"
-                title={zoom.keyKnown ? (zoom.box ? t.demo.unzoom : t.demo.zoom) : undefined}
-                aria-label={zoom.box ? t.demo.unzoom : t.demo.zoom}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={zoom.toggle}
-              >
-                {/* the key beside the magnifier until the owner first zoomed with it */}
-                {!zoom.keyKnown && (
-                  <span className="zoom-hint">
-                    {zoom.box ? t.demo.unzoomHint : t.demo.zoomHint} <kbd>Z</kbd>
-                  </span>
-                )}
-                <svg viewBox="0 0 24 24">
-                  <circle cx="10.5" cy="10.5" r="6.5" />
-                  <path d={zoom.box ? 'M7.5 10.5h6M15.5 15.5L21 21' : 'M7.5 10.5h6M10.5 7.5v6M15.5 15.5L21 21'} />
-                </svg>
-              </button>
+              <ZoomButton zoom={zoom} />
             </>,
             slot,
           )}

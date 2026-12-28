@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, failText } from './api';
+import { useAct } from './act';
+import { api } from './api';
 import { useAsked } from './asked';
 import { phoneView } from './phone';
 import { t } from './strings';
@@ -17,38 +18,23 @@ export const onThisMachine = () => (local ??= api.access().then((v) => v.local, 
  * phone view and another device get no button, only where to go.
  */
 export function Reauthenticate({ start = false, token = false, gemini }: { start?: boolean; token?: boolean; gemini?: { host: string | null } }) {
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const { status, setStatus, busy, act } = useAct();
   const [command, setCommand] = useState('');
   const [pasted, setPasted] = useState('');
   const [saved, setSaved] = useState(false);
   const here = useAsked(!phoneView() && onThisMachine, !phoneView());
-  const login = async () => {
-    setBusy(true);
-    setStatus('');
-    try {
+  const login = () =>
+    act(async () => {
       const { opened, command } = await api.setupLogin('needed', gemini ? 'geminiLogin' : 'claudeLogin', token, gemini?.host);
       setCommand(command);
       setStatus(opened ? t.setup.terminalOpen : t.setup.noTerminal);
-    } catch (e) {
-      setStatus(failText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    setBusy(true);
-    try {
+    });
+  const save = () =>
+    act(async () => {
       await api.setupToken(pasted.trim());
       setPasted('');
       setSaved(true);
-      setStatus('');
-    } catch (e) {
-      setStatus(failText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   if (!here) return <div className="reauthenticate"><div className="hint">{t.setup.atComputer(token)}</div></div>;
   if (saved) return <div className="reauthenticate"><div className="hint" role="status">{t.setup.tokenSaved(start)}</div></div>;
   return (
@@ -78,8 +64,7 @@ export function Reauthenticate({ start = false, token = false, gemini }: { start
  * button, only where to go.
  */
 export function CodexLogin({ host, start = false }: { host: string | null; start?: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const { status, setStatus, busy, act } = useAct();
   const [page, setPage] = useState('');
   const [done, setDone] = useState(false);
   const here = useAsked(!phoneView() && onThisMachine, !phoneView());
@@ -105,21 +90,15 @@ export function CodexLogin({ host, start = false }: { host: string | null; start
     return () => void (live = false);
   }, [following]);
   const login = async () => {
-    setBusy(true);
-    setStatus('');
     // opened in the click, which the browser allows, and pointed at the page once Codex names it
     const tab = window.open('', '_blank');
-    try {
+    const started = await act(async () => {
       const { id, url } = await api.codexLogin(host);
       if (tab) tab.location.href = url;
       setPage(url);
       setFollowing(id);
-    } catch (e) {
-      tab?.close();
-      setStatus(failText(e));
-    } finally {
-      setBusy(false);
-    }
+    });
+    if (!started) tab?.close();
   };
   if (!here) return <div className="reauthenticate"><div className="hint">{t.setup.codexAtComputer}</div></div>;
   if (done) return <div className="reauthenticate"><div className="hint" role="status">{t.setup.codexLoggedIn(start)}</div></div>;
@@ -138,8 +117,7 @@ export function CodexLogin({ host, start = false }: { host: string | null; start
  * under Agents and models, which takes effect at once and is taken back there.
  */
 export function AllowWithoutSandbox({ host, start = false }: { host: string | null; start?: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const { status, busy, act } = useAct();
   const [done, setDone] = useState(false);
   // allowed meanwhile (on another failure, in the Configuration): the line is history, and offers nothing
   const [allowed, setAllowed] = useState<boolean | null>(null);
@@ -148,18 +126,11 @@ export function AllowWithoutSandbox({ host, start = false }: { host: string | nu
     api.agents().then((v) => live && setAllowed(v.withoutSandbox.includes(host)), () => live && setAllowed(false));
     return () => void (live = false);
   }, [host]);
-  const allow = async () => {
-    setBusy(true);
-    setStatus('');
-    try {
+  const allow = () =>
+    act(async () => {
       await api.allowWithoutSandbox(host, true);
       setDone(true);
-    } catch (e) {
-      setStatus(failText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   if (done) return <div className="reauthenticate"><div className="hint" role="status">{t.setup.allowedWithoutSandbox(start)}</div></div>;
   if (allowed !== false) return null;
   return (

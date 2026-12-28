@@ -3,7 +3,7 @@
 // that assign a group.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type Bounds, centre, shapeOf } from '../core/layout';
+import { type Bounds, centre, overlaps, shapeOf } from '../core/layout';
 import type { Group, Item } from '../core/types';
 import { titleFrom } from '../core/card';
 import { plain } from './markdown';
@@ -257,7 +257,6 @@ const ringId = (r: object | undefined) => {
   if (n === undefined) ringIds.set(r, (n = ++ringCount));
   return n;
 };
-const near = (b: Bounds, r: Bounds) => b.x < r.x + r.w && r.x < b.x + b.w && b.y < r.y + r.h && r.y < b.y + b.h;
 const sig = (bs: Bounds[]) => bs.map((b) => `${b.x},${b.y},${b.w},${b.h}`).join(';');
 
 /**
@@ -281,10 +280,10 @@ export function placeAll({ shapes, cards, strips }: Ground, look: Look, step: nu
     const ob = ringBounds(x.outline);
     const reach = w + 2 * h;
     const region = { x: ob.x - reach, y: ob.y - reach, w: ob.w + 2 * reach, h: ob.h + 2 * reach };
-    const localCards = cards.filter((c) => near(c, region));
-    const localStrips = look === 'far' ? strips.filter((c) => near(c, ob)) : undefined;
-    const names = placed.filter((c) => near(c, region));
-    const theirs = others.filter((o) => o.g !== g.id && near(o.b, region));
+    const localCards = cards.filter((c) => overlaps(c, region));
+    const localStrips = look === 'far' ? strips.filter((c) => overlaps(c, ob)) : undefined;
+    const names = placed.filter((c) => overlaps(c, region));
+    const theirs = others.filter((o) => o.g !== g.id && overlaps(o.b, region));
     const key = [step, w.toFixed(1), ringId(x.outline), ringId(x.holes), sig(localCards), sig(localStrips ?? []), sig(names), theirs.map((o) => ringId(o.ring)).join(',')].join('|');
     const id = `${g.id}:${look}`;
     const known = memo?.get(id);

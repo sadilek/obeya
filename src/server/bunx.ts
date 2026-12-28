@@ -68,8 +68,6 @@ function bunxRoots(env: Env, platform: NodeJS.Platform): { root: string; copy: s
   return [installCache(env), temp].map((root) => ({ root, copy: `\\.bunx-${uid}/(?:@${part}/)?${part}`, sep: '/' }));
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** Whether `path` is the directory `root`'s parts lead to, with no link anywhere on the way (the root's own aside). */
 async function within(root: string, parts: string[], platform: NodeJS.Platform): Promise<boolean> {
   const real = await realpath(join(root, ...parts)).catch(() => null);
@@ -93,7 +91,7 @@ export async function brokenBunxDir(output: string, env: Env, platform: NodeJS.P
     for (const r of roots) {
       const base = r.replace(/[\\/]+$/, '');
       // a root printed with either separator on Windows, in any case
-      const at = platform === 'win32' ? base.split(/[\\/]/).map(escape).join(sep) : escape(base);
+      const at = platform === 'win32' ? base.split(/[\\/]/).map(RegExp.escape).join(sep) : RegExp.escape(base);
       const re = new RegExp(`${at}${sep}(${copy})(?=${sep}+node_modules${sep})`, platform === 'win32' ? 'gi' : 'g');
       for (const m of text.matchAll(re)) {
         const parts = m[1]!.split(platform === 'win32' ? /[\\/]/ : '/');

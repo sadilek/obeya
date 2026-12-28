@@ -84,7 +84,7 @@ export function FolderBox({ item, diff }: { item: Item; diff: CardDiff | null })
  * "Discard changes" on a card waiting for approval: puts back what it changed in the folder.
  * That cannot be taken back once done, so the button first counts down, and a second click on it (or its ×) calls it off.
  */
-export function DiscardChanges({ diff, act, onDone, busy = false }: { diff: CardDiff | null; act: (a: CardAction, done: ActDone) => Promise<void>; onDone: () => void; busy?: boolean }) {
+export function DiscardChanges({ diff, act, onDone, busy }: { diff: CardDiff | null; act: (a: CardAction, done: ActDone) => Promise<void>; onDone: () => void; busy: boolean }) {
   const [left, setLeft] = useState<number | null>(null);
   const undoable = (diff?.folder?.changes ?? []).filter((c) => c.undo === 'yes').length;
   useEffect(() => {

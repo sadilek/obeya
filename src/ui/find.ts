@@ -5,6 +5,8 @@
 // be selected (the canvas's cards, `user-select: none`), nor anew on a layer of its own (a card that
 // fades), so most matches on the canvas stayed unmarked in the app though not in Chrome (2026-12-04).
 
+import { escapeRegExp } from '../core/text';
+
 /** A run of text, and the block it stands in: runs of one block read on as one text, so a word split
  *  by markup (a bold part, a link) is still found, while no match reaches from one block into the next. */
 export type Run = { text: string; block: unknown };
@@ -19,7 +21,7 @@ const BETWEEN = '\u0000';
 export function spans(runs: Run[], query: string): Span[] {
   const words = query.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const pattern = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'giu');
+  const pattern = new RegExp(words.map(escapeRegExp).join('\\s+'), 'giu');
   const starts: number[] = [];
   let text = '';
   runs.forEach((r, i) => {
@@ -40,7 +42,6 @@ export function spans(runs: Run[], query: string): Span[] {
   };
   const found: Span[] = [];
   for (const m of text.matchAll(pattern)) {
-    if (!m[0]) continue;
     found.push({ from: at(m.index, false), to: at(m.index + m[0].length, true) });
   }
   return found;

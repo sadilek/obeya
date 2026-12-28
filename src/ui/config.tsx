@@ -15,7 +15,7 @@ import { AccessSection } from './access';
 import { HarnessUpdate, ModelMenu, ModelPicker, onModelLabel, usePendingModels } from './agentPick';
 import { api, ApiError, reload, type SiteHow, failText } from './api';
 import { useAct, useLoaded, usePoll } from './act';
-import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, type LeaveChoice, reconciled, restartsAgents, withClones, withoutDeleted } from './configDraft';
+import { afterSave, type FilledClones, keepConfigDraft, keptConfigDraft, leave, type LeaveChoice, reconciled, restartsAgents, withClones } from './configDraft';
 import { keep } from './keep';
 import { plain } from './markdown';
 import { FolderPick } from './folderPick';
@@ -188,7 +188,7 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
   onConnect: () => void;
   revs: string;
   /** Set to what closing the dialog does from outside it (Esc): it asks first where a draft is not saved. */
-  closeRef?: { current: () => void };
+  closeRef: { current: () => void };
 }) {
   const [view, setView] = useState<ConfigView | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -371,7 +371,8 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
     const v = await api.config();
     savedSeq.current++;
     setView(v);
-    setRows((rows) => withoutDeleted(rows, id));
+    // every other change of the draft stays as it was, waiting for Save
+    setRows((rows) => rows.filter((r) => r.origin !== id));
     setPick(Math.max(0, Math.min(i, rows.length - 2)));
     setSaved(null);
     checkSaved();
@@ -387,12 +388,11 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
       // repositories amount to (where "For everyone" goes, say), so it is read and checked again
       const fresh = applied ? await api.config() : null;
       // the ids the saved list resolves to, in the order it was saved: what pins a canvas saved new
-      const after = await api.configCheck().catch(() => null);
+      const pins = await api.configCheck().catch(() => null);
       savedSeq.current++;
       setSaved(checked);
       // the draft is what was saved, as saving tidied it; a canvas new in it takes the id it was saved under, by its place in the list: never by its
       // text, which saving may have tidied (a path's spaces trimmed, say), so it never shows twice
-      const pins = after;
       if (pins && pins.resolved.length === keys.length)
         setRows((rows) =>
           rows.map((r) => {
@@ -432,7 +432,7 @@ export function ConfigDialog({ on, page, onClose, onSetup, onAsk, onTalk, onProb
     if (unsaved().length) return setLeaving(true);
     onClose();
   };
-  if (closeRef) closeRef.current = requestClose;
+  closeRef.current = requestClose;
   // while the choice is carried out (Save saving the canvases or the demo settings), the dialog's buttons wait
   const [choosing, setChoosing] = useState(false);
   const choose = async (choice: LeaveChoice) => {
@@ -795,7 +795,7 @@ function Canvases({ view, rows, n, checked, changed, busy, focus, onAsk, onReche
           onReload={onReload}
           {...(prepare ? { prepare } : {})}
           onChange={(y) => onCanvas(n, y)}
-          {...(pin ? { deletes: pin, onDelete: () => onDelete(n), othersChanged: changed } : {})}
+          {...(pin ? { onDelete: () => onDelete(n) } : {})}
         />
       ) : (
         <Head title={c.sections.canvases} {...(file.file ? { file: file.file } : { hint: file.notice })} />
@@ -1122,7 +1122,7 @@ function OutsideSkillBlock({ on }: { on: boolean }) {
 }
 
 /** How demos are narrated: saved on their own, read by the next render, so nothing restarts. */
-function DemoBlock({ on, handle }: { on: boolean; /** Set to its draft, for the dialog that asks before closing. */ handle?: { current: DraftHandle | null } }) {
+function DemoBlock({ on, handle }: { on: boolean; /** Set to its draft, for the dialog that asks before closing. */ handle: { current: DraftHandle | null } }) {
   const [view, setView] = useState<DemoSettingsView | null>(null);
   const [draft, setDraft] = useState<DemoSettings | null>(null);
   const [check, setCheck] = useState<DemoVoiceCheck | null>(null);
@@ -1175,15 +1175,11 @@ function DemoBlock({ on, handle }: { on: boolean; /** Set to its draft, for the 
     if (ok) setStatus(d.saved);
     return ok;
   };
-  if (handle)
-    handle.current = {
-      changed,
-      save,
-      discard: () => {
-        setDraft(view.settings);
-        setSubtitlesText(null);
-      },
-    };
+  const discard = () => {
+    setDraft(view.settings);
+    setSubtitlesText(null);
+  };
+  handle.current = { changed, save, discard };
   // installing and sampling leave Save as it is: the status line alone is theirs too
   const install = () => {
     setStatus('');
@@ -1351,14 +1347,7 @@ function DemoBlock({ on, handle }: { on: boolean; /** Set to its draft, for the 
               {d.save}
             </button>
             {changed && (
-              <button
-                className="btn"
-                disabled={busy}
-                onClick={() => {
-                  setDraft(view.settings);
-                  setSubtitlesText(null);
-                }}
-              >
+              <button className="btn" disabled={busy} onClick={discard}>
                 {t.config.reset}
               </button>
             )}
@@ -1748,9 +1737,9 @@ interface CanvasProps {
   checking: boolean;
   resolved: ConfigChecked['resolved'][number];
   running: string[];
-  /** The id of the running canvas this one is: a new name keeps it. */
+  /** The id of the running canvas this one is, under which it is saved: a new name keeps it, deleting it goes by it. */
   pin?: string;
-  /** The configuration shown is the one saved: a running canvas is the one shown. */
+  /** The configuration shown is the one saved: a running canvas is the one shown. Else the draft holds changes, which stay waiting for Save when the canvas is deleted. */
   saved: boolean;
   problems: ConfigProblem[];
   focus: ConfigFocus | null;
@@ -1765,16 +1754,12 @@ interface CanvasProps {
   onMove?: (earlier: boolean) => void;
   /** It is the last canvas: it cannot move down. */
   last?: boolean;
-  /** The id it is saved under, which deleting it goes by. */
-  deletes?: string;
   /** Deletes it at once, apart from the draft; none for a canvas not saved yet, which its bin just takes out of the draft. */
   onDelete?: () => Promise<void>;
-  /** The draft holds changes, which stay waiting for Save when it is deleted. */
-  othersChanged?: boolean;
 }
 
 /** A canvas as its own page: its title with id, order and removal, its name, then each repository with its settings. */
-function CanvasBlock({ n, canvas, file, notice, checking, resolved, running, pin, saved, problems, focus, ask, onRecheck, onReload, prepare, onChange, onMove, last, deletes, onDelete, othersChanged }: CanvasProps) {
+function CanvasBlock({ n, canvas, file, notice, checking, resolved, running, pin, saved, problems, focus, ask, onRecheck, onReload, prepare, onChange, onMove, last, onDelete }: CanvasProps) {
   // the panel that deletes it, under its title line
   const [deleting, setDeleting] = useState(false);
   const fresh = resolved && !running.includes(resolved.id);
@@ -1818,8 +1803,8 @@ function CanvasBlock({ n, canvas, file, notice, checking, resolved, running, pin
           )}
           <RemoveButton label={onDelete ? t.config.deleteCanvas : t.config.removeCanvas} pressed={onDelete ? deleting : undefined} onClick={() => (onDelete ? setDeleting(!deleting) : onChange(null))} />
         </div>
-        {deletes && onDelete && deleting && (
-          <DeletePanel id={deletes} name={canvas.name?.trim() || resolved?.name || here} repos={canvas.repos.length} othersChanged={!!othersChanged} onDelete={onDelete} onCancel={() => setDeleting(false)} />
+        {pin && onDelete && deleting && (
+          <DeletePanel id={pin} name={canvas.name?.trim() || resolved?.name || here} repos={canvas.repos.length} othersChanged={!saved} onDelete={onDelete} onCancel={() => setDeleting(false)} />
         )}
         {notice && <p className="hint">{notice}</p>}
         <p className="hint">{t.config.settings.hint}</p>
@@ -2014,16 +1999,18 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
       {!folder && (resolved || clones) && (
         <div ref={clonesBox} className={flash ? 'cfg-group flash' : 'cfg-group'}>
           <h5 className="cfg-group-head">{t.config.groups.workspaces}</h5>
-          <div className="cfg-field cfg-setting cfg-has-info">
-            <div className="cfg-label">
-              {t.config.settings.workspaces}
-              {source && <span className={source === t.config.settings.source.machine ? 'cfg-source here' : 'cfg-source'}>{source}</span>}
-              <Info text={t.config.settings.workspacesHint} />
-            </div>
-            <div className="cfg-control">
-              <Seg label={t.config.settings.workspaces} options={['worktrees', 'clones'] as const} value={workIn} name={(x) => t.config.settings.workIn[x]} onChange={setWorkIn} />
-            </div>
-          </div>
+          <Field
+            className="cfg-setting"
+            label={
+              <>
+                {t.config.settings.workspaces}
+                {source && <span className={source === t.config.settings.source.machine ? 'cfg-source here' : 'cfg-source'}>{source}</span>}
+                <Info text={t.config.settings.workspacesHint} />
+              </>
+            }
+          >
+            <Seg label={t.config.settings.workspaces} options={['worktrees', 'clones'] as const} value={workIn} name={(x) => t.config.settings.workIn[x]} onChange={setWorkIn} />
+          </Field>
           {clones ? (
             <>
               <Field label={t.config.workspaces}>
@@ -2064,18 +2051,14 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
       {resolved?.entries && (
         <div className="cfg-group">
           <h5 className="cfg-group-head">{t.config.groups.entries}</h5>
-          <div className="cfg-field cfg-setting">
-            <div className="cfg-label">{t.config.proposals.label}</div>
-            <div className="cfg-control">
-              {ENTRY_KINDS.map((k) => (
-                <label key={k} className="c-check">
-                  <input type="checkbox" checked={!!repo[ENTRY_SETTING[k]]} onChange={(e) => onChange(without(ENTRY_SETTING[k], e.target.checked || undefined))} />
-                  {k === 'issue' ? t.config.proposals.issues : t.config.proposals.prs}
-                </label>
-              ))}
-              <p className="hint">{t.config.proposals.hint}</p>
-            </div>
-          </div>
+          <Field className="cfg-setting" label={t.config.proposals.label} hint={t.config.proposals.hint}>
+            {ENTRY_KINDS.map((k) => (
+              <label key={k} className="c-check">
+                <input type="checkbox" checked={!!repo[ENTRY_SETTING[k]]} onChange={(e) => onChange(without(ENTRY_SETTING[k], e.target.checked || undefined))} />
+                {k === 'issue' ? t.config.proposals.issues : t.config.proposals.prs}
+              </label>
+            ))}
+          </Field>
         </div>
       )}
       {!folder && resolved?.github && <GithubAccount github={resolved.github} value={repo.githubAccount} onChange={(a) => onChange(without('githubAccount', a))} />}

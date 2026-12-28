@@ -310,13 +310,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
       removeEventListener('pointercancel', release);
     };
   }, []);
-  useEffect(
-    () =>
-      onNotice((n) => {
-        showNotice(told, n.cardId ? byId(n.cardId) : undefined, n);
-      }),
-    [],
-  );
+  useEffect(() => onNotice((n) => showNotice(told, n.cardId ? byId(n.cardId) : undefined, n)), []);
   // Esc closes the open conversation, else the open card, as Back does (a keyboard at the phone, or the view tried at the desk)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

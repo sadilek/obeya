@@ -87,9 +87,6 @@ export class Utterances {
       if (speech < sure || !owner) return [];
       this.speaks = true;
       this.voiced = 1;
-      this.silent = 0;
-      this.sentLikely = false;
-      this.resumedAt = null;
       return [{ type: 'start' }];
     }
     const extra: Cut[] = [];
@@ -108,14 +105,14 @@ export class Utterances {
         this.reset();
         return [{ type: 'misfire' }];
       }
-      return speech < 0.35 ? [...extra, pause()] : extra;
+      return speech < 0.35 ? [pause()] : [];
     }
     if (this.silent === frames(FAST_PAUSE_MS)) {
       if (speech < 0.35) {
         this.sentLikely = true;
-        return [...extra, { type: 'likely' }];
+        return [{ type: 'likely' }];
       }
-      return extra;
+      return [];
     }
     if (this.silent < frames(PAUSE_MS) && this.kept.length < frames(LONGEST_MS)) return extra;
     // one cut for its length was not begun on yet

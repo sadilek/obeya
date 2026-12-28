@@ -40,7 +40,7 @@ type Shape = 'portrait' | 'landscape';
 // lock() is in the browsers but no longer in TypeScript's DOM types
 type Lockable = ScreenOrientation & { lock?: (o: Shape) => Promise<void> };
 
-const orientation = (): Lockable | undefined => (typeof screen !== 'undefined' ? (screen.orientation as Lockable | undefined) : undefined);
+const orientation = (): Lockable | undefined => screen.orientation as Lockable | undefined;
 const screenShape = (): Shape | null => {
   const type = orientation()?.type;
   return type ? (type.startsWith('portrait') ? 'portrait' : 'landscape') : null;

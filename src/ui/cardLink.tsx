@@ -1,7 +1,7 @@
 // A card named in a text (what a queued card waits for, the card a follow-up comes from, a card
 // Obeya created in reply to a command): a link that opens it in place of what is open, as long as
 // it is on the canvas. Its address is the card's, so a click with a modifier opens it in a tab of its own.
-import { Fragment, type ReactNode, useContext } from 'react';
+import { type ReactNode, useContext } from 'react';
 import type { Item, TalkCard } from '../core/types';
 import { cardPath } from './address';
 import { canvasOf } from './api';
@@ -68,7 +68,7 @@ function fold(s: string): string {
   return out;
 }
 
-export interface TextMatch {
+interface TextMatch {
   start: number;
   end: number;
   entry: TalkCard;
@@ -79,7 +79,7 @@ export interface TextMatch {
  * Matches cards in `created` against one parsed plain-text slice (longest title first, preferring
  * occurrences surrounded by quotes, without overlapping spans).
  */
-export function matchTextSlice(text: string, created: TalkCard[]): TextMatch[] {
+function matchTextSlice(text: string, created: TalkCard[]): TextMatch[] {
   if (!text || !created.length) return [];
   const taken: [number, number][] = [];
   const overlaps = (start: number, end: number) => taken.some(([a, b]) => start < b && end > a);
@@ -131,16 +131,8 @@ export function matchTextSlice(text: string, created: TalkCard[]): TextMatch[] {
  * below the reply.
  */
 export function matchCreatedCards(md: string, created: TalkCard[]): { matches: TextMatch[]; unmatched: TalkCard[] } {
-  if (!created.length) return { matches: [], unmatched: [] };
-  const matches: TextMatch[] = [];
-  const matched = new Set<string>();
-  for (const slice of linkableSlices(md)) {
-    for (const m of matchTextSlice(slice, created)) {
-      matches.push(m);
-      matched.add(m.entry.id);
-    }
-  }
-  return { matches, unmatched: created.filter((c) => !matched.has(c.id)) };
+  const matches = linkableSlices(md).flatMap((slice) => matchTextSlice(slice, created));
+  return { matches, unmatched: created.filter((c) => !matches.some((m) => m.entry.id === c.id)) };
 }
 
 /** A link to a card created by Obeya: live in known items via `CardLink`, on another canvas via its path, plain text once archived or deleted. */
@@ -165,11 +157,7 @@ function linkedCards(slice: string, created: TalkCard[], items: Item[], onOpen: 
   let last = 0;
   hits.forEach((h, i) => {
     if (h.start > last) out.push(slice.slice(last, h.start));
-    out.push(
-      <Fragment key={i}>
-        <CreatedCardLink entry={h.entry} card={items.find((x) => x.id === h.entry.id)} title={h.text} onOpen={onOpen} />
-      </Fragment>,
-    );
+    out.push(<CreatedCardLink key={i} entry={h.entry} card={items.find((x) => x.id === h.entry.id)} title={h.text} onOpen={onOpen} />);
     last = h.end;
   });
   if (last < slice.length) out.push(slice.slice(last));

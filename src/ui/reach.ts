@@ -86,7 +86,7 @@ export function whyQuiet(o: { online: boolean; pushedAt: number | null; probe: P
 }
 
 /** Asks Obeya's address once, through no cache: what came back, or how it failed. */
-export async function probe(): Promise<Probe> {
+async function probe(): Promise<Probe> {
   const stop = new AbortController();
   const start = performance.now();
   const h = setTimeout(() => stop.abort(), PROBE_MS);

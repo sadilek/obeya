@@ -40,7 +40,7 @@ export function badgeOf(m: Extract<Mark, { kind: 'frame' }>, s: ReturnType<typeo
 }
 
 /** Corners no rounder than half of a `w`×`h` rectangle allows. */
-export const fit = (w: number, h: number, c: Corners) => c.map((r) => Math.min(r, w / 2, h / 2)) as Corners;
+const fit = (w: number, h: number, c: Corners) => c.map((r) => Math.min(r, w / 2, h / 2)) as Corners;
 
 /** A rectangle with the corners `c`, as an SVG path (an SVG rect rounds all four alike). */
 export function roundedRect(x: number, y: number, w: number, h: number, c: Corners) {

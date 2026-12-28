@@ -1,9 +1,7 @@
 // Whether a card's demo starts by itself: only when the owner opens the card to a demo this browser
 // has not played yet, never when the demo arrives on a card that is already open.
 import type { Demo } from '../core/types';
-import { read, write } from './stored';
-
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+import { read, type Store, write } from './stored';
 
 const key = (cardId: string) => `obeya-demo-seen-${cardId}`;
 const heldKey = (cardId: string) => `obeya-demo-held-${cardId}`;

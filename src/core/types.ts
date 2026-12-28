@@ -2684,3 +2684,22 @@ export interface Skill {
   /** What to write after the name (`<file>`), when it says. */
   hint?: string;
 }
+
+/** The field on the open card that words were typed into, which tells the Coordinator what they were meant as. */
+export type Field = 'note' | 'answer' | 'feedback' | 'demo' | 'discuss' | 'revise';
+
+/** What Obeya made of a command, as far as the page reads what the server has of it. */
+export interface HeardReply {
+  /** What the owner reads back. */
+  confirm: string;
+  /** Takes the actions back while they wait; absent when there was nothing to do. */
+  token?: string;
+  /** Said to the agent of the card the owner has open: it went straight there and stands in the card's conversation, which is confirmation enough. */
+  quiet?: boolean;
+  /** The owner asked to tell Obeya's makers something: the page opens the draft for them with it. */
+  wish?: Wish;
+  /** The owner asked to see another canvas (its id): the page goes there. */
+  canvas?: string;
+  /** The exchange of Obeya's sheet the reply stands in (none with a card open): a page that shows the sheet needs no line above the microphone. */
+  talk?: number;
+}

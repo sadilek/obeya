@@ -17,9 +17,7 @@ const stores = new Map<string, Store>();
 function storeOf(key: string): Store {
   let s = stores.get(key);
   if (s) return s;
-  const v = readJson<unknown>(local, key);
-  const ids = Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-  s = { ids, changed: signal() };
+  s = { ids: readJson<string[]>(local, key) ?? [], changed: signal() };
   stores.set(key, s);
   return s;
 }

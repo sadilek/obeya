@@ -1,7 +1,5 @@
 // A card's conversation, from its events.
 
-import { LANGUAGES } from '../core/locale';
-import { MESSAGES } from '../core/messages';
 import type { CardEvent, Demo, Item, Question } from '../core/types';
 import { ANY, lineOf, openQuestions, ownWords, parseQuestion, resumable, started } from '../core/card';
 import { pickedAlong, readAnswer } from '../core/answer';
@@ -302,8 +300,9 @@ function repliesLater(events: CardEvent[], i: number): boolean {
   return false;
 }
 
+const paused = lineOf((m) => m.worker.pausedByOwner);
 /** The line that the owner paused the card's agent. */
-const pauseLine = (e: CardEvent) => e.kind === 'state' && e.author === 'owner' && LANGUAGES.some((l) => e.text === MESSAGES[l].worker.pausedByOwner);
+const pauseLine = (e: CardEvent) => e.kind === 'state' && e.author === 'owner' && paused(e.text);
 
 const snoozed = lineOf((m) => m.worker.snoozed(ANY));
 /** The line that the card was snoozed until a time (or its time changed), by its agent or the owner. */
@@ -316,23 +315,22 @@ const woke = lineOf(
 );
 const wokeLine = (e: CardEvent) => e.kind === 'state' && woke(e.text);
 
+const unanswered = lineOf((m) => m.worker.unanswered);
 /** Obeya's line that the agent stopped without answering the owner's words: they write again. */
-const unansweredLine = (e: CardEvent) => e.kind === 'state' && e.author === 'obeya' && LANGUAGES.some((l) => e.text === MESSAGES[l].worker.unanswered);
+const unansweredLine = (e: CardEvent) => e.kind === 'state' && e.author === 'obeya' && unanswered(e.text);
 
 /** Obeya's line that the card waits for others before it starts, and why. */
 const waits = lineOf((m) => m.coordinator.waitsFor(ANY, ANY));
 const waitLine = (e: CardEvent) => e.kind === 'state' && e.author === 'obeya' && waits(e.text);
 
+// what went wrong stands before the sentence
+const limited = lineOf(
+  (m) => ANY + m.worker.limitResumes(ANY),
+  (m) => ANY + m.worker.limitRetries(ANY),
+  (m) => ANY + m.worker.outageRetries(ANY),
+);
 /** Obeya's line that the usage limit (or an outage) stopped the agent's turn, and when it goes on. */
-const limitLine = (e: CardEvent) =>
-  e.kind === 'state' &&
-  e.author === 'obeya' &&
-  LANGUAGES.some((l) =>
-    [MESSAGES[l].worker.limitResumes, MESSAGES[l].worker.limitRetries, MESSAGES[l].worker.outageRetries].some((says) => {
-      const [before, after] = says('\0').split('\0') as [string, string];
-      return e.text.includes(before) && e.text.endsWith(after);
-    }),
-  );
+const limitLine = (e: CardEvent) => e.kind === 'state' && e.author === 'obeya' && limited(e.text);
 
 /** The worker's closing words of a turn the usage limit stopped belong to that turn: Obeya logs them after its line on the limit. */
 function closedBeforeLimit(events: CardEvent[]): CardEvent[] {

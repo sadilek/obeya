@@ -22,7 +22,7 @@ export const ClockMark = () => (
 export const snoozeWho = (s: Snooze) => [t.snooze.by[s.by], s.why].filter(Boolean).join(' · ');
 
 /** The times the menu offers from `now`: this evening (while it is still a while off), tomorrow morning, next Monday morning. */
-export function snoozePresets(now: Date): { label: string; at: Date }[] {
+function snoozePresets(now: Date): { label: string; at: Date }[] {
   const at = (days: number, hour: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour, 0);
   const evening = at(0, 18);
   const tomorrow = at(1, 8);
@@ -50,7 +50,7 @@ interface Extra {
  * The menu's content: `heading`, the presets and a date and time to pick (`set` takes it, starting
  * from `at`), with `also` above the times and `clear` below them. `onClose` comes before each choice.
  */
-export function SnoozeChoices({
+function SnoozeChoices({
   heading,
   set,
   at,

@@ -9,7 +9,7 @@ import { type CardPatch, type Item, type RepoRef } from '../core/types';
 import { t } from './strings';
 
 /** A new repository as the owner picks it on the card. */
-export interface FreshRepo {
+interface FreshRepo {
   path: string;
   canvas: boolean;
   /** An existing project it starts as a clone of, as Obeya or the idea's agent set it; none: it starts empty. */
@@ -66,7 +66,7 @@ export function useRepoChoice(item: Item, onEdit: (p: CardPatch) => void): RepoC
 }
 
 /** The name a new repository's folder gives it (and its canvas): the last part of its path. */
-export const newRepoName = (path: string) => path.trim().replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) ?? '';
+const newRepoName = (path: string) => path.trim().replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) ?? '';
 
 /** Whether a new repository's source is on GitHub (`owner/name`, or a github.com URL), which Obeya may fork first. */
 const onGithub = (from: string) => /^[\w.-]+\/[\w.-]+$/.test(from.trim()) || /github\.com[/:]/i.test(from);

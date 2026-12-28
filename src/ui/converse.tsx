@@ -70,11 +70,11 @@ export const isDimmedConverse = (view: View) => view.phase === 'loading' || view
 
 /**
  * Decides whether the compact transcript strip shows `view.lines`: on while an exchange is underway
- * (`thinking`, `speaking`, or `lines` just updated), and for `lingerMs` once the mode returns to
+ * (`thinking`, `speaking`, or `lines` just updated), and for `STRIP_LINGER_MS` once the mode returns to
  * `open`, so the owner can still read the last sentence and where the words went. Stays off when
  * idle or when the owner begins speaking again after the linger has passed, until new words arrive.
  */
-export function stripLinger(onChange: (shown: boolean) => void, lingerMs = STRIP_LINGER_MS) {
+export function stripLinger(onChange: (shown: boolean) => void) {
   let shown = false;
   let lastLines: Line[] | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +109,7 @@ export function stripLinger(onChange: (shown: boolean) => void, lingerMs = STRIP
         if (shown) clear();
         return;
       }
-      // open (or asleep / loading / held): linger for `lingerMs` after fresh lines or an active exchange
+      // open (or asleep / loading / held): linger for `STRIP_LINGER_MS` after fresh lines or an active exchange
       if (fresh || shown) {
         set(true);
         if (fresh) clear();
@@ -117,7 +117,7 @@ export function stripLinger(onChange: (shown: boolean) => void, lingerMs = STRIP
           timer = setTimeout(() => {
             timer = undefined;
             set(false);
-          }, lingerMs);
+          }, STRIP_LINGER_MS);
         }
       }
     },
@@ -328,9 +328,9 @@ export function ConversationStrip({
   );
 }
 
-export function TalkWaves({ size }: { size?: number }) {
+export function TalkWaves() {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
       <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />
     </svg>
   );

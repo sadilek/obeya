@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react';
 import type { ConverseSignal, Spoken } from '../core/converse';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
-import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView, OutsideSkillView } from '../core/types';
+import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Field, HeardReply, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView, OutsideSkillView } from '../core/types';
 import type { Waiting } from '../core/card';
 import type { AgentFallback, AgentRole, AgentSetting, Harness, AgentsView } from '../core/agents';
 import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigChecked, PersonalSiteView, SiteSetupJob, TagProposalJob, RepoTrust, SettingsShared } from '../core/config';
 import { setCostsShown } from './costs';
-import type { Wish } from '../core/wish';
 import { INPUT, noteMessage, watchPageStalls } from './stalls';
 import { linked, ownFetch, ownProtocols, toSignIn } from './session';
 import { signal } from '../core/signal';
@@ -123,31 +122,19 @@ export const cardFile = (id: string, path: string, how: 'download' | { rev: stri
 
 /** What a command is said about: the open card, the open project, or neither. */
 export type Where = { card: string } | { project: string } | null;
-/** The field on a card words were typed into, which tells the Coordinator what they were meant as. */
-export type Field = 'note' | 'answer' | 'feedback' | 'demo' | 'discuss' | 'revise';
 
 /** What Obeya made of a command. */
-export interface Heard {
-  confirm: string;
-  token?: string;
+export interface Heard extends HeardReply {
   /** How long the command still waits for "Undo". */
   undoMs?: number;
-  /** Said to the open card's agent: the card shows it, so there is nothing to confirm. */
-  quiet?: boolean;
   /** Nothing was heard: the screenshots shown with it wait for the next recording. */
   unheard?: boolean;
   /** The words heard. */
   text?: string;
-  /** The owner asked to tell Obeya's makers something: the draft for them opens with it. */
-  wish?: Wish;
-  /** The exchange the reply stands in, which the conversation in view may show already. */
-  talk?: number;
   /** The project whose sheet shows that exchange too. */
   project?: string;
   /** The card whose conversation shows the reply in full. */
   inCard?: string;
-  /** The owner asked to see another canvas (its id): the page goes there. */
-  canvas?: string;
 }
 
 /**
@@ -751,12 +738,13 @@ function useQuiet() {
 }
 
 /**
- * The live canvas `id` (the shown one by default): the server pushes a snapshot on connect and after
+ * The live canvas shown: the server pushes a snapshot on connect and after
  * every change, the restart that waits, the newer version of the app there is, how many cards on
  * each canvas need the owner, and the Bun it runs on when that is too old. `start` is what the page
  * has already, on a switch from another canvas.
  */
-export function useCanvas(id = canvasId, start?: Partial<CanvasFeed>): CanvasFeed {
+export function useCanvas(start?: Partial<CanvasFeed>): CanvasFeed {
+  const id = canvasId;
   const [snapshot, setSnapshot] = useState<CanvasSnapshot | null>(start?.snapshot ?? null);
   const { offlineSince, ...quiet } = useQuiet();
   // what the bar shows is the server's, not the canvas's: a switch to another canvas starts from it

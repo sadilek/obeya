@@ -9,6 +9,7 @@ import { CopyIcon } from './cardNumber';
 import { useCopied } from './copy';
 import { t } from './strings';
 import { FENCE, HEADING, LIST_ITEM, RULE, TOKEN, withoutComments } from '../core/plain';
+import { escapeRegExp } from '../core/text';
 
 export { excerpt, plain } from '../core/plain';
 
@@ -77,23 +78,7 @@ function render(md: string, inLink = false, image: ((src: string) => string | nu
 }
 
 /** Collects the plain text slices `Inline` passes to `WordLinks` (excluding code, images, web addresses and links). */
-function inlineSlices(md: string, out: string[]) {
-  let last = 0;
-  for (const m of md.matchAll(TOKEN)) {
-    if (m.index > last) out.push(md.slice(last, m.index));
-    const [, code, bold, strike, em, star, text, href, bare, , src] = m;
-    let end = m.index + m[0].length;
-    if (code !== undefined || src !== undefined) {
-      // code spans and images are never linked
-    } else if (bold !== undefined) inlineSlices(bold, out);
-    else if (strike !== undefined) inlineSlices(strike, out);
-    else if (em !== undefined || star !== undefined) inlineSlices(em ?? star!, out);
-    else if (bare !== undefined) end = m.index + bareUrl(bare).length;
-    else if (!/^https?:/.test(href!)) inlineSlices(text!, out);
-    last = end;
-  }
-  if (last < md.length) out.push(md.slice(last));
-}
+const inlineSlices = (md: string, out: string[]) => void render(md, false, null, (slice) => (out.push(slice), null));
 
 /** Every plain text slice of `Body` that `WordLinks` will see, in document order. */
 export function linkableSlices(md: string): string[] {
@@ -299,7 +284,7 @@ export function Table({ head, rows }: { head: string[]; rows: string[][] }) {
 
 /** A markdown document, as plan docs are written. `mark` highlights the item that starts with it (`W3`). */
 export function Doc({ md, mark, markRef }: { md: string; mark?: string; markRef?: (el: HTMLElement | null) => void }) {
-  const marked = mark ? new RegExp(`^\\*\\*${mark.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`) : null;
+  const marked = mark ? new RegExp(`^\\*\\*${escapeRegExp(mark)}\\b`) : null;
   const nodes = (bs: Block[]): ReactNode[] =>
     bs.map((b, i) => {
       switch (b.t) {

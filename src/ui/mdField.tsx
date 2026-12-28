@@ -2,8 +2,7 @@ import { type ClipboardEvent, type RefObject, useEffect, useLayoutEffect, useRef
 import { dictating, useSpaceToTalk } from './dictation';
 import { useDraft, useDraftField } from './draft';
 import { keepScroll, useFitHeight } from './fitHeight';
-import { sourceAt } from './markdown';
-import { Body } from './markdown';
+import { Body, sourceAt } from './markdown';
 import { t } from './strings';
 
 /** Where in the markdown `md` the click at x, y on its formatted text in `box` went: the source's end where it can't tell. */
@@ -28,8 +27,8 @@ function clickedAt(md: string, box: Element, x: number, y: number): number {
  * the field going from the page with the cursor in it (its card closing) is leaving it too.
  * An empty text is the field itself. `field`: the text field while it shows; `grow`: the field is
  * as tall as its text; `draft`: the draft whose field it is while it shows, which the text may be
- * kept in: with one, Space held in the field dictates into it, and the field stays until the words
- * are in (`DictationLine` under it says how far that is).
+ * kept in: Space held in the field dictates into it, and the field stays until the words are in
+ * (`DictationLine` under it says how far that is).
  */
 export function MdField({
   text,
@@ -42,20 +41,18 @@ export function MdField({
   shownClass,
   title = t.editBody,
   placeholder,
-  maxLength = 20000,
   onPaste,
 }: {
   text: string;
   onChange: (text: string) => void;
   onLeave?: () => void;
   field?: RefObject<HTMLTextAreaElement | null>;
-  draft?: string;
+  draft: string;
   grow?: boolean;
   fieldClass: string;
   shownClass: string;
   title?: string;
   placeholder?: string;
-  maxLength?: number;
   onPaste?: (e: ClipboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -65,7 +62,7 @@ export function MdField({
   const scrolled = useRef<(() => void) | null>(null);
   const own = useRef<HTMLTextAreaElement>(null);
   const ref = field ?? own;
-  const spoken = dictating(useDraft(draft ?? ''));
+  const spoken = dictating(useDraft(draft));
   const shown = !editing && text.trim() !== '' && !spoken;
   const space = useSpaceToTalk(ref);
   // what the field going away has to know: a removed field gets no blur
@@ -78,7 +75,7 @@ export function MdField({
     [],
   );
   useFitHeight(ref, text, !!grow && !shown);
-  useDraftField(draft ?? '', () => (draft ? ref.current : null), false, !shown, false);
+  useDraftField(draft, () => ref.current, false, !shown, false);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!editing || caret.current === null || !el) return;
@@ -119,10 +116,10 @@ export function MdField({
       className={spoken ? `${fieldClass} dictating` : fieldClass}
       value={text}
       placeholder={placeholder}
-      maxLength={maxLength}
+      maxLength={20000}
       onPaste={onPaste}
       onFocus={() => setEditing(true)}
-      onKeyDown={(e) => draft && space.keyDown(e)}
+      onKeyDown={space.keyDown}
       onKeyUp={space.keyUp}
       onBlur={() => {
         space.blur();

@@ -136,7 +136,7 @@ export function localImage(path: string): { file: string; type: string } | null 
 
 /** The stored files `text` names by path, under `root` (Obeya's `files` directory): the directory of each, which holds it alone. */
 export function filesIn(text: string, root: string): string[] {
-  const at = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const at = RegExp.escape(root);
   const dirs = [...text.matchAll(new RegExp(`${at}[\\\\/][^\\\\/\\s]+[\\\\/][0-9a-f-]{36}(?=[\\\\/])`, 'g'))].map((m) => m[0]);
   return [...new Set(dirs)];
 }

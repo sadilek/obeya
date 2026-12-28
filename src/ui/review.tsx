@@ -18,8 +18,7 @@ import { DictatedArea } from './dictation';
  */
 export function ApproveReview({ item, act }: { item: Item; act: (a: CardAction, done: ActDone) => Promise<void> }) {
   const c = item.contribution!;
-  const decided = useUnsentDecisions(item);
-  const comments = useUnsentComments(item);
+  const { decided, comments } = useUnsent(item);
   // a follow-up task or an ignored finding goes with the merge, with its comment; a decision that holds the PR up goes with Send first, as does a comment on a finding left open
   const heldUp = heldUpBy(decided, comments).length > 0;
   // a PR in conflict with main is not merged: the confirmation says who resolves it
@@ -229,18 +228,14 @@ function Clash({ clash, onPush }: { clash: ClashFound; onPush?: () => void }) {
   );
 }
 
-/** What the owner decided in the card's draft for the findings still open and undecided on the card, which has not gone out yet. */
-export function useUnsentDecisions(item: Item): Record<string, ChangeRoute> {
-  const all = useDraft(cardDraft(item.id)).findings;
-  const findings = item.contribution?.findings;
-  return all ? Object.fromEntries(Object.entries(all).filter(([id]) => findings?.some((f) => f.id === Number(id) && f.status === 'open' && !f.decided))) : {};
-}
-
-/** What the owner wrote in the card's draft on findings still open and undecided on the card, which has not gone out yet. */
-export function useUnsentComments(item: Item): Record<string, string> {
-  const all = useDraft(cardDraft(item.id)).comments;
-  const findings = item.contribution?.findings;
-  return all ? Object.fromEntries(Object.entries(all).filter(([id, text]) => text.trim() && findings?.some((f) => f.id === Number(id) && f.status === 'open' && !f.decided))) : {};
+/** What the owner decided (`decided`) and wrote (`comments`) in the card's draft for the findings still open and undecided on the card, which has not gone out yet. */
+export function useUnsent(item: Item): { decided: Record<string, ChangeRoute>; comments: Record<string, string> } {
+  const { findings: decided = {}, comments = {} } = useDraft(cardDraft(item.id));
+  const open = (id: string) => item.contribution?.findings?.some((f) => f.id === Number(id) && f.status === 'open' && !f.decided);
+  return {
+    decided: Object.fromEntries(Object.entries(decided).filter(([id]) => open(id))),
+    comments: Object.fromEntries(Object.entries(comments).filter(([id, text]) => text.trim() && open(id))),
+  };
 }
 
 /** The findings, by number, that hold the merge up until sent: a decision that does (`holdsUp`), or a comment on one the merge leaves open. */
@@ -262,8 +257,7 @@ export const holdsUp = (route: ChangeRoute) => route === 'contributor' || route 
 const bundled = (f: Finding) => f.status === 'open' || f.status === 'later';
 
 /**
- * Above the field of a review card: what the owner decided for its findings (`useUnsentDecisions`)
- * and wrote on them (`useUnsentComments`), which goes out with the words; × drops the decisions,
+ * Above the field of a review card: what the owner decided for its findings and wrote on them (`useUnsent`), which goes out with the words; × drops the decisions,
  * while a comment goes where it was written; with several made follow-up tasks, how many tasks they become as
  * their agent bundled them.
  */

@@ -1,7 +1,7 @@
 // A menu or list over the page, opened by a button: closing it on a press beside it, and keeping it
 // on the screen beside its button.
 
-import { type RefObject, useEffect, useLayoutEffect } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from './latest';
 
 /**
@@ -77,4 +77,14 @@ export function usePlaced(on: boolean, menu: RefObject<HTMLElement | null>, anch
       removeEventListener('resize', place);
     };
   }, [on]);
+}
+
+/** A picker's `menu`, in a portal apart from the button in `box` that opens it: kept beside that on the screen (`still`: as `usePlaced` has it), closed by a press beside both and by Esc. */
+export function usePicker(still = false) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  usePlaced(open, menu, () => box.current!.getBoundingClientRect(), still);
+  useMenuClose(open, [box, menu], () => setOpen(false), true);
+  return { open, setOpen, box, menu };
 }

@@ -58,7 +58,7 @@ export function prototypeBuild<W extends { title: string; body: string }, P exte
   prototypes: P[],
 ): { workstream: W; prototype: P; also: W[] } | { none: true } | { unclear: 'several' | 'many' | 'unnamed'; workstreams: W[] } {
   const flat = (s: string) => s.toLowerCase().replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
-  const quoted = (text: string, name: string) => name !== '' && new RegExp(`[„“”"‚‘’'«»‹›]\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[„“”"‚‘’'«»‹›]`).test(text);
+  const quoted = (text: string, name: string) => name !== '' && new RegExp(`[„“”"‚‘’'«»‹›]\\s*${RegExp.escape(name)}\\s*[„“”"‚‘’'«»‹›]`).test(text);
   const named = workstreams.flatMap((w) => {
     const text = flat(`${w.title}\n${w.body}`);
     const own = prototypes.filter((p) => quoted(text, flat(prototypeName(p))));

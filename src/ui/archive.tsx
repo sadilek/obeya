@@ -14,12 +14,13 @@ import { stopped } from '../core/card';
 import { api } from './api';
 import { plain } from './markdown';
 import { useMenuClose } from './menu';
+import { placeIn } from './parts';
 import { useWindowedRows } from './windowed';
 import { becomesLabel, stateLabel, t } from './strings';
 
 
 /** How many archived cards a page brings: more than a tall screen shows. */
-export const ARCHIVE_PAGE = 50;
+const ARCHIVE_PAGE = 50;
 /** The most a request may ask for (the server's limit): reading again what was shown takes several. */
 const PAGE_MAX = 200;
 
@@ -56,7 +57,7 @@ export function useSettled(value: string): string {
  * a page at a time while `on`. When the archive's mark (`rev`) moves, what was read is read again,
  * as far as it went. `onItems` hears of every card that came.
  */
-export function useArchiveList(query: string, on: boolean, rev: string | undefined, onItems: (items: Item[]) => void): ArchiveList {
+function useArchiveList(query: string, on: boolean, rev: string | undefined, onItems: (items: Item[]) => void): ArchiveList {
   const [list, setList] = useState<{ query: string; rev?: string; items: Item[]; next?: string; loaded: boolean }>({ query, items: [], loaded: false });
   const current = useRef(list);
   current.current = list;
@@ -244,9 +245,6 @@ export function SearchField({ value, label, onChange, onKeyDown }: { value: stri
     </div>
   );
 }
-
-/** A row's ref that keeps its element in `els` under `id`, for a card to unfold from and fold back into. */
-export const placeIn = (els: Map<string, HTMLElement>, id: string) => (el: HTMLElement | null) => void (el ? els.set(id, el) : els.delete(id));
 
 /** A row's height before it was on the page: a title of about 45 characters per line, a label below it unless a plain task. */
 function guess(r: Row): number {

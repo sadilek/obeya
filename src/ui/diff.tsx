@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type CardDiff, type DiffPart, diffSize, type FolderChange, shownChanges, splitDiff } from '../core/diff';
-import type { Item } from '../core/types';
+import { hostOf, type Item } from '../core/types';
 import { api, failText } from './api';
 import { useAsked } from './asked';
 import { useCopy } from './copy';
@@ -120,7 +120,7 @@ function AppLink({ item }: { item: Item }) {
     where = new URL(item.app).host;
   } catch {}
   // on another machine, reached here through a forward of that port
-  const host = /^([^/:\\]{2,}):\//.exec(item.workspace ?? '')?.[1];
+  const host = hostOf(item.workspace);
   if (host) where = `${host}, ${where}`;
   return (
     <span style={up ? undefined : { visibility: 'hidden' }} aria-hidden={up ? undefined : true}>
@@ -151,7 +151,7 @@ export function WorkspaceLinks({ item }: { item: Item }) {
   const here = useAsked(!phoneView() && onThisMachine);
   const [note, setNote] = useState('');
   if (!item.workspace) return null;
-  const local = here && !/^([^/:\\]{2,}):\//.test(item.workspace);
+  const local = here && !hostOf(item.workspace);
   const open = () => {
     setNote('');
     api.openWorkspace(item.id).catch((e) => setNote(failText(e)));

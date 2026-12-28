@@ -89,14 +89,6 @@ interface Pinned {
 }
 
 /**
- * The draft once the canvas `id` was deleted (on its own, apart from the draft): its row goes, and
- * every other change of the draft stays as it was, waiting for Save.
- */
-export function withoutDeleted<R extends Pinned>(rows: R[], id: string): R[] {
-  return rows.filter((r) => r.origin !== id);
-}
-
-/**
  * The draft as the configuration saved now has its canvases (`saved`, with the ids they resolved
  * to): a canvas deleted meanwhile (in another tab, by the Coordinator) leaves it, and a saved one
  * the draft lacks (left out by the bin before it deleted) comes back at its saved place, since

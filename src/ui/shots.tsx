@@ -12,7 +12,7 @@ import { droppedPath, withBytes } from './appDrop';
 import { draftOf, type DraftsHome, draftsHome, dropDraft, insertAt, insertFilesAfter, insertFilesAt, insertPastedAt, markupOf, pathWord, setMarkup, updateDraft, updateDraftAt, useDraft } from './draft';
 import { useKnown } from './stored';
 import { badgeOf, CLICK_PX, drawMarks, EDGE, type Mark, markOf, markSize, type Point, RED, roundedRect } from './marks';
-import { confirmPasteHint, pastedShots, pickedShots, usePasteHint } from './pasteHint';
+import { pastedShots, pickedShots, usePasteHint } from './pasteHint';
 import { pasteKeys, t } from './strings';
 import { behindThumb, type Box, onto, ZOOM_EASE, ZOOM_MS } from './zoomBox';
 import { useLatest } from './latest';
@@ -220,8 +220,8 @@ export function useShotInput({ draft, initial = [], onChange, off = false, put }
         updateDraft(key, (d) => ({ marking: d.marking.filter((x) => x !== id) }));
       }
     },
-    /** After sending: the field is empty again, or without those sent while more were added. */
-    clear: (sent?: string[]) => updateDraft(key, (d) => ({ images: sent ? d.images.filter((id) => !sent.includes(id)) : [] })),
+    /** After sending: the field is empty again. */
+    clear: () => updateDraft(key, { images: [] }),
     /** For the element screenshots may be dropped on. */
     drop: {
       onDragOver: (e: DragEvent) => {
@@ -277,7 +277,7 @@ export function ShotStrip({ shots }: { shots: ShotInput }) {
       {shots.pasteHint && (
         <div className="c-paste-hint" role="note">
           <p>{t.shots.pasteHint(pasteKeys())}</p>
-          <button className="btn small primary" onClick={confirmPasteHint}>
+          <button className="btn small primary" onClick={pastedShots}>
             {t.gotIt}
           </button>
         </div>

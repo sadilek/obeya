@@ -96,7 +96,7 @@ function closeMic(m: Mic) {
 }
 
 /** How long the microphone stays open after a recording, for the next press to start at once. */
-export const MIC_KEPT_MS = 10_000;
+const MIC_KEPT_MS = 10_000;
 /** How often a microphone due to be let go looks again whether the page still plays sound. */
 export const MIC_RECHECK_MS = 1000;
 
@@ -143,9 +143,6 @@ export function micHolder<M>(open: () => Promise<M>, close: (m: M) => void, kept
     },
   };
 }
-
-/** A name for a recording, unique enough to ask about it; `crypto.randomUUID` is missing outside a secure context. */
-const recordingName = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /**
  * Recording and sending; `level` drives the ring while listening, `flat` says the microphone delivers
@@ -283,7 +280,7 @@ export function usePushToTalk(
       // 2026-10-16 a connection that broke (the browser cutting it off as the page went to another
       // canvas, say) counted as that, although Obeya had the command and read on, and the draft
       // kept for the page's next load brought the screenshots back
-      const name = recordingName();
+      const name = crypto.randomUUID();
       let failed = false;
       const h = await send(r.target, async () => {
         try {

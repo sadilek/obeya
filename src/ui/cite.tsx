@@ -15,9 +15,6 @@ import { signal } from '../core/signal';
 
 const KNOWN = 'obeya-cite-known';
 
-/** The marked text as the quote has it: one line, without the spaces around it. */
-export const citable = oneLine;
-
 interface Marked {
   text: string;
   /** Where the button goes, in the window: the point it is centred on, and whether it hangs below that point rather than standing above it. */
@@ -128,7 +125,7 @@ export function CiteButton({ box, draft, anywhere, onCite }: { box: RefObject<HT
       const view = within(boxOf(b.getBoundingClientRect()), [0, 0, innerWidth, innerHeight]);
       if (framed) {
         const { frame, first, last, backwards } = framed;
-        const text = citable(framed.text);
+        const text = oneLine(framed.text);
         if (!b.contains(frame) || !text) return setMarked(null);
         const f = frame.getBoundingClientRect();
         const dx = f.left + frame.clientLeft;
@@ -150,7 +147,7 @@ export function CiteButton({ box, draft, anywhere, onCite }: { box: RefObject<HT
         return !!m && b.contains(m);
       };
       if (!inside(r.startContainer) || !inside(r.endContainer)) return setMarked(null);
-      const text = citable(sel.toString());
+      const text = oneLine(sel.toString());
       const lines = [...r.getClientRects()].filter((c) => c.width > 0);
       if (!text || !lines.length) return setMarked(null);
       const backwards = sel.anchorNode === r.endContainer && sel.anchorOffset === r.endOffset;

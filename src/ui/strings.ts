@@ -7,7 +7,7 @@ import { type Language, languageOf } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { OutdatedBy } from '../core/page-changes';
 import type { NotAProject } from '../core/plan-doc';
-import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type EntryKind, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type ConverseCloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type Awaited, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
+import { type CardState, type DemoKind, type ClipProblem, type DemoSettingsProblem, type EntryKind, type ErrorCode, EXPORT_HTML_MAX, type NarrationLanguage, type Theme, type VoiceKind, type Idea, type Item, type Need, type NextStep, type Queue, type OwnerHold, type RestartReason, type SetupId, type VoiceSetupId, type CloudPreset, type ConverseCloudPreset, type MachineSectionId, type NeededId, type PrId, type PrWait, type Snooze, type AwaitedState, type LostWork, MAX_IMAGES } from '../core/types';
 import { stopped } from '../core/card';
 import type { AgentEffort, AgentModel, AgentRole, Harness } from '../core/agents';
 import type { ConfigProblemCode, LeavingClone } from '../core/config';
@@ -1488,8 +1488,7 @@ const de = {
     unwaitHint: 'Obeya lässt dann aus, was es für danach angekündigt hat',
     /** In place of the owner's words: what became of the card Obeya waited on, which it goes on with. */
     moved: (title: string, canvas: string) => `„${title}“ ist auf die Leinwand „${canvas}“ umgezogen und wird dort im neuen Repository gebaut.`,
-    after: (title: string, met: Awaited, state: AwaitedState) =>
-      `„${title}“ ${{ reached: state === 'done' ? 'ist erledigt' : 'wartet auf dich', gone: 'ist nicht mehr da', archived: 'ist archiviert', stopped: 'wurde gestoppt', dropped: 'wurde verworfen' }[met]}`,
+    after: MESSAGES.de.worker.wokeWhy.card,
     reshare: {
       outdated: (n: number) => (n === 1 ? 'Eine geteilte Demo ist veraltet' : `${n} geteilte Demos sind veraltet`),
       outdatedHint: 'Erneut teilen erzeugt sie neu, mit derselben Demo und demselben Link; eine nach der anderen. Seit sie geteilt wurden, hat sich an den Seiten geändert:',
@@ -4103,8 +4102,7 @@ const en: Strings = {
     unwait: 'Stop waiting',
     unwaitHint: 'Obeya then leaves out what it said it would do afterwards',
     moved: (title: string, canvas: string) => `“${title}” moved to the canvas “${canvas}” and is built there in its new repository.`,
-    after: (title: string, met: Awaited, state: AwaitedState) =>
-      `“${title}” ${{ reached: state === 'done' ? 'is done' : 'waits for you', gone: 'is gone', archived: 'was archived', stopped: 'was stopped', dropped: 'was dropped' }[met]}`,
+    after: MESSAGES.en.worker.wokeWhy.card,
     reshare: {
       outdated: (n: number) => (n === 1 ? 'One shared demo is outdated' : `${n} shared demos are outdated`),
       outdatedHint: 'Sharing again makes them afresh, with the same demo and the same link; one after the other. Since they were shared, the pages changed:',

@@ -360,7 +360,7 @@ export class Swap {
     this.paths.push([then, now]);
     // the longest first: a workspace before the home it lies in
     this.paths.sort((a, b) => b[0].length - a[0].length);
-    this.moves = new RegExp(this.paths.map(([t]) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+    this.moves = new RegExp(this.paths.map(([t]) => RegExp.escape(t)).join('|'), 'g');
   }
 
   /** A swap that knows what this one knows, to try a pairing on. */

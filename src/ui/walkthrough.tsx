@@ -10,7 +10,7 @@
 
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AnswerFile } from '../core/types';
-import { estimatedStarts, itemStarts, SLIDE_HEIGHT, SLIDE_WIDTH, type Walkthrough, wordsOf } from '../core/walkthrough';
+import { estimatedStarts, itemStarts, type Slide, SLIDE_HEIGHT, SLIDE_WIDTH, type Walkthrough, wordsOf } from '../core/walkthrough';
 import { answerFile, api, at, beforeReload } from './api';
 import { ownFetch } from './session';
 import { captionPages, pageOf } from '../core/caption-pages';
@@ -56,7 +56,7 @@ function setCaptions(on: boolean) {
 if (typeof window !== 'undefined')
   addEventListener(CAPTIONS_CHANGED, () => {
     captionsOn = !known(CAPTIONS_OFF);
-    for (const p of sessions.values()) p.notify();
+    for (const p of sessions.values()) p.changed();
   });
 
 /**
@@ -221,14 +221,12 @@ class Playback {
   slide = 0;
   part = 0;
   playing = false;
-  /** Played once: before, a slide shows all its items. */
+  /** Played once: before, a slide shows all its items; after, it no longer starts by itself. */
   started = false;
   /** Waiting for the voice of the sentence due. */
   waiting = false;
   /** Waiting for the agent's next slide. */
   writing = false;
-  /** It started by itself once: it does not again. */
-  autoplayed = false;
   /** The browser refused to play without a click (no click on the page yet). */
   refused = false;
   /** Without a voice, what plays its sentences; for a player the voice does not speak for, what stands still. */
@@ -269,19 +267,15 @@ class Playback {
 
   /** Where it stands, for the reload a restart brings. */
   place(): KeptPlace | undefined {
-    return this.started || this.autoplay ? { slide: this.slide, part: this.part, playing: this.playing || (this.autoplay && !this.autoplayed) } : undefined;
+    return this.started || this.autoplay ? { slide: this.slide, part: this.part, playing: this.playing || (this.autoplay && !this.started) } : undefined;
   }
 
   subscribe = this.changes.on;
 
-  private changed() {
+  /** Draws its player anew: something of it changed, or of the page that it shows (captions on or off). */
+  changed() {
     this.version++;
     this.changes.emit();
-  }
-
-  /** Draws its player anew: something of the page changed that it shows (captions on or off). */
-  notify() {
-    this.changed();
   }
 
   /** A message shows the player; once none does, it pauses. */
@@ -327,8 +321,7 @@ class Playback {
   private grew() {
     const d = this.data;
     if (!d?.slides.length) return;
-    if (this.autoplay && !this.started && !this.autoplayed) {
-      this.autoplayed = true;
+    if (this.autoplay && !this.started) {
       // a place kept from before a restart within what is there
       this.slide = Math.min(this.slide, d.slides.length - 1);
       this.part = Math.min(this.part, d.slides[this.slide]!.parts.length - 1);
@@ -531,6 +524,25 @@ function usePlayback(thread: number, name: string): Playback {
   return session;
 }
 
+/** The magnifier that zooms a player, a walkthrough's or a demo video's. */
+export function ZoomButton({ zoom }: { zoom: Pick<ReturnType<typeof useZoom>, 'box' | 'keyKnown' | 'toggle'> }) {
+  const label = zoom.box ? t.demo.unzoom : t.demo.zoom;
+  return (
+    <button className="btn small wt-key wt-zoom" title={zoom.keyKnown ? label : undefined} aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={zoom.toggle}>
+      {/* the key beside the magnifier until the owner first zoomed with it */}
+      {!zoom.keyKnown && (
+        <span className="zoom-hint">
+          {zoom.box ? t.demo.unzoomHint : t.demo.zoomHint} <kbd>Z</kbd>
+        </span>
+      )}
+      <svg viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d={zoom.box ? 'M7.5 10.5h6M15.5 15.5L21 21' : 'M7.5 10.5h6M10.5 7.5v6M15.5 15.5L21 21'} />
+      </svg>
+    </button>
+  );
+}
+
 /** A walkthrough an answer comes with, played under it; one the owner asked for on this page starts by itself. */
 export function WalkthroughPlayer({ thread, file }: { thread: number; file: AnswerFile }) {
   const p = usePlayback(thread, file.name);
@@ -538,7 +550,7 @@ export function WalkthroughPlayer({ thread, file }: { thread: number; file: Answ
   useSlideScale(stage);
   // without a voice the captions are the narration: always on
   const captions = captionsOn || p.silent;
-  const zoom = useZoom<HTMLElement>({ box: (w, h) => zoomedBox(SLIDE_WIDTH / SLIDE_HEIGHT, w, h, captionsOn || p.silent, WT_INSET), playing: () => p.playing });
+  const zoom = useZoom({ box: (w, h) => zoomedBox(SLIDE_WIDTH / SLIDE_HEIGHT, w, h, captionsOn || p.silent, WT_INSET), playing: () => p.playing });
   // the caption switched on or off while zoomed: the zoomed player grows or shrinks to stay in the window
   useEffect(() => zoom.refit(), [captions]);
   const d = p.data;
@@ -554,7 +566,6 @@ export function WalkthroughPlayer({ thread, file }: { thread: number; file: Answ
         ? t.walkthrough.voicing(voiced, total)
         : '';
   const item = p.started ? p.item() : -1;
-  const zoomLabel = zoom.box ? t.demo.unzoom : t.demo.zoom;
   return (
     <div className="wt-holder" ref={zoom.player} style={zoom.box ? { height: zoom.box.from.height } : undefined}>
     {zoom.box && <div className={zoom.box.closing ? 'demo-zoom closing' : 'demo-zoom'} ref={zoom.backdrop} title={t.demo.unzoom} onClick={zoom.toggle} />}
@@ -638,18 +649,7 @@ export function WalkthroughPlayer({ thread, file }: { thread: number; file: Answ
             CC
           </button>
         )}
-        <button className="btn small wt-key wt-zoom" title={zoom.keyKnown ? zoomLabel : undefined} aria-label={zoomLabel} onMouseDown={(e) => e.preventDefault()} onClick={zoom.toggle}>
-          {/* the key beside the magnifier until the owner first zoomed with it */}
-          {!zoom.keyKnown && (
-            <span className="zoom-hint">
-              {zoom.box ? t.demo.unzoomHint : t.demo.zoomHint} <kbd>Z</kbd>
-            </span>
-          )}
-          <svg viewBox="0 0 24 24">
-            <circle cx="10.5" cy="10.5" r="6.5" />
-            <path d={zoom.box ? 'M7.5 10.5h6M15.5 15.5L21 21' : 'M7.5 10.5h6M10.5 7.5v6M15.5 15.5L21 21'} />
-          </svg>
-        </button>
+        <ZoomButton zoom={zoom} />
       </div>
     </figure>
     </div>
@@ -801,20 +801,18 @@ function SlideView({ p, title, index, item }: { p: Playback; title: string; inde
         </div>
       </div>
     );
-  return <CodeSlide p={p} kicker={kicker} index={index} item={item} />;
+  return <CodeSlide p={p} kicker={kicker} s={s} item={item} />;
 }
 
 /** Real lines of the repository, the range the narration is at highlighted and scrolled into view. */
-function CodeSlide({ p, kicker, index, item }: { p: Playback; kicker: React.ReactNode; index: number; item: number }) {
-  const s = p.data!.slides[index]!;
+function CodeSlide({ p, kicker, s, item }: { p: Playback; kicker: React.ReactNode; s: Extract<Slide, { type: 'code' }>; item: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const focus = s.type === 'code' && p.started && item >= 0 ? s.focus[item] : undefined;
+  const focus = p.started && item >= 0 ? s.focus[item] : undefined;
   useEffect(() => {
     const el = box.current;
     const first = el?.querySelector<HTMLElement>('.focus');
     el?.scrollTo({ top: first ? Math.max(0, first.offsetTop - el.clientHeight * 0.3) : 0, behavior: 'smooth' });
   }, [focus?.[0]]);
-  if (s.type !== 'code') return null;
   const [from] = s.lines;
   return (
     <div className="wt-slide wt-code-slide">

@@ -14,7 +14,7 @@ import { useFitHeight } from './fitHeight';
 import { imageUrl, Shots } from './shots';
 import { readJson, type Store, writeJson } from './stored';
 import { clock, errorText, t } from './strings';
-import { oneLine } from '../core/text';
+import { clip, oneLine } from '../core/text';
 import { signal } from '../core/signal';
 import { Over } from './over';
 
@@ -80,8 +80,7 @@ export function keepWish(store: Store, canvas: string) {
   if (kept?.store === store && kept.key === key) return;
   const switched = !!kept;
   kept = { store, key };
-  const saved = readJson<Issue>(store, key);
-  const issue = saved && typeof saved.title === 'string' && typeof saved.body === 'string' ? { ...saved, images: saved.images ?? [] } : null;
+  const issue = readJson<Issue>(store, key);
   // a wish still being written for the canvas before goes into that canvas's draft (`write`)
   if (switched) state = { open: false, issue, writing: false, error: '' };
   else if (issue) state = { ...state, issue };
@@ -93,9 +92,6 @@ export const useWish = () => useSyncExternalStore(changed.on, () => state);
 
 /** The dialog's state as it stands, outside React. */
 export const wishNow = () => state;
-
-/** Whether a draft waits to be opened on GitHub. */
-export const useWishDraft = () => !!useWish().issue;
 
 const same = (a: Wish | undefined, b: Wish) => !!a && a.said === b.said && a.answer === b.answer;
 
@@ -213,7 +209,7 @@ export function WishDialog() {
           {w.pending && (
             <div className="w-pending">
               <p>{t.wish.pending}</p>
-              <blockquote>{short(w.pending.said)}</blockquote>
+              <blockquote>{clip(oneLine(w.pending.said), 160)}</blockquote>
               <p>{t.wish.pendingThen}</p>
               <button className="btn small" disabled={w.writing} onClick={discard}>
                 {t.wish.replace}
@@ -253,12 +249,6 @@ export function WishDialog() {
   );
 }
 
-/** The owner's words of a waiting wish, as the dialog quotes them. */
-const short = (said: string) => {
-  const one = oneLine(said);
-  return one.length > 160 ? `${one.slice(0, 159).trimEnd()} …` : one;
-};
-
 /** Title and body exactly as they go out, for the owner to edit; the screenshots that go on GitHub by hand below them. */
 function IssueFields({ issue, disabled }: { issue: Issue; disabled: boolean }) {
   const body = useRef<HTMLTextAreaElement>(null);
@@ -288,19 +278,19 @@ function IssueFields({ issue, disabled }: { issue: Issue; disabled: boolean }) {
 }
 
 /** The quiet link that opens the dialog: under "Check setup" in the Configuration dialog, and in the legend (`onOpen` closes either). */
-export function WishLink({ className, onOpen }: { className?: string; onOpen?: () => void }) {
-  const draft = useWishDraft();
+export function WishLink({ onOpen }: { onOpen: () => void }) {
+  const { issue } = useWish();
   return (
     <button
-      className={['wish-link', className].filter(Boolean).join(' ')}
+      className="wish-link"
       onClick={() => {
-        onOpen?.();
+        onOpen();
         openWish();
       }}
     >
       <BubbleIcon />
       <span className="w-text">{t.wish.link}</span>
-      {draft && <span className="w-draft"> · {t.wish.draftOpen}</span>}
+      {issue && <span className="w-draft"> · {t.wish.draftOpen}</span>}
     </button>
   );
 }

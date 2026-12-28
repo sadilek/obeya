@@ -583,12 +583,7 @@ function FirstCanvas({ view, ready, onView }: { view: MachineView; ready: boolea
                 </span>
               </label>
               {branch && <p className="hint setup-branch">{s.first.branch(branch)}</p>}
-              {noGit &&
-                (found?.empty ? (
-                  <GitSetup key={path.trim()} path={path.trim()} confirm={s.git.commitCanvas} onDone={() => create()} />
-                ) : (
-                  <GitSetup key={path.trim()} path={path.trim()} confirm={s.git.confirmCanvas} onDone={() => create()} onFolder={() => create(true)} />
-                ))}
+              {noGit && <GitSetup key={path.trim()} path={path.trim()} confirm={found?.empty ? s.git.commitCanvas : s.git.confirmCanvas} onDone={() => create()} onFolder={found?.empty ? undefined : () => create(true)} />}
             </>
           ) : (
             <>

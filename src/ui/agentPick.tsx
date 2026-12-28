@@ -7,9 +7,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { type CardAction, hostOf, type Item } from '../core/types';
 import { AGENT_EFFORTS, type AgentEffort, type AgentModel, type AgentsView, byFamily, type HarnessUpdate as HarnessUpdateState, type CardAgent, type Harness, HARNESSES, modelChoices, type ModelChoice, modelName, OPENCODE_PRESET, providerGroups, providerKey, type ModelProvider } from '../core/agents';
-import { useMenuClose, usePlaced } from './menu';
-import { api, failText } from './api';
-import { usePoll } from './act';
+import { usePicker } from './menu';
+import { api } from './api';
+import { useAct, usePoll } from './act';
 import { useAsked } from './asked';
 import { phoneView } from './phone';
 import { onThisMachine } from './reauthenticate';
@@ -51,8 +51,8 @@ const choice = (c: CardAgent): CardAgent | null => (c.harness || c.effort ? c : 
 export type CardRole = 'worker' | 'explorer';
 
 /** What the card chose of its own, as its line names it ("Codex · Sol · effort very high"); empty without a choice. */
-export const chosenLabel = (view: AgentsView | null, agent: CardAgent | undefined): string =>
-  [agent?.harness && agent.model ? agentLabel(view, agent.harness, agent.model) : '', agent?.effort ? t.agentPick.chosenEffort(t.config.agents.efforts[agent.effort]) : ''].filter(Boolean).join(' · ');
+const chosenLabel = (agent: CardAgent | undefined): string =>
+  [agent?.harness && agent.model ? agentLabel(null, agent.harness, agent.model) : '', agent?.effort ? t.agentPick.chosenEffort(t.config.agents.efforts[agent.effort]) : ''].filter(Boolean).join(' · ');
 
 /**
  * The card's choice as a menu of `role` shows and changes it: what it runs on (the card's choice over
@@ -105,18 +105,14 @@ const firstRole = (item: Item): CardRole => (item.state === 'idea' || (item.stat
 export function AgentChoice({ item, act }: { item: Item; act: (a: CardAction) => Promise<void> }) {
   const role = firstRole(item);
   const pick = useCardChoice(item, role, act);
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  usePlaced(open, menu, () => box.current!.getBoundingClientRect(), true);
-  useMenuClose(open, [box, menu], () => setOpen(false), true);
+  const { open, setOpen, box, menu } = usePicker(true);
   if (item.kind === 'project') return null;
   const { setView, saving } = pick;
   const p = t.agentPick;
   const own = item.agent ?? {};
   const chosen = !!item.agent;
   // before the first answer only the card's own choice is known
-  let label = chosenLabel(null, item.agent);
+  let label = chosenLabel(item.agent);
   let says = label && `${p.runsOn} ${label}`;
   if (pick.view) {
     const { view, on } = pick;
@@ -209,11 +205,7 @@ export function useAgentsView(): [AgentsView | null, (v: AgentsView) => void] {
 export function ContinueOn({ from, to, onGo }: { from: Harness; to: OnModel; onGo: (on: OnModel) => void }) {
   const [view, setView] = useAgentsView();
   const [on, setOn] = useState<OnModel>(to);
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  usePlaced(open, menu, () => box.current!.getBoundingClientRect(), true);
-  useMenuClose(open, [box, menu], () => setOpen(false), true);
+  const { open, setOpen, box, menu } = usePicker(true);
   const pickModel = (harness: Harness, model: string) => {
     const takes = view ? effortsOf(modelChoices(view.harnesses.find((h) => h.id === harness), model), model) : AGENT_EFFORTS;
     setOn({ harness, model, effort: takes.includes(on.effort) ? on.effort : (takes.at(-1) ?? on.effort) });
@@ -341,9 +333,10 @@ export function ModelMenu({
 
 /** A harness, model and effort as a picker's button names them: "Codex · Sol 6.1 · effort high"; without the effort for a model that takes none. */
 export function onModelLabel(view: AgentsView | null, on: OnModel): string {
-  const choice = modelChoices(view?.harnesses.find((h) => h.id === on.harness), on.model).find((c) => c.value === on.model);
-  const model = `${modelLabel(on.harness, choice ?? { value: on.model })}${choice?.version ? ` ${choice.version}` : ''}`;
-  const effort = !choice || choice.efforts.length ? t.agentPick.chosenEffort(t.config.agents.efforts[on.effort]) : '';
+  // the model asked for is among the choices, listed or not
+  const choice = modelChoices(view?.harnesses.find((h) => h.id === on.harness), on.model).find((c) => c.value === on.model)!;
+  const model = `${modelLabel(on.harness, choice)}${choice.version ? ` ${choice.version}` : ''}`;
+  const effort = choice.efforts.length ? t.agentPick.chosenEffort(t.config.agents.efforts[on.effort]) : '';
   return [t.harnesses[on.harness], model, effort].filter(Boolean).join(' · ');
 }
 
@@ -435,15 +428,11 @@ function OpencodeModels({ choices, partial, checked, onModel }: { choices: Model
  * A button that names what is chosen and opens a menu of models (`ModelMenu`) under it: the
  * Configuration's pickers. `name`: what it picks, for its accessible name.
  */
-export function ModelPicker({ label, name, className, disabled, menu }: { label: string; name?: string; className?: string; disabled?: boolean; menu: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  usePlaced(open, list, () => box.current!.getBoundingClientRect(), true);
-  useMenuClose(open, [box, list], () => setOpen(false), true);
+export function ModelPicker({ label, name, disabled, menu }: { label: string; name: string; disabled: boolean; menu: (close: () => void) => ReactNode }) {
+  const { open, setOpen, box, menu: list } = usePicker(true);
   return (
-    <span className={['model-picker', className].filter(Boolean).join(' ')} ref={box}>
-      <button className="model-picker-btn" aria-label={name ? `${name}: ${label}` : label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
+    <span className="model-picker" ref={box}>
+      <button className="model-picker-btn" aria-label={`${name}: ${label}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         <span className="model-picker-label">{label}</span>
         <svg className="agent-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden>
           <path d="M1.5 3.2h7L5 7.2z" fill="currentColor" />
@@ -515,25 +504,17 @@ export function HarnessUpdate({ harness, view, onView }: { harness: Harness; vie
 function HostLogin({ harness, host, onView }: { harness: Harness; host: string; onView: (view: AgentsView) => void }) {
   // the terminal opens on the machine Obeya runs on: another device gets the line without the button
   const here = useAsked(!phoneView() && onThisMachine, !phoneView());
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('');
+  const { status, setStatus, busy, act } = useAct();
   const [opened, setOpened] = useState(false);
   usePoll(opened, () => agentsView().then(onView, () => {}), 5000);
   const u = t.harnessUpdate;
   const name = t.harnesses[harness];
-  const login = async () => {
-    setBusy(true);
-    setStatus('');
-    try {
+  const login = () =>
+    act(async () => {
       const r = await api.setupLogin('needed', 'geminiLogin', false, host);
       setOpened(true);
       setStatus(r.opened ? t.setup.terminalOpen : `${t.setup.noTerminal} ${r.command}`);
-    } catch (e) {
-      setStatus(failText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <div className="harness-update">
       <span className="harness-update-text">

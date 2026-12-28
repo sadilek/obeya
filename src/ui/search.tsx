@@ -8,13 +8,12 @@
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Item } from '../core/types';
-import { onCardEvent } from './api';
 import { cardTag } from '../core/card-number';
 import { byNumber, fold, inTitle, rank, ranked, searchWords } from '../core/search';
-import { api } from './api';
-import { archiveLabelTexts, labelOf, marked, matches, placeIn, SearchField, useSettled } from './archive';
+import { api, onCardEvent } from './api';
+import { archiveLabelTexts, labelOf, marked, matches, SearchField, useSettled } from './archive';
 import { plain } from './markdown';
-import { shownState } from './parts';
+import { placeIn, shownState } from './parts';
 import { useMenuClose } from './menu';
 import { stateLabel, t } from './strings';
 

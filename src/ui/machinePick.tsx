@@ -2,12 +2,12 @@
 // owner picks one for this card. A button beside the one for the model (`AgentChoice`), on every
 // card whose buttons start an agent, and on one in the queue that waits for room on a machine.
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { poolHost, roomOn, takenUp, unreachable } from '../core/pool';
 import { type CardAction, type ClonePool, type Item, machineOf, type PoolHost, type RepoMachine, type RepoRef } from '../core/types';
 import { Check } from './agentPick';
-import { useMenuClose, usePlaced } from './menu';
+import { usePicker } from './menu';
 import { t } from './strings';
 
 /** How a machine stands, beside its name in the menu. */
@@ -32,11 +32,7 @@ export const machinesFor = (item: Item, repo: RepoRef | undefined): RepoMachine[
 export function MachineChoice({ item, repo, pool, act }: { item: Item; repo: RepoRef | undefined; pool: ClonePool | undefined; act: (a: CardAction) => Promise<void> }) {
   // a start while the choice is still on its way would go by the one before
   const [saving, setSaving] = useState(false);
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  usePlaced(open, menu, () => box.current!.getBoundingClientRect());
-  useMenuClose(open, [box, menu], () => setOpen(false), true);
+  const { open, setOpen, box, menu } = usePicker();
   const machines = machinesFor(item, repo);
   if (!machines.length) return null;
   const m = t.machinePick;
@@ -46,7 +42,7 @@ export function MachineChoice({ item, repo, pool, act }: { item: Item; repo: Rep
   const says = chosen ? m.says(chosen.name, idea) : m.saysAny(idea);
   const pick = (machine: RepoMachine | null) => {
     setOpen(false);
-    if (machine?.host === chosen?.host && !machine === !chosen) return;
+    if (machine?.host === chosen?.host) return;
     setSaving(true);
     act({ action: 'machine', machine: machine && { host: machine.host } })
       .catch(() => {})

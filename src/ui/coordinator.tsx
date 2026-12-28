@@ -191,9 +191,7 @@ function ReviewHint({ items, repos }: { items: Item[]; repos: RepoRef[] }) {
         className="tell-hint-x"
         title={t.review.hideHint}
         aria-label={t.review.hideHint}
-        onClick={() => {
-          close();
-        }}
+        onClick={close}
       >
         ×
       </button>

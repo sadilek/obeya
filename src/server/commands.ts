@@ -3,7 +3,7 @@
 
 import { modelAnswer, modelEvent, ModelStop } from './agent-lines';
 import { z } from 'zod';
-import type { Awaited, AwaitedState, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
+import type { Awaited, AwaitedState, Field, HeardReply, Item, NextStep, Notice, Queue, SpotInput, Talk, TalkAfter, TalkCard, TalkQuote, TalkRef } from '../core/types';
 import { agentListens, answering, archiveRefusal, askable, awaited, awaitsContributorNext, deletable, finished, handedOver, openQuestions, pausableNow, plannableAsProject, halted, untouched, snoozable, laterTime, stoppable } from '../core/card';
 import { AGENT_EFFORTS, agentDefault, agentName, type AgentSetting, type Harness, type HarnessView } from '../core/agents';
 import { poolHost, roomOn, unreachable } from '../core/pool';
@@ -154,21 +154,9 @@ const TO_AGENT: Command['do'][] = ['note', 'answer', 'feedback', 'discuss', 'rev
 /** What `execute` returns for a command that created (or filed into) cards: their ids; nothing otherwise. */
 export type Executed = string | string[] | undefined | void;
 
-export interface Heard {
-  /** What the owner reads back. */
-  confirm: string;
-  /** Takes the actions back while they wait; absent when there was nothing to do. */
-  token?: string;
-  /** Said to the agent of the card the owner has open: it went straight there and stands in the card's conversation, which is confirmation enough. */
-  quiet?: boolean;
-  /** The owner asked to tell Obeya's makers something: the page opens the draft for them with it. */
-  wish?: Wish;
+export interface Heard extends HeardReply {
   /** The reply says Obeya cannot do what the owner asked: a link under it offers to report that as a wish. */
   cannot?: true;
-  /** The owner asked to see another canvas (its id): the page goes there. */
-  canvas?: string;
-  /** The exchange of Obeya's sheet the reply stands in (none with a card open): a page that shows the sheet needs no line above the microphone. */
-  talk?: number;
   /** It only says that the answer is being looked up, which follows by itself: no step taken with it. */
   looksUp?: true;
   /** An agent passed the owner's words on: what it read into them is its reading, not the owner's order. */
@@ -182,8 +170,6 @@ export interface Focus {
   place?: Place;
 }
 
-/** The field on the open card a typed command came from. */
-export type Field = 'note' | 'answer' | 'feedback' | 'demo' | 'discuss' | 'revise';
 const FIELDS: Record<Field, string> = {
   note: "the field for a note to the card's agent",
   answer: "the field for an answer to the card's open question",

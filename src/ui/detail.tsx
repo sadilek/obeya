@@ -1,6 +1,6 @@
 // The unfolded card: what it is, what its worker does, and what the owner decides.
 
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { type ApproveResult, type CardPatch, type ClonePool, draftsOnly, type EntryKind, type Item, type RepoRef, type UpstreamRef } from '../core/types';
 import { agentListens, answering, archiveRefusal, askable, finished, handedOver, markable, plannableAsProject, snoozable, stoppable, stopped } from '../core/card';
 import { entryProposal, proposedPr } from '../core/entries';
@@ -26,7 +26,7 @@ import { ClockMark, SnoozeMenu, snoozeWho } from './snooze';
 import { kindLabel, snoozeWhen, stateLabel, t } from './strings';
 import { agentWorks, ownerField, talkAlone, waitsFirstStart, worked as isWorked } from './cardState';
 import { type Act, type ActDone, Addenda, CardAgentPick, CardMachinePick, ArchiveButton, Armed, CardHead, DeleteButton, Later, type Pending, MoveToBox, OverlapHint, RepoDownBox, type Run, StartButton, StateLine, SupersededBox, type Tell } from './cardSheet';
-import { ApproveReview, Findings, heldUpBy, useUnsentComments, useUnsentDecisions } from './review';
+import { ApproveReview, Findings, heldUpBy, useUnsent } from './review';
 import { IdeaView, PrototypeDemos } from './idea';
 import { Conversation, Fold, LastFailure, Mocks, Split, Talk, TalkColumn, useOpenQuestions, wordsField } from './conversation';
 import { DemoView } from './demo';
@@ -460,7 +460,8 @@ function TaskView(v: View) {
   // the tab the left column shows: a file picked there or in the change list beside the handover
   const [tab, setTab] = useState<string | null>(null);
   // on a review card, the findings decided or commented on in the field that hold the merge up until they are sent
-  const heldUp = heldUpBy(useUnsentDecisions(item), useUnsentComments(item));
+  const unsent = useUnsent(item);
+  const heldUp = heldUpBy(unsent.decided, unsent.comments);
   // a task waiting for its first start, planned or in the queue, keeps its text in full beside its conversation, where notes wait for its agent
   const waits = waitsFirstStart(item);
   const proto = prototypeState(item, all, from);
@@ -572,7 +573,7 @@ function TaskView(v: View) {
  * checked something by hand (`Item.check`). Ticked, their note on what opens under the row, saved as
  * they type; unticked, the mark is gone and the archive takes the card again.
  */
-function CheckToggle({ v }: { v: View }) {
+function CheckToggle({ v, ticked }: { v: View; ticked: RefObject<boolean> }) {
   const { item } = v;
   return (
     <label className="share-check check-toggle" title={t.check.markHint}>
@@ -581,7 +582,7 @@ function CheckToggle({ v }: { v: View }) {
         checked={item.check !== undefined}
         onChange={async (e) => {
           const on = e.target.checked;
-          if (on) sessionStorage.setItem(MARKED, item.id);
+          if (on) ticked.current = true;
           await v.run(() => api.patch(item.id, { check: on ? '' : null }), { close: false });
         }}
       />
@@ -591,7 +592,7 @@ function CheckToggle({ v }: { v: View }) {
 }
 
 /** The note of a card marked to check by hand, under the row with its checkbox (`CheckToggle`). */
-function CheckNote({ v }: { v: View }) {
+function CheckNote({ v, ticked }: { v: View; ticked: RefObject<boolean> }) {
   const { item } = v;
   // a local draft: the server echo must not overwrite what is being typed
   const [note, setNote] = useState(item.check ?? '');
@@ -603,8 +604,8 @@ function CheckNote({ v }: { v: View }) {
   }, [item.check === undefined]);
   // just ticked: the cursor goes into the note
   useEffect(() => {
-    if (item.check === '' && sessionStorage.getItem(MARKED) === item.id) {
-      sessionStorage.removeItem(MARKED);
+    if (item.check === '' && ticked.current) {
+      ticked.current = false;
       ref.current?.focus();
     }
   }, [item.check]);
@@ -627,9 +628,6 @@ function CheckNote({ v }: { v: View }) {
     </div>
   );
 }
-
-/** The card the owner just marked to check, whose note takes the cursor once it shows. */
-const MARKED = 'obeya.justMarked';
 
 /**
  * Where a task's work stands, at the top in every state: the pull request a review card reviews,
@@ -866,7 +864,7 @@ function TaskResult({ v, diff, tab, onTab, autoplay }: { v: View; diff: CardDiff
         }
       />
       {item.pr && (item.state === 'inPr' || item.state === 'waiting') && (
-        <PrBox pr={item.pr} {...(item.rollbackOf ? { rollbackOf: item.rollbackOf } : {})} {...(item.contribution?.held && item.state === 'waiting' ? { held: item.contribution.held, author: item.contribution.author, card: item.id } : {})} />
+        <PrBox pr={item.pr} {...(item.rollbackOf ? { rollbackOf: item.rollbackOf } : {})} {...(item.contribution?.held && item.state === 'waiting' ? { held: { changes: item.contribution.held, author: item.contribution.author, card: item.id } } : {})} />
       )}
       {(item.state === 'inPr' || item.state === 'waiting') && item.morePrs?.map((pr) => <PrBox key={pr.url} pr={pr} />)}
       {item.state === 'inPr' && !item.pr && <p className="hint">{item.upstream && v.repo?.upstream ? t.pr.openingUpstream(v.repo.upstream.name) : t.pr.opening}</p>}
@@ -983,7 +981,7 @@ function UpstreamPick({ item, repo, onEdit }: { item: Item; repo: RepoRef | unde
 }
 
 /** A branch's pull request as the card names it: `#82`, after its repository where that is another than origin's. */
-export const prName = (pr: { number: number; repo?: string }) => `${pr.repo ?? ''}#${pr.number}`;
+const prName = (pr: { number: number; repo?: string }) => `${pr.repo ?? ''}#${pr.number}`;
 
 /** The original repository a fork's card may go to as a pull request too, where its work lands on the main branch and changes something there. */
 function upstreamOf(item: Item, repo: RepoRef | undefined, lands: ReturnType<typeof landing>): UpstreamRef | undefined {
@@ -1097,6 +1095,8 @@ function RevokeButton({ item, act }: { item: Item; act: Act }) {
  */
 function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; proto: Proto; approve: ReactNode }) {
   const { item, act, choice, repo, pools } = v;
+  // the owner just marked the card to check: its note takes the cursor once it shows
+  const ticked = useRef(false);
   // nobody worked on it yet, and it is in no queue (the queue's box has its buttons)
   const unworked = item.state === 'planned' && !worked && !item.queue;
   if (!unworked && !worked) return null;
@@ -1134,7 +1134,7 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
   const archive = worked && (!refusal || refusal === 'holdsWork' || refusal === 'marked');
   // a task whose work the owner approved may be kept out of the archive until checked by hand; once marked, in any state since
   const mark = worked && (markable(item) || item.check !== undefined);
-  if (!unworked && !(running || stops || archive || halted || onPrototype || rest || mark || snoozable(item) || item.revocable)) return null;
+  if (!unworked && !(stops || archive || halted || onPrototype || rest || mark || snoozable(item) || item.revocable)) return null;
   return (
     <>
       <div className="actions">
@@ -1148,7 +1148,7 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
           </button>
         )}
         {/* a task with a branch has work already, one decided as a project goes its way: neither is discussed or planned anew */}
-        {unworked && own && plannableAsProject(item) && (
+        {unworked && plannableAsProject(item) && (
           <>
             <button
               className="btn"
@@ -1168,11 +1168,11 @@ function TaskActions({ v, worked, proto, approve }: { v: View; worked: boolean; 
         )}
         {item.state === 'planned' && !item.queue && <CardAgentPick item={item} repo={repo} pools={pools} act={act} />}
         {archive && <ArchiveButton item={item} run={v.run} />}
-        {mark && <CheckToggle v={v} />}
+        {mark && <CheckToggle v={v} ticked={ticked} />}
         {own && (unworked || (halted && !item.archivedAt)) && <DeleteButton onDelete={v.onDelete} />}
       </div>
       {unworked && fresh && <p className="hint">{fresh.hint}</p>}
-      {mark && <CheckNote v={v} />}
+      {mark && <CheckNote v={v} ticked={ticked} />}
     </>
   );
 }
