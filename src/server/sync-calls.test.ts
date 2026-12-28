@@ -107,7 +107,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   'replay.ts': { why: 'CLI for recording and replaying demos, not the server', calls: { appendFileSync: 1, cpSync: 1, existsSync: 7, mkdirSync: 3, mkdtempSync: 2, readFileSync: 4, readdirSync: 3, rmSync: 2, writeFileSync: 4 } },
   'repo.ts': {
     why: "server path: the plan docs read from the read tree when they change (a directory of small files, read where the canvas needs them at once), the plan directory watched and polled by stats (and a repository that is gone, until it is back); gh's hosts file read for a remote's host, and for the accounts gh is logged into when the configuration is checked (a small file)",
-    calls: { existsSync: 7, readFileSync: 3, readdirSync: 3, statSync: 3 },
+    calls: { existsSync: 5, readFileSync: 3, readdirSync: 2, statSync: 1 },
   },
   'resources.ts': { why: 'startup: where the bundled resources are', calls: { existsSync: 2 } },
   'runtime.ts': { why: "server path at an agent's start: a repository's trust notes", calls: { existsSync: 1, readFileSync: 1 } },

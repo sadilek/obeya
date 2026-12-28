@@ -223,7 +223,7 @@ export interface AgentSpec {
 
 /**
  * What a step brings the agent (`contextUpdate`, `ownersWords`) as one text, for a session that
- * read both with the step's result (a recording of one, the fake runtime of the tests).
+ * read both with the step's result (the fake runtime of the tests).
  */
 export function stepNews(spec: Pick<AgentSpec, 'contextUpdate' | 'ownersWords'>): string | undefined {
   const news = spec.contextUpdate?.();

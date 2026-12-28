@@ -318,8 +318,6 @@ const startedLine = lineOf(
   (m) => m.worker.started(ANY),
   (m) => m.worker.reviewStarted(ANY, ANY),
   (m) => m.worker.startedInFolder,
-  // the wording until 2026-10-06, which older logs hold: „Agent gestartet: <branch> in <path>“
-  () => 'Agent gestartet: ',
 );
 
 /** Obeya's line that a worker started on the card afresh: what it handed over before belongs to an earlier run. */

@@ -21,7 +21,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { copyFile, lstat, mkdir, readdir, readlink, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type AgentTool, stepNews, toolSchema } from './runtime';
+import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, type AgentTool, toolSchema } from './runtime';
 import { gitAsync, isAncestor } from './git';
 import type { listenerOf } from './listeners';
 import { messageOf } from '../core/text';
@@ -43,8 +43,6 @@ export interface SessionStart {
   tools: ToolPrint[];
   first?: string;
   images: number;
-  /** The owner's words a step brought stand in a `context` of their own; in older recordings, in one with Obeya's news. */
-  wordsApart?: true;
 }
 
 /** What happened in a session, numbered (`seq`) in the order it happened: a call when it was made. */
@@ -116,7 +114,7 @@ export function recordingRuntime(inner: AgentRuntime, dir: string, home: string)
       let seq = 0;
       type Happened = Entry extends infer E ? (E extends Entry ? Omit<E, 'seq' | 'at'> : never) : never;
       const line = (x: Happened, n = seq++, at = Date.now()) => write({ ...x, seq: n, at });
-      write({ type: 'start', at: Date.now(), ...(spec.role ? { role: spec.role } : {}), cwd: spec.cwd, system: spec.system, tools: printOf(spec.tools), ...(firstMessage !== undefined ? { first: firstMessage } : {}), images: images?.length ?? 0, wordsApart: true });
+      write({ type: 'start', at: Date.now(), ...(spec.role ? { role: spec.role } : {}), cwd: spec.cwd, system: spec.system, tools: printOf(spec.tools), ...(firstMessage !== undefined ? { first: firstMessage } : {}), images: images?.length ?? 0 });
       const worker = spec.role === 'worker';
       if (worker && !heads.has(spec.cwd)) heads.set(spec.cwd, headOf(spec.cwd));
       let calls = 0;
@@ -644,7 +642,7 @@ function play(rec: Recorded, spec: AgentSpec, p: Player): AgentSession {
       if (e.type === 'event') spec.onEvent(swap.deep(e.event));
       else if (e.type === 'context') {
         // what the agent read with this step then (the owner's note, say) it waits for now
-        const take = () => (!rec.start.wordsApart ? stepNews(spec) : e.words ? spec.ownersWords?.()?.text : spec.contextUpdate?.());
+        const take = () => (e.words ? spec.ownersWords?.()?.text : spec.contextUpdate?.());
         let text = take();
         for (const until = Date.now() + CONTEXT_WAIT_MS; e.text && text === undefined && Date.now() < until && !closed; text = take()) await sleep(250);
         if (e.text && text === undefined) p.log(`${who} took no context update where the recording has one: ${firstDifference(e.text, '')}`);

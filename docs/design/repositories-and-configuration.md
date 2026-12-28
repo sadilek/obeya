@@ -252,8 +252,8 @@ archive. A renamed doc makes a new project and leaves the old one archived.
 
 Obeya watches the plan directory and the directory above it, since git removes the plan directory
 with its last doc and its own watch then reports nothing. Bun before 1.3.14 on Linux delivers nothing
-to a watch on a directory that was removed and created again (oven-sh/bun#42570), so such a
-directory is polled every half second. On macOS Bun shares one FSEvents stream per process and
+to a watch on a directory that was removed and created again (oven-sh/bun#42570), so the
+plan directory is polled there every 2 s, as on macOS. On macOS Bun shares one FSEvents stream per process and
 restarts it "since now" for each new watch, losing every watch's events until it is live (up to
 200 ms), so watches stay open rather than being reopened per change; and a saturated fseventsd
 delivers events late or not at all (2026-10-14: Bun, Node and fswatch alike), so the plan directory

@@ -1,28 +1,19 @@
 // What of each card's conversation the owner has had in view, in this browser: its messages after
 // that are new to them (counted on the phone's button, marked in the conversation).
 import { useEffect, useRef, useState } from 'react';
-import { local, read, write, writeJson } from './stored';
+import { local, readJson, writeJson } from './stored';
 
 /** The last event of each card's conversation the owner had in view, by card. */
 const SEEN = 'obeya-seen';
-// until 2026-10-17 only the phone kept it, under its own name
-const BEFORE = 'obeya-phone-seen';
 
-function all(): Record<string, number> {
-  // the former key counts only while the current one is missing, not where it is broken
-  try {
-    return JSON.parse(read(local, SEEN) ?? read(local, BEFORE) ?? '{}') as Record<string, number>;
-  } catch {
-    return {};
-  }
-}
+const all = () => readJson<Record<string, number>>(local, SEEN) ?? {};
 
 /** The last event of the card's conversation the owner had in view; -1 before they ever had it. */
 export const seenOf = (card: string): number => all()[card] ?? -1;
 
 export function markSeen(card: string, id: number) {
   const kept = Object.entries(all()).filter(([c]) => c !== card);
-  if (writeJson(local, SEEN, Object.fromEntries([...kept.slice(-299), [card, id]]))) write(local, BEFORE, null);
+  writeJson(local, SEEN, Object.fromEntries([...kept.slice(-299), [card, id]]));
 }
 
 /** Whether the page is in view: not in a background tab, not behind a locked screen. */

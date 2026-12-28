@@ -116,11 +116,10 @@ describe('withSupplemented', () => {
 describe('lines recognised by the messages that write them', () => {
   const state = (text: string) => ({ kind: 'state' as const, author: 'obeya' as const, text });
 
-  test("an agent's start in either language, and in the wording older logs hold", () => {
+  test("an agent's start in either language", () => {
     expect(started(state(MESSAGES.de.worker.started('obeya/export')))).toBe(true);
     expect(started(state(MESSAGES.en.worker.reviewStarted(12, 'amerlander')))).toBe(true);
     expect(started(state(MESSAGES.en.worker.startedInFolder))).toBe(true);
-    expect(started(state('Agent gestartet: obeya/export in /tmp/clone'))).toBe(true);
     expect(started(state(MESSAGES.de.worker.landedMain))).toBe(false);
   });
 
