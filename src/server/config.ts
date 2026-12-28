@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
-import { readShared, readSharedAt, REPO_ADAPTER_DIR, REPO_SETTINGS_FILE, type SharedRead } from '../adapters';
+import { readShared, readSharedAt, REPO_SETTINGS_FILE, type SharedRead } from '../adapters';
 import { settingsShape, withoutGone as goneSettings } from '../adapters/schema';
 import type { ProposedSetting } from '../core/types';
 import { blocksSaving, type CanvasConfig, type CanvasDeletion, type DemoSite, type ConfigChecked, type ConfigProblem, type ConfigSaved, type ConfigView, type RepoSettings, SHARED_FIELDS, NESTED_SETTINGS, type NestedSetting, isNested, type SettingsShared, type SharedSettings, type ResolvedCanvas, layerSettings, type RepoTrust, type RepoValues } from '../core/config';
@@ -564,8 +564,6 @@ export class Config {
         // what is wrong in a repository's settings for everyone is fixed there, not here: it keeps nothing from being saved
         c.repos.forEach((r, repo) => {
           const { adapter, read: got } = given[repo]!;
-          if (got.adapterModule)
-            problems.push({ code: 'adapterGone', canvas, repo, detail: `${REPO_ADAPTER_DIR}/ on the main branch is no longer read; what it says belongs in ${REPO_SETTINGS_FILE}` });
           const account = r.githubAccount;
           if (account) {
             const gh = got.info.remote ? githubRepo(got.info.remote) : undefined;
@@ -592,7 +590,6 @@ export class Config {
             id: ref.id,
             workspaces: adapter.workspaces,
             ...(got.info.folder ? { folder: true as const } : {}),
-            ...(got.adapterModule ? { adapterGone: true } : {}),
             values: markHeld(values(), trust),
             ...(trust ? { trust } : {}),
             shareTo: adapter.land === 'main' ? 'main' : 'pr',

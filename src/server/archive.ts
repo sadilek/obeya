@@ -109,20 +109,6 @@ export class Archive {
     return { items: this.of(page), ...(rows.length > count ? { next: cursorFrom(page.at(-1)!) } : {}) };
   }
 
-  /**
-   * The whole archive, a page after the other: for a pass over all of it that the owner does not
-   * wait for (a folder's cards once after a start).
-   */
-  async *pages(size = ARCHIVE_SLICE): AsyncGenerator<Item[]> {
-    for (let after: string | undefined, first = true; first || after; first = false) {
-      const page = this.page(size, after);
-      yield page.items;
-      after = page.next;
-      // what waits for the server in the meantime is answered between the pages
-      if (after) await new Promise((r) => setImmediate(r));
-    }
-  }
-
   /** The whole archive at once, the most recently archived first (`page`). */
   all(): Item[] {
     const items: Item[] = [];

@@ -95,7 +95,6 @@
     "src/server/files.test.ts": 371,
     "src/server/demo-space.test.ts": 346,
     "src/server/tool-news.test.ts": 342,
-    "plugin/skills/demo/lib/range.test.ts": 338,
     "plugin/skills/demo/lib/assemble.test.ts": 309,
     "src/server/walkthrough.test.ts": 308,
     "src/server/scratch.test.ts": 223,

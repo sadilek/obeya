@@ -50,7 +50,7 @@ test('a database a newer Obeya wrote is left alone, not opened', () =>
     expect(version(path)).toBe(RELEASED + MIGRATIONS.length + 1);
   }));
 
-test('a database an Obeya before the release left behind it is left alone, not opened', () =>
+test('a database an Obeya before v0.3.0 left behind it is left alone, not opened', () =>
   withPath((path) => {
     const old = new Database(path);
     old.run('CREATE TABLE canvases (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)');
@@ -77,40 +77,6 @@ test('a migration that fails leaves the database as it was, for the Obeya before
     after.db.close();
   }));
 
-test('what an Obeya before the release kept in earlier shapes is in today’s', () =>
-  withPath((path) => {
-    const db = databaseBefore(path, 0);
-    const [video, answered, held, project] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
-    const card = db.query(
-      "INSERT INTO cards (id, canvas_id, kind, state, title, plan_ref, demo, share, x, y, created_at, updated_at) VALUES ($id, 'c', $kind, $state, $title, $plan_ref, $demo, $share, 0, 0, '', '')",
-    );
-    const row = { kind: 'task', state: null, title: null, plan_ref: null, demo: null, share: null };
-    card.run({ ...row, id: video, state: 'waiting', demo: JSON.stringify({ dir: '/d', chapters: [], answering: true }) });
-    card.run({ ...row, id: answered, state: 'waiting', demo: JSON.stringify({ kind: 'video', dir: '/d', chapters: [], question: 'Q?', answer: 'Yes' }) });
-    card.run({ ...row, id: held, state: 'done', share: JSON.stringify({ slug: 's', state: 'pending', dir: '/d', shown: { title: 'T', text: '', chapters: [] } }) });
-    card.run({ ...row, id: project, kind: 'project', title: 'Gone', plan_ref: 'docs/plan/gone.md' });
-    const log = db.query("INSERT INTO events (id, card_id, at, kind, author, text) VALUES ($id, $card, '2026-10-01T00:00:00.000Z', $kind, $author, $text)");
-    log.run({ id: 1, card: answered, kind: 'review', author: 'worker', text: 'Done.' });
-    log.run({ id: 2, card: answered, kind: 'answer', author: 'owner', text: 'Yes' });
-    log.run({ id: 3, card: answered, kind: 'review', author: 'worker', text: 'Done again.' });
-    log.run({ id: 4, card: video, kind: 'state', author: 'owner', text: 'Paused. The agent goes on when you click “Resume” or write to it.' });
-    db.run("INSERT INTO settings (canvas_id, key, value) VALUES ('c', 'work_retro_since:app', '2026-10-01T00:00:00Z')");
-    db.close();
-
-    const after = new Store(path);
-    expect(JSON.parse(after.card(video)!.demo!)).toEqual({ dir: '/d', chapters: [], kind: 'video' });
-    // a card's last visible change starts as its last write
-    expect(after.card(video)!.changed_at).toBe(after.card(video)!.updated_at);
-    expect(JSON.parse(after.card(video)!.detail!)).toEqual({ answering: true });
-    expect(after.events(video).find((e) => e.id === 4)!.text).toBe('Paused.');
-    expect(JSON.parse(after.card(answered)!.demo!).handover).toBe(1);
-    expect(JSON.parse(after.card(held)!.share!)).toMatchObject({ state: 'publishing', shown: { kind: 'video' } });
-    expect(JSON.parse(after.card(project)!.plan!)).toEqual({ file: 'docs/plan/gone.md', title: 'Gone', goal: '', workstreams: [], markdown: '' });
-    expect(after.setting('c', 'work_retro_runs:app')).toBe('3');
-    expect(after.card(video)!.short).toBe(video.replaceAll('-', '').slice(0, SHORT));
-    after.db.close();
-  }));
-
 test('a card gets the shortest code no other card has: the start of its id, one digit longer for each card that shares it', () => {
   const s = new Store(':memory:');
   s.ensureCanvas('c', 'C');
@@ -132,13 +98,15 @@ test('a card gets the shortest code no other card has: the start of its id, one 
 test('the migration gives the cards there are codes of their own, longer where their ids start alike', () =>
   withPath((path) => {
     // the migration that gives cards their codes
-    const db = databaseBefore(path, 27);
+    const db = databaseBefore(path, 26);
     const ids = ['12345678-0000-4000-8000-000000000001', '12345678-0000-4000-8000-000000000002', '1234aaaa-0000-4000-8000-000000000003', 'ffffffff-0000-4000-8000-000000000004'];
     const insert = db.query("INSERT INTO cards (id, canvas_id, kind, x, y, created_at, updated_at) VALUES ($id, 'c', 'task', 0, 0, '', '')");
     for (const id of ids) insert.run({ id });
     db.close();
     const after = new Store(path);
     expect(ids.map((id) => after.card(id)!.short)).toEqual(['12345678000040008000000000000001', '12345678000040008000000000000002', '1234aa', 'ffffff']);
+    // a card's last visible change starts as its last write
+    expect(ids.map((id) => after.card(id)!.changed_at)).toEqual(ids.map((id) => after.card(id)!.updated_at));
     after.db.close();
   }));
 
@@ -158,7 +126,7 @@ test('a card gets the next number across all canvases, also after the newest car
 test('the migration numbers the cards there are in the order they were made, across canvases, and notes since when each canvas has numbers', () =>
   withPath((path) => {
     // the migration that numbers the cards
-    const db = databaseBefore(path, 29);
+    const db = databaseBefore(path, 28);
     db.run("INSERT INTO canvases (id, name, created_at) VALUES ('d', 'D', '2026-10-01T00:00:00.000Z')");
     const insert = db.query("INSERT INTO cards (id, short, canvas_id, kind, x, y, created_at, updated_at) VALUES ($id, $id, $c, 'task', 0, 0, $at, $at)");
     insert.run({ id: 'later', c: 'c', at: '2026-10-02T00:00:00.000Z' });
@@ -276,7 +244,7 @@ test("a session's cost counts as its latest running total; one that starts count
 test('the migration gives what the Coordinator said, looked up and decided as `koordinator` to the Coordinator', () =>
   withPath((path) => {
     // the migration that renames `koordinator`
-    const db = databaseBefore(path, 43);
+    const db = databaseBefore(path, 42);
     const at = '2026-10-01T00:00:00.000Z';
     db.run(`INSERT INTO cards (id, short, number, canvas_id, kind, x, y, created_at, updated_at) VALUES ('card', 'card', 1, 'c', 'task', 0, 0, '${at}', '${at}')`);
     db.run(`INSERT INTO events (id, card_id, at, kind, author, text) VALUES (1, 'card', '${at}', 'say', 'koordinator', '„Export“ startet.')`);

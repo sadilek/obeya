@@ -2446,27 +2446,6 @@ export class Workers {
     }
     // what stood taken for good before the restart is freed now, not only at the next change
     this.settleLeases();
-    void this.listFiles();
-  }
-
-  /**
-   * A folder's cards handed over without a demo before Obeya kept which of them have files to show
-   * (`files` empty), on the canvas or archived: those whose change still has some get the list.
-   */
-  private async listFiles() {
-    if (!this.folder) return;
-    const unlisted = (items: Item[]) => items.filter((i) => i.kind === 'task' && (!this.o.repo || i.repo === this.o.repo) && !i.files && !i.demo && i.state !== 'working');
-    const list = async (cards: Item[]) => {
-      for (const i of cards) {
-        if (!this.o.board.events(i.id).some((e) => e.kind === 'review')) continue;
-        if (!(await this.showsFiles(i.id))) continue;
-        const row = this.o.board.row(i.id);
-        if (!row.files && !row.demo) this.o.board.work(i.id, { files: '[]' });
-      }
-    };
-    await list(unlisted(this.o.board.items()));
-    // the archive a page at a time, the server answering between them
-    for await (const page of this.o.board.archived.pages()) await list(unlisted(page));
   }
 
   /** Whether the card's change has files its left column shows (`shownFiles`), beside the ones its worker named. */

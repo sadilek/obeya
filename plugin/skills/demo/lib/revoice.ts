@@ -90,10 +90,7 @@ export function reportOf(html: string): { language?: Language; title: string; re
   const lang = /<html\b[^>]*\blang="([a-z]{2})"/.exec(html)?.[1];
   const summary = [...html.matchAll(/<p class="summary">([\s\S]*?)<\/p>/g)].map((m) => unesc(m[1]!));
   if (!summary.length) throw new Error('index.html is no report page of the director: it has no summary');
-  const entries = [...(/<dl>([\s\S]*?)<\/dl>/.exec(html)?.[1] ?? '').matchAll(/<dt>([\s\S]*?)<\/dt><dd>([\s\S]*?)<\/dd>/g)].map((m) => [unesc(m[1]!), m[2]!] as const);
-  // a demo whose `meta` was one line rather than an object got a row per character
-  const spelt = entries.length > 1 && entries.every(([k], i) => k === String(i));
-  const meta = spelt ? { '': unesc(entries.map(([, v]) => v).join('')) } : Object.fromEntries(entries.map(([k, v]) => [k, unesc(v)]));
+  const meta = Object.fromEntries([...(/<dl>([\s\S]*?)<\/dl>/.exec(html)?.[1] ?? '').matchAll(/<dt>([\s\S]*?)<\/dt><dd>([\s\S]*?)<\/dd>/g)].map((m) => [unesc(m[1]!), unesc(m[2]!)]));
   const question = one(/<div class="decision"><h2>[^<]*<\/h2>([\s\S]*?)<\/div>/);
   return {
     ...(LANGUAGES.find((l) => l === lang) ? { language: lang as Language } : {}),
@@ -142,18 +139,13 @@ function renderOf(video: string): { viewport: { width: number; height: number };
 
 const read = (f: string) => fs.readFileSync(f, 'utf8');
 
-/**
- * The caption cues of each scene, from `captions` (one per sentence of each scene's narration,
- * `says`, in `language`), or, of a demo rendered before captions came a sentence at a time, one per scene.
- */
+/** The caption cues of each scene, from `captions`: one per sentence of each scene's narration (`says`, in `language`). */
 export function cuesByScene<T>(captions: T[], says: string[], language?: string): T[][] {
   const counts = says.map((s) => sentencesOf(s, language).length);
-  if (captions.length === counts.reduce((a, b) => a + b, 0)) {
-    let at = 0;
-    return counts.map((n) => captions.slice(at, (at += n)));
-  }
-  if (captions.length === says.length) return captions.map((c) => [c]);
-  throw new Error(`the render does not add up: ${captions.length} captions for ${says.length} scenes of ${counts.reduce((a, b) => a + b, 0)} sentences`);
+  const sentences = counts.reduce((a, b) => a + b, 0);
+  if (captions.length !== sentences) throw new Error(`the render does not add up: ${captions.length} captions for ${says.length} scenes of ${sentences} sentences`);
+  let at = 0;
+  return counts.map((n) => captions.slice(at, (at += n)));
 }
 
 /** Re-voices the demo in `dir` in `language` (see the header). */

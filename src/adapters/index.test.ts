@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repoInfo } from '../server/repo';
 import { gitRepo, removeDir } from '../server/testing';
-import { defaultBranchCommit } from '../server/branches';
 import { git } from '../server/git';
 import { layerSettings, type RepoSettings } from '../core/config';
-import { defaultsFor, hasAdapterModule, parseShared, readShared, repoValues, withSettings } from '.';
+import { defaultsFor, parseShared, readShared, repoValues, withSettings } from '.';
 import { generic } from './generic';
 
 let dir: string;
@@ -143,22 +142,6 @@ describe('.obeya/settings.json', () => {
     // a repository that names German for what lands in it
     expect(withSettings(defaultsFor(info), () => ({ language: 'de' })).language).toBe('de');
     expect(repoValues(info, 'main', false, { language: 'de' }).language).toEqual({ value: 'de', source: 'repository' });
-  });
-});
-
-describe('hasAdapterModule', () => {
-  const found = async (repo: string) => hasAdapterModule(repo, (await defaultBranchCommit(repo)).commit);
-  test('finds an adapter module from before on the default branch, not in the checkout', async () => {
-    const repo = gitRepo(join(dir, 'shop'), { 'README.md': 'hi\n', '.obeya/adapter/index.ts': "export default { name: 'shop' };\n" });
-    expect(await found(repo)).toBe(true);
-    git(repo, 'checkout', '--quiet', '-b', 'card');
-    git(repo, 'rm', '--quiet', '-r', '.obeya');
-    git(repo, 'commit', '--quiet', '-m', 'no module on this branch');
-    expect(await found(repo)).toBe(true);
-    git(repo, 'checkout', '--quiet', 'main');
-    git(repo, 'merge', '--quiet', 'card');
-    expect(await found(repo)).toBe(false);
-    expect(await found(gitRepo(join(dir, 'plain')))).toBe(false);
   });
 });
 

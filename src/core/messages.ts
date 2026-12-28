@@ -365,7 +365,7 @@ const de = {
     awaits: (title: string, state: AwaitedState, at?: string) => `„${title}“ ${state === 'done' ? 'erledigt ist' : 'auf dich wartet'}${at ? `, spätestens ${at}` : ''}`,
     /** Until when a review card waits for its contributor to write on the pull request or push, and at the latest when, if it has a time too. */
     contributorNext: (author: string, at?: string) => `${author} sich meldet${at ? `, spätestens ${at}` : ''}`,
-    /** It woke from a snooze, and why (`wokeWhy`). Until 2026-10-17 the line said who had snoozed it: „Wieder da (vom Agenten zurückgestellt)“. */
+    /** It woke from a snooze, and why (`wokeWhy`). */
     woke: (why: string) => `Wieder da: ${why}`,
     wokeWhy: {
       time: 'Zeitpunkt erreicht',
@@ -574,7 +574,6 @@ const de = {
     partLanded: 'Teil gelandet, im Plan-Doc weiter offen.',
     /** A workstream card that left its project: the doc no longer lists it, or its log belongs to another workstream. */
     leftGone: (project: string) => `Hat das Projekt „${project}“ verlassen: Das Plan-Doc führt diesen Workstream nicht mehr.`,
-    leftOther: (project: string) => `Hat das Projekt „${project}“ verlassen: Dieser Verlauf gehört zu einem Workstream, den das Plan-Doc nicht mehr führt.`,
   },
   /** A card built or started in a repository Obeya creates for it. */
   newRepo: {
@@ -769,7 +768,7 @@ const de = {
   },
   adapterSetup: {
     title: (repo: string) => `Obeya für ${repo} einrichten`,
-    body: 'Füll mit dem Skill `obeya:settings` die Einstellungen dieses Repositorys für alle aus (`.obeya/settings.json`, in der Konfiguration unter „Einstellungen“ als „aus dem Repository“ zu sehen): welche Prüfungen laufen, wie Arbeit landet, wie ein Agent die App betreibt (starten, nach einer Änderung, für eine Demo), wie Obeya sie stoppt, und wo die Plan-Docs liegen, die Obeya als Projekte zeigt. Hat das Repository noch ein `.obeya/adapter/`, übernimm, was darin steht, in die Einstellungen und lösch es. Was du im Repository nicht herausfindest (Login, Testdaten), frag mich.',
+    body: 'Füll mit dem Skill `obeya:settings` die Einstellungen dieses Repositorys für alle aus (`.obeya/settings.json`, in der Konfiguration unter „Einstellungen“ als „aus dem Repository“ zu sehen): welche Prüfungen laufen, wie Arbeit landet, wie ein Agent die App betreibt (starten, nach einer Änderung, für eine Demo), wie Obeya sie stoppt, und wo die Plan-Docs liegen, die Obeya als Projekte zeigt. Was du im Repository nicht herausfindest (Login, Testdaten), frag mich.',
     reason: (repo: string) => `Obeya weiß noch nicht, wie die App von ${repo} startet, welche Prüfungen laufen und wie ein Agent sie für eine Demo betreibt.`,
   },
   /** The card that gives a repository's shared demo pages a look of its own, proposed once its first page is out and while it has no theme. */
@@ -1245,7 +1244,6 @@ const en: Messages = {
     taskBecameProject: 'The project now stands in the task’s place; the task is in the archive.',
     partLanded: 'Part landed; the plan doc keeps it open.',
     leftGone: (project: string) => `Left the project “${project}”: the plan doc no longer lists this workstream.`,
-    leftOther: (project: string) => `Left the project “${project}”: this history belongs to a workstream the plan doc no longer lists.`,
   },
   newRepo: {
     stayed: 'New repository taken back: the card stays as it was.',
@@ -1423,7 +1421,7 @@ const en: Messages = {
   },
   adapterSetup: {
     title: (repo: string) => `Set up Obeya for ${repo}`,
-    body: "With the skill `obeya:settings`, fill in this repository's settings for everyone (`.obeya/settings.json`, shown in the configuration under “Settings” as “from the repository”): which checks run, how work lands, how an agent runs the app (starting it, after a change, for a demo), how Obeya stops it, and where the plan docs are that Obeya shows as projects. If the repository still has a `.obeya/adapter/`, move what it says into the settings and delete it. Ask me what you cannot find out in the repository (login, test data).",
+    body: "With the skill `obeya:settings`, fill in this repository's settings for everyone (`.obeya/settings.json`, shown in the configuration under “Settings” as “from the repository”): which checks run, how work lands, how an agent runs the app (starting it, after a change, for a demo), how Obeya stops it, and where the plan docs are that Obeya shows as projects. Ask me what you cannot find out in the repository (login, test data).",
     reason: (repo: string) => `Obeya does not know yet how the app of ${repo} starts, which checks run or how an agent runs it for a demo.`,
   },
   themeCard: {

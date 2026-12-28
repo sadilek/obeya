@@ -12,11 +12,6 @@ test('the path names the canvas and the card open on it', () => {
   expect(readAddress(at('/c/shop/project/x'))).toEqual({});
 });
 
-test('an address from before paths still names what it named', () => {
-  expect(readAddress(at('/?c=shop&card=1234'))).toEqual({ canvas: 'shop', card: '1234' });
-  expect(readAddress(at('/?card=1234'))).toEqual({ card: '1234' });
-});
-
 test('a card’s address has its short code, else its id', () => {
   expect(canvasPath('my shop')).toBe('/c/my%20shop');
   expect(cardPath('shop', { id: 'a1b2c3d4-0000', short: 'a1b2c3' })).toBe('/c/shop/card/a1b2c3');
@@ -36,6 +31,6 @@ test('a card is found by its short code or its whole id', () => {
 });
 
 test('the query keeps what the path does not say, flags as bare names', () => {
-  expect(queryWithout('?c=shop&card=1&view=phone&talk', 'c', 'card')).toBe('?view=phone&talk');
-  expect(queryWithout('?c=shop', 'c')).toBe('');
+  expect(queryWithout('?entries=3&view=phone&talk', 'entries')).toBe('?view=phone&talk');
+  expect(queryWithout('?entries=3', 'entries')).toBe('');
 });

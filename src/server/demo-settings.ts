@@ -36,8 +36,6 @@ const demoShape = z
     url: z.string().optional(),
     voiceName: z.string().optional(),
     references: z.partialRecord(z.enum(LANGUAGES), z.string()).optional(),
-    // the one clip of a draft kept in the dialog from before `references`: `tidyDemoSettings` takes it as its language's
-    reference: z.string().optional(),
     keyFile: z.string().optional(),
     directory: z.string().optional(),
     keepFrames: z.union([z.number().int().positive(), z.literal('always')]).optional(),

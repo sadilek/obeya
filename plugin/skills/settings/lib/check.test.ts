@@ -41,12 +41,6 @@ describe('check.ts', () => {
     expect(ok).toBe(false);
   });
 
-  test('reports an adapter module that is still there', async () => {
-    const { ok, text } = await check({}, { '.obeya/adapter/index.ts': "export default { name: 'shop' };\n" });
-    expect(text).toContain('- .obeya/adapter/ is no longer read: take over what it says into .obeya/settings.json and delete it');
-    expect(ok).toBe(false);
-  });
-
   test('says which docs in the plan directory are projects and why the others are not', async () => {
     expect((await check({})).text).toContain('plan docs: docs/plan/ does not exist yet');
     rmSync(join(dir, 'shop'), { recursive: true, force: true });

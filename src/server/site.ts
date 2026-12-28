@@ -77,7 +77,7 @@ import { commandWords } from './folder-processes';
 import { messageOf } from '../core/text';
 
 /** The largest file a site takes without `maxFile` (Cloudflare Pages' limit). */
-export const MAX_FILE = 25 * 1024 * 1024;
+const MAX_FILE = 25 * 1024 * 1024;
 
 /** A demo version on a page: the first gives the page its title and text, each later one is an addendum below it. */
 export interface PageDemo {
@@ -145,14 +145,6 @@ export interface ShareTarget {
    * `shared`: every page shared through the target, those included.
    */
   retag(pages: { slug: string; tags: PageTags }[], shared: string[], log?: (text: string) => void): Promise<{ why?: string; said: string; gone?: Gone[] }>;
-  /**
-   * Puts new files in place of files the pages have, in one deploy (a video encoded anew, say):
-   * `files` maps a file of the page's directory to the file that replaces it. Each page keeps its
-   * text, tags, date and the page around its files; a version whose video is replaced takes the
-   * new video's hash as its demo's (`source`), so it keeps its date when the card's demo, replaced
-   * as well, is published again. `shared`: every page shared through the target, those included.
-   */
-  replace(pages: { slug: string; files: Record<string, string> }[], shared: string[], log?: (text: string) => void): Promise<{ why?: string; said: string; gone?: Gone[] }>;
 }
 
 /**
@@ -185,7 +177,7 @@ const spawnDeploy: RunDeploy = async (argv, { cwd, env }) => {
 };
 
 /** The site's directory under Obeya's home: `site/` is deployed, `backup/` holds a page set aside while a deploy runs. */
-export const siteBase = (home: string, site: DemoSite) => join(home, SITES_DIR, siteKey(site.url));
+const siteBase = (home: string, site: DemoSite) => join(home, SITES_DIR, siteKey(site.url));
 
 /** The site's host and path, as the owner reads it. */
 export const siteName = (site: DemoSite) => site.url.replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -1076,46 +1068,6 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
             const meta: Meta = { ...before, ...(Object.values(tags).some((v) => v.length) ? { tags } : {}) };
             await writeFile(join(target, 'meta.json'), JSON.stringify(meta, null, 2));
             await writeIndex(slug, meta, await versionsFiles(target, meta));
-            return { ...(await entryOf(slug)), rev };
-          },
-        });
-        return { said };
-      }),
-    replace: (pages, shared, log = () => {}) =>
-      attempt(async (gone) => {
-        const want = new Map(pages.map((p) => [checkSlug(p.slug, unlisted), p.files]));
-        for (const [slug, files] of want)
-          for (const [f, from] of Object.entries(files)) {
-            if (!isPath(f) || f === 'meta.json') throw new Refused(`not a file of the demo: ${slug}/${f}`);
-            fits(`${slug}/${f}`, (await stat(from)).size);
-          }
-        const said = await change({
-          slugs: [...want.keys()],
-          shared,
-          log,
-          gone,
-          inPlace: (slug) => ['meta.json', ...Object.keys(want.get(slug)!)],
-          apply: async (slug, rev) => {
-            const target = join(dir, slug);
-            const files = want.get(slug)!;
-            let meta: Meta;
-            try {
-              meta = JSON.parse(await readFile(join(target, 'meta.json'), 'utf8')) as Meta;
-            } catch {
-              throw new Refused(t.siteLacks(dir, [slug]));
-            }
-            for (const [f, from] of Object.entries(files)) {
-              if (!(await exists(join(target, f)))) throw new Refused(t.fileMissing(f, target));
-              await copyFile(from, join(target, f));
-            }
-            // a version whose video is new: the demo's hash follows it
-            const source = async (sub: string, was: string) => (files[sub ? `${sub}/demo.mp4` : 'demo.mp4'] ? sourceHash(join(target, sub), ['demo.mp4']) : was);
-            const next: Meta = {
-              ...meta,
-              source: await source('', meta.source),
-              ...(meta.more ? { more: await Promise.all(meta.more.map(async (m) => ({ ...m, source: await source(m.dir, m.source) }))) } : {}),
-            };
-            await writeFile(join(target, 'meta.json'), JSON.stringify(next, null, 2));
             return { ...(await entryOf(slug)), rev };
           },
         });

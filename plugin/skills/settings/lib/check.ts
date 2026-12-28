@@ -1,13 +1,12 @@
 // Checks the settings of the repository in the working directory as they stand in the checkout
 // (`.obeya/settings.json`, committed or not), the way Obeya will read them once they are on the
-// default branch: every field is known and of the right type, the demo site can be used (the
-// problems the configuration sheet reports), and no adapter module is left. Prints what Obeya makes
-// of them, the docs in the plan directory among it: which are projects and which are not, and why;
+// default branch: every field is known and of the right type, and the demo site can be used (the
+// problems the configuration sheet reports). Prints what Obeya makes of them, the docs in the plan directory among it: which are projects and which are not, and why;
 // exits with 1 when something is wrong. Run with Bun (`bun check.ts`).
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultsFor, parseShared, REPO_ADAPTER_DIR, REPO_SETTINGS_FILE, withSettings } from '../../../../src/adapters/index.ts';
+import { defaultsFor, parseShared, REPO_SETTINGS_FILE, withSettings } from '../../../../src/adapters/index.ts';
 import { allTicked, type NotAProject } from '../../../../src/core/plan-doc.ts';
 import { outsidePlanDir, readPlanDocs, repoInfo } from '../../../../src/server/repo.ts';
 import { siteProblem } from '../../../../src/server/site.ts';
@@ -26,7 +25,6 @@ export async function checkSettings(checkout: string): Promise<{ ok: boolean; te
   const problems = [
     ...shared.problems,
     ...(siteWrong ? [siteWrong] : []),
-    ...(existsSync(join(repo.path, REPO_ADAPTER_DIR)) ? [`${REPO_ADAPTER_DIR}/ is no longer read: take over what it says into ${REPO_SETTINGS_FILE} and delete it`] : []),
   ];
 
   const plans = readPlanDocs(repo.path, adapter);

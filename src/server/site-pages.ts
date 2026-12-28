@@ -17,7 +17,7 @@ import { type CaptionTrack } from './demo-files';
 import { sealedHeaders } from './serve-files';
 
 /** The site's root, the overview's address. */
-export const siteRoot = (site: DemoSite) => `${site.url.replace(/\/+$/, '')}/`;
+const siteRoot = (site: DemoSite) => `${site.url.replace(/\/+$/, '')}/`;
 export const pageUrl = (site: DemoSite, slug: string) => `${siteRoot(site)}${slug}/`;
 /**
  * Where a page's artifact lies on the site (`sub`: the directory of a later version, '' for the first),

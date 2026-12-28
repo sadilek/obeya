@@ -10,9 +10,6 @@ import { checkShared } from './schema';
 import type { RepoAdapter, RepoInfo } from './types';
 import { messageOf } from '../core/text';
 
-/** Where a repository kept an adapter module before its settings said it all (`hasAdapterModule`). */
-export const REPO_ADAPTER_DIR = '.obeya/adapter';
-
 /** Obeya's defaults for the repository: what it runs on where its settings say nothing. */
 export const defaultsFor = (repo: RepoInfo): RepoAdapter => ({ ...generic, land: detectedLand(repo), ...(repo.upstream ? { upstream: repo.upstream } : {}) });
 
@@ -200,12 +197,4 @@ async function withProgram(read: SharedRead, files: ReadFile): Promise<SharedRea
 export async function readSettingsAt(cwd: string, commit: string): Promise<SharedRead> {
   const text = await gitTry(cwd, 'cat-file', 'blob', `${commit}:${REPO_SETTINGS_FILE}`);
   return text != null ? parseShared(text) : { problems: [] };
-}
-
-/**
- * Whether the repository at `cwd` still has a `.obeya/adapter/index.ts` at `commit`: a module that
- * said what its settings say now, which Obeya no longer reads (problem `adapterGone`).
- */
-export async function hasAdapterModule(cwd: string, commit: string): Promise<boolean> {
-  return (await gitTry(cwd, 'cat-file', '-e', `${commit}:${REPO_ADAPTER_DIR}/index.ts`)) != null;
 }

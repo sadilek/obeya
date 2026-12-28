@@ -1080,17 +1080,16 @@ staging that fails after starting its server stops it before exiting.
   from many clones and canvases, each call needed).
 - **A plan doc's history is read without the server waiting** (2026-11-09): a card whose
   workstream left its doc takes its title from the doc's history in git when neither the doc as
-  last read nor the card knows it, and so does the repair of keys an older Obeya gave. That
+  last read nor the card knows it. That
   history (the doc as each of its last 200 commits left it, a large output for a long-lived doc)
   was read and parsed synchronously while the canvas view was being built (380 ms for 200 versions
   of a 30 KB doc on a Mac). It is now read like any other git call off the server's thread and
   parsed a version per turn of the event loop (13 ms at most at a time), once per text of the doc
-  and Lesestand, and the view is built meanwhile: the card waits in its project, as it does for a workspace to come back, and a project
-  whose repair needs the history shows its doc as last read; once git is through, the plan docs
+  and Lesestand, and the view is built meanwhile: the card waits in its project, as it does for a workspace to come back; once git is through, the plan docs
   are read again and the cards move. A read for a doc that changed meanwhile is dropped and done
   anew. Rejected: reading the history of every doc ahead (most docs never need it, and each change
   would read it again); building the view with what is known meanwhile (a card would leave under
-  its branch's name instead of its title, or give its log to another workstream, and not come back).
+  its branch's name instead of its title, and not come back).
 - **On Windows, one process starts at a time across all threads** (2026-11-08): Bun starts a
   process through libuv, which makes the child's ends of its pipes inheritable until the system has
   created it. A process another thread creates in that moment inherits them and holds them open
@@ -1130,7 +1129,7 @@ staging that fails after starting its server stops it before exiting.
   (its main branch, its settings) they read with the server's asynchronous functions, waiting at
   their top level: no function has a synchronous twin for them (2026-11-11). With
   it, what still waited on the server's thread went asynchronous: a canvas's repository settings
-  and adapter module are only ever those read when the canvas resolved or its repository moved
+  are only ever those read when the canvas resolved or its repository moved
   (no fallback read with git), the first canvas's folder is read without waiting, a demo site's
   page reads its versions' captions, posters and sound beforehand, the demo directory's sweep
   reads its settings without waiting, and a repository's theme for a page about to go out is read

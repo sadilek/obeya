@@ -1205,8 +1205,8 @@ export interface RepoRef {
   machines?: RepoMachine[];
   /**
    * How many times what the configuration's problems of the repository are read from changed on
-   * its default branch while the canvas runs (its `.obeya/settings.json`, a leftover
-   * `.obeya/adapter/`): the page reads the problems again when it changes.
+   * its default branch while the canvas runs (its `.obeya/settings.json`): the page reads the
+   * problems again when it changes.
    */
   configRev?: number;
 }

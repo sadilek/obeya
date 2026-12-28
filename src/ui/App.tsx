@@ -754,7 +754,7 @@ function Canvas({
     const code = !a.canvas || a.canvas === snapshot.canvas.id ? a.card : undefined;
     const query = new URLSearchParams(location.search);
     const talk = query.has('talk');
-    history.replaceState(history.state, '', `${code ? cardPath(snapshot.canvas.id, code) : canvasPath(snapshot.canvas.id)}${queryWithout(location.search, 'c', 'card', 'talk', 'entries')}`);
+    history.replaceState(history.state, '', `${code ? cardPath(snapshot.canvas.id, code) : canvasPath(snapshot.canvas.id)}${queryWithout(location.search, 'talk', 'entries')}`);
     // what comes back is what the address names already
     if (k) return address.load(() => reopen(k));
     if (query.has('entries')) return address.load(() => toEntries(undefined, true));

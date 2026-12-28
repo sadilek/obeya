@@ -11,14 +11,10 @@ export interface Address {
 
 const PATH = /^\/c\/([^/]+)(?:\/card\/([^/]+))?\/?$/;
 
-/** What an address names; the query of addresses before paths (`?c=<canvas>&card=<id>`) too. */
-export function readAddress(at: { pathname: string; search: string } = location): Address {
+/** What an address names. */
+export function readAddress(at: { pathname: string } = location): Address {
   const m = PATH.exec(at.pathname);
-  if (m) return { canvas: decodeURIComponent(m[1]!), ...(m[2] ? { card: decodeURIComponent(m[2]) } : {}) };
-  const q = new URLSearchParams(at.search);
-  const canvas = q.get('c');
-  const card = q.get('card');
-  return { ...(canvas ? { canvas } : {}), ...(card ? { card } : {}) };
+  return m ? { canvas: decodeURIComponent(m[1]!), ...(m[2] ? { card: decodeURIComponent(m[2]) } : {}) } : {};
 }
 
 export const canvasPath = (canvas: string) => `/c/${encodeURIComponent(canvas)}`;
@@ -37,12 +33,4 @@ export function queryWithout(search: string, ...names: string[]): string {
   for (const n of names) q.delete(n);
   const s = q.toString().replace(/=(&|$)/g, '$1');
   return s ? `?${s}` : '';
-}
-
-/** An address from before paths (`/?c=<canvas>&card=<id>`) in today's form, in place; a link or bookmark of then still opens what it named. */
-export function upgradeAddress() {
-  if (location.pathname !== '/') return;
-  const { canvas, card } = readAddress();
-  if (!canvas) return;
-  history.replaceState(history.state, '', `${card ? cardPath(canvas, card) : canvasPath(canvas)}${queryWithout(location.search, 'c', 'card')}${location.hash}`);
 }

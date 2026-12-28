@@ -2004,13 +2004,6 @@ describe('card numbers', () => {
     s.emit({ type: 'idle' });
     expect(await heard).toMatchObject({ confirm: 'Startet „Login“.' });
   });
-
-  test('its memory of exchanges from before cards had numbers says that a K-number said then names another card now', async () => {
-    board.sheet.add('archiviere K7', 'K7 „Alt“ ist archiviert.');
-    store.setSetting('c', 'card_numbers_since', new Date(Date.now() + 1000).toISOString());
-    const { brief } = await say(commander(), 'hallo', 'reply', { confirm: 'Hallo.' });
-    expect(brief).toContain("a card's K-number held for one session only, so one said then names another card than the same number now");
-  });
 });
 
 describe('created card links in replies', () => {

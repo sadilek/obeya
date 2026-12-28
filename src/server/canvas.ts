@@ -870,7 +870,7 @@ export class CanvasRuntime {
     const stops: (() => void)[] = [() => (running = false)];
     // filled in below; what is set up here reaches it once it is
     const repo = { config: rc, stops, from: { resolved, index, listed }, ...(isPublic ? { isPublic } : {}) } as Repo;
-    repo.problemSources = this.reads.problemSources(info.path, this.reads.adapterModule(info.path) ?? false);
+    repo.problemSources = this.reads.problemSources(info.path);
     // where work lands on the local main, the checkout is the read tree; otherwise it is a pool clone on a card's branch
     const folder = !!info.folder;
     const read = new ReadTree({
@@ -1572,7 +1572,7 @@ export class CanvasRuntime {
     if (read.theme !== undefined) this.reads.setTheme(path, read.theme);
     else this.reads.readThemeOf(path, read.shared.obeyaTree);
     const held = this.reads.heldAgain(path);
-    const sources = this.reads.problemSources(path, read.adapterModule);
+    const sources = this.reads.problemSources(path);
     const problems = sources !== r.problemSources;
     if (problems) {
       // the page reads the configuration's problems again
@@ -2283,22 +2283,21 @@ export class CanvasRuntime {
 
   /**
    * The card whose worker fills in a repository's settings for everyone (`.obeya/settings.json`)
-   * with the `settings` skill, for one that has none yet or still has an adapter module; one still
-   * open for it is returned rather than a second made, Obeya's proposal of it taken on as planned.
-   * It goes right of everything on the canvas, at the top.
+   * with the `settings` skill, for one that has none yet; one still open for it is returned
+   * rather than a second made, Obeya's proposal of it taken on as planned. It goes right of
+   * everything on the canvas, at the top.
    */
   adapterSetupCard(repo: string): Item {
     const r = this.repo(repo);
     if (!r) throw new BadRequest('invalid', 'unknown repository');
-    const open = this.board.openSetupCard(repo, r.ref.name);
+    const open = this.board.openSetupCard(repo);
     if (open?.state === 'proposal') this.ideas.accept(open.id, [], false);
     return open ? this.board.card(open.id)! : this.board.setupCard(repo, r.ref.name);
   }
 
   /**
    * Obeya proposes the card that fills in a repository's settings where it knows them not (nothing
-   * of the repository's own in `.obeya/settings.json`, or an adapter module left on its main branch),
-   * as the Configuration dialog offers it; a folder without git is left alone, and so is a
+   * of the repository's own in `.obeya/settings.json`), as the Configuration dialog offers it; a folder without git is left alone, and so is a
    * repository while it is empty (`isEmptyRepo`): there is nothing to run yet.
    */
   private proposeSetup(r: Repo) {
@@ -2306,7 +2305,7 @@ export class CanvasRuntime {
     if (!this.deps.setupProposals || r.info.folder || r.emptySeen) return;
     const settings = this.reads.sharedRead(r.info.path)?.settings ?? {};
     const own = SHARED_FIELDS.some((k) => settings[k] !== undefined);
-    this.board.proposeSetup(r.ref.id, r.ref.name, !own || !!this.reads.adapterModule(r.info.path));
+    this.board.proposeSetup(r.ref.id, r.ref.name, !own);
   }
 
   /**

@@ -336,7 +336,7 @@ export class WorkerTools {
             if (shown) {
               // the demo it replaces stays with the card, for the owner to go back to
               const row = this.o.board.row(cardId);
-              this.o.board.work(cardId, { demo: toJson({ ...shown, asked: true, handover: e.id, at: e.at }), ...(row.demo ? { demos: this.earlier(cardId, row) } : {}) });
+              this.o.board.work(cardId, { demo: toJson({ ...shown, asked: true, handover: e.id, at: e.at }), ...(row.demo ? { demos: this.earlier(row) } : {}) });
             }
             this.w.toOwner(cardId, q);
             return e.id;
@@ -925,7 +925,7 @@ export class WorkerTools {
     // the demo it replaces stays with the card, for the owner to go back to
     this.o.board.work(cardId, {
       demo: toJson({ ...shown, ...facts, inPr: true, ...followsOf(given, row), ...(page ? { page } : {}), handover: e.id, at: e.at }),
-      ...(row.demo ? { demos: this.earlier(cardId, row) } : {}),
+      ...(row.demo ? { demos: this.earlier(row) } : {}),
     });
     await this.keep(cardId, e.id);
     const onPage = this.o.onRoundDemo?.(cardId) ?? false;
@@ -1022,7 +1022,7 @@ export class WorkerTools {
     // the demo report's question goes with the handover it came with, also once a later one keeps the demo
     const newDemo = demo && { ...demo, handover: e.id, at: e.at };
     // the demo it replaces stays with the card, for the owner to go back to; so do a question's drafts, which are no handover's result
-    const demos = (newDemo || asked) && row.demo ? this.earlier(cardId, row) : undefined;
+    const demos = (newDemo || asked) && row.demo ? this.earlier(row) : undefined;
     // a handover in answer to the owner's words that brings no new demo is an answer to them, not a demo to watch
     const answered = !demo && !!row.detail && !!fromJson(row.detail).answering;
     // approved work does not wait for the owner again: it stays with Obeya until its turn has ended
@@ -1204,15 +1204,13 @@ export class WorkerTools {
 
   /**
    * The card's earlier demos with the one a new handover replaces added, as `CardRow.demos` keeps
-   * them. A demo from before handovers named theirs gets the last one before now: its time, and the
-   * places in it the owner's comments are about.
+   * them.
    */
-  private earlier(cardId: string, row: CardRow): Json<StoredDemo[]> {
+  private earlier(row: CardRow): Json<StoredDemo[]> {
     const { kept, ...replaced } = fromJson(row.demo!);
-    const e = replaced.handover === undefined ? this.o.board.events(cardId).findLast((e) => e.kind === 'review') : undefined;
     // from its copy: the new demo may have been rendered over its files
     const dir = kept && existsSync(kept) ? kept : replaced.dir;
-    return toJson([...(fromJson(row.demos) ?? []), { ...replaced, dir, ...(e ? { handover: e.id, at: e.at } : {}) }]);
+    return toJson([...(fromJson(row.demos) ?? []), { ...replaced, dir }]);
   }
 
   /**

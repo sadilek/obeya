@@ -47,7 +47,7 @@ describe('re-voicing a demo', () => {
     expect(text).toBe("ffconcat version 1.0\nfile '../frames/1.jpg'\nduration 0.5000\nfile '../frames/1.jpg'\n");
   });
 
-  test('reads the report page back, a meta given as one line in one piece', () => {
+  test('reads the report page back, a meta given as one line without a name', () => {
     const html = `<!doctype html>
 <html lang="de">
 <main>
@@ -55,7 +55,7 @@ describe('re-voicing a demo', () => {
 <p class="summary">Geht &quot;wieder&quot;.</p>
 <p class="summary">Nicht geprüft: das Telefon &lt;neu&gt;.</p>
 <div class="decision"><h2>Offene Frage</h2>Was nun?</div>
-<dl><dt>0</dt><dd>B</dd><dt>1</dt><dd>r</dd><dt>2</dt><dd> </dd><dt>3</dt><dd>x</dd></dl>
+<dl><dt></dt><dd>Br x</dd></dl>
 </main>`;
     expect(reportOf(html)).toEqual({
       language: 'de',
@@ -107,11 +107,10 @@ describe('re-voicing a demo', () => {
     ]);
   });
 
-  test("the captions are grouped by scene: a cue per sentence, or one per scene in a demo from before", () => {
+  test("the captions are grouped by scene: a cue per sentence", () => {
     const says = source.scenes.map((s) => s.say);
     expect(cuesByScene(['a', 'b', 'c'], says)).toEqual([['a', 'b'], ['c']]);
-    expect(cuesByScene(['ab', 'c'], says)).toEqual([['ab'], ['c']]);
-    expect(() => cuesByScene(['a'], says)).toThrow('does not add up');
+    expect(() => cuesByScene(['ab', 'c'], says)).toThrow('does not add up');
   });
 
   test('the demo keeps the tracks its captions named, the new narration first', () => {

@@ -14,9 +14,3 @@ export function numberOfTag(tag: string): number | undefined {
 export function cardNumbersIn(text: string): number[] {
   return [...new Set([...text.matchAll(/\b(?:K|Ka)[ -]?(\d{1,9})\b/gi)].map((m) => Number(m[1])))];
 }
-
-/**
- * The setting (per canvas) since when its cards have numbers: the Coordinator's memory of earlier
- * exchanges names cards by tags that held for one session only.
- */
-export const NUMBERS_SINCE = 'card_numbers_since';

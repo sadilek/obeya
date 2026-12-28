@@ -816,9 +816,6 @@ test('the snooze is a line, with what the agent did before it closed above it, a
   expect(t.shown[1]).toMatchObject({ line: true });
   expect(t.shown[2]).toMatchObject({ line: true });
   expect(t.pending).toEqual([now]);
-  // the line of a log from before it said why
-  const earlier = ev('state', 'obeya', 'Wieder da (vom Agenten zurückgestellt)');
-  expect(talkTurns([snoozed, earlier]).shown[1]).toMatchObject({ e: earlier, line: true });
   // a snoozed agent offers no pause, nor shows at work
   expect(pausable({ kind: 'task', state: 'working', inTurn: true, snoozed: { until: '2026-10-18T00:05:00Z', by: 'agent' } })).toBe(false);
 });

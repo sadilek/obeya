@@ -320,8 +320,7 @@ works in its place, and the page then shows the short one. The short code is giv
 card is made, and never changes, so a link stays good. Opening an address (a link, a bookmark, a
 reload) opens that card at once, without the flight; an archived one unfolds from its
 row in the archive, an archived workstream from its project's sheet; a code no card has leaves the
-canvas open at its own address. Query addresses (`/?c=<canvas>&card=<id>`) are rewritten to this
-form, so old links and bookmarks keep working. What else the page shows that is
+canvas open at its own address. What else the page shows that is
 not a place (`?view=phone`, the phone's open conversation `?talk`; on the canvas `?talk` opens
 Obeya's sheet once, as the navigation's link to an answer on another canvas does) stays in the query.
 

@@ -556,10 +556,7 @@ Agents that start afterwards run on the new version, one at work keeps its own.
 Codex alike: the newest is npm's `latest` of `@openai/codex` (Codex has no channels), asked once
 Codex is found installed, and a Codex behind it gets the same line in the Codex part of the menu
 and in "Agents and models" ("Codex 0.167.0 is out"). The click runs `codex update`, which updates
-Codex through whatever installed it (npm, bun, pnpm, Homebrew, the standalone installer); a Codex
-older than that command (its `update --help` is the general help) is updated by the package manager
-it lives in, by its real path: npm's or bun's global packages, Homebrew's cask; any other says it
-cannot update itself. Then Obeya looks at Codex again and asks it for its models before the line
+Codex through whatever installed it (npm, bun, pnpm, Homebrew, the standalone installer). Then Obeya looks at Codex again and asks it for its models before the line
 goes, so a model that came with the new version is in the menus (and a family's agents run on it,
 see Codex). Obeya looks at both again ten minutes after the last look when a menu of models asks,
 so one updated on the command line shows its version and models then.
@@ -1513,7 +1510,7 @@ server's context), and what the repository's work needs.
   chosen. Rejected: updating by itself, which Claude Code does in interactive use and may be turned
   off there; a pill in the bar, which Claude Code's near-daily releases would keep there.
 - **Codex's update runs `codex update`** (2026-11-10), which knows each way Codex is installed and
-  updates it the same way, with a package manager's own command only for a Codex older than it.
+  updates it the same way.
   Rejected: Obeya choosing the package manager itself every time, which would guess wrong for the
   standalone installer and for any manager Codex adds later.
 - **Each host's Claude Code and Codex are checked and updated there, over the connection** (owner, 2026-11-10),

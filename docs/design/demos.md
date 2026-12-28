@@ -524,7 +524,7 @@ records as before.
 A demo that kept its frames (`.work/`) can be narrated anew in another language without recording it
 again (`node demo.ts --revoice en`, or `node lib/revoice.ts <dir> en` when its script no longer
 runs). It reads only what the render left in the directory (narration, chapters, caption timings,
-report, whether it was sharp), so it works on a demo of any director version, a silent one included.
+report, whether it was sharp), so it works on a demo of any director version whose captions come a sentence at a time (from v0.12.0 on), a silent one included.
 The narration and the frames it reads are those of one take: a render that stops before recording
 (for missing translations, or with only the narration, `--narration`) leaves both as they were.
 
@@ -548,8 +548,7 @@ The narration and the frames it reads are those of one take: a render that stops
 
 The card then shows it (`POST …/cards/<id>/demo-rebuilt`): the chapters are read again and the share
 page's text is written anew in the report's language. A demo on a shared page is withdrawn first,
-not changed under the page. `scripts/revoice-demos.ts` lists a canvas's latest re-voiceable demos
-and has Obeya re-read and share them.
+not changed under the page.
 
 #### Frames on time
 

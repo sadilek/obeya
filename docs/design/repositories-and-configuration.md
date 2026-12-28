@@ -40,10 +40,7 @@ the first is also where a page of a stopped canvas goes. A canvas without a name
 its first repository (the name in its `origin` URL, else its directory's), and its id follows, so all
 clones of a repository share one canvas. That id is given once, when the canvas first runs, and then
 stays with its first repository's path, whatever that repository's `origin` becomes later; only the
-name shown follows the `origin`. A canvas that came back under a new id before ids were kept (its
-first repository given an `origin` that names it otherwise) gets its directory's name back where the
-database still has cards under it, unless that canvas's home is another repository or the canvas
-under the new id has cards already. A canvas's id names its folders in Obeya's home, so a name (or a
+name shown follows the `origin`. A canvas's id names its folders in Obeya's home, so a name (or a
 set id) that gives none of its own, one in another script than Latin, punctuation alone, `.` or `..`,
 counts as no name for the id: the canvas keeps the name shown and takes its id as one without a name
 would, from its first repository (`canvas` where that gives none either). One that already has cards
@@ -155,17 +152,6 @@ stopped card holding a workspace gives the workspace back first. A doc in a plan
 repository is written in place, an item moved in two edits, so its card leaves only once the
 workstream stayed away for five minutes; back before that, it keeps its card. A card nobody worked
 on just goes.
-
-Cards stored by an older Obeya may carry a workstream's place in the doc as its key (`#3`), which
-gave their logs and states to other workstreams once the doc dropped or added some. A doc last read
-with such keys moves its cards onto the keys above once: a card an agent worked on goes by the title its
-branch was named after (`obeya/<title>-<id>`, from the card or its log), any other by its place in
-the doc as last read. A title the doc reworded since still finds its workstream by the label the
-doc as last read or its history gave it, and a pull request's number before it does not count. A
-card whose workstream the doc no longer has leaves the project as above, its title and text from the
-doc's history in git (the doc as each of its recent commits left it); the project then lays out afresh in the doc's order,
-with fresh cards for the workstreams left without one. Where a card needs the doc's history, it
-stays where it is until git has read it (a project being repaired shows its doc as last read).
 
 #### A plan folder outside the repository
 
@@ -324,9 +310,7 @@ The file's fields are checked against a schema. An unknown field (named with the
 meant: `check` → `checks`) or one of the wrong type does not count, a mistake inside it taking the
 whole field: the default stands in, the rest works. Each is the problem `repoSettings`, also in the
 log at start and on each new version. A demo site without title, http(s) URL or deploy command, or
-whose deploy program is missing, is `demoSite`; until fixed, "Share" exports demos. A main branch
-still holding `.obeya/adapter/index.ts` is `adapterGone`: the module is not read, and the setup
-button (see Canvases) offers to move it into the settings. Untrusted commands are `untrusted` (see
+whose deploy program is missing, is `demoSite`; until fixed, "Share" exports demos. Untrusted commands are `untrusted` (see
 Trusting a repository's commands). All of them are fixed in the repository (or trusted), so they
 block no save.
 
@@ -393,8 +377,7 @@ could not tell what a proposal changed from two full texts one above the other.
 #### Writing the settings
 
 The plugin's skill `obeya:settings` is how a worker writes `.obeya/settings.json`: read the
-repository (scripts, CI, README, compose files, a leftover `.obeya/adapter/`, taken over and
-deleted), ask the owner what it does not tell (login, test data), write the file, check it with the
+repository (scripts, CI, README, compose files), ask the owner what it does not tell (login, test data), write the file, check it with the
 skill's check script (which shows what Obeya makes of it, plan docs included, and its problems, from
 the dialog's own checks), run setup and checks, and prove `app.run` by recording a demo with it. The
 compiled binary carries `docs/settings.md` where the skill finds it.
@@ -555,7 +538,7 @@ offers "Create a task to fix this", which asks the Coordinator of its canvas to 
 it. The "Configuration" button in the bar counts the saved configuration's problems in red, kept
 current also when a repository's settings change on its main branch.
 
-A repository with nothing in its own `.obeya/settings.json`, or with `adapterGone`, says that Obeya
+A repository with nothing in its own `.obeya/settings.json` says that Obeya
 does not yet know how its app starts, which checks run and how to demo it, and offers "Have an agent
 fill them in" as soon as its path is checked, before the canvas is saved: the card
 "Set up Obeya for <repo>" (or the one still open) at the top right of that canvas, opened there.
@@ -778,8 +761,7 @@ its status lines in German).
 - **What a repository says about itself is values in its own `.obeya/settings.json`**, read from the
   main branch (2026-10-15): set without code, in one place, outside Obeya's open-source repository.
   Rejected: adapters per project in Obeya's repository; a TypeScript module per repository
-  (`.obeya/adapter/`), once nothing in it was code; a configuration naming an adapter. A module left
-  over is not read, with no migration before release.
+  (`.obeya/adapter/`), once nothing in it was code; a configuration naming an adapter.
 - **Settings are read where used, and configuration changes apply in the running process, restarting
   only the repository whose agents they concern** (2026-10-14). Rejected: restarting all of Obeya,
   which waited for every worker on every canvas and reloaded the page for one added clone.

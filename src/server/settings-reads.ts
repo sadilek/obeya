@@ -1,6 +1,6 @@
 // What a canvas last read of its repositories' default branches, by each repository's path: its
 // `.obeya/settings.json` and Claude Code configuration, the commands of them that wait for the
-// owner's confirmation, whether an adapter module is left there, and its theme for shared pages.
+// owner's confirmation, and its theme for shared pages.
 // Git reads them without the server waiting for it, and what was read stands while the
 // repository's refs do not move (`refsSeal`).
 
@@ -31,8 +31,6 @@ export class SettingsReads {
   private shared = new Map<string, SharedRead>();
   /** By repository's path: its commands that do not count until the owner confirms them, as last worked out (`heldOf`). */
   private held = new Map<string, TrustGroup[]>();
-  /** By repository's path: whether its main branch had an adapter module as the configuration was last resolved, which a repository starting takes. */
-  private adapterModules = new Map<string, boolean>();
   /** By repository's path: whether its main branch held nothing to work on yet when last read (`isEmptyRepo`). */
   private empties = new Map<string, boolean>();
   /** By repository's path: its theme (`themeOf`), and a read of it under way. */
@@ -59,11 +57,6 @@ export class SettingsReads {
   /** Notes what the repository's main branch was found to hold (`empty`). */
   setEmpty(path: string, empty: boolean) {
     this.empties.set(path, empty);
-  }
-
-  /** Whether the repository's main branch had an adapter module when last read. */
-  adapterModule(path: string): boolean | undefined {
-    return this.adapterModules.get(path);
   }
 
   /**
@@ -160,9 +153,8 @@ export class SettingsReads {
   took(reads: RepoReads): (path: string) => RepoRead | null {
     return (path) => {
       const { seal, read } = reads.repos.get(path) ?? { seal: null, read: null };
-      if (read && seal) this.readAt(path, seal, { shared: read.shared, adapterModule: read.adapterModule, branch: read.info.branch, empty: read.empty });
+      if (read && seal) this.readAt(path, seal, { shared: read.shared, branch: read.info.branch, empty: read.empty });
       if (read && !this.shared.has(path)) this.shared.set(path, read.shared);
-      if (read) this.adapterModules.set(path, read.adapterModule);
       if (read) this.empties.set(path, read.empty);
       return read;
     };
@@ -170,7 +162,7 @@ export class SettingsReads {
 
   /** What was read of the repository at `path` last, where its refs did not move since; a folder without git as it is now. */
   readNow(path: string): DefaultRead | undefined {
-    if (isFolder(path)) return { shared: readSharedFiles(path), adapterModule: false, branch: '', empty: false };
+    if (isFolder(path)) return { shared: readSharedFiles(path), branch: '', empty: false };
     const seal = refsSeal(path);
     const known = this.defaultRead.get(path);
     return seal && known?.seal === seal && !(known.read instanceof Promise) ? known.read : undefined;
@@ -190,14 +182,11 @@ export class SettingsReads {
 
   /**
    * What the configuration's problems of the repository are read from on its default branch: its
-   * `.obeya/settings.json` as the file has it (a field that does not count included), and whether a
-   * leftover `.obeya/adapter/` is there (`adapterModule`, as read with the rest), noted for
-   * `proposeSetup`.
+   * `.obeya/settings.json` as the file has it (a field that does not count included).
    */
-  problemSources(path: string, adapterModule: boolean): string {
-    this.adapterModules.set(path, adapterModule);
+  problemSources(path: string): string {
     const read = this.shared.get(path);
-    return JSON.stringify([read?.raw, read?.problems, read?.claude, read?.program, this.heldOf(path), adapterModule]);
+    return JSON.stringify([read?.raw, read?.problems, read?.claude, read?.program, this.heldOf(path)]);
   }
 
   /**

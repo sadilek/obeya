@@ -209,42 +209,6 @@ describe('a canvas over a folder without git', () => {
     expect(canvas.board.events(card.id).some((e) => e.kind === 'review')).toBe(false);
   });
 
-  test('cards handed over without a demo before Obeya kept their list get it at the start, archived ones too, while their files are there', async () => {
-    const handed = async (title: string, file: string) => {
-      const card = canvas.board.create({ title, x: 0, y: 0 });
-      await canvas.repoOf(card.id).workers.start(card.id);
-      const a = runtime.last;
-      await a.use('Write', { file_path: join(docs, file) }, () => writeFileSync(join(docs, file), `# ${title}\n`));
-      expect(await a.call('ready_for_review', { summary: 'Done.' })).toContain('Recorded');
-      // as an Obeya before kept it
-      canvas.board.work(card.id, { files: null });
-      return { id: card.id, a };
-    };
-    const finish = async (card: { id: string }) => {
-      await canvas.act(card.id, { action: 'approve' });
-      return card.id;
-    };
-    const waiting = (await handed('Waiting', 'Waiting.md')).id;
-    const done = await finish(await handed('Done', 'Done.md'));
-    const archived = await finish(await handed('Archived', 'Archived.md'));
-    canvas.board.work(archived, { archived_at: new Date().toISOString() });
-    const gone = (await handed('Gone', 'Gone.md')).id;
-    rmSync(join(docs, 'Gone.md'));
-    // a card at work that never handed over waits for its handover
-    const working = canvas.board.create({ title: 'Working', x: 0, y: 0 });
-    await canvas.repoOf(working).workers.start(working.id);
-    await runtime.last.use('Write', { file_path: join(docs, 'Working.md') }, () => writeFileSync(join(docs, 'Working.md'), '# Working\n'));
-
-    canvas.repoOf(waiting).workers.resumeAll();
-    const files = (id: string) => canvas.board.card(id)!.files;
-    await until(() => files(waiting) && files(done) && files(archived));
-    expect(files(waiting)).toEqual([]);
-    expect(files(done)).toEqual([]);
-    expect(files(archived)).toEqual([]);
-    expect(files(gone)).toBeUndefined();
-    expect(files(working.id)).toBeUndefined();
-  });
-
   test('has no prototypes', () => {
     const idea = canvas.board.create({ idea: true, title: 'Ordnung', x: 0, y: 0 });
     expect(() => canvas.act(idea.id, { action: 'prototype', text: 'so' })).toThrow('no prototypes');

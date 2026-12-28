@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
@@ -1057,23 +1057,6 @@ describe('Codex on a host', () => {
     expect(await host.codex()).toEqual({ version: '0.167.0' });
     writeFileSync(join(state, 'update-fails'), 'Error: no network');
     await expect(host.updateCodex()).rejects.toThrow('codex update exited with 1: Error: no network');
-  });
-
-  overSsh('older than `codex update`, is updated by the package manager it lives in, and else says so', async () => {
-    writeFileSync(join(state, 'old'), '');
-    // installed by npm: its package's script, linked onto the PATH
-    const pkg = join(dir, 'net', 'home', 'lib', 'node_modules', '@openai', 'codex', 'bin');
-    mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(pkg, 'codex.js'), fixture('fake-codex.ts'), { mode: 0o755 });
-    rmSync(join(bin, 'codex'));
-    symlinkSync(join(pkg, 'codex.js'), join(bin, 'codex'));
-    writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "$@" > ${JSON.stringify(join(state, 'npm'))}\n`, { mode: 0o755 });
-    await host.updateCodex();
-    expect(readFileSync(join(state, 'npm'), 'utf8').trim()).toBe('install -g @openai/codex@latest');
-    // a copy of its own, which no package manager knows
-    rmSync(join(bin, 'codex'));
-    copyFileSync(join(pkg, 'codex.js'), join(bin, 'codex'));
-    await expect(host.updateCodex()).rejects.toThrow(/Codex at .* is too old to update itself/);
   });
 });
 

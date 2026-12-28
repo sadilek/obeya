@@ -30,10 +30,6 @@ Find out, from the files rather than by guessing:
   service, reload the page, rebuild; nothing where it reloads by itself), where it gives its
   address (a file it writes, the console), migrations, seed data, and how to stop the app of one
   workspace (`app.stop`; `app.keep` where some hold data that must stay).
-- **An adapter module from before**: a `.obeya/adapter/index.ts` held what the settings hold now
-  (how the app runs, the demo site). Obeya does not read it: take its values over, then delete
-  `.obeya/adapter/`. What it held that is set on each machine in "Configuration" goes into your
-  summary for the owner: the canvas's name.
 - **Logging in and test data**: seed scripts, fixtures, test users in the docs or the seed.
 - **Landing**: the `origin` remote (Obeya detects `land`: `pr` on GitHub, else `main`; write it
   only to differ), whether the default branch is protected, which bots comment on pull requests
@@ -81,9 +77,8 @@ bun ${CLAUDE_SKILL_DIR}/lib/check.ts
 
 run in the repository. It reads the file from the checkout the way Obeya will, prints what Obeya
 makes of it (also which docs in the plan directory are projects and which are not, and why) and
-every problem (an unknown field, a wrong type, a site's deploy program that is not there, an
-adapter module still there), and exits with 1 while there is one. Go on once it says "No
-problems."
+every problem (an unknown field, a wrong type, a site's deploy program that is not there),
+and exits with 1 while there is one. Go on once it says "No problems."
 
 ## 4. Prove it
 

@@ -288,16 +288,6 @@ describe("Obeya's configuration", () => {
     expect((await c.check([{ repos: [{ path: web, settings: { demo: { site: { ...site, url: 'demos', deploy: 'git {dir}' } } } }] }])).problems.map((p) => p.detail)).toEqual(['demo.site.url: expected an http(s) URL']);
   });
 
-  test("a repository whose main branch still has an adapter module is a problem there, which keeps nothing from being saved", async () => {
-    const own = gitRepo(join(dir, 'shop'), { '.obeya/adapter/index.ts': "export default { name: 'shop' };\n", '.obeya/settings.json': '{ "setup": "bun install" }\n' });
-    const c = config('args', [{ repos: [{ path: web }] }]);
-    const checked = (await c.check([{ repos: [{ path: web }, { path: own }] }]));
-    expect(checked.problems).toEqual([{ code: 'adapterGone', canvas: 0, repo: 1, detail: '.obeya/adapter/ on the main branch is no longer read; what it says belongs in .obeya/settings.json' }]);
-    expect(checked.resolved[0]!.repos[1]).toMatchObject({ id: 'shop', adapterGone: true });
-    expect(checked.resolved[0]!.repos[0]!.adapterGone).toBeUndefined();
-    expect((await c.save([{ repos: [{ path: web }, { path: own }] }]))).toEqual({ restarting: true });
-  });
-
   test("keeps a canvas's home repository: leaving it out is a problem, moving it is not", async () => {
     const api = repo('api');
     store.ensureCanvas('produkt', 'Produkt');
@@ -766,9 +756,6 @@ describe('the configuration over HTTP', () => {
     // a voice being chosen is checked before it is saved
     const draft = await call('POST', '/api/demo-settings/check', { language: 'en', voice: 'qwen3', references: { en: join(dir, 'me.wav') } });
     expect(draft.body).toMatchObject({ person: 'third', problems: [], clips: { en: 'referenceMissing' }, install: { installed: false } });
-    // a draft the dialog kept from before names one clip: that of its language
-    const old = await call('POST', '/api/demo-settings/check', { language: 'en', voice: 'qwen3', reference: join(dir, 'me.wav') });
-    expect(old.body).toMatchObject({ clips: { en: 'referenceMissing' } });
     // the directory demos go into: the one that applies, and a relative one, which would land wherever the agent works
     expect(before.check).toMatchObject({ directory: join(homedir(), 'demos') });
     const demos = join(dir, 'demos');

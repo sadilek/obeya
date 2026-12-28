@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test 
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { placeWorkstreams } from '../core/layout';
 import { type PlanDoc, parsePlanDoc } from '../core/plan-doc';
 import type { Board } from './board';
 import { LEAVE_AFTER_MS } from './plan-follow';
@@ -15,9 +14,6 @@ import { git } from './git';
 const FILE = 'docs/plan/audit.md';
 const md = (items: string[]) => `# Audit\n\n## Goal\n\nFix the findings.\n\n## Workstreams\n\n${items.map((i) => `- ${i}`).join('\n')}\n`;
 const parse = (items: string[]) => parsePlanDoc(FILE, md(items)) as PlanDoc;
-/** The doc as an older Obeya read it: each workstream keyed by its place (`#n`). */
-const positional = (doc: PlanDoc): PlanDoc => ({ ...doc, workstreams: doc.workstreams.map((w, i) => ({ ...w, key: `#${i + 1}`, label: undefined, title: w.label ? `${w.label} ${w.title}` : w.title })) });
-
 const OLD = ['[x] **1G Testlücken schließen.** Only tests.', '[ ] **3B Auth zusammenführen.** One auth service.', '[ ] **3C Gleichzeitige Bearbeitung.** Row versions.'];
 const NEW = ['[ ] **4A Sitzungen und Mandantensperre.** Revoke tokens.', '[ ] **3B Auth zusammenführen.** One auth service.', '[ ] **3C Gleichzeitige Bearbeitung.** Row versions.'];
 
@@ -151,19 +147,6 @@ describe('a card follows its own workstream, not one that would have had its key
     ]);
     expect(after.some((k) => k.id === up!.id)).toBe(false);
   });
-
-  test('cards of titles without a Latin letter keep their places through the repair', async () => {
-    const was = parse(['[ ] **登录.** a', '[ ] **退出.** b']);
-    docs = [positional(was)];
-    const [a, b] = await kids();
-    work(a!.id, '登录', { state: 'working' });
-    work(b!.id, '退出', { state: 'done' });
-    const after = await read(was);
-    expect(after.map((k) => [k.title, k.id, k.state])).toEqual([
-      ['登录', a!.id, 'working'],
-      ['退出', b!.id, 'done'],
-    ]);
-  });
 });
 
 describe('a doc in a plan folder outside the repository', () => {
@@ -211,90 +194,6 @@ describe('a doc in a plan folder outside the repository', () => {
     const after = await read(outside(['[ ] **W1:** Upload. x', '[ ] **W1:** Download. y', '[ ] **W2:** Other. z']));
     expect(after.find((k) => k.title === 'Upload')!.id).toBe(u!.id);
   });
-
-  test('the repair lets a card whose workstream is away for a moment wait too', async () => {
-    const was = outside(OLD);
-    docs = [positional(was)];
-    const [g] = await kids();
-    work(g!.id, '1G Testlücken schließen', { state: 'planned' });
-    await read(outside(OLD.slice(1)));
-    expect(board.archived.all()).toEqual([]);
-    expect(board.snapshot().items.some((i) => i.id === g!.id)).toBe(false);
-    expect((await read(outside(OLD))).find((k) => k.label === '1G')!.id).toBe(g!.id);
-  });
-
-  test('the repair finds a reworded labelled title by the doc as last kept, without git', async () => {
-    const was = outside(['[ ] **S1: Foundation.** Base', '[ ] **S2: Sign-in.** Rest']);
-    docs = [positional(was)];
-    const [s1] = await kids();
-    work(s1!.id, 'S1: Foundation', { state: 'live' });
-    const after = await read(outside(['[x] **S1: Foundation layer.** Base', '[ ] **S2: Sign-in.** Rest']));
-    expect(after[0]!.id).toBe(s1!.id);
-    expect(board.archived.all()).toEqual([]);
-  });
-});
-
-describe('cards of a doc read by an older Obeya', () => {
-  test('a card holding another workstream’s log leaves the project, and the workstream gets a fresh card in its place', async () => {
-    // as the bug left it: the doc was read anew, and 3B took the card of 1G at its place
-    history = [parse(OLD)];
-    docs = [positional(parse(NEW))];
-    const [a, b, c] = await kids();
-    expect(b!.title).toBe('3B Auth zusammenführen');
-    work(b!.id, '1G Testlücken schließen', { state: 'done' });
-    work(a!.id, '4A Sitzungen und Mandantensperre', { state: 'planned' });
-    board.patch(b!.id, { x: 900, y: 500 });
-
-    // the new Obeya reads the same doc
-    const after = await read(parse(NEW));
-    expect(after.map((k) => [k.label, k.state])).toEqual([
-      ['4A', 'planned'],
-      ['3B', 'planned'],
-      ['3C', 'planned'],
-    ]);
-    expect(after[0]!.id).toBe(a!.id);
-    expect(after[2]!.id).toBe(c!.id);
-    // 3B is a fresh card, and the project lays out afresh in the doc's order
-    expect(after[1]!.id).not.toBe(b!.id);
-    expect(after.map((k) => ({ x: k.x, y: k.y }))).toEqual(placeWorkstreams(parse(NEW).workstreams));
-    expect(board.events(after[1]!.id)).toEqual([]);
-    // the card with 1G's log is done, in the archive, under 1G's title
-    expect(board.archived.all().find((i) => i.id === b!.id)).toMatchObject({ title: '1G Testlücken schließen', state: 'done', source: 'manual' });
-    expect(board.events(b!.id).at(-1)!.text).toContain('Dieser Verlauf gehört zu einem Workstream, den das Plan-Doc nicht mehr führt');
-  });
-
-  test('a card whose workstream moved in the doc follows it there', async () => {
-    docs = [positional(parse(OLD))];
-    const [, b] = await kids();
-    work(b!.id, '3B Auth zusammenführen', { state: 'planned' });
-    // the doc changed while the older Obeya did not look: 3B is first now
-    const moved = parse([OLD[1]!, OLD[0]!, OLD[2]!]);
-    store.update(store.projects('c')[0]!.id, { plan: JSON.stringify(positional(moved)) });
-    const after = await read(moved);
-    expect(after.find((k) => k.label === '3B')!.id).toBe(b!.id);
-    expect(after.find((k) => k.label === '1G')!.id).not.toBe(b!.id);
-  });
-});
-
-describe('cards of a doc read by an older Obeya, as workers left it', () => {
-  test('a card stays when its worker put the pull request before the title, or the doc reworded a labelled title', async () => {
-    const was = parse(['[ ] Ship the thing. Details', '[ ] **S1: Foundation.** Base', '[ ] **S2: Sign-in.** Rest']);
-    history = [was];
-    docs = [positional(was)];
-    const [ship, s1] = await kids();
-    work(ship!.id, 'Ship the thing', { state: 'live' });
-    work(s1!.id, 'S1: Foundation', { state: 'live' });
-    const since = new Date(Date.now() - 1000).toISOString();
-    const after = await read(parse(['[x] #12. Ship the thing. Details', '[x] **S1: Foundation layer.** Base', '[ ] **S2: Sign-in.** Rest']));
-    expect(after.map((k) => [k.label ?? k.title, k.id])).toEqual([
-      ['#12. Ship the thing', ship!.id],
-      ['S1', s1!.id],
-      ['S2', expect.any(String)],
-    ]);
-    expect(board.archived.all()).toEqual([]);
-    // no card the move dropped reads as one the owner deleted
-    expect(board.history.removed(since)).toEqual([]);
-  });
 });
 
 describe('while git reads a doc’s history', () => {
@@ -321,27 +220,6 @@ describe('while git reads a doc’s history', () => {
     through();
     await kids();
     expect(board.archived.all().find((i) => i.id === g!.id)).toMatchObject({ title: '1G Testlücken schließen', body: 'Only tests.', state: 'done' });
-  });
-
-  test('a project whose repair needs the history shows the doc as last read until then', async () => {
-    history = [parse(OLD)];
-    docs = [positional(parse(NEW))];
-    const [a, b, c] = await kids();
-    work(b!.id, '1G Testlücken schließen', { state: 'done' });
-    const through = slowGit();
-    const waiting = await read(parse(NEW));
-    expect(asked).toBe(1);
-    expect(waiting.map((k) => [k.id, k.title])).toEqual([
-      [a!.id, '4A Sitzungen und Mandantensperre'],
-      [b!.id, '3B Auth zusammenführen'],
-      [c!.id, '3C Gleichzeitige Bearbeitung'],
-    ]);
-    expect(board.archived.all()).toEqual([]);
-    through();
-    const after = await kids();
-    expect(after.map((k) => k.label)).toEqual(['4A', '3B', '3C']);
-    expect(after[1]!.id).not.toBe(b!.id);
-    expect(board.archived.all().find((i) => i.id === b!.id)).toMatchObject({ title: '1G Testlücken schließen', state: 'done' });
   });
 
   test('a history read for a doc that changed meanwhile is read again', async () => {

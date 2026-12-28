@@ -320,7 +320,7 @@ describe('sharing a demo', () => {
 
   test('after a restart, a share under way goes on', async () => {
     const a = card('A');
-    board.work(a.id, { share: JSON.stringify({ slug: 'a', state: 'publishing' }) });
+    board.work(a.id, { share: JSON.stringify({ slug: 'a', state: 'publishing', next: [JSON.parse(board.row(a.id).demo!)] }) });
     sharing.resume();
     await until(() => share(a.id)?.state === 'shared');
     expect(calls().map((c) => c.wrote)).toEqual([['a']]);
@@ -661,19 +661,6 @@ describe('several demo versions on one page', () => {
     await until(() => meta(c.id).pr === PR);
     expect(meta(c.id)).toMatchObject({ more: [{ title: 'Ergänzung 2' }] });
   });
-
-  test('a page shared before several versions becomes a list of one, named by its handover', async () => {
-    const c = first();
-    await shared(c.id);
-    const { demos, ...rest } = stored(c.id) as { demos: { dir: string; shown: unknown }[] };
-    board.work(c.id, { share: JSON.stringify({ ...rest, dir: demos[0]!.dir, shown: demos[0]!.shown }) });
-    later(c.id, 2);
-    // the next start converts it before anything reads it
-    board = testBoard({ store, path: dir });
-    expect(stored(c.id)).not.toHaveProperty('dir');
-    expect(stored(c.id).demos!.map((d) => d.handover)).toEqual([1]);
-    expect(share(c.id)).toMatchObject({ on: [1], stale: true });
-  });
 });
 
 const lacking = (kind: 'video' | 'html' = 'video') => missedChanges('', kind, PAGE_CHANGES).map((c) => c.id);
@@ -735,23 +722,6 @@ describe('a page published before a change to the pages', () => {
     await until(() => share(a.id)?.state === 'shared' && !share(a.id)!.outdated);
     expect(share(b.id)!.outdated).toEqual(lacking());
     expect(stored(b.id).version).toBe('');
-  });
-
-  test('a page from before Obeya kept the page changes gets its change from the page as the site has it', async () => {
-    const [a, b] = [card('A'), card('B')];
-    for (const c of [a, b]) {
-      await shared(c.id);
-      board.work(c.id, { share: JSON.stringify({ ...stored(c.id), version: '9aef9b8395b7', outdated: true }) });
-    }
-    // b's page on the site is one from before the look of 2026-10-10
-    const page = join(dir, 'home/sites', siteKey(SITE_URL), 'site', slug(b.id), 'index.html');
-    writeFileSync(page, '<!doctype html><style>h1 { font-size: 28px; }</style>');
-    sharing.resume();
-    expect([stored(a.id), stored(b.id)].map((s) => [s.version, s.outdated])).toEqual([
-      ['2026-10-16-alone', undefined],
-      ['', undefined],
-    ]);
-    expect(share(b.id)!.outdated).toEqual(lacking());
   });
 });
 

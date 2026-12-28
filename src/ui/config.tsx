@@ -1994,8 +1994,8 @@ function RepoRow({ repo, home, resolved, canvasId, problems, focus, where, ask, 
           {p.code === 'untrusted' && resolved?.trust && <TrustCommands path={repo.path} trust={resolved.trust} onDone={onRecheck} />}
         </div>
       ))}
-      {/* a repository without settings of its own, or with an adapter module that said them: a card on its canvas writes them, also before the canvas is saved */}
-      {canvasId && resolved && !folder && (resolved.adapterGone || !fromRepository(resolved.values)) && <AdapterSetup canvas={canvasId} repo={resolved.id} takeover={takeover} />}
+      {/* a repository without settings of its own: a card on its canvas writes them, also before the canvas is saved */}
+      {canvasId && resolved && !folder && !fromRepository(resolved.values) && <AdapterSetup canvas={canvasId} repo={resolved.id} takeover={takeover} />}
       {!folder && (resolved || clones) && (
         <div ref={clonesBox} className={flash ? 'cfg-group flash' : 'cfg-group'}>
           <h5 className="cfg-group-head">{t.config.groups.workspaces}</h5>
@@ -2771,7 +2771,7 @@ function Hosts({ hosts, onChange }: { hosts: HostConfig[]; onChange: (hosts: Hos
 }
 
 // problems whose detail says what to fix, in the repository's settings rather than here, or why something did not start
-const DETAILED: ConfigProblem['code'][] = ['demoSite', 'adapterGone', 'repoSettings', 'hostName', ...START_FAILED];
+const DETAILED: ConfigProblem['code'][] = ['demoSite', 'repoSettings', 'hostName', ...START_FAILED];
 
 /**
  * A problem of the configuration: what is wrong, the technical detail folded away where it says

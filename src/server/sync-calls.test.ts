@@ -124,7 +124,7 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
   'settings.ts': { why: "the agents' settings file: small, read when used and written when the owner saves", calls: { mkdirSync: 1, readFileSync: 1, writeFileSync: 1 } },
   'share.ts': {
     why: "server path: a demo exported as a ZIP or HTML file reads its video whole, a page reshared reads its HTML, demo files are stat'ed; a candidate for fs/promises",
-    calls: { readFileSync: 7, statSync: 3 },
+    calls: { readFileSync: 6, statSync: 3 },
   },
   'shared-pages.ts': {
     why: "server path, a stat per card's demo while the board's items are built (whether its files are still there to share again); cheap each, and kept with the card's row while it stays the same",

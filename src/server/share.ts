@@ -18,10 +18,10 @@ import type { DemoSite } from '../core/config';
 import { BadRequest, type Board } from './board';
 import { cardDemos, pageTagsOf, sameDemo, sharedDemos, type StoredReshare } from './shared-pages';
 import { fromJson, type DemoRef, type SharedDemo, type StoredDemo, type StoredShare, toJson } from './row';
-import { PAGE_CHANGES, pagesVersion } from '../core/page-changes';
+import { pagesVersion } from '../core/page-changes';
 import { dimensions, shownTags, tagsOf, untagged } from '../core/page-tags';
 import { readDemoSettings } from '../../plugin/skills/demo/lib/settings.ts';
-import { type Gone, type PageDemo, siteBase, siteMissing, type SiteOptions, type SharePage, siteTarget, type ShareTarget } from './site';
+import { type Gone, type PageDemo, siteMissing, type SiteOptions, type SharePage, siteTarget, type ShareTarget } from './site';
 import { allowedHere, approvedHere, newToken, type PersonalSite, personalDemoSite, readPersonal } from './personal-site';
 import { artifactCopy } from './artifact-copy';
 import { rereadChapters } from './demo';
@@ -327,7 +327,6 @@ export class Sharing {
 
   /** After a restart: a share under way goes on, a withdrawal too. */
   resume() {
-    this.convert();
     for (const { r, s } of this.shares()) {
       // one of many shared again goes on with the rest of them
       if (s.state === 'publishing' && s.again && this.o.board.pages.reshareRun()?.queue[0] === r.id) continue;
@@ -336,28 +335,6 @@ export class Sharing {
     }
     void serial(() => this.checkSites());
     this.nextAgain();
-  }
-
-  /**
-   * Pages published before Obeya kept the page changes (until 2026-10-16) kept a hash of sample
-   * pages instead, which says nothing about what changed: their change is read off the page as the
-   * site has it (the style for an artifact alone came with the security fix, Newsreader with the
-   * look), and one whose page is not there counts as published before both.
-   */
-  private convert() {
-    const known = new Set<string>(['', ...PAGE_CHANGES.map((c) => c.id)]);
-    for (const { r, s } of this.shares()) {
-      if (!s.url || (s.version !== undefined && known.has(s.version))) continue;
-      const card = this.find(r.id);
-      const source = card && this.o.sourceFor(card);
-      let page = '';
-      try {
-        if (source?.site) page = readFileSync(join(siteBase(this.o.home, source.site), 'site', s.slug, 'index.html'), 'utf8');
-      } catch {}
-      const version = page.includes('body.alone') ? '2026-10-16-alone' : page.includes('Newsreader') ? '2026-10-10-look' : '';
-      const { outdated: _, ...rest } = s as StoredShare & { outdated?: true };
-      this.set(r.id, { ...rest, version });
-    }
   }
 
   /**
@@ -619,9 +596,7 @@ export class Sharing {
         return null;
       }
     } else {
-      // the versions the owner chose; a share from before them (until 2026-10-16) meant the latest demo
-      const latest = this.demo(cardId);
-      const want = s.next ?? (latest ? [refOf(latest)] : []);
+      const want = s.next ?? [];
       if (!want.length || !target) return back(t.noDemo);
       demos = [];
       for (const ref of want) {

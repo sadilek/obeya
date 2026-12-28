@@ -992,14 +992,10 @@ export class Board {
     return this.itemOf(row!);
   }
 
-  /**
-   * The card that fills in a repository's settings for everyone while it is open: the one made for
-   * it (`setupCard`), else one of its title made before Obeya noted which it was.
-   */
-  openSetupCard(repo: string, name: string): Item | undefined {
+  /** The card that fills in a repository's settings for everyone (`setupCard`), while it is open. */
+  openSetupCard(repo: string): Item | undefined {
     const id = this.setting(`${SETUP_CARD_SETTING}${repo}`);
-    const title = this.t.adapterSetup.title(name);
-    return this.items().find((i) => i.kind === 'task' && i.repo === repo && (i.id === id || i.title === title) && !finished(i.state) && !i.archivedAt);
+    return this.items().find((i) => i.id === id && i.repo === repo && !finished(i.state) && !i.archivedAt);
   }
 
   /**
@@ -1047,7 +1043,7 @@ export class Board {
   proposeSetup(repo: string, name: string, unknown: boolean) {
     const id = this.setting(`${SETUP_CARD_SETTING}${repo}`);
     if (!id) {
-      if (unknown && !this.openSetupCard(repo, name)) this.setupCard(repo, name, true);
+      if (unknown) this.setupCard(repo, name, true);
       return;
     }
     if (!unknown) this.withdrawOwn(id);
@@ -1681,8 +1677,8 @@ export class Board {
       this.docs = this.read();
       this.docsOf = repos;
     }
-    // a doc whose cards wait for its history stays as last read until git is through (`follow`)
-    const all = (this.docs = this.follower.follow(this.docs, read));
+    const all = this.docs;
+    this.follower.follow(all, read);
     let rows = this.store.cards(this.canvas.id);
     const { docs, ended } = this.openDocs(all, rows);
     const open = docs.map((d) => d.file).join('\n');

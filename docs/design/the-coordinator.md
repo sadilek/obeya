@@ -630,8 +630,7 @@ where the settings allow it. It
 knows each card by its number (see Card numbers in The canvas), in its actions too; a card the
 owner's words name by number that is not on the canvas (finished, archived, on another canvas,
 deleted) comes with the command, so it can say what became of it, though it acts only on cards of
-its canvas that are not archived. Its memory of exchanges from before cards had numbers says that a
-K-number said then was a tag of that session and names another card now. Each command brings the
+its canvas that are not archived. Each command brings the
 cards on the canvas as they are, a finished one in a short line (number, state, title, its project
 and group) unless its agent still works, it is a Question card or it is marked to check by hand, and what
 happened since the previous one (state changes, questions, answers, hand-overs, notes, errors, new

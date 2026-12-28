@@ -491,50 +491,6 @@ describe('a canvas without a name whose first repository gets another origin kee
     expect(set.all().map((c) => c.id)).toEqual(['web-ui']);
     expect(set.all()[0]!.board.item(card.id)?.title).toBe('UI card');
   });
-
-  test("came back under a new id before ids were kept, it takes back its directory's name where its cards still are", async () => {
-    const store = new Store(':memory:');
-    const ui = repo('web-ui', 'UI');
-    const deps = { store, home: dir, runtime: new FakeRuntime(), forge: noForge };
-    const first = await start(config(ui), deps);
-    const card = first.board.create({ title: 'UI card', x: 0, y: 0 });
-    await stop(first);
-    // as a store from before ids were kept has it
-    store.setSetting('web-ui', 'named_after', '');
-    git(ui, 'remote', 'add', 'origin', join(dir, 'frontend.git'));
-    const again = await start(config(ui), deps);
-    expect(again.id).toBe('web-ui');
-    expect(again.board.item(card.id)?.title).toBe('UI card');
-    expect(store.canvasNamedAfter(ui)).toBe('web-ui');
-    await stop(again);
-    // without cards under its directory's name, it is named after its origin
-    const fresh = await start(config(ui), { ...deps, store: new Store(':memory:') });
-    expect(fresh.id).toBe('frontend');
-  });
-
-  test("its directory's name stays with another canvas whose home that is, or where it has cards under its new id already", async () => {
-    const store = new Store(':memory:');
-    const ui = repo('web-ui', 'UI');
-    const deps = { store, home: dir, runtime: new FakeRuntime(), forge: noForge };
-    const first = await start(config(ui), deps);
-    first.board.create({ title: 'UI card', x: 0, y: 0 });
-    await stop(first);
-    store.setSetting('web-ui', 'named_after', '');
-    // the canvas under the new id has cards of its own
-    const moved = repo('elsewhere/web-ui', 'UI');
-    git(moved, 'remote', 'add', 'origin', join(dir, 'frontend.git'));
-    const other = await start({ name: 'Frontend', repos: [{ path: moved, settings: { land: 'main' as const } }] }, deps);
-    other.board.create({ title: 'Frontend card', x: 0, y: 0 });
-    await stop(other);
-    git(ui, 'remote', 'add', 'origin', join(dir, 'frontend.git'));
-    expect((await start(config(ui), deps)).id).toBe('frontend');
-    // the canvas under its directory's name has another repository as its home
-    const second = new Store(':memory:');
-    const elsewhere = await start({ name: 'web-ui', repos: [{ path: moved, settings: { land: 'main' as const } }] }, { ...deps, store: second });
-    elsewhere.board.create({ title: 'Card elsewhere', x: 0, y: 0 });
-    await stop(elsewhere);
-    expect((await start(config(ui), { ...deps, store: second })).id).toBe('frontend');
-  });
 });
 
 test('canvases start, take a new configuration and restart a repository without the server waiting for git', async () => {
@@ -791,7 +747,7 @@ describe("a repository's settings for everyone (.obeya/settings.json)", () => {
   });
 
   test('a change on the default branch to what the problems are read from tells the page to read them again', async () => {
-    const shop = gitRepo(join(dir, 'shop'), { 'README.md': 'Shop\n', '.obeya/settings.json': '{ "land": "main" }\n', '.obeya/adapter/index.ts': 'export default {};\n' });
+    const shop = gitRepo(join(dir, 'shop'), { 'README.md': 'Shop\n', '.obeya/settings.json': '{ "land": "main" }\n' });
     identify(shop);
     canvas = await start({ repos: [{ path: shop }] }, { store: new Store(':memory:'), home: dir, runtime, forge: noForge });
     const rev = () => canvas.board.snapshot().canvas.repos[0]!.configRev;
@@ -802,13 +758,8 @@ describe("a repository's settings for everyone (.obeya/settings.json)", () => {
     git(shop, 'commit', '--quiet', '-am', 'A typo');
     await canvas.settingsChanged();
     expect(rev()).toBe(1);
-    // the leftover adapter module goes
-    git(shop, 'rm', '--quiet', '-r', '.obeya/adapter');
-    git(shop, 'commit', '--quiet', '-m', 'No adapter module');
     await canvas.settingsChanged();
-    expect(rev()).toBe(2);
-    await canvas.settingsChanged();
-    expect(rev()).toBe(2);
+    expect(rev()).toBe(1);
   });
 
   test("where a repository has none, Obeya proposes the card that fills them in, once; the dialog's button takes it on as the owner's card", async () => {

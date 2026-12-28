@@ -466,7 +466,7 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
     const x = card ? cards.current.find((c) => c.item.id === card) : undefined;
     // a card not known yet (the snapshots still on their way) keeps the address that named it
     const path = !card ? canvasPath(obeyaCanvas.current) : x ? cardPath(x.canvas.id, x.item) : location.pathname;
-    const q = queryWithout(location.search, 'c', 'card', 'talk', 'entries');
+    const q = queryWithout(location.search, 'talk', 'entries');
     return `${path}${talk ? (q ? `${q}&talk` : '?talk') : q}`;
   };
   const resolve = (code: string | null) => resolveIn(cards.current, code);
@@ -516,7 +516,7 @@ function usePhoneSteps({ cards, obeyaCanvas, leave }: { cards: { readonly curren
   const closeTalk = () => talkRef.current && stepBack('talk', { card: openRef.current, talk: false });
   /** The list of what is new from the forge on a canvas, a panel over the list; a card opened from it closes back to it. */
   const openNews = (canvas: string) => {
-    const q = queryWithout(location.search, 'c', 'card', 'talk', 'entries');
+    const q = queryWithout(location.search, 'talk', 'entries');
     history.pushState({ steps: [...steps(), 'news'] }, '', `${canvasPath(canvas)}${q ? `${q}&entries` : '?entries'}`);
     setNews(canvas);
   };

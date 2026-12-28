@@ -10,7 +10,7 @@ import { type DemoKind, draftsOnly, type PageTags, type Reshare } from '../core/
 import type { Board } from './board';
 import type { CardRow, Store } from './db';
 import { repoOfRow } from './plan-ref';
-import { type DemoRef, fromJson, type SharedDemo, type StoredDemo, type StoredShare, toJson } from './row';
+import { type DemoRef, fromJson, type SharedDemo, type StoredDemo, type StoredShare } from './row';
 
 /** Whether two references name the same demo of a card. */
 export const sameDemo = (a: DemoRef, b: DemoRef) => (a.handover !== undefined && b.handover !== undefined ? a.handover === b.handover : a.dir === b.dir);
@@ -113,21 +113,6 @@ export function cardDemos(r: CardRow): StoredDemo[] {
 }
 
 /**
- * Pages from before several versions (until 2026-10-16) showed one demo (`dir`, `shown`): each
- * becomes a list of one, the card's demo in that directory (the latest one rendered there) named by
- * its handover. Runs before anything reads the canvas's shares.
- */
-function convertSingleDemoShares(store: Store, canvasId: string) {
-  for (const r of store.shared(canvasId)) {
-    const { dir, shown, ...rest } = JSON.parse(r.share!) as StoredShare & { dir?: string; shown?: SharedDemo['shown'] };
-    if (rest.demos || !dir || !shown) continue;
-    const demo = cardDemos(r).findLast((d) => d.dir === dir);
-    const one: SharedDemo = { ...(demo?.handover !== undefined ? { handover: demo.handover } : {}), ...(demo?.at ? { at: demo.at } : {}), dir, shown };
-    store.update(r.id, { share: toJson({ ...rest, demos: [one] }) });
-  }
-}
-
-/**
  * The notice of outdated and untagged shared pages in the Coordinator's sheet, and what it is made
  * of: the canvas's shared cards, archived ones too, what each page lacks, the run sharing them again,
  * and what the owner put away. Each part is kept until what it was made of changes.
@@ -139,9 +124,7 @@ export class PageNotice {
     private board: Pick<Board, 'home' | 'setting' | 'setSetting' | 'changed'>,
     /** The canvas as built is out of date: a demo's file came or went (`lookAtDemos`). */
     private redraw: () => void,
-  ) {
-    convertSingleDemoShares(store, canvasId);
-  }
+  ) {}
 
   /** The canvas's shared cards (`sharedRows`) by id, with where the database's log of their writes stood when they were read. */
   private shared: { upTo: number; rows: Map<string, CardRow> } | null = null;

@@ -450,26 +450,14 @@ export class SshHost {
   }
 
   /**
-   * Brings Codex there up to date: `codex update`, or for a Codex older than that command, the
-   * package manager it lives in (as `updateCodex` does here); fails with the last line it said
-   * where it exits with another code than 0.
+   * Brings Codex there up to date with `codex update` (as `updateCodex` does here); fails with the
+   * last line it said where it exits with another code than 0.
    */
   async updateCodex(): Promise<void> {
-    const script = [
-      'if codex update --help 2>/dev/null | grep -q "^Update Codex"; then exec codex update; fi',
-      'p=$(command -v codex) || exit 3',
-      'r=$(readlink -f "$p" 2>/dev/null || printf %s "$p")',
-      'case "$r" in',
-      '  */.bun/install/global/node_modules/@openai/codex/*) exec bun install -g @openai/codex@latest ;;',
-      '  */node_modules/@openai/codex/*) exec npm install -g @openai/codex@latest ;;',
-      '  */Caskroom/codex/*) exec brew upgrade --cask codex ;;',
-      'esac',
-      'echo "Codex at $p is too old to update itself; update it as it was installed" >&2; exit 4',
-    ].join('\n');
-    const r = await this.run(script, { timeout: 10 * 60_000 });
+    const r = await this.run('codex update', { timeout: 10 * 60_000 });
     if (r.code === 0) return;
     const last = lastLine(r);
-    throw new HostError(r.code === LOST ? `${this.name} does not answer` : r.code === 4 && last ? last : `codex update exited with ${r.code}${last ? `: ${last}` : ''}`);
+    throw new HostError(r.code === LOST ? `${this.name} does not answer` : `codex update exited with ${r.code}${last ? `: ${last}` : ''}`);
   }
 
   /**

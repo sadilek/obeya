@@ -24,8 +24,7 @@
 // As the CLI, its state in `~/.fake-codex` (tests, demos): `--version` says the version in `version`
 // (0.159.2 where there is none); `login status` says it is logged in; `update` waits the milliseconds
 // in `update-ms`, then moves to the version in `newest` and lists the models in `newest-models.json`
-// from then on, or fails with the text in `update-fails`; `update --help` is the general help where
-// `old` is there, as of a Codex without the command. The app server lists the models in
+// from then on, or fails with the text in `update-fails`. The app server lists the models in
 // `models.json` there, unless `FAKE_CODEX_MODELS` names others.
 
 import { spawnSync } from 'node:child_process';
@@ -46,10 +45,6 @@ if (command === 'login' && sub === 'status') {
   process.exit(0);
 }
 if (command === 'update') {
-  if (sub === '--help') {
-    console.log(read('old') !== undefined ? 'Codex CLI\n\nUsage: codex [OPTIONS] [PROMPT]' : 'Update Codex to the latest version\n\nUsage: codex update [OPTIONS]');
-    process.exit(0);
-  }
   console.log('Updating Codex via `npm install -g @openai/codex`...');
   await Bun.sleep(Number(read('update-ms') ?? 0));
   const fails = read('update-fails');

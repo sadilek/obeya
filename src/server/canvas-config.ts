@@ -6,7 +6,7 @@ import { statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { defaultsFor, hasAdapterModule, readSharedAt, readSharedFiles, repoValues, type SharedRead, withSettings } from '../adapters';
+import { defaultsFor, readSharedAt, readSharedFiles, repoValues, type SharedRead, withSettings } from '../adapters';
 import { repoName } from '../adapters/generic';
 import type { RepoAdapter, RepoInfo } from '../adapters/types';
 import { dimensions } from '../core/page-tags';
@@ -36,14 +36,12 @@ export class ConfigError extends Error {
 
 /**
  * What resolving a repository reads of it with git (`readRepo`): where it is and its main
- * branch (`info`), that branch as git tells it whatever the owner set (`detected`), whether its
- * main branch still has an adapter module (`hasAdapterModule`), and its `.obeya/settings.json`
- * there (`readShared`).
+ * branch (`info`), that branch as git tells it whatever the owner set (`detected`), and the
+ * `.obeya/settings.json` there (`readShared`).
  */
 export interface RepoRead {
   info: RepoInfo;
   detected: string;
-  adapterModule: boolean;
   shared: SharedRead;
   /** Its main branch holds nothing to work on yet (`isEmptyRepo`). */
   empty: boolean;
@@ -65,8 +63,8 @@ async function readRepo(path: string, folder: boolean, branch: string | undefine
   const detected = await detectBranch(path, branches);
   const main = branch || detected;
   const commit = await branchCommit(path, main, branches);
-  const [adapterModule, shared, upstream, remotes, empty] = await Promise.all([hasAdapterModule(path, commit), readSharedAt(path, commit), detectUpstream(path), remoteUrls(path), emptyAt(path, commit)]);
-  return { info: { path, remote: remote ?? null, branch: main, ...(remote && origin ? { origin } : {}), ...(upstream ? { upstream } : {}), ...(Object.keys(remotes).length ? { remotes } : {}) }, detected, adapterModule, shared, empty, ...(unborn ? { unborn } : {}) };
+  const [shared, upstream, remotes, empty] = await Promise.all([readSharedAt(path, commit), detectUpstream(path), remoteUrls(path), emptyAt(path, commit)]);
+  return { info: { path, remote: remote ?? null, branch: main, ...(remote && origin ? { origin } : {}), ...(upstream ? { upstream } : {}), ...(Object.keys(remotes).length ? { remotes } : {}) }, detected, shared, empty, ...(unborn ? { unborn } : {}) };
 }
 
 /** The files a git configuration file includes, under any condition, as paths; null where one cannot be told (a path git alone resolves). */
@@ -191,10 +189,9 @@ export async function readRepos(repos: RepoConfig[], branchOf: (r: RepoConfig) =
   return { repos: repoRead, workspaces: new Map([...found, ...asRepo]) };
 }
 
-/** What a repository's default branch has of its settings: its `.obeya/settings.json` and Claude Code configuration (`readShared`), and whether an adapter module is still there (`hasAdapterModule`). */
+/** What a repository's default branch has of its settings: its `.obeya/settings.json` and Claude Code configuration (`readShared`). */
 export interface DefaultRead {
   shared: SharedRead;
-  adapterModule: boolean;
   /** The main branch it was read on (`defaultBranch`). */
   branch: string;
   /** It holds nothing to work on yet (`isEmptyRepo`). */
@@ -207,8 +204,8 @@ export interface DefaultRead {
 export async function readDefault(path: string): Promise<DefaultRead> {
   const { branch, commit } = await defaultBranchCommit(path);
   // a folder without git (`commit` empty) is never empty in this sense
-  const [adapterModule, shared, empty] = await Promise.all([hasAdapterModule(path, commit), readSharedAt(path, commit), commit ? emptyAt(path, commit) : false]);
-  return { shared, adapterModule, branch, empty };
+  const [shared, empty] = await Promise.all([readSharedAt(path, commit), commit ? emptyAt(path, commit) : false]);
+  return { shared, branch, empty };
 }
 
 /** A folder without git as `resolveCanvas` reads it: no remote, no branch, its `.obeya/settings.json` as the folder has it. */
@@ -218,7 +215,7 @@ function readFolder(path: string): RepoRead | null {
   } catch {
     return null;
   }
-  return { info: { path, remote: null, branch: '', folder: true }, detected: '', adapterModule: false, shared: readSharedFiles(path), empty: false };
+  return { info: { path, remote: null, branch: '', folder: true }, detected: '', shared: readSharedFiles(path), empty: false };
 }
 
 /**
@@ -356,21 +353,13 @@ function uniqueRefs(infos: RepoInfo[], adapters: RepoAdapter[], kept: Record<str
 
 /**
  * The id of a canvas without a name whose first repository is `info`: the one it was given when it
- * first ran (`keepCanvasId`), else its repository's name. Where the canvas came back under a new id
- * before ids were kept, its `origin` set or changed meanwhile, it gets the one it had: its
- * directory's name, where that canvas still has cards, no other repository is its home and none
- * are on the canvas under its new id.
+ * first ran (`keepCanvasId`), else its repository's name.
  */
 function unnamedId(store: Store, info: RepoInfo): string {
   const kept = store.canvasNamedAfter(info.path);
   if (kept && usableId(kept)) return kept;
   const named = slug(repoName(info));
-  const id = usableId(named) ? named : 'canvas';
-  const before = slug(basename(info.path));
-  if (!before || before === id || store.namedAfter(before) || !store.hasCards(before) || store.hasCards(id)) return id;
-  const home = store.setting(before, 'home_repo');
-  const at = Object.entries(keptRepoIds(store, before)).find(([, r]) => r === home)?.[0];
-  return at === undefined || at === info.path ? before : id;
+  return usableId(named) ? named : 'canvas';
 }
 
 /**

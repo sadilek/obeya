@@ -391,35 +391,13 @@ export const SCHEMA = `
 export const SHORT = 6;
 
 /**
- * The `user_version` of a database at `SCHEMA`: the steps its schema took before the release. One
+ * The `user_version` of a database at `SCHEMA`: the steps its schema took up to v0.3.0. One
  * that took fewer is from an Obeya before it (`OlderDatabase`).
  */
-export const RELEASED = 40;
+export const RELEASED = 41;
 
 // Append only; each entry runs once on a database at `SCHEMA`, tracked in `PRAGMA user_version` after `RELEASED`.
 export const MIGRATIONS = [
-  // what an Obeya before the release kept in shapes that changed since, in today's: demos and
-  // shared pages without a kind are videos; a share held for undo publishes; `answering` moves out
-  // of the demo; a demo's question goes with the last handover before the owner answered it (else
-  // the last one); a project whose doc went before Obeya kept it gets an empty one; the pause line
-  // loses its second sentence; a repository with retrospectives before they were counted is past the ramp
-  `UPDATE cards SET demo = json_set(demo, '$.kind', 'video') WHERE demo IS NOT NULL AND json_extract(demo, '$.kind') IS NULL;
-   UPDATE cards SET share = json_set(share, '$.shown.kind', 'video') WHERE json_extract(share, '$.shown') IS NOT NULL AND json_extract(share, '$.shown.kind') IS NULL;
-   UPDATE cards SET share = json_set(share, '$.state', 'publishing') WHERE json_extract(share, '$.state') = 'pending';
-   UPDATE cards SET detail = json_set(coalesce(detail, '{}'), '$.answering', json('true')), demo = json_remove(demo, '$.answering')
-    WHERE json_extract(demo, '$.answering');
-   UPDATE cards SET demo = json_set(demo, '$.handover', (
-       SELECT max(e.id) FROM events e WHERE e.card_id = cards.id AND e.kind = 'review'
-          AND e.id < coalesce((SELECT max(a.id) FROM events a WHERE a.card_id = cards.id AND a.kind = 'answer' AND a.text = json_extract(cards.demo, '$.answer')), 9e18)))
-    WHERE json_extract(demo, '$.question') IS NOT NULL AND json_extract(demo, '$.handover') IS NULL
-      AND EXISTS (SELECT 1 FROM events e WHERE e.card_id = cards.id AND e.kind = 'review');
-   UPDATE cards SET plan = json_object('file', plan_ref, 'title', coalesce(title, plan_ref), 'goal', '', 'workstreams', json('[]'), 'markdown', '')
-    WHERE kind = 'project' AND plan_ref IS NOT NULL AND plan IS NULL;
-   UPDATE events SET text = 'Paused.' WHERE kind = 'state' AND author = 'owner' AND text LIKE 'Paused. %';
-   UPDATE events SET text = 'Pausiert.' WHERE kind = 'state' AND author = 'owner' AND text LIKE 'Pausiert. %';
-   INSERT INTO settings (canvas_id, key, value)
-     SELECT canvas_id, 'work_retro_runs:' || substr(key, 18), '3' FROM settings s WHERE key LIKE 'work_retro_since:%'
-        AND NOT EXISTS (SELECT 1 FROM settings r WHERE r.canvas_id = s.canvas_id AND r.key = 'work_retro_runs:' || substr(s.key, 18));`,
   // the message of the sheet the owner's words reply to (JSON `TalkRef`)
   'ALTER TABLE talk ADD COLUMN reply_to TEXT;',
   // where the app in a card's workspace runs, for the owner to try it by hand
@@ -809,11 +787,11 @@ export class NewerDatabase extends UnusableDatabase {
   }
 }
 
-/** The database was written by an Obeya before the release and not brought up to it. */
+/** The database was written by an Obeya before v0.3.0 and not brought up to it. */
 export class OlderDatabase extends UnusableDatabase {
   constructor(path: string, version: number) {
     super(
-      `${path} is from an Obeya before its release (schema ${version}): start the Obeya of commit 1cfa1dd once to bring it up to date, or move it away to start afresh`,
+      `${path} is from an Obeya before v0.3.0 (schema ${version}): start the Obeya of commit 1cfa1dd once, then v0.18.0 once, to bring it up to date, or move it away to start afresh`,
     );
   }
 }

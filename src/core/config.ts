@@ -370,11 +370,6 @@ export interface ResolvedCanvas {
     workspaces: 'clones' | 'worktrees';
     /** A folder without git (`RepoConfig.git` false): no branch, landing, clones or hosts. */
     folder?: true;
-    /**
-     * It still has a `.obeya/adapter/` on its main branch, which Obeya no longer reads: its values
-     * belong in `.obeya/settings.json` (problem `adapterGone`).
-     */
-    adapterGone?: boolean;
     /** Its settings without this machine's, with where each comes from. */
     values: RepoValues;
     /** Its commands that wait for the owner to confirm them (problem `untrusted`). */
@@ -424,7 +419,7 @@ export interface ConfigProblem {
 export const START_FAILED: ConfigProblemCode[] = ['canvasDown', 'repoDown', 'repoBefore'];
 
 /** Whether a problem keeps the configuration from being saved: not one in the repository, which is fixed there. */
-export const blocksSaving = (p: ConfigProblem) => !['demoSite', 'githubAccount', 'adapterGone', 'repoSettings', 'untrusted', ...START_FAILED].includes(p.code);
+export const blocksSaving = (p: ConfigProblem) => !['demoSite', 'githubAccount', 'repoSettings', 'untrusted', ...START_FAILED].includes(p.code);
 
 export type ConfigProblemCode =
   | 'noCanvas'
@@ -439,8 +434,6 @@ export type ConfigProblemCode =
   | 'noFolder'
   /** A repository the canvas has already, under this path or another. */
   | 'sameRepo'
-  /** The repository still has a `.obeya/adapter/`, which Obeya no longer reads: its values belong in `.obeya/settings.json`. */
-  | 'adapterGone'
   /** Two canvases with the same id. */
   | 'sameId'
   /** The repository the canvas was first served with is missing. */

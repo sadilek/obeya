@@ -336,10 +336,7 @@ its place, and the rest of the settings work. Each one shows as a problem at the
 what it probably meant (`check: no such field (did you mean checks?)` under "Details").
 
 A demo site without a title, an http(s) URL or a deploy command, or whose deploy program is not
-there, shows the same way; until it is complete, "Share" exports demos. An adapter module
-(`.obeya/adapter/`) on the main branch is not read; it shows as a problem with "Have an agent fill
-them in" beside it, whose worker moves what it says into the settings and deletes it. These
-problems keep nothing from being saved, since they are fixed in the repository; Obeya's log names
+there, shows the same way; until it is complete, "Share" exports demos. These problems keep nothing from being saved, since they are fixed in the repository; Obeya's log names
 them when it starts. "Create a task to fix this" beside a problem has Obeya create a task that
 fixes it.
 
