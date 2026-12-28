@@ -311,24 +311,31 @@ describe('a session on a host', () => {
     mkdirSync(join(dir, 'ws'));
   });
 
-  overSsh('starts Claude Code there once the host has the plugin, with its environment and the logins from stdin', async () => {
+  overSsh('starts Claude Code there once the host has the plugin, with its environment, the logins from stdin and a way to the narration here', async () => {
+    const here = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('narration') });
     const s = spawnSession({
       command: 'sh',
-      args: ['-c', 'echo "$PWD|$FOO|$OBEYA_HOME|$CLAUDE_CODE_OAUTH_TOKEN|$OBEYA_URL|$1|$OBEYA_HOLDS_VOICE"; cat "$1/skills/SKILL.md"; echo; read line; echo "got $line"', 'x', join(dir, 'plugin')],
-      env: { FOO: "it's", OBEYA_URL: 'http://127.0.0.1:4418' },
+      args: ['-c', 'echo "$PWD|$FOO|$OBEYA_HOME|$CLAUDE_CODE_OAUTH_TOKEN|$OBEYA_URL|$1|$OBEYA_HOLDS_VOICE"; cat "$1/skills/SKILL.md"; echo; curl -s --max-time 5 "$OBEYA_URL/"; echo; read line; echo "got $line"', 'x', join(dir, 'plugin')],
+      env: { FOO: "it's", OBEYA_URL: `http://127.0.0.1:${here.port}` },
     });
-    s.p.stdin.write('ping\n');
-    expect(await s.exited).toBe(0);
+    try {
+      s.p.stdin.write('ping\n');
+      expect(await s.exited).toBe(0);
+    } finally {
+      void here.stop(true);
+    }
     // Obeya's directory there is in the host's home
     const remoteDir = join(dir, 'net', 'home', '.obeya', 'remote');
-    const [first, skill, got] = s.out().trim().split('\n');
+    const [first, skill, reached, got] = s.out().trim().split('\n');
     const [pwd, foo, home, token, url, plugin, held] = first!.split('|');
     expect(pwd).toEndWith('/ws');
     expect(foo).toBe("it's");
     expect(home).toBe(remoteDir);
     expect(token).toBe('sk-claude');
-    // a port there forwarded to Obeya's here
+    // a port of its own there, forwarded to Obeya's here
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d{5}$/);
+    expect(url).not.toBe(`http://127.0.0.1:${here.port}`);
+    expect(reached).toBe('narration');
     expect(plugin).toBe(`${home}/plugin`);
     // the narration voice Obeya holds needs no installation there
     expect(held).toBe('1');

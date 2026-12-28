@@ -154,6 +154,9 @@ test("an agent on an alias is given the newer model of its family that Claude Co
       { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2' },
       { value: 'fable', resolvedModel: 'claude-fable-5-1' },
       { value: 'claude-sonnet-5-5' },
+      // by number, not as text
+      { value: 'haiku', resolvedModel: 'claude-haiku-9-5' },
+      { value: 'claude-haiku-10' },
     ],
   });
   // before Claude Code has said, every alias goes as it is
@@ -165,7 +168,7 @@ test("an agent on an alias is given the newer model of its family that Claude Co
     'opus',
     // listed by its id only, under no alias
     'claude-sonnet-5-5',
-    'haiku',
+    'claude-haiku-10',
     'default',
   ]);
   expect((await h.view())[0]!.models[0]).toEqual({ id: 'fable', resolved: 'claude-fable-5-2' });

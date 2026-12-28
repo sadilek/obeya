@@ -316,7 +316,7 @@ describe('a proposal reworked by what the owner says', () => {
     expect(board().item(p.id)!.proposal?.revising).toBeUndefined();
   });
 
-  test('a proposal dismissed meanwhile stays gone', async () => {
+  test('a proposal dismissed meanwhile stays gone, and taken back after its reviser ended is reworked again', async () => {
     const p = proposal();
     canvas.revisions.revise(p.id, 'Excel auch', false);
     await canvas.act(p.id, { action: 'dismiss' });
@@ -324,6 +324,12 @@ describe('a proposal reworked by what the owner says', () => {
     reviser()!.emit({ type: 'idle' });
     await settle();
     expect(board().item(p.id)).toBeUndefined();
+
+    const before = reviser()!;
+    canvas.restore(p.id);
+    expect(board().item(p.id)).toMatchObject({ state: 'proposal', title: 'CSV-Export prüfen', proposal: { revising: { words: 'Excel auch' } } });
+    expect(reviser()).not.toBe(before);
+    expect(reviser()!.inbox[0]).toContain('Excel auch');
   });
 
   test('after a restart, a proposal still being reworked is reworked again', async () => {

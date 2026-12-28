@@ -1,6 +1,8 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { FAST_MS, quietText, RECENT_MS, tailnet, whyQuiet } from './reach';
 import { setLanguage, t } from './strings';
+
+afterEach(() => setLanguage('de', []));
 
 const now = 1_000_000_000;
 const why = (o: Partial<Parameters<typeof whyQuiet>[0]>) => whyQuiet({ online: true, pushedAt: null, probe: null, now, ...o });

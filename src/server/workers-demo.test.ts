@@ -16,10 +16,15 @@ import { board, dir, eachStateTest, fake, handedOver, manual, rebuild, runtime, 
 eachStateTest();
 
 describe('parking: the app of a card that waits for the owner', () => {
+  const GRACE = 10;
+  /** The commands of the settings Obeya set out to run, as it looks whether the owner trusts them. */
+  let ran: string[];
   /** Workers whose settings stop the app by writing `parked.log` in the workspace, after a grace of `grace` ms. */
-  const parking = (more: Partial<NonNullable<RepoAdapter['app']>> = {}, grace = 10, tryGrace?: number, listener: Listener = { state: 'own' }) => {
+  const parking = (more: Partial<NonNullable<RepoAdapter['app']>> = {}, grace = GRACE, tryGrace?: number, listener: Listener = { state: 'own' }) => {
+    ran = [];
     rebuild({
       listener: async () => listener,
+      trustedProgram: async (command) => void ran.push(command),
       adapter: { ...generic, land: 'main', workspaces: 'clones', app: { run: 'Start it with `bun run stack`.', stop: 'echo stopped >> parked.log', ...more } },
       parkGrace: grace,
       ...(tryGrace !== undefined ? { tryGrace } : {}),
@@ -27,12 +32,19 @@ describe('parking: the app of a card that waits for the owner', () => {
   };
   const stopped = (id: string) => existsSync(join(board.row(id).workspace!, 'parked.log'));
   const handOver = async () => (await handedOver({ summary: 'Fertig.' })).card;
+  /**
+   * The grace of a card that began to wait before has run out, and Obeya has set out to run what it
+   * then runs (`ran`): of two timers of one length, the one set first fires first, however busy the machine.
+   */
+  const graceOver = () => new Promise<void>((done) => setTimeout(done, GRACE));
 
   test('a card that waits has its app stopped after the grace, and its worker hears so with the next message', async () => {
     parking();
     const c = await handOver();
     expect(state(c.id)).toBe('waiting:demo');
     expect(runtime.last.inbox[0]).toContain('While the card waits for the owner, Obeya stops the app in your workspace');
+    await graceOver();
+    expect(ran).toEqual(['echo stopped >> parked.log']);
     await until(() => board.row(c.id).parked);
     expect(stopped(c.id)).toBe(true);
     expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'state', author: 'obeya', text: board.t.worker.parked });
@@ -69,31 +81,31 @@ describe('parking: the app of a card that waits for the owner', () => {
   });
 
   test('an answer within the grace keeps the app running', async () => {
-    parking({}, 60);
+    parking();
     const c = await started();
     runtime.last.call('ask', { question: 'Welche Spalten?' });
     runtime.last.emit({ type: 'idle' });
     workers.answer(c.id, 'Datum und Stand.');
-    await Bun.sleep(100);
-    expect(stopped(c.id)).toBe(false);
+    await graceOver();
+    expect(ran).toEqual([]);
     expect(runtime.last.inbox.at(-1)).not.toContain('stopped the app');
   });
 
   test('a worker whose background work still runs keeps its app', async () => {
     parking();
-    const { card: c } = await handedOver({ summary: 'Fertig.', idle: false });
+    await handedOver({ summary: 'Fertig.', idle: false });
     runtime.last.emit({ type: 'idle', background: 1 });
-    await Bun.sleep(60);
-    expect(stopped(c.id)).toBe(false);
+    await graceOver();
+    expect(ran).toEqual([]);
   });
 
   test('a card still at work keeps its app', async () => {
     parking();
-    const c = await started();
+    await started();
     runtime.last.emit({ type: 'text', text: 'Weiter.' });
     runtime.last.emit({ type: 'idle' });
-    await Bun.sleep(60);
-    expect(stopped(c.id)).toBe(false);
+    await graceOver();
+    expect(ran).toEqual([]);
   });
 
   test('an app that holds what must stay keeps running, and the owner hears why', async () => {
@@ -126,7 +138,8 @@ describe('parking: the app of a card that waits for the owner', () => {
     parking({ stop: 'node .obeya/app.mjs stop' });
     const c = await handOver();
     const before = board.events(c.id).length;
-    await Bun.sleep(150);
+    await graceOver();
+    expect(ran).toEqual([]);
     expect(board.events(c.id).slice(before).filter((e) => e.kind === 'error' || e.text === board.t.worker.parked)).toEqual([]);
     expect(board.row(c.id).parked).toBeNull();
   });
@@ -219,9 +232,11 @@ describe('parking: the app of a card that waits for the owner', () => {
   });
 
   test('without a stop in the settings nothing is stopped', async () => {
+    parking({ stop: undefined, keep: 'exit 0' });
     const c = await handOver();
-    await Bun.sleep(30);
-    expect(board.row(c.id).parked).toBeNull();
+    await graceOver();
+    expect(ran).toEqual([]);
+    expect(board.events(c.id).filter((e) => e.kind === 'error')).toEqual([]);
   });
 });
 
