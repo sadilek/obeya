@@ -20,8 +20,11 @@ The app and a checkout share the home (`OBEYA_HOME` moves it for both): canvases
 models and worktrees carry over, and workers one paused the other resumes. The database starts from
 the schema Obeya was released with; later changes are migrations, run all in one transaction: where one
 fails, the Obeya before it can still open the database. An Obeya older than the database
-(`PRAGMA user_version` above its migrations) leaves it alone and says to update; a database a
-pre-release Obeya left below the release schema is left alone too, naming the commit to start once.
+(`PRAGMA user_version` above its migrations) leaves it alone and says to update. A database last
+opened before v0.14.0 is left alone too, and the message (the app's in a dialog) names v0.18.0 to
+start once in between: that release was the last to convert what older ones kept in shapes of their
+own, and opening the database without it would lose, without a word, which workstream old cards
+belong to or what a shared page shows.
 
 A page hears of changes over a WebSocket: its canvas's snapshot after every change, a card's new log
 lines, what is server-wide (a waiting restart, a newer version, the usage limits, what waits for the
@@ -1230,6 +1233,11 @@ staging that fails after starting its server stops it before exiting.
   while its agent had long said there was nothing left. Rejected: ending a finished card's session
   at its paused turn (the worker may have left real work for after the restart, which the message
   told it to).
+- **Updating from before v0.14.0 goes through v0.18.0** (2026-12-28, the owner): what converted the
+  shapes of older releases is gone, and a database from before v0.14.0 is refused with the release to
+  start in between. Rejected: keeping every conversion for good (none had an end, and each start ran
+  them), and opening such a database anyway, which loses data without a word. Settings an old file
+  still holds under a former name are read as before: no release writes them back.
 - **Whom a restart resumes is kept per card, not read from its state** (2026-11-12): a worker
   fixing review comments on its open pull request paused for a restart and was never resumed, as a
   card in its pull request counted as waiting for its reviewers; it sat there until the owner asked

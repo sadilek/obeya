@@ -3,8 +3,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MIGRATIONS, NewerDatabase, OlderDatabase, RELEASED, SCHEMA, SHORT, Store } from './db';
-import { Sheet } from './sheet';
+import { MIGRATIONS, NewerDatabase, OLDEST, OlderDatabase, RELEASED, SCHEMA, SHORT, Store } from './db';
 
 /**
  * A database as an Obeya left it that knew the first `n` migrations: the released schema and those,
@@ -50,13 +49,30 @@ test('a database a newer Obeya wrote is left alone, not opened', () =>
     expect(version(path)).toBe(RELEASED + MIGRATIONS.length + 1);
   }));
 
-test('a database an Obeya before v0.3.0 left behind it is left alone, not opened', () =>
+test('a database from before v0.14.0 is left alone, not opened, and names the release to start in between', () =>
+  withPath((path) => {
+    databaseBefore(path, OLDEST - RELEASED - 1).close();
+    expect(() => new Store(path)).toThrow(/before v0\.14\.0 .*: start v0\.18\.0 once/);
+    expect(() => new Store(path)).toThrow(OlderDatabase);
+    expect(version(path)).toBe(OLDEST - 1);
+  }));
+
+test('a database from v0.14.0 on is brought up to date', () =>
+  withPath((path) => {
+    databaseBefore(path, OLDEST - RELEASED).close();
+    const s = new Store(path);
+    expect(s.canvasName('c')).toBe('C');
+    s.db.close();
+    expect(version(path)).toBe(RELEASED + MIGRATIONS.length);
+  }));
+
+test('a database an Obeya before v0.3.0 left behind it is left alone too, with one more step to take', () =>
   withPath((path) => {
     const old = new Database(path);
     old.run('CREATE TABLE canvases (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)');
     old.run(`PRAGMA user_version = ${RELEASED - 1}`);
     old.close();
-    expect(() => new Store(path)).toThrow(OlderDatabase);
+    expect(() => new Store(path)).toThrow('commit 1cfa1dd once, then v0.18.0 once');
     expect(version(path)).toBe(RELEASED - 1);
   }));
 
@@ -95,21 +111,6 @@ test('a card gets the shortest code no other card has: the start of its id, one 
   }
 });
 
-test('the migration gives the cards there are codes of their own, longer where their ids start alike', () =>
-  withPath((path) => {
-    // the migration that gives cards their codes
-    const db = databaseBefore(path, 26);
-    const ids = ['12345678-0000-4000-8000-000000000001', '12345678-0000-4000-8000-000000000002', '1234aaaa-0000-4000-8000-000000000003', 'ffffffff-0000-4000-8000-000000000004'];
-    const insert = db.query("INSERT INTO cards (id, canvas_id, kind, x, y, created_at, updated_at) VALUES ($id, 'c', 'task', 0, 0, '', '')");
-    for (const id of ids) insert.run({ id });
-    db.close();
-    const after = new Store(path);
-    expect(ids.map((id) => after.card(id)!.short)).toEqual(['12345678000040008000000000000001', '12345678000040008000000000000002', '1234aa', 'ffffff']);
-    // a card's last visible change starts as its last write
-    expect(ids.map((id) => after.card(id)!.changed_at)).toEqual(ids.map((id) => after.card(id)!.updated_at));
-    after.db.close();
-  }));
-
 test('a card gets the next number across all canvases, also after the newest card was deleted', () => {
   const s = new Store(':memory:');
   s.ensureCanvas('c', 'C');
@@ -122,23 +123,6 @@ test('a card gets the next number across all canvases, also after the newest car
   expect(s.cardByNumber(3)!.id).toBe(c!.id);
   expect(s.cardByNumber(5)).toBeNull();
 });
-
-test('the migration numbers the cards there are in the order they were made, across canvases, and notes since when each canvas has numbers', () =>
-  withPath((path) => {
-    // the migration that numbers the cards
-    const db = databaseBefore(path, 28);
-    db.run("INSERT INTO canvases (id, name, created_at) VALUES ('d', 'D', '2026-10-01T00:00:00.000Z')");
-    const insert = db.query("INSERT INTO cards (id, short, canvas_id, kind, x, y, created_at, updated_at) VALUES ($id, $id, $c, 'task', 0, 0, $at, $at)");
-    insert.run({ id: 'later', c: 'c', at: '2026-10-02T00:00:00.000Z' });
-    insert.run({ id: 'first', c: 'd', at: '2026-10-01T00:00:00.000Z' });
-    insert.run({ id: 'same-time', c: 'c', at: '2026-10-02T00:00:00.000Z' });
-    db.close();
-    const after = new Store(path);
-    expect(['first', 'later', 'same-time'].map((id) => after.card(id)!.number)).toEqual([1, 2, 3]);
-    expect(after.setting('c', 'card_numbers_since')).toMatch(/^\d{4}-\d\d-\d\dT/);
-    expect(after.setting('d', 'card_numbers_since')).not.toBeNull();
-    after.db.close();
-  }));
 
 test('a card counts as changed when something happens at it, not when it moves', () =>
   withPath((path) => {
@@ -240,23 +224,6 @@ test("a session's cost counts as its latest running total; one that starts count
   expect(s.spentOn('c')).toBeCloseTo(4.8, 9);
   expect(s.spentOn('other')).toBe(0);
 });
-
-test('the migration gives what the Coordinator said, looked up and decided as `koordinator` to the Coordinator', () =>
-  withPath((path) => {
-    // the migration that renames `koordinator`
-    const db = databaseBefore(path, 42);
-    const at = '2026-10-01T00:00:00.000Z';
-    db.run(`INSERT INTO cards (id, short, number, canvas_id, kind, x, y, created_at, updated_at) VALUES ('card', 'card', 1, 'c', 'task', 0, 0, '${at}', '${at}')`);
-    db.run(`INSERT INTO events (id, card_id, at, kind, author, text) VALUES (1, 'card', '${at}', 'say', 'koordinator', '„Export“ startet.')`);
-    db.run(`INSERT INTO talk (id, canvas_id, at, said, reply, question, answer, answer_by) VALUES (1, 'c', '${at}', 'Was steht?', 'Ich schaue nach.', 'Was steht?', 'Der Export.', 'koordinator')`);
-    db.run(`INSERT INTO decisions (canvas_id, card_id, question, answer, by, at) VALUES ('c', 'card', 'CSV?', 'Ja.', 'koordinator', '${at}')`);
-    db.close();
-    const after = new Store(path);
-    expect(after.event('card', 1)!.author).toBe('coordinator');
-    expect(new Sheet(after.db, 'c', () => {}).latest().find((t) => t.id === 1)!.answerBy).toBe('coordinator');
-    expect(after.cardDecisions('c', 'card').map((d) => d.by)).toEqual(['coordinator']);
-    after.db.close();
-  }));
 
 test('deleting a canvas leaves nothing of it in any table, and every other canvas as it was', () => {
   const store = new Store(':memory:');

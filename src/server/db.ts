@@ -391,10 +391,16 @@ export const SCHEMA = `
 export const SHORT = 6;
 
 /**
- * The `user_version` of a database at `SCHEMA`: the steps its schema took up to v0.3.0. One
- * that took fewer is from an Obeya before it (`OlderDatabase`).
+ * The `user_version` of a database at `SCHEMA`: the steps its schema took up to v0.3.0.
  */
 export const RELEASED = 41;
+
+/**
+ * The `user_version` of v0.14.0. What older releases kept in shapes of their own (a project's cards
+ * by position, shared pages, a canvas without a name) v0.18.0 was the last to convert, so a database
+ * below this is left alone (`OlderDatabase`) instead of being opened with those lost.
+ */
+export const OLDEST = 91;
 
 // Append only; each entry runs once on a database at `SCHEMA`, tracked in `PRAGMA user_version` after `RELEASED`.
 export const MIGRATIONS = [
@@ -787,11 +793,12 @@ export class NewerDatabase extends UnusableDatabase {
   }
 }
 
-/** The database was written by an Obeya before v0.3.0 and not brought up to it. */
+/** The database was last opened by an Obeya too old to update from directly (`OLDEST`). */
 export class OlderDatabase extends UnusableDatabase {
   constructor(path: string, version: number) {
+    const first = version < RELEASED ? 'start the Obeya of commit 1cfa1dd once, then ' : 'start ';
     super(
-      `${path} is from an Obeya before v0.3.0 (schema ${version}): start the Obeya of commit 1cfa1dd once, then v0.18.0 once, to bring it up to date, or move it away to start afresh`,
+      `${path} is from an Obeya before v0.14.0 (schema ${version}): ${first}v0.18.0 once, which brings it up to date (https://github.com/sadilek/obeya/releases/tag/v0.18.0), then this one again. Nothing in it was changed.`,
     );
   }
 }
@@ -822,7 +829,7 @@ export class Store {
     this.db.run('PRAGMA foreign_keys = ON');
     const { user_version } = this.db.query('PRAGMA user_version').get() as { user_version: number };
     const latest = RELEASED + MIGRATIONS.length;
-    if (user_version > latest || (user_version > 0 && user_version < RELEASED)) {
+    if (user_version > latest || (user_version > 0 && user_version < OLDEST)) {
       this.db.close();
       throw user_version > latest ? new NewerDatabase(path, user_version, latest) : new OlderDatabase(path, user_version);
     }
