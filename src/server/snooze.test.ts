@@ -335,7 +335,12 @@ describe('the owner snoozes a card', () => {
     expect(runtime.last.inbox[0]).toContain('You snoozed until');
     expect(runtime.last.inbox[0]).toContain('the owner wakes you early, without words, so tell them with reply where things stand');
     expect(last(id)).toMatchObject({ author: 'owner', text: 'Wieder da: von dir zurückgeholt' });
-    expect(() => canvas.act(id, { action: 'wake' })).toThrow('not snoozed');
+    // awake already: nothing to do, nothing to say
+    const heard = runtime.last.inbox.length;
+    canvas.act(id, { action: 'wake' });
+    expect(runtime.last.inbox).toHaveLength(heard);
+    canvas.remove(id);
+    for (const a of [{ action: 'wake' }, { action: 'snooze', until: later(HOUR) }, { action: 'awaitContributor' }] as const) expect(() => canvas.act(id, a)).toThrow('unknown card');
   });
 
   test('an idea whose agent replied, until tomorrow; a queued card or a past time is refused', () => {

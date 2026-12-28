@@ -8,6 +8,7 @@ import { gist } from '../core/plain';
 import type { Item, PullRequest } from '../core/types';
 import { answering, archiveRefusal, finishingUp, handedOver, needsYou, openQuestions, pausable, halted, titleFrom } from '../core/card';
 import { entryProposal } from '../core/entries';
+import { useFail } from './act';
 import { api } from './api';
 import { Ago } from './entries';
 import type { Cam, Sides } from './camera';
@@ -110,6 +111,7 @@ export const PlayMark = () => (
  * buttons stand, faint, while the pointer is on the card.
  */
 function CardTurn({ item }: { item: Item }) {
+  const fail = useFail();
   const paused = halted(item);
   if (!paused && !pausable(item)) return null;
   return (
@@ -121,7 +123,7 @@ function CardTurn({ item }: { item: Item }) {
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        void api.act(item.id, paused ? { action: 'resume' } : { action: 'pause', safePoint: true }).catch(() => {});
+        void api.act(item.id, paused ? { action: 'resume' } : { action: 'pause', safePoint: true }).catch(fail);
       }}
     >
       {paused ? <PlayMark /> : <PauseMark />}

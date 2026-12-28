@@ -469,7 +469,8 @@ describe('a looked-up answer goes on', () => {
     expect(board().sheet.exchange(first)!.answer).toBeUndefined();
     expect(board().sheet.lookingUp()).toEqual([]);
     expect(notices).toHaveLength(0);
-    expect(() => canvas.answers.stop(first)).toThrow(BadRequest);
+    canvas.answers.stop(first);
+    expect(board().sheet.exchange(first)).toMatchObject({ stopped: true });
     // Obeya restarting does not look it up again
     const before = runtime.sessions.length;
     await reopen();
@@ -486,9 +487,13 @@ describe('a looked-up answer goes on', () => {
     expect(b.inbox[0]).toContain('The owner stopped you while you looked this up and has now let you go on');
     expect(b.inbox[0]).toContain('Which open issues could we fix?');
     expect(board().sheet.exchange(first)!.stopped).toBeUndefined();
+    // it goes on already: no second session
+    const going = runtime.sessions.length;
+    canvas.answers.goOnWith(first);
+    await settle();
+    expect(runtime.sessions).toHaveLength(going);
     await answered(b, '1. #42 Dark mode');
     expect(board().sheet.exchange(first)).toMatchObject({ answer: '1. #42 Dark mode', unread: true });
-    expect(() => canvas.answers.goOnWith(first)).toThrow(BadRequest);
     expect(() => canvas.answers.stop(first)).toThrow(BadRequest);
   });
 

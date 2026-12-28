@@ -1,7 +1,7 @@
-// What the settings sheets and the Coordinator's rows do around a call to the server: load a view
-// when the sheet opens, run a call with its status line, follow a job on the server until it ends.
+// What the UI does around a call to the server: load a view when a sheet opens, run a call with its
+// status line, say why a button without one did nothing, follow a job on the server until it ends.
 
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react';
+import { createContext, type Dispatch, type SetStateAction, useContext, useEffect, useRef, useState } from 'react';
 import { failText } from './api';
 import { useLatest } from './latest';
 
@@ -33,6 +33,15 @@ export function useAct(fail?: Parameters<typeof failText>[1]) {
   };
   return { status, setStatus, failed, busy, act };
 }
+
+/** The line above the microphone, of the page a button stands on (`useAck`'s `fail`). */
+export const FailLine = createContext<(e: unknown) => void>(console.error);
+
+/**
+ * What a button without a status line of its own does with a call that failed: the line above the
+ * microphone says why, on the canvas and in the phone view (`api.….catch(fail)`).
+ */
+export const useFail = () => useContext(FailLine);
 
 /** What `load` brings each time `on` becomes true (the sheet opens), and its setter, for the answer to a call. */
 export function useLoaded<T>(on: boolean, load: () => Promise<T>): [T | null, Dispatch<SetStateAction<T | null>>] {

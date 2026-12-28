@@ -2166,8 +2166,9 @@ export class Board {
     return id;
   }
 
+  /** Rewords a rule, or deletes it (`text` null); one gone already stays so. */
   setPreference(id: number, text: string | null) {
-    if (!this.store.setPreference(this.canvas.id, id, text === null ? null : checkPreference(text)))
+    if (!this.store.setPreference(this.canvas.id, id, text === null ? null : checkPreference(text)) && text !== null)
       throw new BadRequest('unknownPreference', 'unknown preference');
     this.changed();
   }

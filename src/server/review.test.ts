@@ -17,7 +17,7 @@ import { Store } from './db';
 import type { ContributionInfo, Forge, PrStatus } from './forge';
 import * as folderProcesses from './folder-processes';
 import { PrWatcher } from './pr-watcher';
-import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, noForge, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, noForge, primedClones, refusal, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 import { git, gitOrNull, gitRun, useGitLogin } from './git';
@@ -1416,7 +1416,7 @@ describe('"Review PR #5" on a canvas', () => {
     expect(() => canvas.act(id, { action: 'awaitContributor' })).toThrow();
     const own = canvas.board.create({ title: 'Export', x: 0, y: 0 });
     canvas.board.work(own.id, { state: 'waiting', need: 'demo' });
-    expect(() => canvas.act(own.id, { action: 'awaitContributor' })).toThrow();
+    expect(refusal(() => canvas.act(own.id, { action: 'awaitContributor' }))).toBe('noContributorWait');
   });
 
   test('a closed PR gets no card', async () => {

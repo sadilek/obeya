@@ -4,8 +4,9 @@
 // every kind of card; a review card handed over can also wait for its contributor to respond.
 
 import { useRef, useState } from 'react';
-import type { CardEvent, Item, Snooze } from '../core/types';
+import type { CardAction, CardEvent, Item, Snooze } from '../core/types';
 import { awaitsContributorNext } from '../core/card';
+import { useFail } from './act';
 import { api } from './api';
 import { useMenuClose, usePlaced } from './menu';
 import { clock, t } from './strings';
@@ -201,38 +202,46 @@ export function SnoozeMenu({
  */
 export function SnoozeFor({ item, anchor, onClose }: { item: Item; anchor: () => DOMRect; onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null);
+  const { snooze, awaitContributor } = useSnooze(item.id);
   usePlaced(true, menu, anchor);
   useMenuClose(true, menu, onClose, true);
   return (
     <div className="snooze-box inline">
       <div className="snooze-menu" role="menu" ref={menu}>
-        <SnoozeChoices heading={t.snooze.heading} set={t.snooze.set} also={contributorChoice(item)} onSnooze={(until) => snooze(item.id, until)} onClose={onClose} />
+        <SnoozeChoices heading={t.snooze.heading} set={t.snooze.set} also={contributorChoice(item, awaitContributor)} onSnooze={snooze} onClose={onClose} />
       </div>
     </div>
   );
 }
 
-/** Snoozes the card until `until`, or wakes it; the card shows it once the server has. */
-const snooze = (cardId: string, until: string) => void api.act(cardId, { action: 'snooze', until }).catch(() => {});
-const awaitContributor = (cardId: string) => void api.act(cardId, { action: 'awaitContributor' }).catch(() => {});
+/** Snoozes the card until a time or its contributor responds, or wakes it; the card shows it once the server has. */
+function useSnooze(cardId: string) {
+  const fail = useFail();
+  const act = (a: CardAction) => void api.act(cardId, a).catch(fail);
+  return {
+    snooze: (until: string) => act({ action: 'snooze', until }),
+    awaitContributor: () => act({ action: 'awaitContributor' }),
+    wake: () => act({ action: 'wake' }),
+  };
+}
 
 /** "Until amerlander responds" in the menu of a review card handed over that does not wait for its contributor yet. */
-export const contributorChoice = (item: Item, pick: () => void = () => awaitContributor(item.id)) =>
+export const contributorChoice = (item: Item, pick: () => void) =>
   item.contribution && awaitsContributorNext(item) ? { label: t.snooze.untilContributor(item.contribution.author), hint: t.snooze.untilContributorHint(item.contribution.author), onPick: pick } : undefined;
-const wake = (cardId: string) => void api.act(cardId, { action: 'wake' }).catch(() => {});
 
 /** The line in the conversation where the card was snoozed, while it still is: with "Wake now" and "Change". */
 export function SnoozeLine({ item, e, at }: { item: Item; e: CardEvent; at: string }) {
+  const { snooze, awaitContributor, wake } = useSnooze(item.id);
   return (
     <div className="note ev-state snooze-line">
       <div>
         <ClockMark /> {at} · {e.text}
       </div>
       <div className="snooze-acts">
-        <button className="btn small" title={t.snooze.wakeHint} onClick={() => wake(item.id)}>
+        <button className="btn small" title={t.snooze.wakeHint} onClick={wake}>
           {t.snooze.wake}
         </button>
-        <SnoozeMenu label={t.snooze.change} className="btn small" inline also={contributorChoice(item)} onSnooze={(until) => snooze(item.id, until)} />
+        <SnoozeMenu label={t.snooze.change} className="btn small" inline also={contributorChoice(item, awaitContributor)} onSnooze={snooze} />
       </div>
     </div>
   );

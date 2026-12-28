@@ -4,6 +4,7 @@
 
 import { createContext, type ReactNode, useContext, useRef, useState } from 'react';
 import type { AnswerFile, CardEvent, ErrandOutcome, Item } from '../core/types';
+import { useFail } from './act';
 import { answerFile, api } from './api';
 import { useReportedHeight } from './frame';
 import { plain } from './markdown';
@@ -217,6 +218,7 @@ function AnswerPage({ thread, file }: { thread: number; file: AnswerFile }) {
  */
 export function ThreadCard({ thread, card, onOpen }: { thread: number; card?: Item; onOpen: (i: Item) => void }) {
   const [busy, setBusy] = useState(false);
+  const fail = useFail();
   if (card)
     return (
       <button className="msg-act msg-card on" title={t.answer.onCardHint} onMouseDown={(e) => e.preventDefault()} onClick={() => onOpen(card)}>
@@ -235,7 +237,7 @@ export function ThreadCard({ thread, card, onOpen }: { thread: number; card?: It
         api
           .threadCard(thread)
           .then(onOpen)
-          .catch(() => {})
+          .catch(fail)
           .finally(() => setBusy(false));
       }}
     >
@@ -251,6 +253,7 @@ export const answerWho = (by: 'coordinator' | 'project', outcome?: ErrandOutcome
 /** Under the answer of an errand that was not done, or not all of it: it goes on as a task that knows the conversation. */
 export function StartAsTask({ thread, onOpen }: { thread: number; onOpen: (i: Item) => void }) {
   const [busy, setBusy] = useState(false);
+  const fail = useFail();
   return (
     <button
       className="btn primary as-task"
@@ -262,7 +265,7 @@ export function StartAsTask({ thread, onOpen }: { thread: number; onOpen: (i: It
         api
           .threadTask(thread)
           .then(onOpen)
-          .catch(() => {})
+          .catch(fail)
           .finally(() => setBusy(false));
       }}
     >

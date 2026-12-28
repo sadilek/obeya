@@ -1900,11 +1900,13 @@ export type ErrorCode =
   | 'noAgent'
   /** Resuming an agent the owner has not paused. */
   | 'notPaused'
-  /** Stopping a look-up whose answer came already (or that is stopped), or letting one go on that is not stopped. */
+  /** Stopping a look-up whose answer came already, or letting one go on that waits for something else. */
   | 'notLookingUp'
   | 'notStopped'
   /** Snoozing a card that is neither at work nor waiting for the owner. */
   | 'notSnoozable'
+  /** "Until amerlander responds" on a review card that no longer waits for the owner. */
+  | 'noContributorWait'
   /** Waking a card that is not snoozed. */
   | 'notSnoozed'
   /** A time to snooze until that has passed, or lies more than a year ahead. */

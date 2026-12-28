@@ -699,8 +699,8 @@ export class CanvasRuntime {
    */
   private snooze(cardId: string, until: unknown) {
     const iso = this.until(until);
-    const card = this.board.item(cardId);
-    if (!card || !snoozable(card)) throw new BadRequest('notSnoozable', 'the card is neither planned, at work nor waiting for the owner');
+    const card = this.shown(cardId);
+    if (!snoozable(card)) throw new BadRequest('notSnoozable', 'the card is neither planned, at work nor waiting for the owner');
     if (card.snoozed?.waiting || (!card.snoozed && needsYou(card))) return this.board.snooze(cardId, { ...(card.snoozed ?? { by: 'owner', waiting: true }), until: iso }, 'owner');
     if (card.snoozed?.start || (!card.snoozed && plannedToStart(card))) return this.board.snooze(cardId, { ...(card.snoozed ?? { by: 'owner', start: true }), until: iso }, 'owner');
     // the idea its agent snoozed gets the new time, which the agent hears when it wakes
@@ -712,12 +712,21 @@ export class CanvasRuntime {
    * The owner sets a review card handed over aside until its contributor writes on the pull request
    * or pushes, counting from when it came to wait for them: what the contributor did since reaches
    * its worker, which reviews again (see the watcher). A time it was snoozed until stays as the latest.
+   * One that waits for them already goes on waiting.
    */
   private awaitContributor(cardId: string) {
-    const card = this.board.item(cardId);
-    if (!card?.contribution || !awaitsContributorNext(card)) throw new BadRequest('notSnoozable', 'only a review card handed over can wait for its contributor');
+    const card = this.shown(cardId);
+    if (card.snoozed?.contributor) return;
+    if (!card.contribution || !awaitsContributorNext(card)) throw new BadRequest('noContributorWait', 'only a review card handed over can wait for its contributor');
     const since = card.waitingSince ?? new Date().toISOString();
     this.board.snooze(cardId, { ...(card.snoozed ?? { by: 'owner', waiting: true }), contributor: { author: card.contribution.author, since } }, 'owner');
+  }
+
+  /** The card as the canvas shows it; refused once it is deleted or archived. */
+  private shown(cardId: string): Item {
+    const card = this.board.item(cardId);
+    if (!card) throw new BadRequest('unknownCard', 'unknown card');
+    return card;
   }
 
   /** A time to snooze until or start at, as ISO: within the coming year. */
@@ -730,11 +739,12 @@ export class CanvasRuntime {
   /**
    * A snoozed card wakes: at its time (`timeUp`), as the card it waits on got there or no longer can
    * (`met`), or as the owner wakes it now. One that waited for the owner waits for them again; a
-   * worker or an idea's agent goes on; a planned one goes to the Coordinator as if started now.
+   * worker or an idea's agent goes on; a planned one goes to the Coordinator as if started now. One
+   * awake already stays so.
    */
   private wake(cardId: string, timeUp: boolean, met?: Awaited) {
-    const card = this.board.item(cardId);
-    if (!card?.snoozed) throw new BadRequest('notSnoozed', 'the card is not snoozed');
+    const card = this.shown(cardId);
+    if (!card.snoozed) return;
     if (card.snoozed.waiting) return void this.board.unsnooze(cardId, timeUp ? 'time' : 'owner');
     if (card.snoozed.start) {
       this.repoOf(cardId).workers.startsNow(cardId, timeUp);
@@ -1998,7 +2008,9 @@ export class CanvasRuntime {
 
   /**
    * An owner action from the card's panel, or from a spoken command. `log`: words to a proposal's
-   * reviser go into its conversation (a spoken command's stand there already).
+   * reviser go into its conversation (a spoken command's stand there already). Pausing, resuming,
+   * waking or taking back what is so already (from another device, or by a second click) is no
+   * refusal: nothing is left to do, and nothing to tell the owner.
    */
   act(cardId: string, a: CardAction, log = false) {
     this.written(cardId);
@@ -2046,8 +2058,10 @@ export class CanvasRuntime {
       case 'stop':
         return card?.repoDown ? this.stopWithoutRepo(card) : this.repoOf(cardId).workers.stop(cardId);
       case 'pause':
+        if (card?.paused || (a.safePoint && card?.pausing)) return;
         return a.safePoint ? this.agentOf(cardId).pauseAtSafePoint(cardId) : this.agentOf(cardId).pause(cardId);
       case 'resume':
+        if (card && pausable(card)) return;
         return this.agentOf(cardId).resume(cardId);
       case 'continueElsewhere':
         return this.repoOf(cardId).workers.continueElsewhere(cardId, a.agent);
@@ -2066,6 +2080,7 @@ export class CanvasRuntime {
       case 'release':
         return this.repoOf(cardId).workers.released(cardId, !!a.now);
       case 'unsay':
+        if (card && !this.board.event(cardId, a.id)) return;
         // words the card's agent has not read yet, whichever agent it is
         return (card?.state === 'proposal' ? this.revisions : this.agentOf(cardId)).unsay(cardId, a.id);
       case 'answer':

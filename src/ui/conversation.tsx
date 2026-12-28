@@ -8,6 +8,7 @@ import { finished, LOG_PAGE, openQuestions, parseQuestion, pausableNow, started,
 import { mockPage } from '../core/frame';
 import { mmss } from '../../plugin/skills/demo/lib/timeline.ts';
 import { answerText, toggle } from '../core/answer';
+import { useFail } from './act';
 import { api, onCardEvent, onCardEventGone, onReconnect, storedFile } from './api';
 import { linkStoredFiles } from './storedFiles';
 import { type Act, Addenda, type Tell } from './cardSheet';
@@ -88,6 +89,9 @@ export function Conversation({
   draft?: string;
 }) {
   const events = useCardLog();
+  const fail = useFail();
+  /** Pauses the agent's turn, or lets the paused agent go on; the card shows it once the server has. */
+  const setTurn = (action: 'pause' | 'resume') => void api.act(item.id, { action }).catch(fail);
   const box = useRef<HTMLDivElement>(null);
   const idea = item.state === 'idea' && !!item.idea;
   const question = item.kind === 'question';
@@ -160,7 +164,7 @@ export function Conversation({
         quoted={turn.e.replyTo ? byId.get(turn.e.replyTo) : undefined}
         fresh={fresh.has(turn.e.id) || (!!turn.then && fresh.has(turn.then.e.id)) || (!!turn.took && fresh.has(turn.took.id))}
         onReply={onReply}
-        onDelete={held.includes(turn.e.id) ? () => takeBack(item.id, turn.e) : undefined}
+        onDelete={held.includes(turn.e.id) ? () => takeBack(item.id, turn.e, fail) : undefined}
         hint={turn.e.id === hinted}
       />
       {turn.e.id === held.at(-1) && (
@@ -171,7 +175,7 @@ export function Conversation({
           ) : (
             <>
               {t.demo.held(held.length)}
-              <button className="held-send" title={t.demo.sendNowHint} onClick={() => void api.act(item.id, { action: 'release', now: true }).catch(() => {})}>
+              <button className="held-send" title={t.demo.sendNowHint} onClick={() => void api.act(item.id, { action: 'release', now: true }).catch(fail)}>
                 {t.demo.sendNow}
               </button>
             </>
@@ -193,12 +197,12 @@ export function Conversation({
       }
       head={
         paused ? (
-          <button className="turn-resume" title={t.pause.resumeHint} onClick={() => turn(item.id, 'resume')}>
+          <button className="turn-resume" title={t.pause.resumeHint} onClick={() => setTurn('resume')}>
             <PlayMark /> {t.pause.resume}
           </button>
         ) : (
           pausableNow(item) && (
-            <button className="turn-pause" title={t.pause.hint} aria-label={t.pause.halt} onClick={() => turn(item.id, 'pause')}>
+            <button className="turn-pause" title={t.pause.hint} aria-label={t.pause.halt} onClick={() => setTurn('pause')}>
               <StopMark />
             </button>
           )
@@ -268,7 +272,7 @@ export function Conversation({
           held.includes(e.id) ? (
             line({ e, steps: [] })
           ) : (
-            <Message key={e.id} turn={{ e, steps: [] }} unread={t.talk.unread(idea || proposal ? 'reply' : holdsNotes(item) ? 'start' : 'step')} onDelete={() => takeBack(item.id, e)} />
+            <Message key={e.id} turn={{ e, steps: [] }} unread={t.talk.unread(idea || proposal ? 'reply' : holdsNotes(item) ? 'start' : 'step')} onDelete={() => takeBack(item.id, e, fail)} />
           ),
         )}
         {!working && !past && coordinatorReads(events) && <Reading />}
@@ -303,19 +307,16 @@ function TurnTime({ time }: { time?: Item['turnTime'] }) {
   return <span className="t turn-time">{t.talk.turnFor(Math.floor(ms / 1000))}</span>;
 }
 
-/** Pauses the agent's turn on the card, or lets the paused agent go on; the card shows it once the server has. */
-const turn = (cardId: string, action: 'pause' | 'resume') => void api.act(cardId, { action }).catch(() => {});
-
 /**
  * Takes back words of the owner's the agent has not read (a note waiting for its next step, a
  * comment held back while the owner watches the demo): they leave the conversation, and go back
  * into the card's field when it is empty.
  */
-const takeBack = (cardId: string, e: CardEvent) =>
+const takeBack = (cardId: string, e: CardEvent, fail: (e: unknown) => void) =>
   void api
     .act(cardId, { action: 'unsay', id: e.id })
     .then(() => giveBack(cardDraft(cardId), e.text, e.images))
-    .catch(() => {});
+    .catch(fail);
 
 /** Where a conversation starts, as its first message: what was said to an idea, the task an agent started on; long ones folded. */
 function Seed({ item, by, who }: { item: Item; by: string; who: string }) {

@@ -115,6 +115,8 @@ describe('an idea', () => {
     const [second, forget] = board().events(i.id).slice(-2);
     expect([second!.unread, forget!.unread]).toEqual([true, true]);
     canvas.act(i.id, { action: 'unsay', id: forget!.id });
+    // taken back already: no refusal that says the agent has them
+    canvas.act(i.id, { action: 'unsay', id: forget!.id });
     first.call('reply', { text: 'Zu erstens.' });
     first.emit({ type: 'idle' });
     // the queued message is the next turn of the same session
@@ -655,7 +657,9 @@ describe('an idea', () => {
     canvas.act(i.id, { action: 'pause' });
     expect(first.closed).toBe(true);
     expect(item(i.id)).toMatchObject({ paused: true, idea: { status: 'open', thinking: false } });
-    expect(() => canvas.act(i.id, { action: 'pause' })).toThrow('paused already');
+    // paused already, by a second click or another device: nothing to do, nothing to say
+    canvas.act(i.id, { action: 'pause' });
+    expect(item(i.id).paused).toBe(true);
     await restart();
     const explorers = () => runtime.withTool('update_brief').length;
     expect(explorers()).toBe(1);
@@ -668,9 +672,13 @@ describe('an idea', () => {
     expect(later.inbox[0]).toContain('Erstens.');
     expect(item(i.id)).toMatchObject({ idea: { thinking: true } });
     expect(item(i.id).paused).toBeUndefined();
-    expect(() => canvas.act(i.id, { action: 'resume' })).toThrow('not paused');
+    const sessions = runtime.sessions.length;
+    canvas.act(i.id, { action: 'resume' });
+    expect(runtime.sessions).toHaveLength(sessions);
+    expect(later.inbox).toHaveLength(1);
     turn(later, 'Zu Erstens.');
     expect(talk(i.id).at(-1)).toEqual(['explorer', 'Zu Erstens.']);
+    expect(() => canvas.act(i.id, { action: 'resume' })).toThrow('not paused');
   });
 
   test('its agent paused at a safe point finishes its reply first, and is paused then', () => {

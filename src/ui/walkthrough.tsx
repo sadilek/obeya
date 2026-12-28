@@ -11,6 +11,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AnswerFile } from '../core/types';
 import { estimatedStarts, itemStarts, type Slide, SLIDE_HEIGHT, SLIDE_WIDTH, type Walkthrough, wordsOf } from '../core/walkthrough';
+import { useFail } from './act';
 import { answerFile, api, at, beforeReload } from './api';
 import { ownFetch } from './session';
 import { captionPages, pageOf } from '../core/caption-pages';
@@ -851,6 +852,7 @@ export type Tellable = { talk: number } | { card: string; ev: number };
 export function WalkthroughButton({ of, hint }: { of: Tellable; hint?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [used, knowUsed] = useKnown(WALKTHROUGH_KNOWN);
+  const fail = useFail();
   return (
     <button
       className={`msg-act msg-walk${hint && !used ? ' shown' : ''}`}
@@ -869,7 +871,10 @@ export function WalkthroughButton({ of, hint }: { of: Tellable; hint?: boolean }
             const p = sessions.get(url);
             if (p) p.autoplay = true;
           })
-          .catch(() => setBusy(false));
+          .catch((e) => {
+            setBusy(false);
+            fail(e);
+          });
       }}
     >
       ▶ {t.answer.walkthrough}

@@ -9,6 +9,7 @@
 import { type ComponentProps, Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasInfo, CanvasSnapshot, ClonePool, Item, RepoRef, TalkRef, Usage } from '../core/types';
 import { finishedArchivable, forYou, needsYou, openQuestions, toCheck, unreadAnswers } from '../core/card';
+import { FailLine } from './act';
 import { api, cardsOn, onNotice, phoneInUse, setCanvas, useEveryCanvas, type Where } from './api';
 import { enterBreaksLines } from './composer';
 import { FreshEntries } from './entries';
@@ -41,7 +42,7 @@ import { showNotice, tellers, useAck } from './tell';
 import { followDone, useCardEdits } from './cardHost';
 import { HoldToTalk, PushToTalk, ToldList, usePushToTalk, useTold } from './voice';
 import { canvasPath, cardPath, named, queryWithout, readAddress } from './address';
-import { useLatest, useLive } from './latest';
+import { useLatest, useLive, useStable } from './latest';
 
 /**
  * Whether the page shows the phone view: on a phone, which has a coarse pointer and a short side
@@ -276,6 +277,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
 
   // ---------------------------------------------------------------- voice and confirmations
   const { showAck, showWait, fail, line: ackLine } = useAck(true);
+  const failLine = useStable(fail);
   // the reply stands in Obeya's conversation, open in front of the owner: no line above the microphone
   const told = useTold(() => {}, (h) => talkRef.current && (h.inCard ? openRef.current === h.inCard : !!snapsRef.current[obeyaRef.current]?.talk.some((x) => x.id === h.talk)), (talk) => Object.values(snapsRef.current).some((s) => s.talk.some((x) => x.id === talk && x.undone)));
   const { tellAbout, tellTyped } = tellers(byId, told, fail, () => undefined);
@@ -364,6 +366,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
   const panel = { talk, shown: talk && !leaving, leaving, openTalk, leaveTalk, banner };
   return (
     <HoldToTalk.Provider value={press}>
+    <FailLine.Provider value={failLine}>
       {open ? (
         <PhoneCardPage
           open={open}
@@ -436,6 +439,7 @@ export function Phone({ canvases: loaded }: { canvases: CanvasInfo[] }) {
           onDown={press}
         />
       </Fragment>
+    </FailLine.Provider>
     </HoldToTalk.Provider>
   );
 }

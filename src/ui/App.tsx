@@ -9,6 +9,7 @@ import type { CanvasInfo, CanvasSnapshot, CardPatch, EntryAnchor, EntryKind, Ite
 import { MAX_MESSAGE_CHARS } from '../core/types';
 import { archivedWithDone, nameless, needsYou, titleFrom, unreadAnswers, unreadPerProject, type Waiting, waitingIn } from '../core/card';
 import type { ConfigProblem } from '../core/config';
+import { FailLine } from './act';
 import { api, beforeReload, type CanvasFeed, cardsOn, onNotice, quietAtStart, reportFocus, setCanvas, useCanvas } from './api';
 import { goTo, onSwitch } from './switch';
 import { GroupNames, TerritoryLayer, useGroupNames, useTerritories } from './groups';
@@ -832,6 +833,7 @@ function Canvas({
 
   // ---------------------------------------------------------------- acknowledgement with undo
   const { showAck, showWait, fail, line: ackLine } = useAck();
+  const failLine = useStable(fail);
 
   const { startCard, archiveCard, archiveProject, unarchiveProject, archiveDone, startAll, keepWorkspace, keepLeftovers, takeWorkspace, arrange, collapse, preparePlanDoc } = useCanvasActions({
     canvasId: snapshot.canvas.id,
@@ -1544,6 +1546,7 @@ function Canvas({
 
   return (
     <HoldToTalk.Provider value={holdToTalk}>
+    <FailLine.Provider value={failLine}>
       <div
         className={[cam.s < FAR && 'z-far', resizing && 'resizing'].filter(Boolean).join(' ') || undefined}
         style={
@@ -1857,6 +1860,7 @@ function Canvas({
           />
         </div>
       </div>
+    </FailLine.Provider>
     </HoldToTalk.Provider>
   );
 }

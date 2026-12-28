@@ -334,11 +334,12 @@ export class Answers {
   /**
    * The owner stops the look-up of an exchange's question before its answer came: its agent's
    * session ends at once, in the middle of a step if need be. It goes on once they let it
-   * (`goOnWith`) or follow up on it.
+   * (`goOnWith`) or follow up on it. One stopped already stays so.
    */
   stop(talkId: number) {
     const t = this.o.board.sheet.exchange(talkId);
-    if (!t?.question || t.answer !== undefined || t.joinedInto || t.stopped || t.movedTo) throw new BadRequest('notLookingUp', 'nothing is being looked up for these words');
+    if (t?.stopped) return;
+    if (!t?.question || t.answer !== undefined || t.joinedInto || t.movedTo) throw new BadRequest('notLookingUp', 'nothing is being looked up for these words');
     const run = [...this.running.values()].find((r) => r.talks.includes(talkId));
     // at once, also where its agent has not begun (a project's agent busy with another thread, a turn
     // of its thread before it): it never starts then, and a restart meanwhile does not look it up again
@@ -346,9 +347,10 @@ export class Answers {
     run?.end.abort();
   }
 
-  /** "Resume" on a look-up the owner stopped: it goes on where it stopped, in the session it read in. */
+  /** "Resume" on a look-up the owner stopped: it goes on where it stopped, in the session it read in. One that went on already, or has its answer, is left alone. */
   goOnWith(talkId: number) {
     const t = this.o.board.sheet.exchange(talkId);
+    if (t?.question && !t.stopped) return;
     if (!t?.stopped || t.joinedInto || t.modelQuestion) throw new BadRequest('notStopped', 'the look-up is not stopped');
     this.o.board.sheet.stop(talkId, false);
     this.goingOn.add(talkId);

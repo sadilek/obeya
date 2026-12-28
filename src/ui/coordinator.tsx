@@ -6,7 +6,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Item, Preference, RepoRef, Reshare, SettingProposal, Talk, TalkQuote, TalkRef, TalkWait } from '../core/types';
 import { api, ApiError, failText } from './api';
-import { useAct } from './act';
+import { useAct, useFail } from './act';
 import { Body, Inline, plain } from './markdown';
 import { AnswerFiles, answerWho, Continues, Msg, Quote, Reading, StartAsTask, ThreadCard } from './message';
 import { WalkthroughButton } from './walkthrough';
@@ -328,6 +328,7 @@ function Fold({ kind, head, open, onToggle, children }: { kind?: string; head: s
  * reply of Obeya's; outside that sheet (`sheetOf`) a line names the project.
  */
 function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { offers: ReturnType<typeof useOffers>; talk: Talk[]; fresh: number[]; items: Item[]; onOpen: (i: Item) => void; draft: string; sheetOf?: string }) {
+  const fail = useFail();
   const box = useRef<HTMLDivElement>(null);
   // every change on the canvas brings a new snapshot: only what the owner just said takes the
   // conversation back to its end, so they can read further up in the meantime
@@ -422,7 +423,7 @@ function Conversation({ talk, fresh, items, onOpen, draft, sheetOf, offers }: { 
                     className="paused"
                     who={`${t.author[x.askedIn ? 'project' : 'coordinator']} ${t.pause.paused}`}
                     head={
-                      <button className="turn-resume" title={t.pause.resumeHint} onClick={() => void api.resumeLookUp(x.id).catch(() => {})}>
+                      <button className="turn-resume" title={t.pause.resumeHint} onClick={() => void api.resumeLookUp(x.id).catch(fail)}>
                         <PlayMark /> {t.pause.resume}
                       </button>
                     }
@@ -492,8 +493,9 @@ const limited = (x: Talk) => (x.errand ? (x.limitedByOutage ? t.coordinator.erra
 
 /** On a look-up still running, faint until the pointer is on it: halts it at once; "Resume" lets it go on. */
 function StopLookUp({ talk, errand }: { talk: number; errand: boolean }) {
+  const fail = useFail();
   return (
-    <button className="turn-pause" title={errand ? t.coordinator.stopErrandHint : t.coordinator.stopLookUpHint} aria-label={t.pause.halt} onClick={() => void api.stopLookUp(talk).catch(() => {})}>
+    <button className="turn-pause" title={errand ? t.coordinator.stopErrandHint : t.coordinator.stopLookUpHint} aria-label={t.pause.halt} onClick={() => void api.stopLookUp(talk).catch(fail)}>
       <StopMark />
     </button>
   );
@@ -876,7 +878,7 @@ function PreferenceRow({ p }: { p: Preference }) {
       ) : (
         <RuleEdit draft={draft} setDraft={setDraft} onEnter={save} onBlur={save} />
       )}
-      <button className="pref-del" title={t.remove} onClick={() => api.setPreference(p.id, null).catch(() => {})}>
+      <button className="pref-del" title={t.remove} onClick={() => act(() => api.setPreference(p.id, null))}>
         ✕
       </button>
       {error && <span className="p-error">{error}</span>}
