@@ -853,7 +853,7 @@ export function siteTarget(site: DemoSite, repo: string, home: string, t: Messag
           }
         const expect: [string, number][] = slugs.length
           ? slugs.map((s) => [s, rev.get(s)!])
-          : kept.flatMap((s) => (local.pages[s] && !local.pages[s]!.withdrawn ? [[s, local.pages[s]!.rev] as [string, number]] : []));
+          : kept.flatMap((s) => (local.pages[s] && !local.pages[s].withdrawn ? [[s, local.pages[s].rev] as [string, number]] : []));
         const id = await writeLocal(local);
         await writeOverview(local);
         // another machine deployed since the pull: its deployment would be lost, so pull again

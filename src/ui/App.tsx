@@ -187,7 +187,6 @@ function NoCanvas() {
 
 /** The canvases the phone view last had, for when the machine does not answer. */
 const KEPT_CANVASES = 'obeya-phone-canvases';
-/** Set once the owner has drawn their first arrow between cards: what an arrow does no longer shows while drawing. */
 const keepCanvases = (list: CanvasInfo[]) => void writeJson(local, KEPT_CANVASES, list);
 function keptCanvases(): CanvasInfo[] | null {
   const list = readJson<CanvasInfo[]>(local, KEPT_CANVASES);

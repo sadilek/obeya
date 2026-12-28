@@ -58,7 +58,7 @@ export function refsSeal(repoPath: string): string | null {
     };
     for (const r of sealed) refs(join(common, r), join(common, r));
     at(join(common, 'packed-refs'), false);
-    // where no other rule tells the main branch, the branch the checkout is on does (`detectingBranch`)
+    // where no other rule tells the main branch, the branch the checkout is on does
     const head = readFileSync(join(dirs.own, 'HEAD'), 'utf8').trim();
     if (head.startsWith('ref: ') && !head.startsWith(`ref: refs/heads/${CARD_BRANCH}`)) seal.push(`HEAD ${head}`);
     // the main branch the owner set takes the place of the one detected

@@ -20,7 +20,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PINNED from '../plugin/lib/pinned_models.json';
 import { script } from './common';
-import { ghEnv } from './gh';
+import { ghEnv, ghOutput } from './gh';
 
 export const RELEASE = 'models';
 
@@ -101,10 +101,7 @@ if (import.meta.main) {
   } catch (e) {
     env = fail((e as Error).message);
   }
-  const gh = (args: string[]) => {
-    const r = spawnSync('gh', args, { encoding: 'utf8', env, maxBuffer: 64 << 20 });
-    return r.status === 0 ? r.stdout.trim() : null;
-  };
+  const gh = (args: string[]) => ghOutput(args, env);
   const latest = () => gh(['api', 'repos/{owner}/{repo}/releases/latest', '--jq', '.tag_name']);
   /** A gh call that has to work, its output shown. */
   const must = (args: string[]) => void (spawnSync('gh', args, { stdio: 'inherit', env }).status === 0 || fail(`gh ${args.slice(0, 3).join(' ')} failed`));

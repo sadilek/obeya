@@ -131,9 +131,9 @@ ${folder ? '- Others work in the same folder at the same time: leave what your c
 
   /**
    * `headProblem`: on a review card's start, why its workspace is not on the PR's head (null where
-   * it is), so the worker fetches it itself.
+   * it is), so the worker fetches it itself. `upstream`: a fork's card that goes to the original
+   * repository as a pull request too, its branch made fresh from `start` (`upstreamStart`).
    */
-  /** `upstream`: a fork's card that goes to the original repository as a pull request too, its branch made fresh from `start` (`upstreamStart`). */
   briefing(card: Item, branch: string, resumed = false, headProblem?: string | null, upstream?: { up: UpstreamRef; start: string }, adoptedAt?: AdoptStart): string {
     const parts = [`Your card: “${card.title}”.`];
     const contribution = fromJson(this.o.board.row(card.id).contribution);
@@ -320,10 +320,6 @@ function mocksText(mocks: Mock[] | undefined): string {
   return ['Mocks of the brief, as the owner saw them rendered (how its variants look):', ...mocks.map((m) => `${m.title || 'Mock'}:\n\n\`\`\`html\n${m.html}\n\`\`\``)].join('\n\n');
 }
 
-/**
- * What the worker of a fork's card that goes to the original repository as a pull request too hears
- * of its branch: where it starts, and that it stays fit for that pull request.
- */
 /** Where a task on a branch of the owner's (`Item.adopted`) starts, for its first briefing. */
 export const adoptedNote = (branch: string, at?: AdoptStart) =>
   `You are on branch ${branch}, a branch of the owner's that existed before this card${at ? ` (at ${at.start.slice(0, 7)})` : ''}: it holds earlier work, theirs or another agent's, so look at its log and its diff against the main branch first and go on from there.` +
@@ -342,6 +338,10 @@ export const adoptedRules = (a: AdoptedBranch) =>
     .filter(Boolean)
     .join(' ');
 
+/**
+ * What the worker of a fork's card that goes to the original repository as a pull request too hears
+ * of its branch: where it starts, and that it stays fit for that pull request.
+ */
 export const upstreamStartNote = (branch: string, up: UpstreamRef, start: string) =>
   `You are on branch ${branch}, fresh from ${start.slice(0, 7)}: the newest commit of ${up.ref}, the main branch of ${up.name}, the original repository this one is a fork of; ${up.into}, this fork's own main branch, is not under it. ` +
   `The owner chose to build this task on the original: it goes to ${up.name} as a pull request once they approve it, and onto ${up.into} as well. So keep the branch carrying nothing of ${up.into}'s own work: do not merge ${up.into} into it, and leave out what only this fork has; where the task needs that, ask the owner.`;

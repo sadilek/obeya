@@ -15,8 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Frame as PageFrame } from 'playwright-core';
 import { runBackgroundSync } from '../../../lib/priority.ts';
-import { heardText, type Pcm, readWav, writeWav } from './owner-voice.ts';
+import { heardText, readWav, writeWav } from './owner-voice.ts';
 import { type Cut, cutUnion, mmss, videoTime } from './timeline.ts';
+import type { Pcm } from './wav.ts';
 
 export interface SoundSpec {
   /** Who speaks when the app does, before its captions: `Obeya` makes "Obeya: One moment.". */

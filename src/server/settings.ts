@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chosenConversationLanguage, chosenLanguage, OWNER_SETTINGS_FILE as SETTINGS_FILE, ownerSettingsWritten, systemLanguage } from '../../plugin/skills/demo/lib/language.ts';
 import { type Language, LANGUAGES } from '../core/locale';
-import { type CostsView, type LanguageView, type RemoteSetting, type Theme, THEMES, type ThemeView, type UsageMeterView } from '../core/types';
+import { type LanguageView, type RemoteSetting, type SwitchView, type Theme, THEMES, type ThemeView } from '../core/types';
 import { AGENT_DEFAULTS, AGENT_EFFORTS, AGENT_MODELS, AGENT_ROLES, agentDefault, type AgentEffort, type AgentFallback, type AgentRole, type AgentSetting, type AgentsView, type Harness, HARNESS_NAMES, HARNESSES, type HarnessView, modelFits, storedModel } from '../core/agents';
 import { BadRequest } from './board';
 
@@ -94,10 +94,10 @@ export function saveTheme(home: string, input: unknown): ThemeView {
   return themeView(home);
 }
 
-export const switchView = (home: string, key: Switch): UsageMeterView & CostsView => ({ file: join(home, SETTINGS_FILE), on: read(home)[key] ?? SWITCHES[key].byDefault });
+export const switchView = (home: string, key: Switch): SwitchView => ({ file: join(home, SETTINGS_FILE), on: read(home)[key] ?? SWITCHES[key].byDefault });
 
 /** Saves one of the owner's on/off choices (`{ on }`). Other settings in the file stay. */
-export function saveSwitch(home: string, key: Switch, input: unknown): UsageMeterView & CostsView {
+export function saveSwitch(home: string, key: Switch, input: unknown): SwitchView {
   const on = (input as { on?: unknown } | null)?.on;
   if (typeof on !== 'boolean') throw new BadRequest('invalid', 'on must be true or false');
   save(home, key, on === SWITCHES[key].byDefault ? null : on, SWITCHES[key].said(on));
@@ -230,7 +230,7 @@ export function saveAgents(home: string, input: unknown, harnesses: HarnessView[
     if (model !== undefined && (typeof model !== 'string' || !modelFits(on, model))) throw new BadRequest('invalid', on === 'claude' ? `model must be one of ${AGENT_MODELS.join(', ')}` : `model must be a ${HARNESS_NAMES[on]} model family or id`);
     if (effort !== undefined && !AGENT_EFFORTS.some((e) => e === effort)) throw new BadRequest('invalid', `effort must be one of ${AGENT_EFFORTS.join(', ')}`);
     // another harness starts from its own default model
-    const next = model !== undefined ? storedModel(on, model as string) : on === before.harness ? before.model : agentDefault(r, on).model;
+    const next = model !== undefined ? storedModel(on, model) : on === before.harness ? before.model : agentDefault(r, on).model;
     // the harness is kept once chosen, or where the group runs on another than the preset's
     const keep = harness !== undefined || settings.agents?.[r]?.harness !== undefined || on !== AGENT_DEFAULTS[r].harness;
     // `null` takes the fallback away; a harness without a model falls back on that harness's preset model
@@ -243,11 +243,11 @@ export function saveAgents(home: string, input: unknown, harnesses: HarnessView[
       if (fh === on) throw new BadRequest('invalid', "a fallback runs on another harness than the group's");
       if (f.model !== undefined && (typeof f.model !== 'string' || !modelFits(fh, f.model))) throw new BadRequest('invalid', "the fallback's model is not one its harness takes");
       if (f.effort !== undefined && !AGENT_EFFORTS.some((e) => e === f.effort)) throw new BadRequest('invalid', `the fallback's effort must be one of ${AGENT_EFFORTS.join(', ')}`);
-      nextFallback = { harness: fh, model: storedModel(fh, (f.model as string | undefined) ?? agentDefault(r, fh).model), ...(f.effort ? { effort: f.effort as AgentEffort } : {}) };
+      nextFallback = { harness: fh, model: storedModel(fh, f.model ?? agentDefault(r, fh).model), ...(f.effort ? { effort: f.effort as AgentEffort } : {}) };
     }
     // a group moved onto its fallback's harness has none any more
     if (nextFallback?.harness === on) nextFallback = undefined;
-    agents[r] = { ...(keep ? { harness: on } : {}), model: next as string, effort: (effort as AgentEffort | undefined) ?? before.effort, ...(nextFallback ? { fallback: nextFallback } : {}) };
+    agents[r] = { ...(keep ? { harness: on } : {}), model: next, effort: (effort as AgentEffort | undefined) ?? before.effort, ...(nextFallback ? { fallback: nextFallback } : {}) };
   }
   write(home, { ...settings, agents: agentsOf(agents) });
   console.log(`Obeya: harness, model, effort and fallback of the agents saved to ${join(home, SETTINGS_FILE)}`);

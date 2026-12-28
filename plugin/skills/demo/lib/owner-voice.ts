@@ -23,6 +23,7 @@ import path from 'node:path';
 import { synthesize } from './narration.ts';
 import { type DemoSettings, demoSettingsHere, obeyaHome } from './settings.ts';
 import { converseServe, installState, installVoice, KOKORO_VOICE, voiceSpec } from './voices.ts';
+import { type Pcm, pcmOf, samplesOf, wavBytes } from './wav.ts';
 import { lettersOf } from './word-times.ts';
 
 /** The male Kokoro voices the owner's lines take, the first that is no other voice of the demo. */
@@ -54,52 +55,15 @@ export interface OwnerLine {
   exact?: boolean;
 }
 
-/** Mono 16-bit PCM, as `tts.py` leaves every clip. */
-export interface Pcm {
-  rate: number;
-  samples: Int16Array;
-}
-
+/** A clip as `tts.py` leaves every one: mono 16-bit PCM. */
 export function readWav(file: string): Pcm {
-  const b = fs.readFileSync(file);
-  let rate = 0;
-  let channels = 0;
-  let bits = 0;
-  for (let at = 12; at + 8 <= b.length; ) {
-    const id = b.toString('ascii', at, at + 4);
-    const size = b.readUInt32LE(at + 4);
-    if (id === 'fmt ') {
-      channels = b.readUInt16LE(at + 10);
-      rate = b.readUInt32LE(at + 12);
-      bits = b.readUInt16LE(at + 22);
-    } else if (id === 'data') {
-      if (channels !== 1 || bits !== 16) throw new Error(`${file}: not mono 16-bit PCM (${channels} channels, ${bits} bits)`);
-      const data = b.subarray(at + 8, Math.min(b.length, at + 8 + size));
-      const samples = new Int16Array(data.length >> 1);
-      for (let i = 0; i < samples.length; i++) samples[i] = data.readInt16LE(i * 2);
-      return { rate, samples };
-    }
-    at += 8 + size + (size & 1);
-  }
-  throw new Error(`${file}: no audio in it`);
+  const pcm = pcmOf(fs.readFileSync(file));
+  if (!pcm) throw new Error(`${file}: no mono 16-bit PCM in it`);
+  return { rate: pcm.rate, samples: samplesOf(pcm.data) };
 }
 
-export function writeWav(file: string, { rate, samples }: Pcm) {
-  const b = Buffer.alloc(44 + samples.length * 2);
-  b.write('RIFF', 0, 'ascii');
-  b.writeUInt32LE(36 + samples.length * 2, 4);
-  b.write('WAVEfmt ', 8, 'ascii');
-  b.writeUInt32LE(16, 16);
-  b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 2, 28);
-  b.writeUInt16LE(2, 32);
-  b.writeUInt16LE(16, 34);
-  b.write('data', 36, 'ascii');
-  b.writeUInt32LE(samples.length * 2, 40);
-  samples.forEach((s, i) => b.writeInt16LE(s, 44 + i * 2));
-  fs.writeFileSync(file, b);
+export function writeWav(file: string, pcm: Pcm) {
+  fs.writeFileSync(file, wavBytes(pcm));
 }
 
 /** Louder than this (of full scale) is sound, as `kokoro.py` trims; below it, silence. */

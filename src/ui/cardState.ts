@@ -45,7 +45,7 @@ export const atWorkNow = (i: Item) => !onHold(i) && (agentWorks(i) || !!i.landin
 /**
  * Whether the phone opens a card with its conversation up: while its agent works on it, what the
  * agent says is what there is to see, and a card that waits for answers to its questions shows them,
- * with options to pick or without. Until 2026-10-19 a question without options opened on the page.
+ * with options to pick or without.
  */
 export const opensWithTalk = (i: Item) => (i.state === 'working' && !i.archivedAt) || openQuestions(i).length > 0;
 

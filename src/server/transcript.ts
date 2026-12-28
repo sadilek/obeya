@@ -300,7 +300,7 @@ function analyse({ entries, results }: Run): Excerpt {
       tool: e.tool,
       what: describe(e.tool, e.input),
       failed,
-      ...(failed ? { error: shorten(r!.output) } : {}),
+      ...(failed ? { error: shorten(r.output) } : {}),
       ...(lastText ? { before: clip(lastText, WORDS) } : {}),
       key: keyOf(e.tool, e.input),
       input: e.input,

@@ -2,7 +2,7 @@
 // artifact's files, a video demo's files and caption tracks, whether its video is silent and how
 // large, and the copy Obeya keeps of a demo handed over.
 
-import { constants, type Dirent, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { constants, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { copyFile, mkdir, open, readFile, rm, stat, utimes } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { DemoKind } from '../core/types';
@@ -31,7 +31,7 @@ export function artifactFiles(dir: string): string[] {
   const out: string[] = [];
   // its own walk: one that follows a link to a directory may walk the whole disk
   const walk = (sub: string) => {
-    for (const e of readdirSync(join(dir, sub), { withFileTypes: true }) as Dirent[]) {
+    for (const e of readdirSync(join(dir, sub), { withFileTypes: true })) {
       if (e.name.startsWith('.')) continue;
       const f = sub ? `${sub}/${e.name}` : e.name;
       if (e.isDirectory()) walk(f);

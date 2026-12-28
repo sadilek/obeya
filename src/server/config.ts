@@ -105,7 +105,7 @@ function tidySite(s: DemoSite | undefined): DemoSite | undefined {
 /** `value` as this machine's settings for the repository hold it (`RepoSettings`). */
 export function settingPatch(field: ProposedSetting, value: string | string[] | undefined): RepoSettings {
   if (field === 'run') return { app: { ...(value !== undefined ? { run: value as string } : {}) } };
-  return { [field]: value } as RepoSettings;
+  return { [field]: value };
 }
 
 /** A repository as the configuration lists it. */
@@ -492,7 +492,6 @@ export class Config {
   /** The check of the configuration as saved while one runs: a page that loads and the dialog opening at the same time share it. */
   private checking?: { canvases: CanvasConfig[]; done: Promise<ConfigChecked> };
 
-  /** `check` of the configuration as saved. */
   checkSaved(): Promise<ConfigChecked> {
     const canvases = this.current();
     if (this.checking?.canvases !== canvases) {

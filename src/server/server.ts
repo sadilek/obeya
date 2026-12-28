@@ -3,7 +3,7 @@
 
 import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
-import { ENTRY_KINDS, type CardAction, type CardPatch, type EntryKind, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
+import { ENTRY_KINDS, type CardAction, type EntryKind, type NewCard, type PageTags, type SpotInput, type TalkRef, MAX_FILE_BYTES } from '../core/types';
 import { HARNESSES } from '../core/agents';
 import index from '../ui/index.html';
 import { type Gate, guarded, LOCAL_HOSTS, refusal } from './access';
@@ -694,7 +694,7 @@ function canvasRoutes(x: Routing) {
     '/api/c/:canvas/entries/:kind/on': { POST: on(async (c, req) => c.proposeEntries(entryKind(req.params.kind), String((await fields(req)).repo))) },
     '/api/c/:canvas/entry-hint': { DELETE: on((c) => c.entries.endHint()) },
     '/api/c/:canvas/cards/:id': {
-      PATCH: on(async (c, req) => c.patch(req.params.id!, (await fields(req)) as CardPatch)),
+      PATCH: on(async (c, req) => c.patch(req.params.id!, await fields(req))),
       DELETE: on((c, req) => click(c, c.remove(req.params.id!))),
     },
     // groups: a new one with its first cards (and a colour, when one comes back), a new name, the
@@ -706,7 +706,7 @@ function canvasRoutes(x: Routing) {
       }),
     },
     '/api/c/:canvas/groups/:id': {
-      PATCH: on(async (c, req) => c.board.renameGroup(req.params.id!, (await fields(req)).name as string | undefined)),
+      PATCH: on(async (c, req) => c.board.renameGroup(req.params.id!, (await fields(req)).name)),
       DELETE: on((c, req) => c.board.deleteGroup(req.params.id!)),
     },
     '/api/c/:canvas/assign': {

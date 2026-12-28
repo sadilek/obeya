@@ -125,7 +125,7 @@ export function heldSoFar(platform = process.platform, usage: () => Usage = proc
 
 /** The counts between two readings. */
 function heldBetween(before: Held, after: Held): Held {
-  const d = (k: keyof Held) => (before[k] !== undefined && after[k] !== undefined ? { [k]: Math.max(0, after[k]! - before[k]!) } : {});
+  const d = (k: keyof Held) => (before[k] !== undefined && after[k] !== undefined ? { [k]: Math.max(0, after[k] - before[k]) } : {});
   return { ...d('cpuMs'), ...d('pageIns'), ...d('preempted') };
 }
 

@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { converseServe } from './voices.ts';
-import { cut, demoVoices, heardText, LEAD, ownerVoice, type Pcm, readWav, TAIL, trimmed, writeWav } from './owner-voice.ts';
+import { cut, demoVoices, heardText, LEAD, ownerVoice, readWav, TAIL, trimmed, writeWav } from './owner-voice.ts';
+import type { Pcm } from './wav.ts';
 
 const RATE = 24000;
 /** A clip of `seconds`, loud (a tone) in the stretches given, silent elsewhere. */

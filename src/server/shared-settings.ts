@@ -33,7 +33,7 @@ export async function sharedText(repoPath: string, commit: string, mine: SharedS
   const file = await gitTry(repoPath, 'cat-file', 'blob', `${commit}:${REPO_SETTINGS_FILE}`);
   const read = file !== null ? parseShared(file) : { problems: [] };
   const raw = read.raw ?? {};
-  const merged = layerSettings<Record<string, unknown>>(raw, mine as Record<string, unknown>)!;
+  const merged = layerSettings<Record<string, unknown>>(raw, mine)!;
   const ordered: Record<string, unknown> = {};
   for (const k of SHARED_FIELDS) if (merged[k] !== undefined) ordered[k] = merged[k];
   for (const [k, v] of Object.entries(merged)) if (!(k in ordered)) ordered[k] = v;

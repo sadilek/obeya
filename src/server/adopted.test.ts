@@ -119,7 +119,7 @@ describe('the branches a task may take', () => {
     await workers.start(other.id);
     const names = await workers.branchChoices();
     expect(names).toEqual([
-      { name: BRANCH, remoteOnly: true },
+      { name: BRANCH },
       { name: 'local-try' },
     ]);
     const c = board.create({ title: 'Demo', x: 0, y: 0 });

@@ -635,9 +635,9 @@ export class SshHost {
         // with Obeya reachable, a voice it holds loaded narrates from Obeya's machine (OBEYA_HOLDS_VOICE: no need to install it here)
         const { OBEYA_URL: _, ...own } = s.env;
         const env = { ...own, ...(dir ? { OBEYA_HOME: dir } : {}), ...(here ? { OBEYA_URL: `http://127.0.0.1:${there}`, OBEYA_HOLDS_VOICE: '1' } : {}), ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) };
-        child.stdin!.write(this.envLine(o.cwd, env));
+        child.stdin.write(this.envLine(o.cwd, env));
         // ssh's own complaints (a forward refused, the connection dropped) are no session output
-        child.stderr!.on('data', (d: Buffer) => {
+        child.stderr.on('data', (d: Buffer) => {
           const text = d.toString().trim();
           if (text) console.error(`${this.name}: ${text}`);
           if (text) o.onStderr?.(`${text}\n`);
@@ -788,7 +788,7 @@ function deferred<T>(ready: Promise<T>, start: (value: T) => ChildProcess): Spaw
     on: (event: string, listener: (...a: any[]) => void) => void events.on(event, listener),
     once: (event: string, listener: (...a: any[]) => void) => void events.once(event, listener),
     off: (event: string, listener: (...a: any[]) => void) => void events.off(event, listener),
-  } as SpawnedProcess;
+  };
 }
 
 /**

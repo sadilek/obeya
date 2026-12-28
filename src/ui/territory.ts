@@ -415,7 +415,6 @@ interface Edges {
 const SAMPLES = 64;
 const sampled = new WeakMap<[number, number][], Edges>();
 
-/** The bounds of a ring. */
 export function ringBounds(r: [number, number][]): Bounds {
   const e = edges(r);
   return { x: e.minX, y: e.minY, w: e.maxX - e.minX, h: e.maxY - e.minY };

@@ -365,14 +365,14 @@ function ExportBox({
             </button>
             <button
               className="btn"
-              title={tooLarge ? t.share.tooLarge(size!) : notAlone ? t.share.notAlone : artifact ? t.share.htmlHintHtml : t.share.htmlHint}
+              title={tooLarge ? t.share.tooLarge(size) : notAlone ? t.share.notAlone : artifact ? t.share.htmlHintHtml : t.share.htmlHint}
               disabled={!!busy || tooLarge || notAlone}
               onClick={() => go('html')}
             >
               {busy === 'html' ? t.share.preparing : t.share.html}
             </button>
           </div>
-          {tooLarge && <p className="hint">{t.share.tooLarge(size!)}</p>}
+          {tooLarge && <p className="hint">{t.share.tooLarge(size)}</p>}
           {notAlone && <p className="hint">{t.share.notAlone}</p>}
           {busy && !demo.page && <p className="hint">{t.share.writingPage}</p>}
         </>

@@ -24,7 +24,7 @@ export function preferencesNews(live: { preferences: string }, now: string, duri
 
 /** One log line for a built-in tool call. */
 export function describeTool(name: string, input: Record<string, unknown>, t: Messages): string {
-  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
+  const s = (k: string) => (typeof input[k] === 'string' ? input[k] : '');
   const file = (k: string) => s(k).split('/').slice(-2).join('/');
   switch (name) {
     case 'Read':

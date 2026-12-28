@@ -35,7 +35,6 @@ export interface FilePr {
   updated?: string;
 }
 
-/** One issue in the file. */
 export interface FileIssue {
   url: string;
   number: number;

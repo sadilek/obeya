@@ -12,9 +12,9 @@ import { stopped } from '../core/card';
 import type { AgentEffort, AgentModel, AgentRole, Harness } from '../core/agents';
 import type { ConfigProblemCode, LeavingClone } from '../core/config';
 
-/** A list in a sentence: „a, b und c“. */
 /** A duration in whole seconds as the conversation shows it: 40 s, 3 min, 1 h 12 min. */
 const lasted = (s: number) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
+/** A list in a sentence: „a, b und c“. */
 const listOf = (items: string[], and: string) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${and} ${items.at(-1)}`);
 
 /** The clones a configuration drops, for a sentence: those Obeya made by machine (their numbers), then each one the owner listed (its path). */
@@ -311,7 +311,6 @@ const de = {
   startHint: 'Ein Agent beginnt auf eigenem Branch und zeigt am Ende eine Demo.',
   /** Beside the button that starts a card: what its agent runs on, the workers' group's unless chosen for this card. */
   agentPick: {
-    /** The narrow part beside the start button that opens the menu. */
     /** Under the card's buttons: what its agent runs on, as a picker. */
     runsOn: 'Läuft auf',
     hint: 'Gilt für jeden Button, der den Agenten startet. Klicken, um für diese Karte ein anderes Modell zu wählen.',
@@ -720,7 +719,6 @@ const de = {
   acceptedLater: (when: string) => `Vorschlag übernommen; er startet ${when}.`,
   acceptedIdea: 'Vorschlag als Idee übernommen; der Agent eröffnet die Diskussion.',
   dismissed: 'Vorschlag verworfen.',
-  /** An accepted proposal its agent withdrew or replaced since. */
   /** What other cards' agents reported of the same matter, and the card there already a proposal shares a part with. */
   addenda: {
     by: (n: number) => (n === 1 ? 'Auch gemeldet von 1 Karte' : `Auch gemeldet von ${n} Karten`),
@@ -731,6 +729,7 @@ const de = {
     same: (title: string) => `Obeya hält das für dasselbe wie „${title}“:`,
     sameDismissed: (title: string) => `Obeya hält das für dasselbe wie „${title}“, das du verworfen hast:`,
   },
+  /** An accepted proposal its agent withdrew or replaced since. */
   superseded: {
     by: (title: string) => `Der vorschlagende Agent hat diese Karte ersetzt durch „${title}“.`,
     withdrawn: 'Der vorschlagende Agent hat diese Karte zurückgezogen.',
@@ -818,11 +817,11 @@ const de = {
     /** The button on a loop of waits, and its tooltip. */
     loopFix: 'Schleife auflösen',
     loopTitle: (cards: string[]) => `${listOf(cards.map((c) => `„${c}“`), 'und')} warten aufeinander, so kann keine davon beginnen. Obeya ordnet ihre Abhängigkeiten neu.`,
-    /** What Obeya gets from that button: the loop, and each wait in it with what holds it; its cards as `loopCard` names them. */
     /** A card in that message: its number, so that Obeya knows which card is meant, and its title. */
     loopCard: (tag: string, title: string) => `${tag} „${title}“`,
     loopWait: (waiting: string, on: string, kinds: ('queue' | 'snooze' | 'arrow' | 'plan')[]) =>
       `${waiting} wartet auf ${on}${kinds.length ? ` (${kinds.map((k) => ({ queue: 'in der Warteschlange dahinter', snooze: 'schläft, bis sie so weit ist', arrow: 'ein Pfeil, den ich gezogen habe', plan: 'baut laut Plan-Doc darauf auf' })[k]).join(', ')})` : ''}`,
+    /** What Obeya gets from that button: the loop, and each wait in it with what holds it; its cards as `loopCard` names them. */
     loopAsk: (cards: string[], waits: string[]) =>
       `${listOf(cards, 'und')} warten im Kreis aufeinander, so kann keine davon beginnen: ${waits.join('; ')}. Löse die Schleife auf: Ordne ihre Abhängigkeiten so, dass sie nicht mehr aufeinander warten, in der Reihenfolge, die am meisten Sinn ergibt.`,
   },
@@ -2460,9 +2459,9 @@ const de = {
       `In \`${checkout}\` hast du nicht committete Änderungen an Dateien, die die neuen Commits ändern: ${files}. Committe sie oder lege sie mit \`git stash\` beiseite; dann holt „git pull“ hier die Commits.`,
     failed: (error: string) => `„git pull“ ging nicht: ${error}`,
   },
-  /** The plan's usage limits in the bar (src/ui/usage.tsx), and the setting that shows or hides them. */
   /** The harnesses agents run on, by their names. */
   harnesses: { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
+  /** The plan's usage limits in the bar (src/ui/usage.tsx), and the setting that shows or hides them. */
   usage: {
     /** The two groups of limits by name, for a limit of a kind the list does not know. */
     groups: { session: 'Sitzung', weekly: 'Woche', monthly: 'Monat', budget: 'Budget' } as Record<string, string>,
@@ -2471,7 +2470,6 @@ const de = {
     short: { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' } satisfies Record<Harness, string>,
     /** A plan's heading in the list. */
     plans: { claude: 'Claude-Abo', codex: 'ChatGPT-Abo (Codex)', gemini: 'Google-AI-Abo (Gemini)', opencode: 'OpenCode' } satisfies Record<Harness, string>,
-    /** Beside a plan no group of agents runs on, which the bar leaves out. */
     /** A limit by its kind, in the list under the bar's button. */
     kinds: { session: 'Sitzung (5 Stunden)', weekly_all: 'Woche, alle Modelle', monthly: 'Monat' } as Record<string, string>,
     /** A limit for one model or surface only. */
@@ -2625,9 +2623,9 @@ const de = {
     },
     /** On the archive's timeline, beside a card: when it went into the archive that day. */
     time: (d: Date) => clock(d),
-    /** Over an archived project: its plan doc is gone, and the sheet shows it as it last stood. */
     /** An archived project whose every workstream is done, which can go back on the canvas. */
     projectDone: (d: Date) => `Alle Workstreams erledigt, ${de.archive.when(d)}.`,
+    /** Over an archived project: its plan doc is gone, and the sheet shows it as it last stood. */
     projectGone: (d: Date) => `Das Plan-Dokument ist weg (${de.archive.when(d)}). So stand es zuletzt; kommt die Datei zurück, kehrt das Projekt an seinen Platz zurück.`,
     workstreams: (n: number) => (n === 1 ? '1 Workstream' : `${n} Workstreams`),
   },
@@ -3717,7 +3715,7 @@ const en: Strings = {
       resolved: () => 'Settled',
       dropped: () => 'Ignored',
       later: () => 'Made a follow-up task',
-    } as Record<'sent' | 'fixed' | 'resolved' | 'dropped' | 'later', (author: string) => string>,
+    },
     laterCard: (title: string) => `Follow-up task “${title}”`,
     goingTo: (author: string) => `Going to ${author} …`,
     goingWithChanges: (author: string) => `Goes to ${author} with your changes`,
@@ -4150,7 +4148,7 @@ const en: Strings = {
         darwin: 'Install Tailscale from the Mac App Store or from tailscale.com/download and log in.',
         win32: 'Install Tailscale from tailscale.com/download and log in.',
         linux: 'Install Tailscale with `curl -fsSL https://tailscale.com/install.sh | sh` and log in with `sudo tailscale up`.',
-      } as Record<string, string>,
+      },
       stopped: 'Start the Tailscale app (on Linux: `sudo tailscale up`).',
       loggedOut: 'Log in in the Tailscale app (or with `tailscale up`), with the same account as on the phone.',
       noHttps: 'Turn on “HTTPS Certificates” under DNS in the Tailscale admin console.',
@@ -4620,7 +4618,7 @@ const en: Strings = {
         ffmpeg: 'ffmpeg (reads the recording)',
         uv: 'uv (brings Python)',
       },
-      found: {} as Record<string, string>,
+      found: {},
       faster: 'faster-whisper runs on the graphics card when CUDA is there, else on the processor (slower, a few seconds per command).',
       later: (size: string) => `loaded with the first command (about ${size})`,
       newer: (size: string) => `a more accurate model loads the next time you speak (about ${size}); until it is there, the previous one hears you`,

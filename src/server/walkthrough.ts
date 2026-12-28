@@ -22,6 +22,7 @@ import { within } from '../core/late';
 import type { AgentTool } from './runtime';
 import { readsOut, tooFull } from './slide-checks';
 import { sentencesOf } from '../../plugin/skills/demo/lib/subtitles.ts';
+import { wavSeconds } from '../../plugin/skills/demo/lib/wav.ts';
 
 /** Slides a walkthrough has at most. */
 export const MAX_SLIDES = 8;
@@ -187,7 +188,7 @@ export class Voicing {
     try {
       await this.o.speak(w.data.slides[slide]!.parts[part]!, `${out}.part.wav`, w.language);
       renameSync(`${out}.part.wav`, out);
-      const seconds = wavSeconds(out);
+      const seconds = wavSeconds(readFileSync(out));
       w.voiced(slide, part, { file, seconds });
       void this.listen(w, slide, part, out, seconds);
     } catch (e) {
@@ -482,19 +483,6 @@ const lexists = (path: string) => {
   }
 };
 
-/** How long a WAV plays: its data chunk over its byte rate. */
-export function wavSeconds(file: string): number {
-  const b = readFileSync(file);
-  const rate = b.readUInt32LE(28);
-  for (let at = 12; at + 8 <= b.length; ) {
-    const id = b.toString('ascii', at, at + 4);
-    const size = b.readUInt32LE(at + 4);
-    if (id === 'data') return Math.min(size, b.length - at - 8) / rate;
-    at += 8 + size + (size % 2);
-  }
-  return 0;
-}
-
 /** The walkthrough file's shape, as far as the player relies on it. */
 const KEPT = z.object({
   title: z.string(),
@@ -538,7 +526,7 @@ export function readWalkthrough(dir: string, name: string, voicing: Voicing | un
     const read = KEPT.safeParse(JSON.parse(readFileSync(file, 'utf8')));
     // a file of that name that is no walkthrough as Obeya writes them
     if (!read.success) return;
-    const w = read.data as Walkthrough;
+    const w = read.data;
     if (voicing && !voicing.voicing(file)) {
       // sentences whose voice stopped with the server that voiced them: this one voices them now
       // (into the clips' directory Obeya made for it, never one the file names elsewhere)

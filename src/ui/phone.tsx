@@ -95,8 +95,8 @@ const KEYBOARD_PX = 150;
 /**
  * Marks the page while the keyboard is up (`ph-kb` on the root): a text field has the focus and the
  * height the page has is well below the tallest it had at this width. The keyboard closed with the
- * phone's own button leaves the focus in the field, so the focus alone does not tell (until
- * 2026-10-17 it did, and the microphone stayed hidden after that).
+ * phone's own button leaves the focus in the field, so the focus alone does not tell: the microphone
+ * would stay hidden after that.
  */
 function watchKeyboard() {
   const vv = window.visualViewport;
@@ -1217,7 +1217,7 @@ function TalkPanel({
       id="ph-talk"
       className={['ph-view ph-panel', half && height === null && 'half', (height ?? 1) < 1 && 'part', leaving && 'leaving', dragging && 'dragging'].filter(Boolean).join(' ')}
       ref={panel}
-      style={style as React.CSSProperties}
+      style={style}
       role="dialog"
       aria-label={label}
     >

@@ -3,6 +3,8 @@
 // scripts/check-app.ts), so there the samples are taken from Web Audio and sent as a WAV, which the
 // server's transcription reads as well.
 
+import { wavBytes } from '../../plugin/skills/demo/lib/wav.ts';
+
 export interface Recording {
   /** Ends the recording; the audio, possibly empty. */
   stop(): Promise<Blob>;
@@ -46,27 +48,8 @@ function samples(stream: MediaStream, ctx: AudioContext): Recording {
 
 /** Mono 16-bit PCM in a WAV file. */
 export function wav(chunks: Float32Array[], rate: number): Blob {
-  const n = chunks.reduce((s, c) => s + c.length, 0);
-  const out = new DataView(new ArrayBuffer(44 + n * 2));
-  const text = (at: number, s: string) => [...s].forEach((ch, i) => out.setUint8(at + i, ch.charCodeAt(0)));
-  text(0, 'RIFF');
-  out.setUint32(4, 36 + n * 2, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
-  out.setUint32(16, 16, true);
-  out.setUint16(20, 1, true);
-  out.setUint16(22, 1, true);
-  out.setUint32(24, rate, true);
-  out.setUint32(28, rate * 2, true);
-  out.setUint16(32, 2, true);
-  out.setUint16(34, 16, true);
-  text(36, 'data');
-  out.setUint32(40, n * 2, true);
-  let at = 44;
-  for (const c of chunks)
-    for (const x of c) {
-      out.setInt16(at, Math.max(-1, Math.min(1, x)) * 0x7fff, true);
-      at += 2;
-    }
-  return new Blob([out.buffer], { type: 'audio/wav' });
+  const samples = new Int16Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) for (const x of c) samples[at++] = Math.max(-1, Math.min(1, x)) * 0x7fff;
+  return new Blob([wavBytes({ rate, samples })], { type: 'audio/wav' });
 }

@@ -156,7 +156,7 @@ function sees(range: Range, css: (e: Element) => CSSStyleDeclaration, except: El
   if (!box) return null;
   // on the letters of a line that shows, not the middle of the box around them, which for a match over
   // two lines can lie beside the element holding it
-  const probe = now ? rects.map((t) => cut(boxOf(t), box!)).find((b) => b) : box;
+  const probe = now ? rects.map((t) => cut(boxOf(t), box)).find((b) => b) : box;
   if (!probe) return null;
   const hit = document.elementsFromPoint((probe.l + probe.r) / 2, (probe.t + probe.b) / 2).find((h) => !except?.contains(h));
   if (!hit) return null;

@@ -153,7 +153,7 @@ async function turn(id: number, sessionId: string, text: string) {
         return end();
       }
       const url = servers.get(sessionId)!;
-      const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
+      const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
       await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
       const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
       log({ method: 'tools/list answered', params: { tools: listed.result.tools.map((t: { name: string }) => t.name) } });
@@ -174,7 +174,7 @@ async function turn(id: number, sessionId: string, text: string) {
       }
       if (server !== 'obeya') return say(sessionId, `ran ${server} ${name}`), end();
       const url = servers.get(sessionId)!;
-      const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<any>);
+      const post = (body: unknown) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
       await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
       const r = await post({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: JSON.parse(toolArgs.Arguments) } });
       say(sessionId, `tool said: ${r.result.content[0].text}`);

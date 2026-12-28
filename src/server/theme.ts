@@ -50,7 +50,7 @@ export async function readingTheme(repo: string, tree: string | undefined): Prom
     const paths = [...lacking];
     const ids = paths.map((p) => blobs.get(p));
     const contents = await batch(repo, ids.filter((id): id is string => !!id));
-    paths.forEach((p, i) => got.set(p, ids[i] ? (contents.get(ids[i]!) ?? null) : null));
+    paths.forEach((p, i) => got.set(p, ids[i] ? (contents.get(ids[i]) ?? null) : null));
   }
 }
 

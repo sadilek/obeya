@@ -361,7 +361,7 @@ export interface Item {
   /**
    * What the card's agents cost so far in US dollars, estimated at API list prices (a project's: its
    * project agent's and its workstreams'); none before any reported a cost. Counted whether or not
-   * the owner has costs shown (`CostsView`).
+   * the owner has costs shown (`SwitchView`).
    */
   spent?: number;
   /** The harness, model and effort the owner chose for this card's agent, over its group's (`CardAgent`); absent: the group's. */
@@ -858,7 +858,6 @@ export interface Clash {
  */
 export type ChangeRoute = 'contributor' | 'self' | 'later' | 'drop';
 
-/** What approving a review card did instead of merging: its PR conflicts with main, which its agent resolves, or only the contributor can. */
 /** What an approval did beyond what its click says: a review card's PR in conflict, or an approval that waits for the worker's reply (`afterReply`). */
 export type ApproveResult = { conflict: 'agent' | 'contributor' } | { afterReply: true } | undefined;
 
@@ -1260,8 +1259,6 @@ export interface AdoptedPr {
  */
 export interface BranchChoice {
   name: string;
-  /** Only on `origin`, not in the checkout. */
-  remoteOnly?: true;
   /** The card that works on it already. */
   card?: { id: string; title: string };
 }
@@ -2217,15 +2214,11 @@ export interface Usage {
   plans: PlanUsage[];
 }
 
-/** Whether the bar shows the plan's usage limits (`src/server/settings.ts`); on until the owner turns it off. */
-export interface UsageMeterView {
-  /** The file it is saved in, under Obeya's home. */
-  file: string;
-  on: boolean;
-}
-
-/** Whether the page shows what the agents cost (`Item.spent`, `CanvasSnapshot.spent`; `src/server/settings.ts`); off until the owner turns it on. */
-export interface CostsView {
+/**
+ * One of the owner's on/off choices (`src/server/settings.ts`): whether the bar shows the plan's usage limits (on until
+ * they turn it off), whether the page shows what the agents cost (`Item.spent`, `CanvasSnapshot.spent`; off until they turn it on).
+ */
+export interface SwitchView {
   /** The file it is saved in, under Obeya's home. */
   file: string;
   on: boolean;
@@ -2248,7 +2241,7 @@ export type TailscaleState =
   | { state: 'stopped' }
   | { state: 'loggedOut' }
   /** Logged in, but HTTPS certificates are off in the tailnet: `tailscale serve` cannot give an HTTPS address. */
-  | { state: 'noHttps'; name: string; enable?: string }
+  | { state: 'noHttps'; name: string }
   /**
    * `account`: the login it runs as, which the phone logs in with too; `others`: how many other
    * devices the tailnet has, none while the phone is not in it yet.
@@ -2642,7 +2635,7 @@ export type ServerMessage =
   | { type: 'source'; source: SourceUpdate | null }
   /** On connect and whenever it changes: how much of its usage limits the account Claude Code runs with here has used, while the bar shows it. */
   | { type: 'usage'; usage: Usage | null }
-  /** On connect and whenever the owner changes it: whether the page shows what the agents cost (`CostsView`). */
+  /** On connect and whenever the owner changes it: whether the page shows what the agents cost (`SwitchView`). */
   | { type: 'costs'; shown: boolean }
   /** On connect and whenever it changes: what waits for the owner on each canvas, by canvas id. */
   | { type: 'waiting'; waiting: Record<string, Waiting> }

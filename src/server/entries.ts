@@ -263,7 +263,7 @@ export class Entries {
       const was = had.get(e.url);
       if (e.body !== undefined) this.texts.set(e.url, { updated: e.updated, body: visibleText(e.body) });
       const row = { url: e.url, repo: repo.id, kind, number: e.number, title: oneLine(visibleText(e.title)), author: e.author, at: e.at, updated: e.updated, open: 1 as const, card_id: was?.card_id ?? null };
-      const isNew = before && (!was || !was.open) && ['free', 'shown'].includes(this.standing(row as ForgeEntryRow)) && !claimed(row);
+      const isNew = before && (!was || !was.open) && ['free', 'shown'].includes(this.standing(row)) && !claimed(row);
       return { ...row, fresh: was?.open ? was.fresh : isNew ? now : null };
     });
     const names = new Set(listed.map((e) => e.url));
@@ -464,7 +464,7 @@ export class Entries {
     const seen = new Set(this.o.board.items().flatMap((i) => (i.parent || under.includes(i) ? [] : [`${i.x},${i.y}`])));
     for (const i of under) {
       const at = `${i.x},${i.y}`;
-      if (seen.has(at)) this.o.board.changeEntry(i.id, {}, entrySlots(note, this.boxes(new Set([i.id])), 1)[0]!);
+      if (seen.has(at)) this.o.board.changeEntry(i.id, {}, entrySlots(note, this.boxes(new Set([i.id])), 1)[0]);
       else seen.add(at);
     }
   }

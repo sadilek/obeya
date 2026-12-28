@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ConverseSignal, Spoken } from '../core/converse';
 import type { CardDiff } from '../core/diff';
 import { type Place, placeParam } from '../core/layout';
-import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, CostsView, Field, HeardReply, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, UsageMeterView, OutsideSkillView } from '../core/types';
+import type { EntryKind, EntryList, AccessView, ArchivePage, Pairing, RemoteSetting, CloudPreset, ConverseCloudPreset, CanvasInfo, CanvasSnapshot, ClientMessage, CardAction, DemoSettings, Group, DemoSettingsView, DemoVoiceCheck, PageTags, NarrationLanguage, FirstCanvas, GitSetupPreview, MachineItem, MachineSectionId, MachineView, SetupCheck, SetupFolder, VoiceSetupView, CardEvent, CardPatch, Field, HeardReply, Item, Language, LanguageView, NewCard, Notice, OwnerHold, PendingRestart, ProjectHistory, ServerMessage, Skill, SourceUpdate, SpotInput, TalkRef, AppUpdate, Theme, ThemeView, Usage, OutsideSkillView, SwitchView } from '../core/types';
 import type { Waiting } from '../core/card';
 import type { AgentFallback, AgentRole, AgentSetting, Harness, AgentsView } from '../core/agents';
 import type { CanvasConfig, CanvasDeletion, ConfigSaved, ConfigView, ConfigChecked, PersonalSiteView, SiteSetupJob, TagProposalJob, RepoTrust, SettingsShared } from '../core/config';
@@ -188,21 +188,21 @@ export const api = {
   subscribe: (subscription: PushSubscriptionJSON) => call<void>('PUT', '/api/push', subscription),
   saveTheme: (theme: Theme | null) => call<ThemeView>('PUT', '/api/theme', { theme }),
   /** Whether the bar shows the plan's usage limits. */
-  usageMeter: () => call<UsageMeterView>('GET', '/api/usage-meter'),
-  saveUsageMeter: (on: boolean) => call<UsageMeterView>('PUT', '/api/usage-meter', { on }),
-  costs: () => call<CostsView>('GET', '/api/costs'),
-  saveCosts: (on: boolean) => call<CostsView>('PUT', '/api/costs', { on }),
+  usageMeter: () => call<SwitchView>('GET', '/api/usage-meter'),
+  saveUsageMeter: (on: boolean) => call<SwitchView>('PUT', '/api/usage-meter', { on }),
+  costs: () => call<SwitchView>('GET', '/api/costs'),
+  saveCosts: (on: boolean) => call<SwitchView>('PUT', '/api/costs', { on }),
   /** The model and effort of each group of agents. */
   agents: () => call<AgentsView>('GET', '/api/agents'),
   /** Saves the model or the effort of one group. */
   saveAgents: (role: AgentRole, choice: Partial<Omit<AgentSetting, 'fallback'>> & { fallback?: AgentFallback | null }) => call<AgentsView>('PUT', '/api/agents', { [role]: choice }),
-  /** Updates Claude Code in the background, here or on the host named; the view says how far it got. */
   /** Lets agents on OpenCode run without a sandbox on a machine that has none (host null: this one), or no longer. */
   allowWithoutSandbox: (host: string | null, allowed: boolean) => call<AgentsView>('PUT', '/api/agents/without-sandbox', { host, allowed }),
   /** Whether the harnesses on this machine have the skill for agents outside Obeya. */
   outsideSkill: () => call<OutsideSkillView>('GET', '/api/outside-skill'),
   /** Installs it, or brings it up to date, where it is missing or older. */
   installOutsideSkill: () => call<OutsideSkillView>('POST', '/api/outside-skill/install'),
+  /** Updates a harness in the background, here or on the host named; the view says how far it got. */
   updateHarness: (harness: Harness, host?: string) => call<AgentsView>('POST', '/api/agents/update', host === undefined ? { harness } : { harness, host }),
   /** The setup assistant's list: what Obeya needs on this machine. */
   setup: () => call<MachineView>('GET', '/api/setup'),

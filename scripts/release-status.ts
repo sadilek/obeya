@@ -17,11 +17,11 @@
 // scripts/gh.ts. It changes nothing,
 // and exits with 1 when something stands in the way.
 
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './common';
-import { CHECKOUT, ghEnv } from './gh';
+import { CHECKOUT, ghEnv, ghOutput } from './gh';
+import { order } from './libraries-rest';
 import { copyProblems, readCopy } from './model-copy';
 import { RUNS, type Latest } from './release';
 import { toSign } from './sign-packages';
@@ -89,12 +89,6 @@ export function nextVersion(v: string): string {
   return `${major}.${(minor ?? 0) + 1}.0`;
 }
 
-const newer = (a: string, b: string) => {
-  const [x, y] = [a, b].map((v) => v.replace(/^v/, '').split('.').map(Number));
-  for (let i = 0; i < 3; i++) if ((x![i] ?? 0) !== (y![i] ?? 0)) return (x![i] ?? 0) > (y![i] ?? 0);
-  return false;
-};
-
 type GhRelease = { tag_name: string; draft: boolean; prerelease: boolean; body?: string; assets: { name: string; updated_at: string }[] };
 
 function releases(gh: Gh): GhRelease[] | null {
@@ -111,7 +105,7 @@ export function status(cwd: string, gh: Gh): Status {
   const range = tagName ? `${tagName}..${MAIN}` : MAIN;
   const changes = commits(git(cwd, 'log', '--no-merges', '--format=%h%x09%cI%x09%s', range, '--', ...RUNS));
   const all = Number(git(cwd, 'rev-list', '--count', range) ?? 0);
-  const propose = !tagName || newer(version, tagName) ? version : nextVersion(tagName);
+  const propose = !tagName || order(version, tagName.slice(1)) > 0 ? version : nextVersion(tagName);
   if (tagName && !changes.length) problems.push(`Nothing that runs changed since ${tagName}.`);
 
   const remoteTags = git(cwd, 'ls-remote', '--tags', 'origin', `refs/tags/v${propose}`);
@@ -234,10 +228,7 @@ function ghAsOwner(cwd: string): Gh {
     console.error((e as Error).message);
     process.exit(1);
   }
-  return (args) => {
-    const r = spawnSync('gh', args, { encoding: 'utf8', env, maxBuffer: 64 << 20 });
-    return r.status === 0 ? r.stdout.trim() : null;
-  };
+  return (args) => ghOutput(args, env);
 }
 
 if (import.meta.main) {

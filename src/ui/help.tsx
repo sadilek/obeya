@@ -5,7 +5,6 @@ import { Over } from './over';
 import { t } from './strings';
 import { WishLink } from './wish';
 
-/** The `?` button in the bar. */
 export function HelpButton({ on, onClick }: { on: boolean; onClick: () => void }) {
   return (
     <button className={on ? 'pill help on' : 'pill help'} title={t.help.button} aria-label={t.help.button} onClick={onClick}>

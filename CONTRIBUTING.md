@@ -14,7 +14,7 @@ and keep those current in the same change.
 
 ## Plan docs
 
-Work larger than one change is planned in a plan doc under [`docs/plan/`](docs/plan/): the goal,
+Work larger than one change is planned in a plan doc under `docs/plan/`: the goal,
 where things stand, the design, and the workstreams as a checklist (`- [ ] **W1:** …`). Obeya
 shows each plan doc as a project with a card per workstream; the change that finishes a workstream
 ticks it off in the doc, and once all are ticked the project goes into the archive. When the

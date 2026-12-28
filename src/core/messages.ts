@@ -578,7 +578,6 @@ const de = {
   },
   /** A card built or started in a repository Obeya creates for it. */
   newRepo: {
-    held: (path: string) => `Legt das Repository ${path} an …`,
     stayed: 'Neues Repository zurückgenommen: Die Karte bleibt, wie sie war.',
     failed: (why: string) => `Repository nicht angelegt, die Karte bleibt, wie sie war: ${why}`,
     noPath: 'Für das neue Repository fehlt der Ordner.',
@@ -1249,7 +1248,6 @@ const en: Messages = {
     leftOther: (project: string) => `Left the project “${project}”: this history belongs to a workstream the plan doc no longer lists.`,
   },
   newRepo: {
-    held: (path: string) => `Creating the repository ${path} …`,
     stayed: 'New repository taken back: the card stays as it was.',
     failed: (why: string) => `Repository not created, the card stays as it was: ${why}`,
     noPath: 'The new repository has no folder yet.',

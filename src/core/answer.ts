@@ -8,7 +8,7 @@ import { oneLine } from './text';
  * idea's conversation, which is read later without the questions beside it.
  */
 export function answerText(questions: Question[], picks: string[][], words: string): string {
-  const lines = questions.flatMap((q, i) => (picks[i]?.length ? [`**${oneLine(q.text)}** ${picks[i]!.join(', ')}`] : []));
+  const lines = questions.flatMap((q, i) => (picks[i]?.length ? [`**${oneLine(q.text)}** ${picks[i].join(', ')}`] : []));
   return [lines.join('\n'), words.trim()].filter(Boolean).join('\n\n');
 }
 

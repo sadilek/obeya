@@ -125,7 +125,7 @@ export class PlanFollower {
     const last = (p: CardRow) => (lastOf.has(p.id) ? lastOf.get(p.id)! : lastOf.set(p.id, fromJson(p.plan)).get(p.id)!);
     // a project whose repair waits for its doc's history keeps the doc as last read until it is there,
     // also for the passes between reads, whose docs are the ones this pass returns
-    if (read) this.heldBack = new Set(projects.filter((p) => last(p) && !this.rekey(p, last(p)!, byFile.get(p.plan_ref!)!)).map((p) => p.plan_ref!));
+    if (read) this.heldBack = new Set(projects.filter((p) => last(p) && !this.rekey(p, last(p), byFile.get(p.plan_ref!)!)).map((p) => p.plan_ref!));
     const kidsOf = Map.groupBy(this.store.children(projects.map((p) => p.id)), (k) => k.parent_id!);
     const waiting = new Set<string>();
     const now = Date.now();
@@ -181,7 +181,7 @@ export class PlanFollower {
       this.waking.unref();
     }
     if (!read || !this.heldBack.size) return all;
-    const kept = new Map(projects.flatMap((p) => (this.heldBack.has(p.plan_ref!) ? [[p.plan_ref!, last(p)!] as const] : [])));
+    const kept = new Map(projects.flatMap((p) => (this.heldBack.has(p.plan_ref!) ? [[p.plan_ref!, last(p)] as const] : [])));
     return all.map((d) => kept.get(d.file) ?? d);
   }
 

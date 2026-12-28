@@ -19,7 +19,7 @@ import { mayRecordInto } from '../../src/server/replay';
 import { BACKGROUND_PRIORITY, backgroundArgv, belowNormal } from '../../src/server/spawn';
 import { ROOT, scratchDir, script, writeFiles } from '../common';
 import { waitUp } from '../wait-up';
-import { artifactDir, currentCheckout, foreignOwnerMessage, freed, ownerOf, pickPort, reserve, serverIn, type Staged, stop } from './process';
+import { artifactDir, currentCheckout, foreignOwnerMessage, freed, pickPort, reserve, serverIn, type Staged, stop } from './process';
 
 const { fail, run } = script('scratch-obeya');
 
@@ -744,8 +744,7 @@ export async function restartObeya(dir: string, staged: Staged): Promise<Staged>
   if (!launch.canvases.includes('--config') && existsSync(saved)) launch.canvases = ['--config', saved];
   const pid = await bringUp(dir, port, launch);
   const path = staged.canvas ? `/c/${staged.canvas}` : '/';
-  const checkout = ownerOf(dir, staged);
-  const now: Staged = { ...staged, ...(checkout ? { checkout } : {}), url: (await loginLink(base, home, path)) ?? `${base}${path}`, pid };
+  const now: Staged = { ...staged, url: (await loginLink(base, home, path)) ?? `${base}${path}`, pid };
   writeFileSync(join(dir, 'staged.json'), JSON.stringify(now, null, 2));
   return now;
 }
@@ -885,7 +884,7 @@ async function writeCard(db: Database, ctx: Context, c: StageCard, i: number) {
     db.query(`UPDATE cards SET ${keys.map((k) => `${k} = $${k}`).join(', ')} WHERE id = $id`).run({
       id,
       ...Object.fromEntries(keys.map((k) => [k, typeof row[k] === 'object' && row[k] !== null ? JSON.stringify(row[k]) : (row[k] as string | number | null)])),
-    } as Record<string, string | number | null>);
+    });
   if (c.spent !== undefined) {
     if (!columns.has('spent')) fail(`card ${key}: this code's database has no costs`);
     db.query("INSERT INTO spend (canvas_id, card_id, session, usd) SELECT canvas_id, id, 'staged:' || id, $usd FROM cards WHERE id = $id").run({ id, usd: c.spent });
@@ -923,7 +922,7 @@ function holdWorkspace(db: Database, ctx: Context, c: StageCard, i: number, bran
     mkdirSync(dirname(path), { recursive: true });
     // a fork's card started on the original starts from its newest main, as a start gives it
     const start = c.row?.upstream && stage.upstream && !other && !elsewhere ? 'upstream/main' : ctx.mainBranch;
-    git(checkout, 'worktree', 'add', '-q', '-b', branch!, path, start);
+    git(checkout, 'worktree', 'add', '-q', '-b', branch, path, start);
     db.query('INSERT INTO workspaces (path, canvas_id, card_id, repo) VALUES ($path, $c, $id, $r)').run({ path, c: on, id, r: other });
   } else {
     db.query('UPDATE workspaces SET card_id = $id WHERE path = $path').run({ id, path });

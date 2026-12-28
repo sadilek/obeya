@@ -80,7 +80,6 @@ export interface AwakeOptions {
 export class Awake {
   private readonly o: Required<Omit<AwakeOptions, 'hold'>> & { hold: Hold | null };
   private held: Held | null = null;
-  /** When it was last wanted. */
   private lastWanted = -Infinity;
   /** Until when no new assertion is tried after one that would not hold. */
   private notBefore = -Infinity;

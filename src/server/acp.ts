@@ -27,7 +27,7 @@ export class AcpConnection extends RpcConnection {
   /** An error's words, with what its data says beside a generic message ("Internal error"). */
   protected override wordsOf(e: { message?: string; data?: unknown }): string {
     const message = super.wordsOf(e);
-    const data = typeof e.data === 'string' ? e.data : e.data && typeof e.data === 'object' && 'message' in e.data ? String((e.data as { message: unknown }).message) : '';
+    const data = typeof e.data === 'string' ? e.data : e.data && typeof e.data === 'object' && 'message' in e.data ? String(e.data.message) : '';
     return data && !message.includes(data) ? `${message}: ${data}` : message;
   }
 }
@@ -97,7 +97,7 @@ export async function promptOf(text: string, images: string[] = []): Promise<unk
   return [{ type: 'text', text }, ...read];
 }
 
-/** One session's tools on the server: called as `run` returns; `after` is read after each call, `onCall` told of each. */
+/** One session's tools on the server: called as `run` returns; `after` is read after each call. */
 interface Served {
   tools: AgentTool[];
   after?: () => string | undefined;
@@ -165,7 +165,7 @@ export class McpToolServer {
         let text: string;
         let isError = false;
         try {
-          text = await tool.run(args.data as Record<string, unknown>);
+          text = await tool.run(args.data);
         } catch (e) {
           text = messageOf(e);
           isError = true;

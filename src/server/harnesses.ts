@@ -274,7 +274,6 @@ export class Harnesses extends Listeners {
       updateClaude?: () => Promise<void>;
       /** The newest Codex there is; none: no update is offered. */
       codexNewest?: () => Promise<string | undefined>;
-      /** Updates Codex. */
       updateCodex?: () => Promise<void>;
       /** The harnesses on the hosts of the configuration, which are looked at too. */
       hosts?: () => HostHarness[];

@@ -103,10 +103,10 @@ export type Staged = {
 export type Listed = {
   port: number;
   pid: number;
-  stage: string | null;
+  stage: string;
   checkout: string | null;
   mine: boolean;
-  from: Staged['from'] | null;
+  from: Staged['from'];
   url: string;
 };
 
@@ -142,7 +142,7 @@ export function foreignOwnerMessage(d: string, port: number, action: 'stopped' |
   const staged = stagedIn(d);
   const owner = ownerOf(d, staged);
   if (!owner || sameCheckout(owner, currentCheckout())) return undefined;
-  const stage = staged?.from?.stage;
+  const stage = staged?.from.stage;
   return `port ${port} is the scratch Obeya of ${owner}${stage ? ` (stage ${stage})` : ''}; not ${action} (pass --force to override)`;
 }
 
@@ -159,15 +159,13 @@ export function listRunning(options: { mine?: boolean; dir?: string } = {}): Lis
     const owner = ownerOf(d, staged);
     const mine = sameCheckout(owner, me);
     if (options.mine && !mine) continue;
-    const port = typeof staged.port === 'number' ? staged.port : scratchPortIn(d);
-    if (port === undefined) continue;
     running.push({
-      port,
+      port: staged.port,
       pid,
-      stage: staged.from?.stage ?? null,
+      stage: staged.from.stage,
       checkout: owner ?? null,
       mine,
-      from: staged.from ?? null,
+      from: staged.from,
       url: staged.url,
     });
   }

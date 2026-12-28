@@ -8,8 +8,9 @@ import type { Browser, Page } from 'playwright-core';
 import { launchChromium } from '../../../lib/chromium.ts';
 import { AppSound, captionOf, gainOf, overlaps, piecesOf, sentenceBounds, sentenceStarts, type SoundEvent, sounding } from './app-sound.ts';
 import { runsOf } from './assemble.ts';
-import { type Pcm, readWav, writeWav } from './owner-voice.ts';
+import { readWav, writeWav } from './owner-voice.ts';
 import { cuesOf, narrationCues, trackVtt } from './subtitles.ts';
+import type { Pcm } from './wav.ts';
 
 /** Tones one after the other: `[seconds, hertz]`, 0 Hz for silence. */
 function tones(parts: [number, number][], rate = 24000): Pcm {

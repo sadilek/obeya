@@ -434,7 +434,7 @@ export class Board {
     const items = this.itemsCache;
     const k = items ? items.findIndex((i) => i.id === cardId) : -1;
     const i = items?.[k];
-    if (i && (i.changedAt ?? '') < at) items![k] = { ...i, changedAt: at };
+    if (i && (i.changedAt ?? '') < at) items[k] = { ...i, changedAt: at };
   }
 
   /** Takes a line out of the card's log: a comment the owner deleted before anyone read it. */
@@ -932,7 +932,7 @@ export class Board {
     if (had && had.canvas_id === this.canvas.id) {
       const was = fromJson(had.entry);
       // what the owner made of it before it went stays theirs
-      const { superseded: _, revising: __, acceptAfterRevision: ___, ...proposal } = fromJson(had.proposal) ?? ({ questions: [] } as Proposal);
+      const { superseded: _, revising: __, acceptAfterRevision: ___, ...proposal } = fromJson(had.proposal) ?? { questions: [] };
       const own = was?.own && had.state === 'proposal' ? { title: had.title, body: had.body, proposal: toJson<Proposal>(proposal), entry: toJson<StoredEntry>({ ...p.entry, own: true }) } : {};
       this.store.update(had.id, { ...fields, ...own, deleted_at: null });
       this.changed();
@@ -2424,7 +2424,7 @@ export class Board {
     const { under: _, picked: __, ...loose } = entry ?? ({} as StoredEntry);
     this.store.update(id, {
       ...fields,
-      ...(moved || reworded ? { entry: toJson<StoredEntry>({ ...(moved ? loose : entry!), ...(reworded ? { own: true as const } : {}) }) } : {}),
+      ...(moved || reworded ? { entry: toJson<StoredEntry>({ ...(moved ? loose : entry), ...(reworded ? { own: true as const } : {}) }) } : {}),
       // a repository of the canvas picked instead of a new one: the owner's pick, which the idea's agent leaves
       // a branch taken is the old repository's
       ...(repo !== undefined ? { repo: this.repoColumn(repo), ...(row.repo !== this.repoColumn(repo) ? { adopted: null } : {}) } : {}),
@@ -2823,10 +2823,10 @@ export type Retracted =
   /** No proposal of the agent's has that title: those it has. */
   | { kind: 'unknown'; mine: { title: string; state: CardState; gone: boolean }[] };
 
-/** A proposal as an agent made it: whether it is an idea, why, and at most five questions. */
 /** The proposal of an issue whose words are changed here: the forge's no longer overwrite them. */
-const ownWordsNow = (row: CardRow): Pick<RowUpdate, 'entry'> => (row.entry ? { entry: toJson<StoredEntry>({ ...fromJson(row.entry)!, own: true }) } : {});
+const ownWordsNow = (row: CardRow): Pick<RowUpdate, 'entry'> => (row.entry ? { entry: toJson<StoredEntry>({ ...fromJson(row.entry), own: true }) } : {});
 
+/** A proposal as an agent made it: whether it is an idea, why, and at most five questions. */
 const proposalOf = (p: { reason?: string; idea?: boolean; questions?: Question[]; startAt?: string }): Proposal => ({
   ...(p.idea ? { idea: true } : {}),
   ...(p.reason?.trim() ? { reason: p.reason.trim().slice(0, NOTE_MAX) } : {}),

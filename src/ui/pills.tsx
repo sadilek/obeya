@@ -256,7 +256,7 @@ export function OldBunPill({ version }: { version: string }) {
  * and what to do about it. While every clone is taken and a card waits for one, a faint "⋯" beside
  * a card opens what gives its clone to the one waiting longest (`onTake`); during the undo window
  * the row offers "Undo" (`onKeep`). A clone blocked by uncommitted changes names the card they come
- * from and offers "Save "Commit to a new branch and free the clone" (`onLeftovers`).
+ * from and offers "Commit to a new branch and free the clone" (`onLeftovers`).
  */
 export function WorkspacesPill({ pools, canvas, canvases, items, onOpen, onElsewhere, onTake, onKeep, onLeftovers }: {
   pools: ClonePool[];
@@ -468,7 +468,7 @@ function WorkspaceRows({ host, items, canvases, onOpen, onElsewhere, onTake, onK
 /**
  * Why each of a machine's blocked clones goes to no card, and what the owner can do: a line per
  * clone, one for all of an unreachable machine's. One blocked by uncommitted changes names the card
- * whose branch it is on (a link, as in the rows) and whether its work has landed, and offers "Save
+ * whose branch it is on (a link, as in the rows) and whether its work has landed, and offers
  * "Commit to a new branch and free the clone" (`onLeftovers`).
  */
 function BlockedClones({ host, items, canvases, onOpen, onElsewhere, onLeftovers }: {

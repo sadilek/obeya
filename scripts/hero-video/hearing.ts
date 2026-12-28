@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { readWav, writeWav } from '../../plugin/skills/demo/lib/owner-voice.ts';
 import { demoDirectory } from '../../plugin/skills/demo/lib/settings.ts';
+import type { Pcm } from '../../plugin/skills/demo/lib/wav.ts';
 
 const AT_ONCE = 5;
 const MINUTES = 10;
@@ -38,44 +40,8 @@ export interface Fault {
   severity: 'clear' | 'slight';
 }
 
-export interface Wav {
-  rate: number;
-  samples: Int16Array;
-}
-
-/** A mono 16-bit WAV, as the narration's clips are. */
-export function readWav(file: string): Wav {
-  const b = fs.readFileSync(file);
-  let rate = 0;
-  for (let at = 12; at + 8 <= b.length; ) {
-    const size = b.readUInt32LE(at + 4);
-    if (b.toString('latin1', at, at + 4) === 'fmt ') rate = b.readUInt32LE(at + 12);
-    if (b.toString('latin1', at, at + 4) === 'data') return { rate, samples: new Int16Array(new Uint8Array(b.subarray(at + 8, at + 8 + size)).buffer) };
-    at += 8 + size + (size % 2);
-  }
-  throw new Error(`no sound in ${file}`);
-}
-
-export function writeWav(file: string, { rate, samples }: Wav) {
-  const head = Buffer.alloc(44);
-  const bytes = samples.length * 2;
-  head.write('RIFF', 0);
-  head.writeUInt32LE(36 + bytes, 4);
-  head.write('WAVEfmt ', 8);
-  head.writeUInt32LE(16, 16);
-  head.writeUInt16LE(1, 20);
-  head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(rate, 24);
-  head.writeUInt32LE(rate * 2, 28);
-  head.writeUInt16LE(2, 32);
-  head.writeUInt16LE(16, 34);
-  head.write('data', 36);
-  head.writeUInt32LE(bytes, 40);
-  fs.writeFileSync(file, Buffer.concat([head, Buffer.from(samples.buffer, samples.byteOffset, bytes)]));
-}
-
 /** Where each sentence starts and ends, in samples: what lies between the silences. */
-export function spoken({ rate, samples }: Wav): { from: number; to: number }[] {
+export function spoken({ rate, samples }: Pcm): { from: number; to: number }[] {
   const found: { from: number; to: number }[] = [];
   let from = -1;
   let last = -1;
@@ -169,11 +135,11 @@ class Listener {
     };
     this.child.on('error', (error) => ended(`codex did not start: ${error.message}`));
     this.child.on('exit', (code) => ended(`codex ended (${code})`));
-    createInterface({ input: this.child.stdout! }).on('line', (line) => this.take(JSON.parse(line)));
+    createInterface({ input: this.child.stdout }).on('line', (line) => this.take(JSON.parse(line)));
   }
 
   private send(message: object) {
-    this.child.stdin!.write(`${JSON.stringify(message)}\n`);
+    this.child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
   private request(method: string, params: object): Promise<any> {

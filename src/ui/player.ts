@@ -1,6 +1,8 @@
 // What Obeya says in the conversation mode, sentence after sentence: it stops in the middle of a word
 // when the owner speaks, and goes on from there, or drops the rest.
 
+import { pcmOf, samplesOf } from '../../plugin/skills/demo/lib/wav.ts';
+
 export interface Clip {
   /** The turn it belongs to; 0 for what stands in none (the greeting, "One moment."). */
   turn: number;
@@ -25,29 +27,8 @@ const TAIL_MS = 800;
  * through Web Audio's asynchronous `decodeAudioData`; null for any other format.
  */
 export function decodePcmWav(bytes: Uint8Array): { samples: Float32Array; rate: number } | null {
-  if (bytes.length < 44) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (at: number) => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
-  let rate = 0;
-  let at = 12;
-  while (at + 8 <= bytes.length) {
-    const id = tag(at);
-    const size = view.getUint32(at + 4, true);
-    const body = at + 8;
-    if (body > bytes.length) break;
-    if (id === 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
-      if (view.getUint16(body, true) !== 1 || view.getUint16(body + 2, true) !== 1 || view.getUint16(body + 14, true) !== 16) return null;
-      rate = view.getUint32(body + 4, true);
-    } else if (id === 'data' && rate > 0) {
-      const n = Math.floor(Math.min(size, bytes.length - body) / 2);
-      const samples = new Float32Array(n);
-      for (let i = 0; i < n; i++) samples[i] = view.getInt16(body + i * 2, true) / 32768;
-      return { samples, rate };
-    }
-    at = body + size + (size % 2);
-  }
-  return null;
+  const pcm = pcmOf(bytes);
+  return pcm && { samples: Float32Array.from(samplesOf(pcm.data), (s) => s / 32768), rate: pcm.rate };
 }
 
 export class Player {

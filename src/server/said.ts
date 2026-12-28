@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pcmOf } from '../../plugin/skills/demo/lib/wav.ts';
 import { parsePlace } from '../core/layout';
 import { holdsNotes } from '../core/queue';
 import type { Item } from '../core/types';
@@ -48,26 +49,8 @@ export function focusOf(req: Request, c?: CanvasRuntime): Focus {
  * Lets the local sidecar transcribe conversation utterances without a temp file or ffmpeg.
  */
 export function pcm16Mono16k(bytes: Uint8Array): Uint8Array | null {
-  if (bytes.length < 44) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (at: number) => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
-  let fmt = false;
-  let at = 12;
-  while (at + 8 <= bytes.length) {
-    const id = tag(at);
-    const size = view.getUint32(at + 4, true);
-    const body = at + 8;
-    if (body > bytes.length) break;
-    if (id === 'fmt ' && size >= 16 && body + 16 <= bytes.length) {
-      if (view.getUint16(body, true) !== 1 || view.getUint16(body + 2, true) !== 1 || view.getUint32(body + 4, true) !== 16_000 || view.getUint16(body + 14, true) !== 16) return null;
-      fmt = true;
-    } else if (id === 'data' && fmt) {
-      return bytes.subarray(body, Math.min(bytes.length, body + size));
-    }
-    at = body + size + (size % 2);
-  }
-  return null;
+  const pcm = pcmOf(bytes);
+  return pcm?.rate === 16_000 ? pcm.data : null;
 }
 
 /** What the owner said in a recording on canvas `c` (`hear`), with the canvas's card titles to recognise. */

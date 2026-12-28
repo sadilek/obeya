@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { program, removeDir } from '../../../../src/server/testing';
+import { wavBytes } from '../../demo/lib/wav.ts';
 import { connect } from './browser.ts';
 
 // Real browsers, run with plain Node as the skill's commands are; each start takes about a second.
@@ -72,22 +73,8 @@ function browserProcess(holder: number): { pid: number; command: string } {
 
 /** A mono 16-bit WAV of a 440 Hz tone. */
 function tone(file: string, seconds = 1, rate = 48_000) {
-  const samples = seconds * rate;
-  const buf = Buffer.alloc(44 + samples * 2);
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + samples * 2, 4);
-  buf.write('WAVEfmt ', 8);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(rate, 24);
-  buf.writeUInt32LE(rate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 16_000), 44 + i * 2);
-  writeFileSync(file, buf);
+  const samples = Int16Array.from({ length: seconds * rate }, (_, i) => Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 16_000));
+  writeFileSync(file, wavBytes({ rate, samples }));
 }
 
 /** Runs `use` with a server on 127.0.0.1 that answers every path with the HTML `page` gives for it. */

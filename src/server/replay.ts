@@ -115,7 +115,7 @@ export function recordingRuntime(inner: AgentRuntime, dir: string, home: string)
       const write = (x: SessionStart | Entry) => appendFileSync(file, `${JSON.stringify(x)}\n`);
       let seq = 0;
       type Happened = Entry extends infer E ? (E extends Entry ? Omit<E, 'seq' | 'at'> : never) : never;
-      const line = (x: Happened, n = seq++, at = Date.now()) => write({ ...x, seq: n, at } as Entry);
+      const line = (x: Happened, n = seq++, at = Date.now()) => write({ ...x, seq: n, at });
       write({ type: 'start', at: Date.now(), ...(spec.role ? { role: spec.role } : {}), cwd: spec.cwd, system: spec.system, tools: printOf(spec.tools), ...(firstMessage !== undefined ? { first: firstMessage } : {}), images: images?.length ?? 0, wordsApart: true });
       const worker = spec.role === 'worker';
       if (worker && !heads.has(spec.cwd)) heads.set(spec.cwd, headOf(spec.cwd));
@@ -309,7 +309,6 @@ interface Recorded {
   entries: Entry[];
 }
 
-/** Reads the recording in `dir`. */
 export function readRecording(dir: string): { meta: Meta; sessions: Recorded[]; cuts: { from: number; to: number }[] | undefined } {
   if (!existsSync(join(dir, 'meta.json'))) throw new Error(`${dir} holds no recording (no meta.json)`);
   const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as Meta;

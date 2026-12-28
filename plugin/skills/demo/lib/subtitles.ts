@@ -213,7 +213,6 @@ export function cuesOf(vtt: string): Cue[] {
 /** The cues of a captions file that the narration has, without those of what is said in the app. */
 export const narrationCues = (vtt: string): Cue[] => cuesOf(vtt).filter((c) => !c.id || !APP_CUE.test(c.id));
 
-/** The file of a track's captions. */
 export const trackFile = (language: string) => `captions.${language}.vtt`;
 
 /** The language of a track's captions file (`trackFile`); undefined for any other file. */

@@ -202,7 +202,7 @@ const SAYS = {
   question: (question: string) => ({ tool: 'ask', args: { question } }),
   review: (summary: string) => ({ tool: 'ready_for_review', args: { summary } }),
   to_obeya: (request: string) => ({ tool: 'to_obeya', args: { request } }),
-  tool: (json: string) => ({ args: {}, ...(JSON.parse(json) as { tool: string; args?: Record<string, unknown> }) }) as { tool: string; args: Record<string, unknown> },
+  tool: (json: string) => ({ args: {}, ...(JSON.parse(json) as { tool: string; args?: Record<string, unknown> }) }),
   end: () => ({ end: true as const }),
   limit: (minutes: string) => ({ limit: Number(minutes) }),
   background: (description: string) => ({ background: description }),
@@ -225,7 +225,7 @@ if (options.list) {
   const text = said.join(' ');
   const act = SAYS[kind as keyof typeof SAYS];
   if (!key || !act || (!text.trim() && kind !== 'end')) fail(`usage: bun scripts/scratch-obeya.ts --say <port> <card key> <${Object.keys(SAYS).join('|')}> <text>`);
-  console.log(await standIn(Number(options.say), key!, act!(text)));
+  console.log(await standIn(Number(options.say), key!, act(text)));
 } else if (options.artifact) {
   const port = Number(options.artifact);
   const [key, from, ...summary] = words;

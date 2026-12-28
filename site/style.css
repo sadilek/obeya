@@ -95,7 +95,7 @@ section { max-width: var(--wide); margin: 0 auto; padding: 0 24px; }
 
 /* ---------- cards, as on Obeya's canvas: index cards with the state as a rule across the top ---------- */
 .s-idea { --c: var(--pink); } .s-working { --c: var(--blue); } .s-waiting { --c: var(--amber); }
-.s-approved { --c: var(--green); } .s-planned { --c: var(--grey); } .s-proposal { --c: var(--purple); }
+.s-approved { --c: var(--green); } .s-proposal { --c: var(--purple); }
 .card { position: relative; background: var(--card); border-radius: 2px; box-shadow: var(--shadow); padding: 15px 16px 40px; min-height: 128px;
   background-image: linear-gradient(var(--c), var(--c)); background-size: 100% 4px; background-repeat: no-repeat; }
 .s-idea.card { background-color: color-mix(in srgb, var(--pink) 9%, var(--card)); }

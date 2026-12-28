@@ -427,9 +427,7 @@ const ownerSays = (e: CardEvent) => toAgent(e) || (e.kind === 'say' && e.author 
  * it names); asked again later, it points there; with the owner's words after it, they settled it
  * once the agent replied without asking it again (while the agent still works on that reply, it may
  * yet, so nothing shows); without, it was left open when the card went on (built, taken on, parked,
- * archived). Until 2026-10-21 only a
- * worker's question taken back by a note showed how it ended: an idea's or a proposal's the owner's
- * words passed over stood with its options as if it waited, and one asked again stood twice alike.
+ * archived).
  */
 function ended(turn: Turn, events: CardEvent[], at: Map<CardEvent, number>, shown: Turn[], working: boolean): Pick<Turn, 'end' | 'next'> {
   const q = parseQuestion(turn.e.text);
@@ -463,8 +461,7 @@ function marked(shown: Turn[]) {
 /**
  * The options the owner's words picked for an idea's or a proposal's questions, which they name
  * (`answerText`), stand marked on each question too: the message keeps the owner's own words, and one
- * that was nothing but picks stands as no message of its own. Until 2026-10-20 an idea's questions
- * stood in its conversation only while open, and the picks in the owner's message only.
+ * that was nothing but picks stands as no message of its own.
  */
 function named(shown: Turn[]) {
   for (let i = 0; i < shown.length; i++) {
@@ -484,9 +481,8 @@ function named(shown: Turn[]) {
  * The messages of a card's conversation the owner has not seen: those it shows (`talk`, not the words
  * folded into a message's steps) after the last event they saw (`seen`, an event id), and never those
  * before their own last words, which they wrote having read them. A reply and the handover that follows
- * it in the same message (`then`), and an answer and what Obeya did with it (`took`), count once, as the one message the owner sees. Until 2026-10-17 every
- * word an agent said counted, also those between its tool calls, and a card with two handovers counted
- * 81; until 2026-10-22 such a reply and its handover counted two.
+ * it in the same message (`then`), and an answer and what Obeya did with it (`took`), count once, as
+ * the one message the owner sees.
  */
 export const unseen = (talk: Talk, events: CardEvent[], seen = -1): number => {
   const ids = new Set(unseenTurns(talk, events, seen).map((x) => x.e.id));

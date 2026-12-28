@@ -47,7 +47,7 @@ export interface Vapid {
 }
 
 export async function newVapidJwk(): Promise<JsonWebKey> {
-  const pair = (await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const pair = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   return subtle.exportKey('jwk', pair.privateKey);
 }
 
@@ -89,7 +89,7 @@ export async function encrypt(payload: Uint8Array, sub: Subscription, fixed?: { 
   const uaPublic = fromB64u(sub.keys.p256dh);
   const auth = fromB64u(sub.keys.auth);
   const salt = fixed?.salt ?? crypto.getRandomValues(new Uint8Array(16));
-  const keys = fixed?.keys ?? ((await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair);
+  const keys = fixed?.keys ?? (await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']));
   const asPublic = new Uint8Array(await subtle.exportKey('raw', keys.publicKey));
   const ua = await subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const shared = await subtle.deriveBits({ name: 'ECDH', public: ua }, keys.privateKey, 256);

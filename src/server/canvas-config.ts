@@ -289,7 +289,6 @@ export function resolveCanvas(
   };
 }
 
-/** What `resolveCanvas` resolved. */
 export type Resolved = ReturnType<typeof resolveCanvas>;
 
 /** The settings the owner set for a repository on this machine (`CanvasDeps.settings`, else its entry's), read whenever they are used. */

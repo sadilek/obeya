@@ -21,7 +21,7 @@ export function pageTags(layers: (PageTags | undefined)[]): PageTags {
 
 /** The vocabulary's dimensions the tags have none chosen for, or hold a value it no longer has in. */
 export function untagged(tags: PageTags, vocabulary: PageTags | undefined): string[] {
-  return dimensions(vocabulary).flatMap(([d, values]) => (!tags[d] || tags[d]!.some((v) => !values.includes(v)) ? [d] : []));
+  return dimensions(vocabulary).flatMap(([d, values]) => (!tags[d] || tags[d].some((v) => !values.includes(v)) ? [d] : []));
 }
 
 /** What a page shows of its tags: each dimension of the vocabulary with the values it has, in the vocabulary's order; none where it has none. */

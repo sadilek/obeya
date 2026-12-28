@@ -470,7 +470,7 @@ with the draft and "Shop deleted.".
 While an agent of the canvas is at work, starting (its workspace being made ready), in a turn,
 landing or being approved, or git is at work in a card's workspace (freeing it, taking it for another card), or an idea's or a Question card's agent replying, the panel has no Delete:
 it names those cards as links (with their status lines), and a question being looked up in Obeya's
-sheet with "Obeya is looking this up", and says to stop them or wait, with "Pause its 2 running
+sheet with "Obeya is on it now", and says to stop them or wait, with "Pause its 2 running
 agents" for the cards, the canvas's pause (see Pausing a canvas's agents in Communication; a look-up
 is waited for); it shows Delete once they are done. Cards waiting for the owner, in a pull request, queued, paused or snoozed
 hold nothing: they go with the canvas. The delete is a request of its own and the server decides,

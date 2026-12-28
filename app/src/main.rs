@@ -103,13 +103,6 @@ pub(crate) struct Obeya {
 }
 
 impl Obeya {
-  fn url(&self) -> Option<String> {
-    match self.port.load(Ordering::SeqCst) {
-      0 => None,
-      port => Some(format!("http://127.0.0.1:{port}/")),
-    }
-  }
-
   /// Whether `url` is the canvas or the page the shell shows until it answers.
   fn ours(&self, url: &Url) -> bool {
     let port = self.port.load(Ordering::SeqCst);
@@ -515,13 +508,17 @@ fn watch(app: &AppHandle, obeya: &Obeya, home: &Path) -> bool {
 
 /// Shows the canvas once it answers, signed in, and tells it to stop when the owner quit meanwhile.
 fn navigate(app: &AppHandle, obeya: &Obeya) {
-  let (Some(_), Some(w)) = (obeya.url(), main_window(app)) else { return };
+  let port = obeya.port.load(Ordering::SeqCst);
+  if port == 0 {
+    return;
+  }
+  let Some(w) = main_window(app) else { return };
   let next = obeya.first.lock().unwrap().take().unwrap_or_else(|| "/".into());
-  if let Ok(url) = Url::parse(&login_link(obeya.port.load(Ordering::SeqCst), &next, false)) {
+  if let Ok(url) = Url::parse(&login_link(port, &next, false)) {
     let _ = w.navigate(url);
   }
   if obeya.stopping.load(Ordering::SeqCst) {
-    stop(obeya.port.load(Ordering::SeqCst));
+    stop(port);
   }
 }
 

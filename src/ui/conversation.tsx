@@ -985,10 +985,6 @@ const useEarlier = () => useContext(Log).earlier;
 /** Whether a page of the log, `LOG_PAGE` long, may have more before it. */
 const full = (page: CardEvent[]) => page.length >= LOG_PAGE;
 
-/**
- * A card's log, live; null while the history loads. It loads its latest page first, earlier ones on
- * `earlier`, and the latest anew once the connection is back: what was pushed meanwhile never came.
- */
 /** Two runs of a log as one, by id, a line in both as `b` has it. */
 const merged = (a: CardEvent[], b: CardEvent[]) => {
   const byId = new Map(a.map((e) => [e.id, e]));
@@ -996,6 +992,10 @@ const merged = (a: CardEvent[], b: CardEvent[]) => {
   return [...byId.values()].sort((x, y) => x.id - y.id);
 };
 
+/**
+ * A card's log, live; null while the history loads. It loads its latest page first, earlier ones on
+ * `earlier`, and the latest anew once the connection is back: what was pushed meanwhile never came.
+ */
 function useEvents(cardId: string | undefined): LoadedLog {
   // the lines loaded, and whether the log goes back further than them
   const [log, setLog] = useState<{ events: CardEvent[] | null; more: boolean }>({ events: null, more: false });

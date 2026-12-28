@@ -50,12 +50,9 @@ export function reviewOf(s: PrStatus, skip: string[] = [], self = s.author): PrR
 }
 
 /**
- * What the pull request waits for before it can be merged, in the order it is in the way: what the
- * forge sees (a conflict, a branch behind its base, a draft, branch protection, mergeability not
- * worked out yet), checks failed or running, review threads open, a reviewer who has not seen the
- * PR's own latest changes, and whoever was asked for another look not having answered since the
- * author last asked (a review bot answers a re-review by rewriting its summary, often without a new
- * comment). Comments by `skip` do not count as an answer. Nothing for a PR no longer open.
+ * What the pull request waits for before it can be merged (`PrWait`), in the order it is in the way.
+ * A review bot answers a request for another look by rewriting its summary, often without a new
+ * comment; comments by `skip` do not count as an answer. Nothing for a PR no longer open.
  */
 export function waitsOf(s: PrStatus, skip: string[] = []): PrWait[] {
   if (s.state !== 'OPEN') return [];

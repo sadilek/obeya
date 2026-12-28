@@ -219,7 +219,6 @@ export function codexManager(real: string): string[] | null {
   return null;
 }
 
-/** A command as a shell shows it, its program quoted when its path has spaces. */
 /**
  * Gemini's login on a host: a script in Obeya's directory there (`HOST_DIR`, a path from the home,
  * where ssh starts), written before a terminal here runs it, so the command the terminal's shell
@@ -257,7 +256,7 @@ export function openWithSystem(path: string, file = false, show = false): Promis
       : process.platform === 'win32'
         ? ['explorer.exe', ...(reveal ? [`/select,${path}`] : [path])]
         : ['xdg-open', reveal ? dirname(path) : path];
-  return detached(cmd!, args);
+  return detached(cmd, args);
 }
 
 /** Opens a terminal that runs `argv`; false where Obeya finds none to open (Linux without one it knows). */

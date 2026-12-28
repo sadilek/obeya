@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { realPath } from './path';
 import { isAbsolute, join } from 'node:path';
 import { type CardFile, normalPath, proseOnly } from '../core/files';
-import { type AdoptedPr, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Overlap, type Question, type RepoRef, type Snooze, type Superseded, type PageTags, draftsOnly } from '../core/types';
+import { type AdoptedPr, type Demo, type DemoKind, type DemoPage, type HeldChanges, type Overlap, type Question, type RepoRef, type Snooze, type Superseded, draftsOnly } from '../core/types';
 import { answering, formatQuestion, laterTime, started } from '../core/card';
 import type { CardLanding } from '../core/config';
 import { type Board, type Retracted, titleKey } from './board';
@@ -76,7 +76,7 @@ function followsOf(d: GivenDemo, row: CardRow): Pick<StoredDemo, 'follows'> {
  */
 function pageOf(d: GivenDemo, shares: boolean, vocabulary: [string, string[]][], refused: { not: string; again: string }): DemoPage | undefined | string {
   const { not, again } = refused;
-  const tags = vocabulary.length && d.page?.tags && typeof d.page.tags === 'object' ? (d.page.tags as PageTags) : undefined;
+  const tags = vocabulary.length && d.page?.tags && typeof d.page.tags === 'object' ? d.page.tags : undefined;
   const page = d.page && d.page.title.trim() && d.page.text.trim() ? { title: clip(d.page.title.trim(), 200), text: clip(d.page.text.trim(), 2000), ...(tags ? { tags: tagsOf(tags, Object.fromEntries(vocabulary)) } : {}) } : undefined;
   if (shares && !page) return `${not}: a demo here needs its page (title and text) for colleagues, in case the owner shares it. ${again[0]!.toUpperCase()}${again.slice(1)} with demo.page.`;
   if (vocabulary.length) {
@@ -132,14 +132,14 @@ interface HandedOver {
 /** How many files a worker may name as its result at a handover. */
 const MAX_RESULT_FILES = 12;
 
+/** A pull request reported again, opened again after it was closed: watched again. */
+const reopened = ({ closed: _, ...pr }: PrState): PrState => pr;
+
 /**
  * Work that landed on the main branch (directly, or through its merged pull request in its own
  * repository) and whose worker is still at it after the landing: a pull request in another
  * repository that the work also needed is followed from then on (`PrState.onMain`).
  */
-/** A pull request reported again, opened again after it was closed: watched again. */
-const reopened = ({ closed: _, ...pr }: PrState): PrState => pr;
-
 function landedOnMain(row: CardRow): boolean {
   const l = fromJson(row.landed);
   const s = fromJson(row.shipped);

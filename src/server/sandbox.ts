@@ -262,7 +262,6 @@ const WHICH = [
   'true',
 ].join('\n');
 
-/** A host's sandbox. */
 class HostSandbox implements Sandbox {
   /** Which it has, as `WHICH` says; once found, the host counts as having it. */
   private which = '';
@@ -293,7 +292,6 @@ class HostSandbox implements Sandbox {
   }
 }
 
-/** Each host's sandbox. */
 const hostSandboxes = new WeakMap<SshHost, HostSandbox>();
 
 /** The sandbox of a host: what it starts is a command line for that machine. Fails where the host does not answer. */

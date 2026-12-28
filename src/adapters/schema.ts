@@ -84,9 +84,9 @@ const KNOWN: Record<string, string[]> = {
  */
 export function checkShared(made: Record<string, unknown>): { settings: SharedSettings; problems: string[] } {
   const { settings: current, gone } = withoutGone(made);
-  const { kept, problems } = checkFields(sharedShape, current, KNOWN);
+  const { kept, problems } = checkFields(current);
   // the main branch says where the file is read from, so it is set on each machine
-  return { settings: kept as SharedSettings, problems: [...gone, ...problems.map((p) => (p.startsWith('branch: ') ? 'branch: the main branch is set on each machine (or detected), not in the repository' : p))] };
+  return { settings: kept, problems: [...gone, ...problems.map((p) => (p.startsWith('branch: ') ? 'branch: the main branch is set on each machine (or detected), not in the repository' : p))] };
 }
 
 /**
@@ -101,9 +101,9 @@ export function withoutGone(made: Record<string, unknown>): { settings: Record<s
   return { settings: { ...made, demo: { ...demo, site } }, gone: ['demo.site.language: no longer read; demo.language names the language of the demos and of the overview'] };
 }
 
-/** `made` without the top-level fields `shape` refuses, and a line for each problem; `known` names the fields of each object, for a guess at a misspelt one. */
-function checkFields(shape: z.ZodType, made: Record<string, unknown>, known: Record<string, string[]>): { kept: Record<string, unknown>; problems: string[] } {
-  const parsed = shape.safeParse(made);
+/** `made` without the top-level fields `sharedShape` refuses, and a line for each problem. */
+function checkFields(made: Record<string, unknown>): { kept: Record<string, unknown>; problems: string[] } {
+  const parsed = sharedShape.safeParse(made);
   if (parsed.success) return { kept: made, problems: [] };
   const kept: Record<string, unknown> = { ...made };
   const problems: string[] = [];
@@ -111,7 +111,7 @@ function checkFields(shape: z.ZodType, made: Record<string, unknown>, known: Rec
     const at = issue.path.join('.');
     if (issue.code === 'unrecognized_keys') {
       for (const key of issue.keys) {
-        const guess = closest(key, known[at] ?? []);
+        const guess = closest(key, KNOWN[at] ?? []);
         problems.push(`${at ? `${at}.` : ''}${key}: no such field${guess ? ` (did you mean ${guess}?)` : ''}`);
         // a field misspelt inside one takes the whole top-level field along, as a wrong type does below
         delete kept[at ? String(issue.path[0]) : key];

@@ -40,7 +40,7 @@ on:
     tags: ['v*', '!v*-try']
     # what leaves the running code as it is (as INERT in src/core/inert.ts); path filters
     # do not apply to tags
-    paths-ignore: ['docs/**', 'design/**', 'site/**', '**/*.md', '.github/workflows/pages.yml']
+    paths-ignore: ['docs/**', 'site/**', '**/*.md', '.github/workflows/pages.yml']
   workflow_dispatch:
     inputs:
       sign:

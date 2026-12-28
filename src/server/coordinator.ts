@@ -629,7 +629,7 @@ export class Coordinator {
     if (this.o.board.item(batch[0]!.id)?.repoDown) return this.unplanned(key).forEach((w) => this.repoGone(w));
     // the turn's order becomes the queue's: a card waits only for what comes before it, so none
     // wait for each other
-    const times = batch.map((w) => w.queue!.since!);
+    const times = batch.map((w) => w.queue!.since);
     const before = new Set([...active, ...ahead].map((i) => i.id));
     const names = new Map([...active, ...ahead, ...batch].map((i) => [i.id, i.parent && i.label && (!project || i.parent === key) ? `${i.label} ${this.o.board.t.quote(i.title)}` : this.o.board.t.quote(i.title)]));
     let started = 0;
@@ -753,7 +753,7 @@ export class Coordinator {
       if ('workspace' in w.queue!) {
         // the slots the paused agents freed are not for it: it waits for them to resume
         if (paused) {
-          this.setQueue(w.id, { paused: true, ...(begun && { begun }) }, w.queue!.since);
+          this.setQueue(w.id, { paused: true, ...(begun && { begun }) }, w.queue.since);
           this.o.board.log(w.id, 'state', 'obeya', this.o.board.t.coordinator.canvasPaused);
           continue;
         }
@@ -765,7 +765,7 @@ export class Coordinator {
           else full.add(w.repo);
           continue;
         }
-        this.startNow(w.id, w.queue!.workspace === 'slots' ? this.o.board.t.coordinator.slotFree : this.o.board.t.coordinator.workspaceFree, begun);
+        this.startNow(w.id, w.queue.workspace === 'slots' ? this.o.board.t.coordinator.slotFree : this.o.board.t.coordinator.workspaceFree, begun);
         if (this.o.board.item(w.id)?.queue) {
           if (bound) again = true;
           else full.add(w.repo);

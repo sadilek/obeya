@@ -1,7 +1,7 @@
 // Checks that the local demo voices Obeya installs on request work on this machine: each is
 // installed as the settings' "Install" does, into a scratch home and a scratch Hugging Face cache
 // (so everything is downloaded afresh), and then speaks the settings' sample sentence through
-// `tts.py --sample`, as the settings' sample does. A clip counts when it is a 16-bit WAV of a few
+// `tts.py --sample`, as the settings' sample does. A clip counts when it is a mono 16-bit WAV of a few
 // seconds that is not silence. Runs on macOS, Linux and Windows; needs uv and ffmpeg.
 //
 //   bun scripts/check-voice.ts [<voice>:<language> …] [--copy] [--keep]
@@ -14,9 +14,10 @@
 // German voice, without other arguments. Prints one line per check; exits 1 when one failed. --keep leaves
 // the scratch directory.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readWav } from '../plugin/skills/demo/lib/owner-voice.ts';
 import type { DemoSettings } from '../plugin/skills/demo/lib/settings.ts';
 import { installState, installVoice, sample } from '../plugin/skills/demo/lib/voices.ts';
 import type { Language } from '../src/core/locale';
@@ -29,7 +30,7 @@ import { script } from './common';
 
 const { values: options, positionals: wanted } = script('check-voice').args({ copy: { type: 'boolean' }, keep: { type: 'boolean' } });
 const all = (wanted.length ? wanted : options.copy ? ['hear', 'converse:de'] : ['kokoro:en', 'piper:de', 'converse:en', 'converse:de']).map((v) => v.split(':') as [string, Language]);
-const voices = all.flatMap(([voice, language]) => (voice === 'converse' || (voice as string) === 'hear' ? [] : [{ voice, language } as DemoSettings]));
+const voices = all.flatMap(([voice, language]) => (voice === 'converse' || voice === 'hear' ? [] : [{ voice, language } as DemoSettings]));
 const conversing = all.flatMap(([voice, language]) => (voice === 'converse' ? [language] : []));
 
 const dir = mkdtempSync(join(tmpdir(), 'obeya-check-voice-'));
@@ -40,32 +41,11 @@ if (options.copy) process.env.HF_ENDPOINT = 'http://127.0.0.1:9';
 // the voice of the scratch home, not one a running Obeya holds
 delete process.env.OBEYA_URL;
 
-/** Seconds of sound in a 16-bit PCM WAV, and its loudness (RMS, 0 to 1). */
+/** Seconds of sound in a mono 16-bit WAV, and its loudness (RMS, 0 to 1). */
 function wavStats(file: string) {
-  const b = readFileSync(file);
-  expect(b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WAVE', 'not a WAV file');
-  let at = 12;
-  let rate = 0;
-  let channels = 0;
-  let bits = 0;
-  while (at + 8 <= b.length) {
-    const id = b.toString('ascii', at, at + 4);
-    const size = b.readUInt32LE(at + 4);
-    if (id === 'fmt ') {
-      channels = b.readUInt16LE(at + 10);
-      rate = b.readUInt32LE(at + 12);
-      bits = b.readUInt16LE(at + 22);
-    }
-    if (id === 'data') {
-      expect(bits === 16 && rate > 0, `${bits}-bit at ${rate} Hz`);
-      const samples = Math.min(size, b.length - at - 8) / 2;
-      let sum = 0;
-      for (let i = 0; i < samples; i++) sum += (b.readInt16LE(at + 8 + i * 2) / 32768) ** 2;
-      return { seconds: samples / channels / rate, rms: Math.sqrt(sum / samples), rate };
-    }
-    at += 8 + size + (size % 2);
-  }
-  throw new Error('a WAV without data');
+  const { rate, samples } = readWav(file);
+  const power = samples.reduce((sum, s) => sum + (s / 32768) ** 2, 0) / samples.length;
+  return { seconds: samples.length / rate, rms: Math.sqrt(power), rate };
 }
 
 for (const s of voices) {

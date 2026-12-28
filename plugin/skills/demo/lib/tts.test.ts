@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { NarrationHost } from '../../../../src/server/narration';
 import { serveNarration } from '../../../../src/server/server';
+import { silentWav } from '../../../../src/server/testing';
 import PINNED from '../../../lib/pinned_models.json';
 import { untagged } from './timeline';
 import { voiceSpec } from './voices';
@@ -230,11 +231,7 @@ describe('a hosted voice', () => {
 
   test('that drops the connection, also midway through a refusal, is asked again, and one that keeps dropping it ends a sample and a render with what happened, not with a traceback', async () => {
     // a second of silence, as the voice answers once it answers
-    const silence = Buffer.alloc(44 + 48000);
-    silence.write('RIFF', 0); silence.writeUInt32LE(36 + 48000, 4); silence.write('WAVEfmt ', 8);
-    silence.writeUInt32LE(16, 16); silence.writeUInt16LE(1, 20); silence.writeUInt16LE(1, 22);
-    silence.writeUInt32LE(24000, 24); silence.writeUInt32LE(48000, 28); silence.writeUInt16LE(2, 32); silence.writeUInt16LE(16, 34);
-    silence.write('data', 36); silence.writeUInt32LE(48000, 40);
+    const silence = silentWav(1, 24000);
     let drops = 0;
     let cut = 0;
     // once the whole request is in: closes the connection without an answer `drops` times, then

@@ -32,7 +32,6 @@ export class Browsers {
     private readonly port: () => number,
   ) {}
 
-  /** A session for a browser named `name`. */
   signIn(name: string): BrowserSession {
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
     const at = new Date(this.now()).toISOString();

@@ -8,6 +8,7 @@
 // with "Undo" for a misheard word.
 
 import { type AnsweredBy, brokenOff, type ConverseEvent, type ConverseSignal, type Drafted, firstClause, markupAt, ownVoice, type Route, routeOf, sentenceComplete, sentences, settledOn, type Spoken, startsOver, takesBack, yesOrNo } from '../core/converse';
+import { wavSeconds } from '../../plugin/skills/demo/lib/wav.ts';
 import { agentListens, deletable, handedOver } from '../core/card';
 import { type Language, LANGUAGE_NAMES, LANGUAGES, ownWords, spokenIn, writtenIn } from '../core/locale';
 import { MESSAGES } from '../core/messages';
@@ -1367,7 +1368,7 @@ export class Conversation implements Listener {
       t.marks.sent ??= Date.now();
       this.told = Date.now();
       this.send({ type: 'audio', turn: t.n, clip: ++this.clips, text, ...(wav ? { wav } : {}), ...(hold ? { hold: true as const } : {}), ...(t.by ? { by: t.by } : {}) });
-      return wav ? wavSeconds(wav) : 0;
+      return wav ? wavSeconds(Buffer.from(wav, 'base64')) : 0;
     });
     this.speaking = said;
     return said;
@@ -1939,12 +1940,6 @@ function stir(d: { wake?: () => void }) {
   const wake = d.wake;
   d.wake = undefined;
   wake?.();
-}
-
-/** How long a WAV (base64) plays. */
-function wavSeconds(b64: string): number {
-  const wav = Buffer.from(b64, 'base64');
-  return wav.length > 44 ? (wav.length - 44) / wav.readUInt32LE(28) : 0;
 }
 
 /** The one conversation that runs: the owner has one voice, so a second window takes it over. */

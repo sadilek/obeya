@@ -90,10 +90,6 @@ function mayExist(path: string): boolean {
   }
 }
 
-/**
- * Whether a workspace's directory exists, here or on its host (where an unreachable host counts as
- * no); without blocking the server, since for a workspace on another machine it asks over SSH.
- */
 /** Where git keeps the worktree at `ws` on its list (`.git/worktrees/<name>` of its repository), as the worktree's `.git` file names it; null for a folder that is no worktree. */
 async function worktreeAdmin(ws: string): Promise<string | null> {
   const text = await readFile(join(ws, '.git'), 'utf8').catch(() => null);
@@ -103,6 +99,10 @@ async function worktreeAdmin(ws: string): Promise<string | null> {
   return isAbsolute(dir) ? dir : resolve(await realpath(ws).catch(() => ws), dir);
 }
 
+/**
+ * Whether a workspace's directory exists, here or on its host (where an unreachable host counts as
+ * no); without blocking the server, since for a workspace on another machine it asks over SSH.
+ */
 async function existsAsync(path: string): Promise<boolean> {
   const there = remoteWorkspace(path);
   return there ? (await there.host.run(['test', '-e', there.path])).code === 0 : existsSync(path);
@@ -702,16 +702,16 @@ export const shortageOf = (code: string) => (Object.keys(SHORT_CODE) as Workspac
 const SHORT_TEXT = { none: 'no workspace registered or all are leased', dirty: 'every free workspace has uncommitted changes', slots: 'every machine with a free workspace has as many busy workers as it has slots' };
 
 /**
- * Where a repository's cards work, as the workers, the Coordinator and the canvas use it: clones or
- * worktrees of a git repository (`Workspaces`), or the folder itself where it has no git
- * (`FolderWorkspaces` in `folder.ts`, which has no branches and lands nothing).
- */
-/**
  * What `baseOnOrigin` did: pushed the main branch onto an `origin` that had none, or why that
  * failed; null where nothing was to do (no `origin`, or it has the branch).
  */
 export type BaseOnOrigin = { pushed: string } | { branch: string; problem: string } | null;
 
+/**
+ * Where a repository's cards work, as the workers, the Coordinator and the canvas use it: clones or
+ * worktrees of a git repository (`Workspaces`), or the folder itself where it has no git
+ * (`FolderWorkspaces` in `folder.ts`, which has no branches and lands nothing).
+ */
 export interface CardWorkspaces {
   /** Where its cards work on this machine; on another one always in clones. */
   readonly mode: 'clones' | 'worktrees' | 'folder';
@@ -788,12 +788,11 @@ export interface LeaseOptions {
 
 /**
  * A branch of the owner's a new task may work on (`branchChoices`): the checkout's own and
- * `origin`'s, but the main branch and Obeya's; whether the checkout and `origin` have it, and whether it is
- * checked out (in the checkout or one of its worktrees), which only a card's own may be.
+ * `origin`'s, but the main branch and Obeya's; whether `origin` has it, and whether it is checked
+ * out (in the checkout or one of its worktrees), which only a card's own may be.
  */
 export interface OwnBranch {
   name: string;
-  local?: true;
   remote?: true;
   checkedOut?: true;
 }
@@ -2774,7 +2773,7 @@ export class Workspaces implements CardWorkspaces {
     const names = [...new Set([...refs.local.keys(), ...refs.remote.keys()])].filter((n) => n !== main && n !== 'HEAD' && !n.startsWith(CARD_BRANCH));
     return names
       .sort((a, b) => a.localeCompare(b))
-      .map((name) => ({ name, ...(refs.local.has(name) ? { local: true as const } : {}), ...(refs.remote.has(name) ? { remote: true as const } : {}), ...(out.includes(name) ? { checkedOut: true as const } : {}) }));
+      .map((name) => ({ name, ...(refs.remote.has(name) ? { remote: true as const } : {}), ...(out.includes(name) ? { checkedOut: true as const } : {}) }));
   }
 
   /**

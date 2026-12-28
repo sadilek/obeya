@@ -105,7 +105,7 @@ export const sdkRuntime: AgentRuntime = {
       // the agent needs these from the first step, not behind a tool search
       alwaysLoad: true,
       tools: spec.tools.map((t) =>
-        tool(t.name, t.description, t.schema, async (args) => ({ content: [{ type: 'text' as const, text: await t.run(args as Record<string, unknown>) }] })),
+        tool(t.name, t.description, t.schema, async (args) => ({ content: [{ type: 'text' as const, text: await t.run(args) }] })),
       ),
     });
     const ownTools = spec.tools.map((t) => `mcp__obeya__${t.name}`);

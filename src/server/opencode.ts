@@ -412,7 +412,7 @@ function serveHere(argv: string[], env: Env): Serve {
   return async (password) => {
     // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
     const p: ChildProcess = startProcess(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
-    return { process: p as ServerProcess, end: () => endTree(p), reach: async (url) => url };
+    return { process: p, end: () => endTree(p), reach: async (url) => url };
   };
 }
 
@@ -590,7 +590,7 @@ export function providersOf(texts: (string | null)[]): Record<string, unknown> {
       for (const k of PROVIDER_KEYS) {
         const v = config[k];
         if (!v || typeof v !== 'object') continue;
-        own[k] = Array.isArray(v) ? v : { ...((own[k] as Record<string, unknown> | undefined) ?? {}), ...(v as Record<string, unknown>) };
+        own[k] = Array.isArray(v) ? v : { ...(own[k] ?? {}), ...(v as Record<string, unknown>) };
       }
     } catch {
       // a file OpenCode could not read either

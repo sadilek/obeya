@@ -354,7 +354,6 @@ export interface HostConfig {
   slots?: number;
 }
 
-/** A canvas in Obeya's configuration. */
 export interface CanvasConfig {
   /** Names the canvas; its id follows. Without it, both are the first repository's name. */
   name?: string;
@@ -429,7 +428,6 @@ export const START_FAILED: ConfigProblemCode[] = ['canvasDown', 'repoDown', 'rep
 export const blocksSaving = (p: ConfigProblem) => !['demoSite', 'githubAccount', 'adapterGone', 'repoSettings', 'untrusted', ...START_FAILED].includes(p.code);
 
 export type ConfigProblemCode =
-  /** No canvas at all. */
   | 'noCanvas'
   | 'noRepo'
   /** A repository whose path is empty. */

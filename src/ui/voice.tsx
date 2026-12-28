@@ -481,16 +481,6 @@ export const IntoField = ({ draft }: { draft: string }) => (
   </>
 );
 
-/**
- * The microphone at the bottom, and under it where what is said goes: into the field with the
- * cursor, or to `target` with what stands in its field (`field`, the draft of the card or sidebar in
- * view, while that has its field on the page). With no `target` (the phone, where what is in view
- * fills the screen) that line is left out. Without such a field, screenshots for the next
- * recording are picked beside the microphone; dropped on it or pasted (App), they go to the field
- * when there is one. So do the paths of other files dropped on it, which show beside it by their
- * names while they wait there. Those for Obeya stay in view: they go into Obeya's field when it
- * opens, and back beside the microphone when it closes, the paths that still stand in its words too.
- */
 /** Conversation mode state wired onto `#mic` and `#target` on desktop (omitted on the phone). */
 export interface MicConverse {
   /** Active conversation view (null while off). */
@@ -503,6 +493,16 @@ export interface MicConverse {
   onToggle: () => void;
 }
 
+/**
+ * The microphone at the bottom, and under it where what is said goes: into the field with the
+ * cursor, or to `target` with what stands in its field (`field`, the draft of the card or sidebar in
+ * view, while that has its field on the page). With no `target` (the phone, where what is in view
+ * fills the screen) that line is left out. Without such a field, screenshots for the next
+ * recording are picked beside the microphone; dropped on it or pasted (App), they go to the field
+ * when there is one. So do the paths of other files dropped on it, which show beside it by their
+ * names while they wait there. Those for Obeya stay in view: they go into Obeya's field when it
+ * opens, and back beside the microphone when it closes, the paths that still stand in its words too.
+ */
 export function PushToTalk({
   phase,
   level,

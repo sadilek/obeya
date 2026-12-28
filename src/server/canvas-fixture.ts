@@ -92,7 +92,6 @@ async function stop(c: CanvasRuntime) {
   await Promise.all(c.repos.map((r) => r.workers.freed()));
 }
 
-/** Shuts down every canvas started so far. */
 export const stopAll = () => Promise.all([...started].map(stop));
 
 export const board = () => canvas.board;

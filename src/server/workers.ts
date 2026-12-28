@@ -55,8 +55,6 @@ export const pickedAnswer = (picks: string[], words: string) => [picks.join(', '
 /** Landed work's state once what it waited for (the restart) has happened. */
 const settled = ({ restarts: _, waits: __, ...l }: LandedState): LandedState => l;
 
-
-
 /**
  * Where a live card's landed work starts and ends, where both are known: `base..commit` is what it
  * changed. A fork's card whose work went to the original as a pull request is on the main branch
@@ -174,7 +172,7 @@ const withWords = (...said: (string | undefined)[]): { words?: string } => {
 /** Whether what waits for the worker is the owner's words, rather than news of Obeya's. */
 const isOwners = (u: Unheard) => u.said.length > 0;
 
-/** The same, where the owner approved with the answer (`answerFirst`); `approvalNote` tells a worker already at work on their words. */
+/** What goes with the owner's answer to a worker where they approved with it (`answerFirst`); `approvalNote` tells a worker already at work on their words. */
 const approvedWithAnswer = (how: 'approve' | 'direct' | 'push') =>
   `${how === 'push' ? 'With it, they had Obeya push your changes to the pull request' : how === 'direct' ? 'With it, they approved your work to go directly onto main' : 'With it, they approved your work'}: once you have taken in their answer and replied (a change it calls for goes into a new handover), and your turn is over, Obeya carries that out with your work as it stands then, without asking them again. Should you ask them something instead, it lapses, and the card waits for them. Their answer`;
 
@@ -219,7 +217,6 @@ const pauseOf = (due: DueRestart): Pause => (due.reason === 'stop' ? 'stop' : du
 const HOLD_GRACE = 10 * 60_000;
 /** Closing the card with "Approve" also ends the watching: the approval takes the comments then. */
 const RELEASE_DELAY = 1500;
-/** Whether the card's status line is the one it shows while its worker waits for a usage limit or an outage, in either language. */
 /** The model and effort the owner picked for "Continue with …" (`AgentSetting` from the page), on the harness `on` it moves to. */
 function pickedOn(pick: unknown, from: Harness): AgentSetting {
   const p = (pick && typeof pick === 'object' ? pick : {}) as Record<string, unknown>;
@@ -231,6 +228,7 @@ function pickedOn(pick: unknown, from: Harness): AgentSetting {
   return { harness: on, model: storedModel(on, p.model), effort };
 }
 
+/** Whether the card's status line is the one it shows while its worker waits for a usage limit or an outage, in either language. */
 const limitLine = (line: string | null | undefined) => !!line && LANGUAGES.some((l) => line.startsWith(MESSAGES[l].worker.limitStatus) || line.startsWith(MESSAGES[l].worker.outageStatus));
 
 /** How often Obeya asks whether a machine whose connection was lost answers again. */
@@ -358,7 +356,6 @@ export class Workers {
     });
     // and goes on at once when the limit lifts before its time (the owner reset it)
     this.unlifts = o.limits?.onLift?.((harness, host) => this.limitLifted(harness, host));
-    // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
     this.unwatch = o.board.onChange(() => {
       // a forward to a card's app ends once the card no longer offers it: cleared, parked, its workspace gone
       this.apps.unforwardGone();
@@ -508,7 +505,7 @@ export class Workers {
           undone = true;
           if (!short) this.o.board.log(cardId, 'error', 'obeya', this.o.board.t.worker.workspaceFailed(messageOf(e)));
         }, true);
-        if (short && undone) throw new BadRequest((e as WorkspaceError).code, messageOf(e));
+        if (short && undone) throw new BadRequest(e.code, messageOf(e));
       },
     );
     const waited = done.catch(() => {});
@@ -3683,7 +3680,6 @@ export class Workers {
     // the card shows what runs while the worker is in a turn
     if (live.busy) this.o.board.changed();
   }
-
 
   /**
    * The connection to the machine the card's workspace is on is gone, and the session with it (as

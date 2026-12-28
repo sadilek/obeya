@@ -79,7 +79,7 @@ test('docs whose file names git would quote (non-ASCII, a quote) change nothing 
   const start = git(repo, 'rev-parse', 'HEAD');
   commit(repo, 'docs/Übersicht.md', 'Überblick');
   // Windows allows no quote in a file name
-  const to = commit(repo, process.platform === 'win32' ? 'design/a name.txt' : 'design/a "quoted" name.txt', 'x');
+  const to = commit(repo, process.platform === 'win32' ? 'site/a name.txt' : 'site/a "quoted" name.txt', 'x');
   expect(await changesCode(repo, [start, to])).toBe(false);
   expect(await changesCode(repo, [start, commit(repo, 'src/ä.ts', 'b')])).toBe(true);
 });

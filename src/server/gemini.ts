@@ -664,7 +664,7 @@ const SHARED = ['/tmp', '~/.cache', '~/Library/Caches'];
 async function sharedDirs(home: string): Promise<string[]> {
   const dirs = SHARED.map((d) => d.replace(/^~/, home));
   const real = await Promise.all(dirs.map((d) => realpath(d).catch(() => undefined)));
-  return [...new Set(dirs.flatMap((d, i) => (real[i] ? [d, real[i]!] : [])))];
+  return [...new Set(dirs.flatMap((d, i) => (real[i] ? [d, real[i]] : [])))];
 }
 
 /** The server a session's hook posts to (`hooksFile`), answering as agy reads a hook's output: an empty answer leaves the call to agy. */
@@ -684,7 +684,7 @@ const TALKER_REFUSAL = 'You have no tools here: answer in words alone.';
 /** Obeya's tools for every Gemini session, one server for all of them. */
 const toolServer = new McpToolServer();
 
-/** The Gemini directories of the runtimes made, where their sessions' transcripts lie (`geminiTranscript`). */
+/** The Gemini directories of the runtimes made, where their sessions' transcripts lie (`geminiTranscripts`). */
 const runtimeDirs = new Set<string>();
 
 /**

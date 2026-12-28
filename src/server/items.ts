@@ -66,7 +66,7 @@ export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?:
         ...(r.built_on ? { builtOn: r.built_on, ...(r.session_id ? {} : { unstarted: true as const }) } : {}),
         ...(r.images ? { images: fromJson(r.images) } : {}),
         ...(r.retro ? { retro: r.retro } : {}),
-        ...(r.proposal ? (r.state === 'proposal' ? { proposal: fromJson(r.proposal)! } : { proposed: true as const, ...supersededOf(r) }) : {}),
+        ...(r.proposal ? (r.state === 'proposal' ? { proposal: fromJson(r.proposal) } : { proposed: true as const, ...supersededOf(r) }) : {}),
         ...overlapsOf(r),
         ...outsideOf(r),
         ...(r.entry ? { entry: entryOf(r) } : {}),

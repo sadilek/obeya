@@ -59,8 +59,8 @@ function pressure(): number | undefined {
   return level > 0 ? level : undefined;
 }
 
-/** The processes using the most of `ps`'s first column, summed by name, from `ps` output (`<value> <command>` per line). */
-export function busiest(ps: string, least: number, count = 5): { name: string; value: number }[] {
+/** The five processes using the most of `ps`'s first column, summed by name, from `ps` output (`<value> <command>` per line). */
+export function busiest(ps: string, least: number): { name: string; value: number }[] {
   const byName = new Map<string, number>();
   for (const line of ps.split('\n')) {
     const m = line.trim().match(/^([\d.]+)\s+(.+)$/);
@@ -72,7 +72,7 @@ export function busiest(ps: string, least: number, count = 5): { name: string; v
     .map(([name, value]) => ({ name, value }))
     .filter((p) => p.value >= least)
     .sort((a, b) => b.value - a.value)
-    .slice(0, count);
+    .slice(0, 5);
 }
 
 export type Load = {

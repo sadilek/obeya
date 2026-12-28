@@ -53,10 +53,10 @@ export function DemoView({
   const cardId = item.id;
   const shown = useShownDemo(item, latest);
   const { demo } = shown;
-  // start once the card has unfolded, like the mock, until it has played once; a demo kept on a finished card waits to be played.
-  // A page out of sight (a tab in the background, an agent's browser) does not start it: nobody would see it, only hear it
   // the demo the card opened to: a later handover on the open card never starts by itself
   const [opened] = useState(latest);
+  // start once the card has unfolded, like the mock, until it has played once; a demo kept on a finished card waits to be played.
+  // A page out of sight (a tab in the background, an agent's browser) does not start it: nobody would see it, only hear it
   const [autostart] = useState(() => autoplay && latest.kind !== 'html' && !document.hidden && unseen(localStorage, cardId, latest));
   // a new handover often renders into the same directory: its handover in the address makes a card left open load it afresh
   const src = (f: string) => linked(cardAt(cardId, `${shown.latest ? `/demo/${f}` : `/demos/${(demo as EarlierDemo).n}/${f}`}${demo.handover === undefined ? '' : `?v=${demo.handover}`}`));

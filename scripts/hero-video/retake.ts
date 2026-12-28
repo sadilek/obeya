@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { type Clip, clipsOf, hear, heroDirectory, readWav, spoken, told, type Wav, writeWav } from './hearing.ts';
+import { readWav, writeWav } from '../../plugin/skills/demo/lib/owner-voice.ts';
+import type { Pcm } from '../../plugin/skills/demo/lib/wav.ts';
+import { type Clip, clipsOf, hear, heroDirectory, spoken, told } from './hearing.ts';
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
@@ -70,7 +72,7 @@ if (parts.length !== heard.heard.length) stop(`${clip.id} has ${heard.heard.leng
 const { from, to } = parts[which]!;
 
 /** The clip with take `n` in the sentence's place. */
-function withTake(n: number): Wav & { length: number } {
+function withTake(n: number): Pcm & { length: number } {
   const take = readWav(takeFile(n));
   if (old.rate !== take.rate) stop(`the take has ${take.rate} Hz, the clip ${old.rate}: nothing changed`);
   const samples = new Int16Array(from + take.samples.length + old.samples.length - to);

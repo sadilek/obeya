@@ -186,7 +186,7 @@ async function lasso(d: Director, cards: Locator[]) {
   const ry = (y1 - y0) / 2 + 45;
   // from the left, clockwise round, ending a little past the start so the loop closes
   const at = (a: number) => [cx - rx * Math.cos(a), cy - ry * Math.sin(a)] as const;
-  await d.page.evaluate(([x, y]) => (window as Demo).__demo.moveTo(x!, y!), at(0));
+  await d.page.evaluate(([x, y]) => (window as Demo).__demo.moveTo(x, y), at(0));
   await d.wait(400);
   await d.page.mouse.move(...at(0));
   await d.page.keyboard.down('Shift');

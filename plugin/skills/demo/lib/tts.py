@@ -656,30 +656,24 @@ def with_pauses(voice: Voice, text: str, target: Path, script: str | None = None
     if len(spoken) < 2:
         return voice.synthesize(untagged(text), target, untagged(script) if script else None)
     frames: list[bytes] = []
-    shape = None
+    rate = None
     hearings, starts, at = [], [], 0.0
     for n, ((part, pause), part_script) in enumerate(zip(spoken, written)):
         piece = target.with_name(f"{target.stem}.part{n}.wav")
         hearings.append(voice.synthesize(part, piece, part_script))
         starts.append(at)
         with wave.open(str(piece)) as fh:
-            params = (fh.getnchannels(), fh.getsampwidth(), fh.getframerate())
-            if shape is None:
-                shape = params
-            elif params != shape:
-                sys.exit(f"the voice's parts differ in format: {params} and {shape}")
+            if rate not in (None, fh.getframerate()):
+                sys.exit(f"the voice's parts differ in sample rate: {rate} and {fh.getframerate()}")
+            rate = fh.getframerate()
             frames.append(fh.readframes(fh.getnframes()))
-            at += fh.getnframes() / fh.getframerate()
+            at += fh.getnframes() / rate
         piece.unlink()
         if n < len(spoken) - 1:
-            silence = int(shape[2] * pause)
-            frames.append(b"\0" * silence * shape[0] * shape[1])
-            at += silence / shape[2]
-    with wave.open(str(target), "wb") as fh:
-        fh.setnchannels(shape[0])
-        fh.setsampwidth(shape[1])
-        fh.setframerate(shape[2])
-        fh.writeframes(b"".join(frames))
+            silence = int(rate * pause)
+            frames.append(b"\0\0" * silence)
+            at += silence / rate
+    write_pcm(target, b"".join(frames), rate)
     return joined(hearings, starts)
 
 

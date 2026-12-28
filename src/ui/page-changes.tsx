@@ -14,7 +14,7 @@ export function PageChangeList({ changes }: { changes: { id: OutdatedBy; pages?:
             {/* a change of the repository's theme has no day of Obeya's */}
             {id !== THEME_CHANGED && <span className="when">{shortDay(`${id.slice(0, 10)}T12:00`)}</span>}
             <span>
-              {kinds.length === 1 && <b>{t.pageChanges.only[kinds[0]!]}: </b>}
+              {kinds.length === 1 && <b>{t.pageChanges.only[kinds[0]]}: </b>}
               {t.pageChanges.text[id]}
               {pages !== undefined && <span className="count"> ({t.pageChanges.pages(pages)})</span>}
             </span>

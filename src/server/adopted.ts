@@ -19,7 +19,7 @@ export class AdoptedBranches {
    * by the owner is left out.
    */
   async choices(): Promise<BranchChoice[]> {
-    return (await this.read()).map(({ name, local, card }) => ({ name, ...(local ? {} : { remoteOnly: true as const }), ...(card ? { card } : {}) }));
+    return (await this.read()).map(({ name, card }) => ({ name, ...(card ? { card } : {}) }));
   }
 
   /** The owner's branches (`OwnBranch`) a task may take, each with the card that holds it already. */

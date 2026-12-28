@@ -60,7 +60,7 @@ const MAX_ENV = 4 << 20;
 export function windowsProcesses(since = 0, until = Infinity): Running[] {
   kernel ??= loadKernel();
   const k = kernel;
-  const snap = k.CreateToolhelp32Snapshot(2, 0) as bigint;
+  const snap = k.CreateToolhelp32Snapshot(2, 0);
   if (snap === INVALID_HANDLE || snap === 0n) return [];
   const all: Running[] = [];
   try {
@@ -109,7 +109,7 @@ export function windowsEnd(listed: Pick<Running, 'pid' | 'started'>[]): number[]
 
 /** What `use` gives for a handle to the process `pid`, closed after it; undefined where Windows gives none. */
 function opened<T>(k: Kernel, access: number, pid: number, use: (h: bigint) => T): T | undefined {
-  const h = k.OpenProcess(access, 0, pid) as bigint;
+  const h = k.OpenProcess(access, 0, pid);
   if (!h) return undefined;
   try {
     return use(h);
@@ -140,7 +140,7 @@ function origin(k: Kernel, pid: number): Pick<Running, 'started'> & Partial<Pick
 
 function readParams(k: Kernel, pid: number): Omit<Running, 'pid' | 'ppid' | 'started'> {
   const none = { exe: '', cmd: '', cwd: '', card: '' };
-  const h = k.OpenProcess(QUERY_AND_READ, 0, pid) as bigint;
+  const h = k.OpenProcess(QUERY_AND_READ, 0, pid);
   // another user's
   if (!h) return none;
   // opened, so its environment is there to read, unless it is changing or ending just now

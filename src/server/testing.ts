@@ -16,6 +16,7 @@ import { windowsProcesses } from './windows-processes';
 import { type CardWorkspaces, type Change, HERE, type Landed, type LandProblem, type Lease, type LeaseOptions, Workspaces } from './workspaces';
 import { GIT, git, WorkspaceError } from './git';
 import { BadRequest, Board } from './board';
+import { wavBytes } from '../../plugin/skills/demo/lib/wav.ts';
 import { cardTag } from '../core/card-number';
 import { Store } from './db';
 import { MANIFEST, type RunDeploy } from './site';
@@ -739,7 +740,7 @@ export async function handedOverOn(
     title = 'Zählerstände exportieren',
     commit: file,
     summary = 'S',
-    demo = artifact() as object,
+    demo = artifact(),
     idle = true,
   }: { card?: Item; title?: string; commit?: string; summary?: string; demo?: object; idle?: boolean } = {},
 ) {
@@ -1557,21 +1558,7 @@ export const hearing = (text: string, ms = 0) => ({
 
 /** A WAV of `seconds` of silence, mono 16-bit at `rate` (16 kHz, as a voice writes one). */
 export function silentWav(seconds: number, rate = 16000) {
-  const data = Math.round(seconds * rate) * 2;
-  const b = Buffer.alloc(44 + data);
-  b.write('RIFF', 0, 'ascii');
-  b.writeUInt32LE(36 + data, 4);
-  b.write('WAVEfmt ', 8, 'ascii');
-  b.writeUInt32LE(16, 16);
-  b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 2, 28);
-  b.writeUInt16LE(2, 32);
-  b.writeUInt16LE(16, 34);
-  b.write('data', 36, 'ascii');
-  b.writeUInt32LE(data, 40);
-  return b;
+  return Buffer.from(wavBytes({ rate, samples: new Int16Array(Math.round(seconds * rate)) }));
 }
 
 /**

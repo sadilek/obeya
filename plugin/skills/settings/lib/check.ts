@@ -50,7 +50,7 @@ export async function checkSettings(checkout: string): Promise<{ ok: boolean; te
     `app.run: ${adapter.app?.run || '(none: each worker finds out from the repository how to run the app)'}`,
     `app.stop: ${show(adapter.app?.stop)}, app.keep: ${show(adapter.app?.keep)}`,
     `demo site: ${site ? `${site.title} at ${site.url}, deploy ${show(site.deploy)}${site.publish === 'approved' ? ', each approved demo published' : ''}` : '(none: demos are exported as a file)'}`,
-    `prNoise: ${show(adapter.prNoise)}`,
+    ...(adapter.prNoise.length ? [`prNoise: ${show(adapter.prNoise)}`] : []),
   ].join('\n');
   if (problems.length)
     return { ok: false, text: `${text}\n\nProblems (a field that is unknown or of the wrong type does not count: Obeya's default stands in its place):\n${problems.map((p) => `- ${p}`).join('\n')}` };

@@ -544,7 +544,6 @@ export function toolSchema(t: AgentTool): unknown {
 /** A tool's print: changes with its description and its schema, which the agent reads of it. */
 export const toolPrint = (t: AgentTool) => createHash('sha256').update(JSON.stringify([t.description, toolSchema(t)])).digest('hex').slice(0, 16);
 
-/** The prints of `tools`, by name. */
 export const toolPrints = (tools: AgentTool[]): Record<string, string> => Object.fromEntries(tools.map((t) => [t.name, toolPrint(t)]));
 
 /** A Codex thread's tool that came after it started, in place of a print: the thread cannot call it, whatever it becomes. */

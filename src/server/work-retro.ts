@@ -350,7 +350,6 @@ const countKey = (repo: string) => `work_retro_cards:${repo}`;
 const sinceKey = (repo: string) => `work_retro_since:${repo}`;
 const runsKey = (repo: string) => `work_retro_runs:${repo}`;
 
-
 /** What each setting a retrospective may propose is for, as the sessions read it. */
 const SETTING_MEANING: Record<ProposedSetting, string> = {
   checks: 'the commands a worker runs before it hands its work over',

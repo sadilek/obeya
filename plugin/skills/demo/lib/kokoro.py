@@ -295,11 +295,10 @@ def trimmed(audio):
     return audio[max(0, loud[0] - int(0.01 * SAMPLE_RATE)) : loud[-1] + int(0.18 * SAMPLE_RATE)]
 
 
-def serve(voice: Kokoro, language: str) -> None:
+def serve(voice: Kokoro) -> None:
     """Speaks line by line for as long as its stdin is open: `{"id", "parts": [{"text", "language"}]}`
-    (or `{"id", "text"}` in the voice's language) in, `{"id", "wav"}` (base64) or `{"id", "error"}`
-    out, after a first `{"ready": true}`. English terms in German text are respelt as for any voice
-    that reads by the rules of its language (`tts.py`)."""
+    in, `{"id", "wav"}` (base64) or `{"id", "error"}` out, after a first `{"ready": true}`. English
+    terms in German text are respelt as for any voice that reads by the rules of its language (`tts.py`)."""
     from tts import lexicon
 
     # Obeya ends it through its stdin
@@ -315,7 +314,7 @@ def serve(voice: Kokoro, language: str) -> None:
             continue
         job = json.loads(line)
         try:
-            parts = [(p["text"], p.get("language"), p.get("quoted", False)) for p in job["parts"]] if "parts" in job else [(job["text"], language)]
+            parts = [(p["text"], p.get("language"), p.get("quoted", False)) for p in job["parts"]]
             audio = voice.speak_parts(parts)
             if not len(audio):
                 raise ValueError("nothing to say in this text")
@@ -347,7 +346,7 @@ def main() -> None:
                                   tokenizer_revision=args.tokenizer_revision)
     if args.serve:
         # most of the cores, for somebody who waits: with 4 threads a sentence took twice as long as with 8, and 10 helps on 12+ core Macs
-        return serve(load(args.threads or max(2, min(10, (os.cpu_count() or 4) - 2))), args.language)
+        return serve(load(args.threads or max(2, min(10, (os.cpu_count() or 4) - 2))))
     if not args.out:
         ap.error("--out or --serve is needed")
     voice = load(0)

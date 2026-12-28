@@ -623,7 +623,7 @@ export class Commander {
       if ((c.do === 'newCard' || c.do === 'newIdea') && !input.typed && !input.after && !input.answered) c = { ...c, spoken: true };
       const told =
         TO_AGENT.includes(c.do) && 'text' in c
-          ? { ...c, spoken: !input.typed, ...(verbatim && c.card === card ? { text: `${replyNote(replyTo ? this.o.board.quoted(card!, replyTo) : undefined, 'coordinator')}${transcript}` } : {}) }
+          ? { ...c, spoken: !input.typed, ...(verbatim && c.card === card ? { text: `${replyNote(replyTo ? this.o.board.quoted(card, replyTo) : undefined, 'coordinator')}${transcript}` } : {}) }
           : c;
       return images.length && TAKES_IMAGES.includes(c.do) ? { ...told, images } : told;
     });
@@ -1782,7 +1782,7 @@ export class Commander {
     if (typeof talk === 'string') return talk;
     const x = this.o.board.sheet.exchange(talk)!;
     const card = x.movedTo ? this.o.board.item(x.movedTo) : undefined;
-    if (card && card.kind !== 'question') return `it is the card ${cardTag(card.number!)} "${card.title}" already`;
+    if (card && card.kind !== 'question') return `it is the card ${cardTag(card.number)} "${card.title}" already`;
     return { do: 'asTask', talk };
   }
 

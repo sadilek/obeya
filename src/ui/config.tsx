@@ -2177,7 +2177,7 @@ function RepoSettingsBlock({
       if (Object.keys(at).length) next[n[0]] = at;
       else delete next[n[0]];
     }
-    onChange(Object.keys(next).length ? (next as RepoSettings) : undefined);
+    onChange(Object.keys(next).length ? next : undefined);
   };
   const lines = (k: SettingKey) => value<string[]>(k).join('\n');
   // a setting: its label with where its value comes from (and "Reset" where it is set here), its control and what to know about it
@@ -2392,7 +2392,7 @@ function SiteSetupRow({ path, name, empty, onSite }: { path: string; name: strin
           >
             {running ? c.siteSetupRunning : c.siteSetupGo}
           </button>
-          {running && job!.lines.length > 0 && <p className="hint c-install">{job!.lines.at(-1)}</p>}
+          {running && job.lines.length > 0 && <p className="hint c-install">{job.lines.at(-1)}</p>}
         </>
       )}
       {job?.error && !running && (
@@ -2532,7 +2532,7 @@ function sharedPreview(repo: RepoConfig, values: RepoValues): Record<string, unk
     } else if (values[k].source === 'repository') file[k] = values[k].value;
   }
   const { branch: _, ...mine } = repo.settings ?? {};
-  const merged = layerSettings<Record<string, unknown>>(file, mine as Record<string, unknown>) ?? {};
+  const merged = layerSettings<Record<string, unknown>>(file, mine) ?? {};
   return Object.fromEntries(SHARED_FIELDS.filter((k) => merged[k] !== undefined).map((k) => [k, merged[k]]));
 }
 

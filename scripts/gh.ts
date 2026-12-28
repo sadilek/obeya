@@ -38,6 +38,12 @@ export function ghEnv(cwd = CHECKOUT): { repo: string; env: NodeJS.ProcessEnv } 
   return { repo, env: token ? { ...plain, GH_TOKEN: token, GH_REPO: repo } : { ...process.env, GH_REPO: repo } };
 }
 
+/** Runs gh with `env` and gives what it prints; null when it failed. */
+export function ghOutput(args: string[], env: NodeJS.ProcessEnv): string | null {
+  const r = spawnSync('gh', args, { encoding: 'utf8', env, maxBuffer: 64 << 20 });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
 if (import.meta.main) {
   let env: NodeJS.ProcessEnv;
   try {

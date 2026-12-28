@@ -50,7 +50,7 @@ in Communication). A call the settings want confirmed becomes the question the c
 Refused and confirmed tool calls); Obeya's own tools are allowed by a `PreToolUse` hook.
 
 Every harness process Obeya starts on this machine (each worker's, the Coordinator's, every other
-agent's, on all three harnesses) runs below normal CPU priority, and with it everything the agent
+agent's, on every harness) runs below normal CPU priority, and with it everything the agent
 starts: its commands, test runs, builds, headless browsers. On Windows that is the below-normal
 priority class, set on the process the moment it is created, which its children inherit; on macOS
 and Linux nice 5, given through `nice` so the process starts with it (a shell lowered only once it

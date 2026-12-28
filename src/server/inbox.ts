@@ -421,7 +421,7 @@ async function closest<P extends { dir: string }>(places: P[], folder: string | 
     const depth = Math.max(...holding.map((h) => h.dir[1]!.length));
     return holding.filter((h) => h.dir[1]!.length === depth).map((h) => h.p);
   };
-  const really = dirs.filter((d) => within(path[1]!, d.dir[1]!));
+  const really = dirs.filter((d) => within(path[1], d.dir[1]));
   // a folder that is gone has no links to resolve
   return most(really.length ? really : dirs.filter((d) => d.dir.some((dir) => path.some((p) => within(p, dir)))));
 }
