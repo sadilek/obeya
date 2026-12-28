@@ -722,7 +722,7 @@ describe('workers', () => {
     const w = board.snapshot().items.find((i) => i.label === 'W1')!;
     const project = w.parent!;
     // the project's other cards: here the project itself stands in for them
-    board.decide({ project_id: project, card_id: project, question: 'Welche Spalten?', answer: 'Alle.', by: 'owner' });
+    board.decide({ project_id: project, card_id: project, question: 'Welche Spalten?', answer: 'Alle.' });
     await workers.start(w.id);
     const s = runtime.last;
     expect(s.inbox[0]).toContain('Decisions taken in this project so far:\n- Welche Spalten? → Alle. (owner)');
@@ -732,7 +732,7 @@ describe('workers', () => {
     workers.answer(w.id, 'Ja');
     // its own answer it heard as one
     expect(s.toolStep()).toBeUndefined();
-    board.decide({ project_id: project, card_id: project, question: 'Datumsformat?', answer: 'ISO', by: 'owner' });
+    board.decide({ project_id: project, card_id: project, question: 'Datumsformat?', answer: 'ISO' });
     expect(s.toolStep()).toBe('Decisions taken in this project while you work:\n- Datumsformat? → ISO (owner)');
     expect(s.toolStep()).toBeUndefined();
   });

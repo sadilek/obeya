@@ -16,7 +16,7 @@ import type { Message, Unread } from './row';
 import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentTool, type Availability, BackgroundWait, sessionHarness } from './runtime';
 import { type CardAgent, cardAgentOf, type Harness } from '../core/agents';
 import { imageNote } from './images';
-import { describeTool, modelAnswer, modelEvent, type ModelStop, SPOKEN } from './agent-lines';
+import { describeTool, modelAnswer, modelEvent, type ModelStop, preferencesNews, SPOKEN } from './agent-lines';
 import { TO_OBEYA, toObeyaTool } from './to-obeya';
 import { clip, tooLong, oneLine } from '../core/text';
 import { openIdea } from '../core/card';
@@ -102,7 +102,7 @@ export class Explorers {
    * of its conversation (`replyTo`); a parked or dropped idea is open again.
    */
   discuss(cardId: string, text: string, spoken = false, images: string[] = [], replyTo?: number) {
-    const card = this.idea(cardId);
+    const card = this.o.board.ideaCard(cardId);
     const idea = this.o.board.idea(cardId);
     // the owner has the agent go on with the other model its question offers, maybe with words of their own
     const { change: to, words, note } = modelAnswer(text, { question: idea.questions?.[0], switch: idea.switch });
@@ -127,7 +127,7 @@ export class Explorers {
    * It goes on with those messages once the owner resumes it or says something more.
    */
   pause(cardId: string) {
-    const card = this.idea(cardId);
+    const card = this.o.board.ideaCard(cardId);
     if (!this.live.has(cardId)) throw pauseRefused(card, true);
     this.interrupt(cardId, 'paused', true);
   }
@@ -137,14 +137,14 @@ export class Explorers {
    * the reply it works on, and is paused then, before it takes up what was said meanwhile.
    */
   pauseAtSafePoint(cardId: string) {
-    const card = this.idea(cardId);
+    const card = this.o.board.ideaCard(cardId);
     if (!this.live.has(cardId) || card.pausing) throw pauseRefused(card, false);
     this.o.board.pausing(cardId);
   }
 
   /** The owner lets the paused agent go on: it answers what it had not answered yet. One about to pause after its reply works on instead. */
   resume(cardId: string) {
-    const card = this.idea(cardId);
+    const card = this.o.board.ideaCard(cardId);
     if (card.pausing) return this.o.board.pauseTakenBack(cardId);
     if (!card.paused) throw notPaused();
     // a reply already given left nothing unanswered: it goes on with what it did after it, its words no new reply
@@ -157,7 +157,7 @@ export class Explorers {
    * unanswered by a turn that was cut off. They leave the conversation, and the agent never hears them.
    */
   unsay(cardId: string, id: number) {
-    this.idea(cardId);
+    this.o.board.ideaCard(cardId);
     if (!this.o.board.unread(cardId, id)) throw new BadRequest('notHeld', 'the agent has read these words already');
     const taken = (m: Message) => !m.said.includes(id);
     const live = this.live.get(cardId);
@@ -197,7 +197,7 @@ export class Explorers {
    * longer can (`met`), or because the owner wakes it now, without words.
    */
   wake(cardId: string, timeUp = false, met?: Awaited) {
-    const card = this.idea(cardId);
+    const card = this.o.board.ideaCard(cardId);
     if (!this.o.board.snoozedOf(cardId)?.idea) throw new BadRequest('notSnoozed', 'the agent is not snoozed');
     this.send(card, '', { owner: !timeUp && !met, woke: { timeUp, ...(met ? { met } : {}) } });
   }
@@ -356,7 +356,7 @@ export class Explorers {
         askBefore: () => this.o.askBefore?.(card) ?? [],
         system: system(this.o.board.conversation(), this.o.board.language(), this.o.repoLanguage?.(card) ?? 'en', !!this.o.toObeya) + (preferences ? `\n\n${preferences}` : ''),
         tools: this.tools(card.id, live),
-        contextUpdate: () => [this.buildNote(card.id, live), this.preferencesUpdate(live)].filter(Boolean).join('\n\n') || undefined,
+        contextUpdate: () => [this.buildNote(card.id, live), preferencesNews(live, this.o.preferences?.() ?? '', 'during this conversation')].filter(Boolean).join('\n\n') || undefined,
         ...(resume ? { resume } : {}),
         // the idea's agent waits for the usage limit, on the card, and the owner's words wait with it
         onLimit: (until, outage) => this.o.board.waitsForLimit({ card: card.id }, until, outage),
@@ -372,14 +372,6 @@ export class Explorers {
     if (live.toldBuild || !this.o.board.item(cardId)?.idea?.buildAfterReply) return;
     live.toldBuild = true;
     return BUILD_AFTER_REPLY;
-  }
-
-  /** A preference learned or changed during the session reaches the agent once, with its next tool call. */
-  private preferencesUpdate(live: Live): string | undefined {
-    const now = this.o.preferences?.() ?? '';
-    if (now === live.preferences) return;
-    live.preferences = now;
-    return now ? `The owner's preferences changed during this conversation; they now read:\n\n${now}` : 'The owner withdrew their standing preferences; none apply any more.';
   }
 
   private onEvent(cardId: string, live: Live, e: AgentEvent) {
@@ -630,7 +622,7 @@ export class Explorers {
         description: `The owner decided something in the conversation: record it in the decision log (question and answer in ${OWNER_LANGUAGE}, short).`,
         schema: { question: z.string(), answer: z.string() },
         run: ({ question, answer }) => {
-          this.o.board.decide({ project_id: null, card_id: cardId, question: clip(String(question), 500), answer: clip(String(answer), 500), by: 'owner' });
+          this.o.board.decide({ project_id: null, card_id: cardId, question: clip(String(question), 500), answer: clip(String(answer), 500) });
           this.o.board.log(cardId, 'state', 'explorer', t.decision(clip(String(question), 200), clip(String(answer), 200)));
           return 'Recorded.';
         },
@@ -734,13 +726,6 @@ export class Explorers {
     ]
       .filter(Boolean)
       .join('\n\n');
-  }
-
-  private idea(id: string): Item {
-    const i = this.o.board.item(id);
-    if (!i) throw new BadRequest('unknownCard', 'unknown card');
-    if (i.state !== 'idea') throw new BadRequest('notIdea', 'the card is not an idea');
-    return i;
   }
 }
 

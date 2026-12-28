@@ -11,7 +11,6 @@ import { messageOf, plainText } from '../core/text';
 import type { Item, PageTags } from '../core/types';
 import { finished } from '../core/card';
 import type { TagProposalJob } from '../core/config';
-import { BadRequest } from './board';
 import { type AgentRuntime, readSession } from './runtime';
 
 /** A card as the session reads it. */
@@ -144,7 +143,6 @@ function briefLine(c: TagCard): string {
 /** Whether these cards fill the brief already: older ones need not be read. */
 export const briefFull = (cards: TagCard[]) => cards.reduce((n, c) => n + briefLine(c).length + 1, 0) > BRIEF_MAX;
 
-
 /** `s` cut after `n` characters, the cut marked " …" (core's `clip` keeps to `n` with the mark). */
 const cutAt = (s: string, n: number) => (s.length > n ? `${s.slice(0, n).trimEnd()} …` : s);
 
@@ -154,7 +152,6 @@ export class TagProposals {
 
   /** Starts one for the repository; the dialog follows it with `job`. */
   start(path: string, run: () => Promise<{ tags: PageTags; why: string }>): TagProposalJob {
-    if (!path) throw new BadRequest('invalid', 'expected { path }');
     if (this.jobs.get(path)?.running) return this.jobs.get(path)!;
     const job: TagProposalJob = { running: true };
     this.jobs.set(path, job);

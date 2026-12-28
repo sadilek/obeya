@@ -24,8 +24,8 @@ const ALLOWED: Record<string, { why: string; calls: Record<string, number> }> = 
     calls: { readFileSync: 1, realpathSync: 2 },
   },
   'canvas.ts': {
-    why: "server path, cheap: an answer's directory made, two paths compared by their real path after a landing",
-    calls: { mkdirSync: 1, realpathSync: 2 },
+    why: "server path, cheap: an answer's directory made",
+    calls: { mkdirSync: 1 },
   },
   'canvas-config.ts': { why: "server path, cheap: a folder repository's directory checked as its configuration resolves", calls: { statSync: 1 } },
   'canvas-fixture.ts': { why: "the canvas tests' fixture, not the server", calls: { mkdtempSync: 1 } },

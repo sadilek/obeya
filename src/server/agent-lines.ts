@@ -15,6 +15,13 @@ import { clip, oneLine } from '../core/text';
 /** Said of the owner's words when they came through speech recognition. */
 export const SPOKEN = 'spoken, so speech recognition may have misheard words';
 
+/** The owner's preferences as they are now (`now`), where they changed since the agent of the session `live` last heard them: it hears them once, with its next tool call. `during`: what it is at. */
+export function preferencesNews(live: { preferences: string }, now: string, during: string): string | undefined {
+  if (now === live.preferences) return;
+  live.preferences = now;
+  return now ? `The owner's preferences changed ${during}; they now read:\n\n${now}` : 'The owner withdrew their standing preferences; none apply any more.';
+}
+
 /** One log line for a built-in tool call. */
 export function describeTool(name: string, input: Record<string, unknown>, t: Messages): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');

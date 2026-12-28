@@ -71,7 +71,7 @@ export function toItems(rows: CardRow[], docs: PlanDoc[], home: string, worked?:
         ...outsideOf(r),
         ...(r.entry ? { entry: entryOf(r) } : {}),
         ...(r.group_id ? { group: r.group_id } : {}),
-        ...(r.check_note !== null && r.check_note !== undefined ? { check: r.check_note } : {}),
+        ...(r.check_note !== null ? { check: r.check_note } : {}),
         ...newRepoOf(r),
       });
       continue;

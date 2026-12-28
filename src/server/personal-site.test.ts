@@ -458,20 +458,20 @@ test('the canvas says where a repository without a site shares: nowhere without 
     expect(ref()).toMatchObject({ sharePersonal: 'none' });
     expect(ref().share).toBeUndefined();
     writePersonal(home, personal());
-    canvas.personalSiteChanged();
+    canvas.siteCredentials();
     expect(ref()).toMatchObject({ sharePersonal: 'private' });
     allowPrivate(home, shop, true);
-    canvas.personalSiteChanged();
+    canvas.siteCredentials();
     expect(ref()).toMatchObject({ share: true, shareUnlisted: true });
     expect(ref().sharePersonal).toBeUndefined();
     expect(ref().shareOnPersonal).toBe(true);
     expect(ref().shareOnApproval).toBeUndefined();
     // ticked on the personal site, its approved cards share there by themselves
     shareApproved(home, shop, true);
-    canvas.personalSiteChanged();
+    canvas.siteCredentials();
     expect(ref()).toMatchObject({ share: true, shareOnApproval: true });
     allowPrivate(home, shop, false);
-    canvas.personalSiteChanged();
+    canvas.siteCredentials();
     expect(ref().share).toBeUndefined();
     expect(ref().shareOnApproval).toBeUndefined();
     // a public repository needs no tick, once its forge says so

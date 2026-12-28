@@ -17,6 +17,7 @@ import type { Store } from './db';
 import { type GithubLogin, HostError, hostName, LOST, onHost, remote, sh as shWord, type SshHost, TOKEN_HELPER, TOKEN_HELPER_ARGS } from './hosts';
 import { runAppCommand, type TrustedProgram } from './app-command';
 import { endProcessesIn } from './folder-processes';
+import type { UpstreamMirror } from '../core/messages';
 import { messageOf } from '../core/text';
 import { oneAtATime, shared } from '../core/one-at-a-time';
 import { failureText, NOT_STARTED } from './spawn';
@@ -140,20 +141,6 @@ function pathspecBatches(files: string[]): string[][] {
 /** The files git does not track and does not ignore in the workspace `ws`, by their names as they are. */
 const untracked = (ws: string) => gitNames(ws, ['ls-files', '-z', '--others', '--exclude-standard']);
 
-/** The paths `git status --porcelain -z` names (`XY path`, unquoted, each ended by NUL), a rename's or copy's new one. */
-export function statusPaths(out: string): string[] {
-  const files: string[] = [];
-  const entries = out.split('\0');
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    if (!e) continue;
-    files.push(e.slice(3));
-    // the path it came from follows
-    if (e[0] === 'R' || e[0] === 'C') i++;
-  }
-  return files;
-}
-
 /**
  * What `git diff --name-only <args> <base>` names in the working tree at `ws`, without writing its
  * index (`LOOK`). Refreshing nothing, git also names each file whose timestamps alone changed (one a
@@ -164,11 +151,11 @@ export async function worktreeNames(ws: string, base: string, args: string[] = [
   const names = (more: string[]) => gitNames(ws, [...LOOK, '-c', 'core.quotePath=false', 'diff', '-z', ...more]);
   const [all, indexed] = await Promise.all([names(['--name-only', ...args, base]), names(['--name-only', '--cached', ...args, base])]);
   const staged = new Set(indexed);
-  const unsure = all.filter((f) => f && !staged.has(f));
+  const unsure = all.filter((f) => !staged.has(f));
   const changed = new Set<string>();
   // `added<TAB>deleted<TAB>path`, only where the content differs
   for (const batch of pathspecBatches(unsure)) for (const line of await names(['--numstat', '--no-renames', base, '--', ...batch])) changed.add(line.slice(line.indexOf('\t', line.indexOf('\t') + 1) + 1));
-  return all.filter((f) => f && (staged.has(f) || changed.has(f)));
+  return all.filter((f) => staged.has(f) || changed.has(f));
 }
 
 /** The whole diff from `base` to `to` (a commit; the working tree when left out), as `git diff` has it. */
@@ -331,6 +318,16 @@ async function keepOwn(from: string, to: string, branch: string, main: string): 
 /** The landing under way per Obeya checkout: landings of one repository run one after the other. */
 const landings = new Map<string, Promise<unknown>>();
 
+/** The messages of several commits (`git log --format=%B%x00`) as one: in order, each put as `as` has it, their trailers once at the end. */
+function oneMessage(log: string, as = (message: string) => message): string {
+  const trailers: string[] = [];
+  const bodies = log.split('\0').map((m) => {
+    const lines = m.split('\n').filter((line) => !(/^[\w-]+-by: /i.test(line) && trailers.push(line)));
+    return as(lines.join('\n').trim());
+  });
+  return [...bodies, [...new Set(trailers)].join('\n')].filter(Boolean).join('\n\n');
+}
+
 /**
  * Puts the branch's whole change onto `upstream` as one commit, if it merges cleanly there; the
  * commits' messages are kept in order, their trailers once at the end. Returns whether it did.
@@ -343,19 +340,8 @@ async function squashOnto(ws: string, upstream: string): Promise<boolean> {
   } catch {
     return false;
   }
-  const trailers: string[] = [];
   // without the commits the rebase drops, whose change is upstream already
-  const bodies = (await gitAsync(ws, 'log', '--reverse', '--cherry-pick', '--right-only', '--format=%B%x00', `${upstream}...HEAD`))
-    .split('\0')
-    .map((m) =>
-      m
-        .split('\n')
-        .filter((line) => !(/^[\w-]+-by: /i.test(line) && trailers.push(line)))
-        .join('\n')
-        .trim(),
-    )
-    .filter(Boolean);
-  const message = [...bodies, [...new Set(trailers)].join('\n')].filter(Boolean).join('\n\n');
+  const message = oneMessage(await gitAsync(ws, 'log', '--reverse', '--cherry-pick', '--right-only', '--format=%B%x00', `${upstream}...HEAD`));
   const commit = await gitAsync(ws, 'commit-tree', tree, '-p', await gitAsync(ws, 'rev-parse', upstream), '-m', message);
   await gitAsync(ws, 'reset', '--quiet', '--hard', commit);
   return true;
@@ -833,7 +819,7 @@ export interface AdoptStart {
  */
 export interface UpstreamStart {
   start: string;
-  mirror?: { branch: string; updated?: true; diverged?: true; checkedOut?: true; pushed?: true; pushProblem?: string };
+  mirror?: UpstreamMirror & { branch: string };
 }
 
 /**
@@ -1057,14 +1043,13 @@ export class Workspaces implements CardWorkspaces {
     return !!dir && dirname(there) === dir && CLONE_NAME.test(basename(there));
   }
 
-  /** Whether a workspace is a clone: every one on another machine, here by the repository's mode, or one a card still holds after the repository went over to worktrees. */
-  private cloned(ws: string): boolean {
-    return this.o.mode === 'clones' || hostName(ws) !== null || this.leaving.has(ws);
-  }
-
-  /** Whether the workspace at `path` is one of the pool's clones, which go from card to card, rather than a card's own worktree. */
+  /**
+   * Whether the workspace at `path` is one of the pool's clones, which go from card to card, rather
+   * than a card's own worktree: every one on another machine, here by the repository's mode, or one
+   * a card still holds after the repository went over to worktrees.
+   */
   inClone(path: string): boolean {
-    return this.cloned(path);
+    return this.o.mode === 'clones' || hostName(path) !== null || this.leaving.has(path);
   }
 
   /**
@@ -1307,7 +1292,7 @@ export class Workspaces implements CardWorkspaces {
   lease(cardId: string, branch: string, o: LeaseOptions = {}): Lease {
     const own = this.leasedBy(cardId);
     // a worktree git is removing (its card deleted and brought back meanwhile) is added again once git is done
-    if (own && !this.cloned(own) && this.clears.has(own)) return this.leaseWorktree(cardId, branch, o.start, o.adopt, !!o.keep);
+    if (own && !this.inClone(own) && this.clears.has(own)) return this.leaseWorktree(cardId, branch, o.start, o.adopt, !!o.keep);
     if (own) {
       // given back while git was making it ready, and taken again before git was done: it stays the card's
       this.releasing.delete(cardId);
@@ -1583,7 +1568,7 @@ export class Workspaces implements CardWorkspaces {
    */
   evict(cardId: string): Promise<string | null> {
     const path = this.leasedBy(cardId);
-    if (!path || !this.cloned(path)) return Promise.resolve(null);
+    if (!path || !this.inClone(path)) return Promise.resolve(null);
     const making = this.preparing.get(cardId);
     // a restored card's clone git is putting back on its branch holds its work: taken once git is done
     if (making && this.retaking.has(cardId)) return making.then(() => this.evict(cardId), () => this.evict(cardId));
@@ -1619,7 +1604,7 @@ export class Workspaces implements CardWorkspaces {
   keepLeftovers(path: string, host?: string): Promise<string | null> {
     const ws = this.list().find((w) => (host === undefined ? w.path === path : pathThere(w.path) === path && (hostName(w.path) ?? HERE) === host))?.path;
     const free = () => !!ws && this.list().some((w) => w.path === ws && !w.card_id);
-    if (!ws || !free() || !this.cloned(ws)) return Promise.resolve(null);
+    if (!ws || !free() || !this.inClone(ws)) return Promise.resolve(null);
     // a reset into submodules would discard what is uncommitted in them, which the commit does not hold
     const git = (...args: string[]) => gitAsync(ws, '-c', 'submodule.recurse=false', ...args);
     return this.clearing(ws, async () => {
@@ -1659,7 +1644,7 @@ export class Workspaces implements CardWorkspaces {
         let name = `obeya-leftovers/${on}-${stampOf(new Date())}`;
         for (let n = 2; (await gitRun(ws, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`])).code === 0; n++) name = name.replace(/(-\d{6})(-\d+)?$/, `$1-${n}`);
         const commit = (tree: string, parent: string, what: string) =>
-          gitAsync(ws, '-c', 'user.name=Obeya', '-c', 'user.email=obeya@localhost', 'commit-tree', tree, '-p', parent, '-m', `${what} on ${on}, kept by Obeya as it freed the clone for other cards\n\n${LEFTOVERS}`);
+          gitAsync(ws, ...AS_OBEYA, 'commit-tree', tree, '-p', parent, '-m', `${what} on ${on}, kept by Obeya as it freed the clone for other cards\n\n${LEFTOVERS}`);
         // the index as it was, put back should git fail before the branch holds it all
         index = await gitAsync(ws, 'write-tree');
         let parent = 'HEAD';
@@ -1743,7 +1728,7 @@ export class Workspaces implements CardWorkspaces {
     }
     if (leaves) return this.retire(path);
     // what the card left in it decides whether the next one takes it
-    if (this.cloned(path) && !this.looks.has(path)) void this.look(path);
+    if (this.inClone(path) && !this.looks.has(path)) void this.look(path);
   }
 
   /**
@@ -1761,7 +1746,7 @@ export class Workspaces implements CardWorkspaces {
       if (!by) return true;
       // one git is still making ready is freed once git is done
       if (this.preparing.has(by)) return false;
-      if (this.cloned(path)) {
+      if (this.inClone(path)) {
         this.free(path, by);
         return true;
       }
@@ -1800,7 +1785,7 @@ export class Workspaces implements CardWorkspaces {
   retake(cardId: string, path: string, branch: string): Lease | null {
     const own = this.leasedBy(cardId);
     if (own) return { path: own, ready: this.preparing.get(cardId) ?? null };
-    if (!this.cloned(path) || !this.list().some((w) => w.path === path && !w.card_id)) return null;
+    if (!this.inClone(path) || !this.list().some((w) => w.path === path && !w.card_id)) return null;
     this.take(path, cardId);
     this.retaking.add(cardId);
     const lease = this.prepare(
@@ -1896,7 +1881,7 @@ export class Workspaces implements CardWorkspaces {
     let switched: { branch: string | null; commit: string } | undefined;
     for (let attempt = 0; ; attempt++) {
       try {
-        const refs = this.cloned(ws) ? await readBranches(ws) : undefined;
+        const refs = this.inClone(ws) ? await readBranches(ws) : undefined;
         const base = await this.mainAsync(ws, refs);
         // a clone goes onto main as the checkout has it: its origin may be the remote, which lacks what landed here since
         const onto = refs !== undefined ? () => mainInClone(repo, ws, base, refs) : async () => base;
@@ -1911,13 +1896,12 @@ export class Workspaces implements CardWorkspaces {
       }
       let tip = branch;
       try {
-        let from: string;
-        if (this.cloned(ws)) {
+        if (this.inClone(ws)) {
           // by its commit, not FETCH_HEAD, which another fetch in the checkout may write meanwhile
           tip = await gitAsync(ws, 'rev-parse', `refs/heads/${branch}^{commit}`);
           await fetchFrom(repo, ws, [branch], ['--no-write-fetch-head']);
-          from = await gitAsync(repo, 'rev-parse', 'HEAD');
-        } else from = await gitAsync(repo, 'rev-parse', 'HEAD');
+        }
+        const from = await gitAsync(repo, 'rev-parse', 'HEAD');
         await gitAsync(repo, 'merge', '--ff-only', '--quiet', tip);
         const to = await gitAsync(repo, 'rev-parse', 'HEAD');
         if (!switched) return { from, to };
@@ -2023,11 +2007,10 @@ export class Workspaces implements CardWorkspaces {
     return oneAtATime(landings, this.o.repoPath, async () => {
       const repo = this.o.repoPath;
       const base = await this.checkoutBase();
-      const known = async () => (await gitRun(repo, ['cat-file', '-e', `${head}^{commit}`])).code === 0;
       // a clone's commits are not the checkout's: the review card's workspace holds the head it reviewed
       const ws = this.leasedBy(cardId);
-      if (!(await known()) && ws) await fetchFrom(repo, ws, [head], ['--no-write-fetch-head']).catch(() => {});
-      if (!(await known())) return null;
+      if (!(await hasCommit(repo, head)) && ws) await fetchFrom(repo, ws, [head], ['--no-write-fetch-head']).catch(() => {});
+      if (!(await hasCommit(repo, head))) return null;
       const upstream = await fetchedMain(repo, base);
       const merged = await gitRun(repo, ['merge-tree', '--write-tree', '--no-messages', upstream, head]);
       if (merged.code !== 0) return null;
@@ -2057,8 +2040,8 @@ export class Workspaces implements CardWorkspaces {
         const now = await gitAsync(repo, 'rev-parse', `refs/heads/${base}`);
         if (await isAncestor(repo, at.upstream, now, false)) return { already: now };
         if (!(await isAncestor(repo, at.main, now, false))) return { code: 'land', worker: false, detail: `the local ${base} no longer holds ${at.main.slice(0, 7)}, where it stood when the pull stopped: it was changed by hand` };
-        const cloned = this.cloned(ws);
-        const own = (await gitAsync(ws, 'rev-parse', 'HEAD')) as string;
+        const cloned = this.inClone(ws);
+        const own = await gitAsync(ws, 'rev-parse', 'HEAD');
         if (cloned) await giveCommits(repo, ws, at.upstream, now);
         if (!(await isAncestor(ws, at.upstream, own, false)))
           return { code: 'landConflict', worker: true, detail: `your HEAD (${own.slice(0, 7)}) does not build on ${at.upstream.slice(0, 7)}, origin's ${base} with the merge: rebase the local ${base}'s commits onto it` };
@@ -2172,7 +2155,7 @@ export class Workspaces implements CardWorkspaces {
    * (`origin`, fetched). Returns its name and commit.
    */
   private async mainFor(ws: string, onto: 'local' | 'origin'): Promise<{ main: string; upstream: string }> {
-    const refs = this.cloned(ws) ? await readBranches(ws) : undefined;
+    const refs = this.inClone(ws) ? await readBranches(ws) : undefined;
     const main = await this.mainAsync(ws, refs);
     if (onto === 'origin') {
       await gitAsync(ws, 'fetch', '--quiet', 'origin');
@@ -2227,20 +2210,9 @@ export class Workspaces implements CardWorkspaces {
     await gitAsync(ws, 'reset', '--quiet', '--hard', upstream);
     const merged = await gitRun(ws, ['merge-tree', '--write-tree', '--merge-base', landed.base, upstream, landed.commit]);
     if (merged.code !== 0) return null;
-    const trailers: string[] = [];
-    const bodies = (await gitAsync(ws, 'log', '--reverse', '--no-merges', '--format=%B%x00', `${landed.base}..${landed.commit}`))
-      .split('\0')
-      .map((m) =>
-        m
-          .split('\n')
-          .filter((line) => !(/^[\w-]+-by: /i.test(line) && trailers.push(line)))
-          .join('\n')
-          .trim()
-          // a squash merge's subject names the pull request it came from, which this commit is not
-          .replace(/^(.*?) \(#\d+\)$/m, '$1'),
-      )
-      .filter(Boolean);
-    const message = [...bodies, [...new Set(trailers)].join('\n')].filter(Boolean).join('\n\n') || 'Reapply the reverted work';
+    // a squash merge's subject names the pull request it came from, which this commit is not
+    const unnumbered = (m: string) => m.replace(/^(.*?) \(#\d+\)$/m, '$1');
+    const message = oneMessage(await gitAsync(ws, 'log', '--reverse', '--no-merges', '--format=%B%x00', `${landed.base}..${landed.commit}`), unnumbered) || 'Reapply the reverted work';
     const back = await gitAsync(ws, 'commit-tree', merged.stdout.trim().split('\n')[0]!, '-p', upstream, '-m', message);
     await gitAsync(ws, 'reset', '--quiet', '--hard', back);
     return back;
@@ -2288,7 +2260,7 @@ export class Workspaces implements CardWorkspaces {
   async removeLanded(cardId: string, branch: string): Promise<void> {
     const ws = this.leasedBy(cardId);
     if (!ws) return;
-    if (this.cloned(ws)) return this.release(cardId);
+    if (this.inClone(ws)) return this.release(cardId);
     this.store.removeWorkspace(ws);
     await this.clearing(ws, async () => {
       await this.removeWorktree(ws);
@@ -2308,7 +2280,7 @@ export class Workspaces implements CardWorkspaces {
   async discard(cardId: string, branch: string): Promise<void> {
     const ws = this.leasedBy(cardId);
     if (!ws) return;
-    if (!this.cloned(ws)) {
+    if (!this.inClone(ws)) {
       this.store.removeWorkspace(ws);
       return this.clearing(ws, async () => {
         await this.removeWorktree(ws);
@@ -2343,7 +2315,7 @@ export class Workspaces implements CardWorkspaces {
       if (this.preparing.has(from)) throw new WorkspaceError('git is still preparing the workspace of the card it comes from');
       if (this.leasedBy(to)) throw new WorkspaceError('the card it goes to has a workspace of its own');
       // in a worktree the branch lives in the Obeya checkout, in a clone in the clone
-      const repo = this.cloned(path) ? path : this.o.repoPath;
+      const repo = this.inClone(path) ? path : this.o.repoPath;
       let now = branch;
       if (rename && rename !== branch && !(await gitAsync(repo, 'branch', '--list', rename))) {
         await gitAsync(repo, 'branch', '-m', branch, rename);
@@ -2501,7 +2473,7 @@ export class Workspaces implements CardWorkspaces {
   private async mainAsync(ws: string, refs?: Branches | null): Promise<string> {
     const set = branchSetting(this.o.repoPath);
     if (set) return set;
-    const at = this.cloned(ws) ? ws : this.o.repoPath;
+    const at = this.inClone(ws) ? ws : this.o.repoPath;
     if (refs !== undefined) return detectBranch(at, refs);
     // asked again while git still answers (whether the card has work and where it lands, side by side): one answer
     return shared(this.mains, at, () => detectBranch(at));
@@ -2510,7 +2482,7 @@ export class Workspaces implements CardWorkspaces {
   /** The branch the workspace's work goes onto as the workspace has it: the main branch itself in a worktree, `origin`'s copy in a clone. */
   private async upstreamAsync(ws: string): Promise<string> {
     const main = await this.mainAsync(ws);
-    return this.cloned(ws) ? `origin/${main}` : main;
+    return this.inClone(ws) ? `origin/${main}` : main;
   }
 
   /**
@@ -2646,7 +2618,7 @@ export class Workspaces implements CardWorkspaces {
    * still registered. Clones the owner listed (`listed`) are left as they are, also one in Obeya's own directory.
    */
   quietOwn(listed: string[] = []): () => Promise<void> {
-    const own = this.list().filter((w) => hostName(w.path) === null && dirname(w.path) === this.o.dir && !listed.includes(w.path) && (!this.cloned(w.path) || this.made(w.path)));
+    const own = this.list().filter((w) => hostName(w.path) === null && dirname(w.path) === this.o.dir && !listed.includes(w.path) && (!this.inClone(w.path) || this.made(w.path)));
     return async () => void (await Promise.all(own.map((w) => this.quiet(w.path).catch(() => {}))));
   }
 
@@ -2999,10 +2971,7 @@ export function leavingClones(
       try {
         clone = statSync(join(w.path, '.git')).isDirectory();
       } catch {}
-      if (!clone) return [];
-    }
-    if (host === null) {
-      if (o.mode === 'clones' && (o.listed.includes(w.path) || (made !== undefined && made <= o.clones))) return [];
+      if (!clone || (o.mode === 'clones' && (o.listed.includes(w.path) || (made !== undefined && made <= o.clones)))) return [];
     } else {
       const h = o.hosts.find((x) => x.name === host);
       if (h && made !== undefined && made <= h.clones) return [];
@@ -3251,7 +3220,7 @@ async function cloneState(path: string): Promise<Seen> {
     const r = await gitRun(path, [...LOOK, 'status', '--porcelain', '-z']);
     if (r.code !== 0) return { found: 'broken', error: failureText(r) };
     if (r.stdout === '') return { found: 'clean' };
-    const files = statusPaths(r.stdout);
+    const files = statusEntries(r.stdout).map((e) => e.path);
     // whose changes they are: the card whose branch is checked out there
     const branch = await gitRun(path, ['branch', '--show-current']);
     const on = branch.code === 0 ? branch.stdout.trim() : '';

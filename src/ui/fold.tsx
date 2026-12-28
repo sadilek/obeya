@@ -5,7 +5,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { local, readJson, writeJson } from './stored';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 interface Store {
   ids: string[];

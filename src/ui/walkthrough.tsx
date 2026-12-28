@@ -19,7 +19,7 @@ import { know, known, local, session, setFlag, takeJson, writeJson, useKnown } f
 import { t } from './strings';
 import { plainKey, useZoom } from './zoom';
 import { zoomBox } from './zoomBox';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 import { soundOutside } from './sounding';
 
 /** The deck's margin around the slide, on its sides and above it (styles.css `.wt-stage`). */

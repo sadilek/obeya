@@ -307,7 +307,7 @@ export class Stalls {
     if (!ticking) {
       jsc.startSamplingProfiler(undefined, SAMPLE_US);
       ticking = setInterval(tick, TICK_MS);
-      ticking.unref?.();
+      ticking.unref();
     }
     drain();
     last = performance.now();

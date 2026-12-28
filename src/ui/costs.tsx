@@ -7,7 +7,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import type { Item } from '../core/types';
 import { money, t } from './strings';
 import { useMenuClose } from './menu';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 let shown = false;
 const changed = signal();

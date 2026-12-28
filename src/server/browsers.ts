@@ -9,6 +9,7 @@
 
 import { type BrowserSession, LINK_PARAM, SESSION_HEADER, WS_SESSION } from '../core/browser-session';
 import type { BrowserView } from '../core/types';
+import { signal } from '../core/signal';
 import type { Store } from './db';
 
 /** How often a browser's "last seen" is written. */
@@ -20,7 +21,7 @@ const sha256 = (text: string) => new Bun.CryptoHasher('sha256').update(text).dig
 const linkOf = (token: string) => sha256(`obeya link ${token}`).slice(0, 32);
 
 export class Browsers {
-  private readonly removedFns = new Set<(id: string) => void>();
+  private readonly removed = signal<[id: string]>();
 
   constructor(
     private readonly store: Store,
@@ -88,12 +89,9 @@ export class Browsers {
   /** Signs a browser out: its session lets nothing in any more, and its open pages lose their connection. */
   remove(id: string): boolean {
     const gone = this.store.removeBrowser(id);
-    if (gone) for (const fn of this.removedFns) fn(id);
+    if (gone) this.removed.emit(id);
     return gone;
   }
 
-  onRemoved(fn: (id: string) => void) {
-    this.removedFns.add(fn);
-    return () => this.removedFns.delete(fn);
-  }
+  readonly onRemoved = this.removed.on;
 }

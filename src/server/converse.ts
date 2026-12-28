@@ -280,7 +280,7 @@ class Voice {
         this.again = undefined;
         this.next();
       }, IDLE_LOOK_MS);
-      this.again.unref?.();
+      this.again.unref();
       return;
     }
     this.ahead.shift();

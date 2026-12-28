@@ -163,7 +163,7 @@ export class Coordinator {
    * card stopped before stays planned.
    */
   evict(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (this.evictions.has(cardId) || !this.o.repoFor(card).workers.evictable(cardId)) throw new BadRequest('notEvictable', 'the card holds no clone that can be taken from it');
     const go = () => {
       this.evictions.delete(cardId);
@@ -212,7 +212,7 @@ export class Coordinator {
 
   /** The owner wants the card worked on; a project, all its planned workstreams. */
   request(cardId: string): void {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.repoDown) throw new BadRequest('repoDown', `the repository ${card.repo} of the card does not run on this canvas`);
     if (card.kind === 'project') return this.requestAll(card);
     if (card.state !== 'planned') throw new BadRequest('notPlanned', 'only a planned card can be started');
@@ -358,7 +358,7 @@ export class Coordinator {
    * is dropped): should it wait for a workspace then, the owner's arrows no longer hold it.
    */
   force(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.state !== 'planned' || !card.queue || !('behind' in card.queue || 'checking' in card.queue)) throw new BadRequest('notQueued', 'the card is not waiting');
     const since = card.queue.since;
     // its worker, branch and the owner know it by a title: the text's start, where naming it has not finished
@@ -374,7 +374,7 @@ export class Coordinator {
    * moves up by one.
    */
   reorder(cardId: string, earlier: boolean, places = 1) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!movable(card)) throw new BadRequest('notQueued', 'the card is not waiting');
     if (!Number.isInteger(places) || places < 1) throw new BadRequest('invalid', 'places must be a positive whole number');
     const items = this.o.board.items();
@@ -398,7 +398,7 @@ export class Coordinator {
   }
 
   dequeue(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.kind === 'project') {
       // the start of all its workstreams, taken back before the Coordinator planned them
       const back = this.unplanned(cardId);
@@ -540,7 +540,7 @@ export class Coordinator {
       return !(i && waitsOn(i, cardId, items));
     });
     buildsOn = buildsOn.filter((id) => inferred.includes(id));
-    const drawn = drawnWaits(this.card(cardId), items).filter((id) => !inferred.includes(id));
+    const drawn = drawnWaits(this.o.board.known(cardId), items).filter((id) => !inferred.includes(id));
     if (!inferred.length && !drawn.length) {
       this.startNow(cardId, why);
       return true;
@@ -827,7 +827,7 @@ export class Coordinator {
         this.recheck = undefined;
         this.scheduleDrain();
       }, RECHECK_MS);
-      this.recheck.unref?.();
+      this.recheck.unref();
     }
   }
 
@@ -1106,12 +1106,6 @@ export class Coordinator {
   /** A check of the card begins: what was read for an earlier one is not for it (`checks`). */
   private began(cardId: string) {
     this.checks.set(cardId, (this.checks.get(cardId) ?? 0) + 1);
-  }
-
-  private card(id: string): Item {
-    const i = this.o.board.item(id);
-    if (!i) throw new BadRequest('unknownCard', 'unknown card');
-    return i;
   }
 }
 

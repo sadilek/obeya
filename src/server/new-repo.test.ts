@@ -65,7 +65,7 @@ function idea(path: string, canvas = true) {
   const card = c.board.create({ idea: true, title: 'Class schedule', x: 0, y: 0, images: [shot] });
   c.board.setIdea(card.id, { brief: '**Goal** A schedule for the class.' });
   c.board.log(card.id, 'talk', 'owner', 'A separate repo for it, please.');
-  c.board.decide({ project_id: null, card_id: card.id, question: 'Where?', answer: 'A repository of its own.', by: 'owner' });
+  c.board.decide({ project_id: null, card_id: card.id, question: 'Where?', answer: 'A repository of its own.' });
   c.board.setNewRepo(card.id, { path, canvas, by: 'agent' }, 'agent');
   return card;
 }

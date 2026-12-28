@@ -14,7 +14,7 @@ import { gitAsync, gitTry, hasCommit, isAncestor } from './git';
 import { headSeal, refsSeal } from './read-tree';
 import { parsePrUrl, sameRepo } from './forge';
 import { clip, messageOf } from '../core/text';
-import type { WorkerOptions } from './worker-options';
+import { forgeCwd, type WorkerOptions } from './worker-options';
 import { IN_WORKTREE } from './worker-texts';
 import { approvalKept, type Comments, type Delivery, ownersAgain } from './workers';
 
@@ -57,7 +57,6 @@ export interface ReviewHost {
   sameRun(cardId: string): () => boolean;
   /** Cards approved while git or the forge tells what the approval does (`Workers.approving`): a restart waits for them. */
   approving: Set<string>;
-  card(id: string): Item;
   deliver(cardId: string, text: string, images?: string[], o?: Delivery): void;
   unheard(cardId: string): Unheard[];
   unheardBut(cardId: string, prefix: string): Unheard[];
@@ -151,16 +150,10 @@ export class ReviewCards {
 
   /** The head of the review card's pull request as the forge tells it now; empty where it does not. */
   private prHead(cardId: string, c: StoredContribution): Promise<string> {
-    return this.o.forge!.status(this.forgeCwd(cardId), c.url).then(
+    return this.o.forge!.status(forgeCwd(this.o, cardId), c.url).then(
       (s) => s.head,
       () => '',
     );
-  }
-
-  /** Where a review card's forge calls run: its workspace on this machine, else the repository's checkout. */
-  private forgeCwd(cardId: string): string {
-    const ws = this.o.board.row(cardId).workspace;
-    return ws && !hostName(ws) ? ws : (this.o.repoPath ?? process.cwd());
   }
 
   /**
@@ -385,14 +378,14 @@ export class ReviewCards {
     this.w.approving.add(cardId);
     // under way on every page, one loaded meanwhile too, as a landing is (approved before, it is the worker's)
     if (!kept) this.o.board.work(cardId, { approved_at: new Date().toISOString() });
-    const cwd = this.forgeCwd(cardId);
+    const cwd = forgeCwd(this.o, cardId);
     let merged: string | void;
     try {
       const now = await forge.status(cwd, c.url).catch((e: unknown) => {
         throw new BadRequest('mergeRefused', messageOf(e));
       });
       // approved before, the worker's handover after a conflict is merged while the card is still with Obeya
-      const ready = kept ? this.w.card(cardId).state === 'working' && !!this.o.board.row(cardId).approved_at : handedOver(this.w.card(cardId));
+      const ready = kept ? this.o.board.known(cardId).state === 'working' && !!this.o.board.row(cardId).approved_at : handedOver(this.o.board.known(cardId));
       if (!ready || !still()) throw new BadRequest('notReady', 'the card is not ready for review');
       if (now.state === 'MERGED') return this.w.merged(cardId, now.mergeCommit, t.mergedContribution(c.number), decide());
       if (now.state === 'CLOSED') throw new BadRequest('prClosed', 'the pull request was closed');
@@ -453,7 +446,7 @@ export class ReviewCards {
 
   /** "Push only": the worker's own commits held on a review card go onto the PR with their text, and the card waits for the owner's "Merge" again. */
   pushContribution(cardId: string) {
-    const card = this.w.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!card.contribution || !handedOver(card) || this.w.approving.has(cardId)) throw new BadRequest('notReady', 'the card is not ready for review');
     return this.mergeContribution(cardId, { merge: false });
   }
@@ -466,7 +459,7 @@ export class ReviewCards {
    * comment, but not with requests to the contributor, which are that text.
    */
   editHeld(cardId: string, body: unknown) {
-    const card = this.w.card(cardId);
+    const card = this.o.board.known(cardId);
     const c = fromJson(this.o.board.row(cardId).contribution);
     if (!c?.held || !handedOver(card) || this.w.approving.has(cardId)) throw new BadRequest('notReady', 'no text waits for the approval on this card');
     const text = typeof body === 'string' ? clip(body.trim(), 20000) : '';
@@ -564,7 +557,7 @@ export class ReviewCards {
    * A push the forge rejects as not a fast-forward is a push of the contributor's meanwhile, which
    * goes back to the worker as a moved head would; any other refusal stays with the owner.
    */
-  private async pushHeld(cardId: string, c: StoredContribution & { held?: object }): Promise<void> {
+  private async pushHeld(cardId: string, c: StoredContribution): Promise<void> {
     const t = this.o.board.t.worker;
     const ws = this.o.board.row(cardId).workspace;
     const to = pushTarget(c);
@@ -606,7 +599,7 @@ export class ReviewCards {
     let url: string | undefined;
     let failed: string | undefined;
     try {
-      if (asks || held.body) url = (await (asks ? this.o.forge!.requestChanges(this.forgeCwd(cardId), c.url, held.body) : this.o.forge!.comment(this.forgeCwd(cardId), c.url, held.body))) || undefined;
+      if (asks || held.body) url = (await (asks ? this.o.forge!.requestChanges(forgeCwd(this.o, cardId), c.url, held.body) : this.o.forge!.comment(forgeCwd(this.o, cardId), c.url, held.body))) || undefined;
     } catch (e) {
       failed = messageOf(e);
     }
@@ -709,7 +702,7 @@ export class ReviewCards {
     const head = c.reviewed ?? (ws ? await gitAsync(ws, 'rev-parse', 'HEAD').catch(() => undefined) : undefined);
     let url: string | void;
     try {
-      url = await this.o.forge!.requestChanges(this.forgeCwd(cardId), c.url, body.trim());
+      url = await this.o.forge!.requestChanges(forgeCwd(this.o, cardId), c.url, body.trim());
     } catch (e) {
       return `Not sent: the forge refused it (${messageOf(e)}). Tell the owner with reply if it keeps failing.`;
     }
@@ -789,7 +782,7 @@ export class ReviewCards {
     if (!this.o.forge) return { head, base: head, commits: 0 };
     let base: string;
     try {
-      base = (await this.o.forge.status(this.forgeCwd(cardId), c.url)).head;
+      base = (await this.o.forge.status(forgeCwd(this.o, cardId), c.url)).head;
     } catch (e) {
       return `Not handed over: Obeya could not read the pull request's head from the forge (${messageOf(e)}). Call ready_for_review again in a moment.`;
     }
@@ -1016,10 +1009,10 @@ export class ReviewCards {
       return;
     }
     const own = resolver !== reviewId;
-    this.o.board.log(reviewId, 'state', 'obeya', t.pullStopped(stopped.subject, own ? this.w.card(resolver).title : null));
+    this.o.board.log(reviewId, 'state', 'obeya', t.pullStopped(stopped.subject, own ? this.o.board.known(resolver).title : null));
     if (own) this.o.board.log(resolver, 'state', 'obeya', t.resolvingPull(c.number, stopped.subject));
     const message = (path: string) => this.resolveMessage(resolving, own, path);
-    const item = this.w.card(resolver);
+    const item = this.o.board.known(resolver);
     const landed = fromJson(this.o.board.row(resolver).landed);
     if (landed && item.finishing) {
       this.o.board.work(resolver, { landed: toJson({ ...landed, resolve: resolving }), status_line: t.resolvingStatus(c.number) });
@@ -1044,7 +1037,7 @@ export class ReviewCards {
   private resolveMessage(r: Resolving, own: boolean, path: string): string {
     const s = r.stopped;
     const repo = this.o.repoPath ?? 'the Obeya checkout';
-    const checks = this.o.adapter.checks ?? [];
+    const { checks } = this.o.adapter;
     // on another machine the checkout's path leads nowhere: `origin` of the clone there has both commits
     const source = hostName(path) === null ? repo : 'origin';
     const commits = s.unpushed === 1 ? 'one commit' : `${s.unpushed} commits`;

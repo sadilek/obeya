@@ -3,7 +3,7 @@
 
 import type { GithubForNewRepo } from './new-repo';
 import type { PermissionMode } from '@anthropic-ai/claude-agent-sdk';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { defaultsFor, filesAt } from '../adapters';
 import type { TrustedProgram } from './app-command';
@@ -63,8 +63,9 @@ import { OBEYA_PLUGIN } from './demo';
 import { changesCode, RESTART_PATIENCE_MS, whenIdle } from './self-update';
 import { Sharing } from './share';
 import { dimensions } from '../core/page-tags';
+import { realPath } from './path';
 import { type DueRestart, finishedRow, PLANNED_AGAIN, releaseHeld, Workers } from './workers';
-import type { WorkerOptions } from './worker-options';
+import { localDir, type WorkerOptions } from './worker-options';
 import type { RunsOn } from './runs-on';
 import { type CardWorkspaces, type FileAt, HERE, type Landed, Workspaces } from './workspaces';
 import { defaultBranchCommit, useBranchSetting } from './branches';
@@ -72,6 +73,7 @@ import { githubToken, gitRun, gitTry, NO_PROMPT, useGitLogin } from './git';
 import { FolderWorkspaces } from './folder';
 import { claudeToken, hostName, registerHost } from './hosts';
 import { messageOf, oneLine } from '../core/text';
+import { signal } from '../core/signal';
 import { type WishDraft, type WishInput, writeWish } from './wish';
 import { NOTHING_PASSED } from './to-obeya';
 import { Answerer, ANSWERER_NAME, type AnswererSelf, type Backend, FallbackAnswerer, TALKER_MODELS, type Talker, type TalkerModel } from './answerer';
@@ -139,9 +141,7 @@ export interface CanvasDeps {
   harnesses?: () => Promise<HarnessView[]>;
   /** Installs the skill for agents outside Obeya into the skill folders of the harnesses on this machine (outside-skill.ts), on the owner's word to the Coordinator; false where none is there. */
   installOutsideSkill?: () => Promise<boolean>;
-  /** How long a restart of a repository's agents waits for them to pause at most; Obeya's patience for a restart when left out. */
-  restartPatienceMs?: number;
-  /** How often that restart looks whether they paused; every two seconds when left out. */
+  /** How often a restart of a repository's agents looks whether they paused; every two seconds when left out. */
   restartIntervalMs?: number;
   /**
    * The settings the owner set for a repository on this machine, by its path, read whenever one is
@@ -306,7 +306,7 @@ export class CanvasRuntime {
   private obeyaDue: DueRestart | null = null;
   /** The owner paused the canvas's agents (kept across restarts, `paused` of its stored settings): cards the Coordinator lets start wait until they resume them. */
   private paused = false;
-  private pendingListeners = new Set<() => void>();
+  private pendingMoved = signal();
   /** Set while the canvas leaves the configuration: called once its agents paused and it stopped. */
   private retiring: (() => void) | null = null;
   /** What the owner last said or typed to each card's agent, for the Coordinator to read beside a request the agent passes on. */
@@ -620,10 +620,10 @@ export class CanvasRuntime {
     // snoozed cards wake at their time: one that passed while Obeya was not running, or the machine slept, at once
     this.wakeDue();
     this.waker = setInterval(() => this.wakeDue(), WAKE_EVERY_MS);
-    this.waker.unref?.();
+    this.waker.unref();
     // the owner deletes demos outside Obeya: the notice of outdated pages offers none whose files are gone
     this.demoLook = setInterval(() => void board.pages.lookAtDemos(), DEMO_LOOK_MS);
-    this.demoLook.unref?.();
+    this.demoLook.unref();
     // a card another waits on may pass through the state it waits for between two ticks (asked, and answered at once)
     const unwake = board.onChange(() => {
       if (this.wakeSoon) return;
@@ -762,7 +762,7 @@ export class CanvasRuntime {
   /** The settings of a repository the work retrospective may propose a value for, as they apply now. */
   private settingsNow = (repo: string): Record<ProposedSetting, string | string[]> | undefined => {
     const a = this.repo(repo)?.adapter;
-    return a && { checks: a.checks ?? [], setup: a.setup ?? '', softPaths: a.softPaths, run: a.app?.run ?? '' };
+    return a && { checks: a.checks, setup: a.setup, softPaths: a.softPaths, run: a.app?.run ?? '' };
   };
 
   private imageFiles = (ids: string[] = []) => ids.flatMap((i) => this.images.path(i) ?? []);
@@ -1025,7 +1025,7 @@ export class CanvasRuntime {
       // a push leaves the checkout as it is: what it changes applies once the read tree fetches it
       restartsFor: async (l: Landed, pushedFrom?: string) => {
         if (pushedFrom) return false;
-        if (deps.ownCheckout && sameDir(deps.ownCheckout, info.path) && (await changesCode(info.path, [l.from, l.to]))) return 'obeya';
+        if (deps.ownCheckout && realPath(deps.ownCheckout) === realPath(info.path) && (await changesCode(info.path, [l.from, l.to]))) return 'obeya';
         const moved = await this.moved(repo);
         if (moved === 'follow') this.follow();
         return moved === 'due' ? 'repo' : false;
@@ -1247,15 +1247,12 @@ export class CanvasRuntime {
     let p = this.pending;
     const fresh = !p;
     if (p) for (const path of paths) p.paths.add(path);
-    else {
-      const patience = this.deps.restartPatienceMs ?? RESTART_PATIENCE_MS;
-      p = this.pending = { paths: new Set(paths), reason, deadline: Date.now() + patience, waiting: [], stop: () => {} };
-    }
+    else p = this.pending = { paths: new Set(paths), reason, deadline: Date.now() + RESTART_PATIENCE_MS, waiting: [], stop: () => {} };
     const due = repoDue(p);
     for (const r of this.repos) if (paths.includes(r.info.path) && !this.obeyaDue) r.workers.restartDue(due);
     console.log(`Obeya: ${this.retiring ? `the canvas ${this.id} leaves the configuration; it stops` : `restarting the agents of ${paths.join(', ')}`}${this.pendingBusy().length ? ' once they paused' : ''}`);
     p.waiting = this.pendingBusy();
-    this.emitPending();
+    this.pendingMoved.emit();
     if (!fresh) return;
     const pending = p;
     pending.stop = whenIdle(
@@ -1263,7 +1260,7 @@ export class CanvasRuntime {
         const now = this.pendingBusy();
         if (this.pending === pending && now.join() !== pending.waiting.join()) {
           pending.waiting = now;
-          this.emitPending();
+          this.pendingMoved.emit();
         }
         return now.length > 0;
       },
@@ -1288,7 +1285,7 @@ export class CanvasRuntime {
     this.pending = null;
     p.stop();
     this.undue(p);
-    this.emitPending();
+    this.pendingMoved.emit();
   }
 
   /** The restart of `p`'s repositories' agents does not happen: their workers hear that only one of all of Obeya may be due. */
@@ -1346,7 +1343,7 @@ export class CanvasRuntime {
     } catch (e) {
       console.error(`Obeya: the configuration of the canvas ${this.id} does not resolve; its repositories run on as they were: ${messageOf(e)}`);
       this.undue(p);
-      this.emitPending();
+      this.pendingMoved.emit();
       return;
     }
     keepRepoIds(this.deps.store, this.id, resolved.repos.map((x) => x.ref));
@@ -1398,7 +1395,7 @@ export class CanvasRuntime {
     if (homeDown) {
       // without its home repository the canvas does not run: it stops, its cards kept
       console.error(`Obeya: the home repository of the canvas ${this.id} does not start; the canvas stopped, its cards are kept`);
-      this.emitPending();
+      this.pendingMoved.emit();
       this.homeDown(homeDown);
       return;
     }
@@ -1409,7 +1406,7 @@ export class CanvasRuntime {
       r.workers.resumeAll(true);
     }
     this.board.docsChanged();
-    this.emitPending();
+    this.pendingMoved.emit();
   }
 
   /** The repositories of the canvas that do not run as the configuration has it. */
@@ -1522,15 +1519,8 @@ export class CanvasRuntime {
     };
   }
 
-  /** Calls `fn` whenever the restart of repositories' agents begins to wait, waits for others, or happened. */
-  onPending(fn: () => void): () => void {
-    this.pendingListeners.add(fn);
-    return () => this.pendingListeners.delete(fn);
-  }
-
-  private emitPending() {
-    for (const fn of this.pendingListeners) fn();
-  }
+  /** Calls back whenever the restart of repositories' agents begins to wait, waits for others, or happened. */
+  readonly onPending = this.pendingMoved.on;
 
   /**
    * The owner saved settings of the repositories (`RepoSettings`), or committed them for everyone
@@ -1639,8 +1629,7 @@ export class CanvasRuntime {
    * going to another repository's.
    */
   repoOf(card: Pick<Item, 'repo'> | string): RepoRuntime {
-    const item = typeof card === 'string' ? this.board.item(card) : card;
-    if (!item) throw new BadRequest('unknownCard', 'unknown card');
+    const item = typeof card === 'string' ? this.board.known(card) : card;
     const r = this.repo(item.repo);
     if (!r) throw repoDown(item);
     return r;
@@ -1655,13 +1644,7 @@ export class CanvasRuntime {
     const r = this.repos.find((x) => resolve(x.info.path) === resolve(path));
     if (!r) return null;
     const mine = (i: Item) => i.repo === r.ref.id;
-    const summary = (id: string) => {
-      try {
-        return this.board.summary(id);
-      } catch {
-        return undefined;
-      }
-    };
+    const summary = (id: string) => this.board.summary(id);
     // the archive a page at a time, only as far back as the brief has room for
     const cards = tagCards(this.board.items().filter(mine), summary);
     for (let after: string | undefined, first = true; (first || after) && !briefFull(cards); first = false) {
@@ -1826,8 +1809,7 @@ export class CanvasRuntime {
    * card's demo video they are about; `aloud`: said in the conversation mode.
    */
   tell(cardId: string, text: string, images: string[], spoken: boolean, replyTo?: number, spot?: SpotInput, aloud = false) {
-    const card = this.board.item(cardId);
-    if (!card) throw new BadRequest('unknownCard', 'unknown card');
+    const card = this.board.known(cardId);
     // a planned card holds the words for the agent that takes it on
     if (!agentListens(card) && !holdsNotes(card)) throw new BadRequest('noAgent', 'no agent works on this card');
     const said = { text, spoken, ...(images.length ? { images } : {}), ...(replyTo ? { replyTo } : {}) };
@@ -2277,14 +2259,9 @@ export class CanvasRuntime {
    */
   private stopWithoutRepo(card: Item) {
     const t = this.board.t.worker;
-    if (card.finishing) {
-      this.board.log(card.id, 'state', 'owner', t.stopped);
-      this.board.work(card.id, finishedRow(this.board.row(card.id)));
-      return this.board.workDone(card.id);
-    }
     if (!stoppable(card)) throw new BadRequest('noAgent', 'no agent works on this card');
-    // its work is on main since its landing: live with that landing, as `Workers.stop` makes it
-    if (card.onMain) {
+    // finished, or its work on main since its landing: live with that landing, as `Workers.stop` makes it
+    if (card.finishing || card.onMain) {
       this.board.log(card.id, 'state', 'owner', t.stopped);
       this.board.work(card.id, finishedRow(this.board.row(card.id)));
       return this.board.workDone(card.id);
@@ -2488,8 +2465,7 @@ export class CanvasRuntime {
         return card.id;
       }
       case 'newRepo': {
-        const card = this.board.item(c.card);
-        if (!card) throw new BadRequest('unknownCard', 'unknown card');
+        const card = this.board.known(c.card);
         this.board.setNewRepo(c.card, { path: c.path, canvas: c.canvas, ...(c.from ? { from: c.from } : {}), by: 'owner' });
         return done(this.act(c.card, { action: card.state === 'idea' ? 'build' : 'start' }));
       }
@@ -2568,8 +2544,7 @@ export class CanvasRuntime {
 
   /** A planned task nobody has worked on yet (`still`), still as when the Coordinator chose it; else why not. */
   private untouched(cardId: string, still: (i: Item) => boolean = untouched): Item {
-    const card = this.board.item(cardId);
-    if (!card) throw new BadRequest('unknownCard', 'unknown card');
+    const card = this.board.known(cardId);
     if (!still(card)) throw new BadRequest('notUntouched', `"${card.title}" is no planned task nobody has worked on any more`);
     return card;
   }
@@ -2853,13 +2828,11 @@ export class CanvasRuntime {
     this.siteCredentials();
   }
 
-  /** The owner's personal demo site was set up, connected, removed, or a private repository ticked for it: the cards share there, or export. */
-  personalSiteChanged() {
-    this.siteCredentials();
-  }
-
-  /** A site's env file placed or removed on this machine since, or the personal site changed: its repository's cards share again, or export. */
-  private siteCredentials() {
+  /**
+   * A site's env file placed or removed on this machine since, or the owner's personal demo site set
+   * up, connected, removed or ticked for a private repository: the cards share there again, or export.
+   */
+  siteCredentials() {
     let changed = false;
     for (const r of this.repos) {
       const next = shareRef(r.site, this.deps.home, r.info.path, !!r.isPublic);
@@ -2912,14 +2885,3 @@ type Moved = 'same' | 'follow' | 'due';
 
 /** The restart of a repository's agents that waits, as its workers hear of it. */
 const repoDue = (p: RepoRestart): DueRestart => ({ reason: p.reason, deadline: p.deadline, repo: true });
-
-function sameDir(a: string, b: string): boolean {
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return false;
-  }
-}
-
-/** A workspace as a directory on this machine, for a program that runs here (gh on a pull request's URL); none for one on another machine. */
-const localDir = (workspace: string | null) => (workspace && !hostName(workspace) ? workspace : null);

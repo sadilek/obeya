@@ -8,6 +8,7 @@ import { WS_PROTOCOL } from '../core/browser-session';
 import { parsePlace } from '../core/layout';
 import type { CanvasInfo, ClientMessage, Item, PendingRestart, ServerMessage } from '../core/types';
 import { needsYou, type Waiting, waitingIn, waitingOn } from '../core/card';
+import { signal } from '../core/signal';
 import type { AppUpdates } from './app-update';
 import type { CanvasRuntime } from './canvas';
 import { type Push, startedWaiting } from './push';
@@ -67,7 +68,7 @@ export class Pages {
   /** Each canvas's part of it as last sent, to send it again only when it changed. */
   private readonly waitingSent: Record<string, string> = {};
   /** Who waits for the count of what waits to change (`onCount`). */
-  private readonly countWatchers = new Set<() => void>();
+  private readonly countMoved = signal();
   /** What tells the usage meter a page closed, by page. */
   private readonly unwatch = new Map<string, () => void>();
   /** What stops sending each canvas's changes to its pages. */
@@ -132,11 +133,8 @@ export class Pages {
     return this.o.canvases.all().reduce((n, c) => n + (this.waiting[c.id] ? waitingOn(this.waiting[c.id]!) : 0), 0);
   }
 
-  /** Calls `fn` whenever what waits for the owner may have changed its count; returns what stops it. */
-  onCount(fn: () => void): () => void {
-    this.countWatchers.add(fn);
-    return () => this.countWatchers.delete(fn);
-  }
+  /** Calls back whenever what waits for the owner may have changed its count; returns what stops it. */
+  readonly onCount = this.countMoved.on;
 
   /** Opens a page's WebSocket: on canvas `canvas`, or without one the phone view's connection to every canvas. */
   upgrade(req: Request, server: Bun.Server<Socket>, canvas?: string): Response | undefined {
@@ -253,7 +251,7 @@ export class Pages {
   private waitingChanged() {
     // a connection to every canvas has their snapshots, which hold it already
     this.everyone(this.waitingMessage(), EVERY);
-    for (const w of [...this.countWatchers]) w();
+    this.countMoved.emit();
   }
 
   /** Takes in what waits on `c` now; whether that changed. */

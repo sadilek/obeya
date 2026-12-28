@@ -84,7 +84,7 @@ export class KokoroSpeaker implements Speaker {
   rest() {
     clearTimeout(this.resting);
     this.resting = setTimeout(() => this.stop(), REST_MS);
-    this.resting.unref?.();
+    this.resting.unref();
   }
 
   stop() {

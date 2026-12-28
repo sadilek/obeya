@@ -8,7 +8,7 @@ import type { SpotInput } from '../core/types';
 import { chapterAt } from '../core/card';
 import { api } from './api';
 import { MAX_SIDE } from './shots';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 interface Watched {
   cardId: string;

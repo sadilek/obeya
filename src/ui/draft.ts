@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Mark } from './marks';
 import type { Reply } from './reply';
 import { readJson, type Store, writeJson } from './stored';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 export interface Draft {
   text: string;

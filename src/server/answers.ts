@@ -36,7 +36,7 @@ export interface AnswerOptions {
   /** The checkout the answer is read from: the card's repository, or the canvas's home. */
   pathFor: (card: Item | undefined) => string;
   /** The commands its settings ask before (`AgentSpec.askBefore`). */
-  askBefore?: (card: Item | undefined) => string[];
+  askBefore: (card: Item | undefined) => string[];
   /** Where an errand about the card, or in the repository `repo`, is done: the owner's checkout, and what its settings ask before. */
   checkout: (card: Item | undefined, repo?: string) => { id: string; path: string; askBefore: () => string[] };
   /** The task the card's worker gets at its start. */
@@ -46,15 +46,14 @@ export interface AnswerOptions {
   /** A thread's output directory, outside every repository. */
   dirOf: (thread: number) => string;
   /** The files of the owner's screenshots, by id; unknown ones are left out. */
-  imageFiles?: (ids?: string[]) => string[];
-  preferences?: () => string;
+  imageFiles: (ids?: string[]) => string[];
+  preferences: () => string;
   /** The workers' permission mode, which the answering Coordinator turn runs in too. */
   permissionMode?: PermissionMode;
-  /** The answer to an exchange is in: the Coordinator hears it with the owner's next command. */
-  /** True where the answer is told in the conversation mode, which the owner listens to: no notice then. */
-  onAnswer?: (talk: number, question: string, answer: string) => boolean | void;
+  /** The answer to an exchange is in: the Coordinator hears it with the owner's next command. True where it is told in the conversation mode, which the owner listens to: no notice then. */
+  onAnswer: (talk: number, question: string, answer: string) => boolean | void;
   /** Passes on what the owner's words on a Question card ask of Obeya (`to_obeya`). */
-  toObeya?: (cardId: string, request: string) => Promise<string>;
+  toObeya: (cardId: string, request: string) => Promise<string>;
   /** The voice of walkthroughs: without it, answers come as text only. */
   voicing?: Voicing;
 }
@@ -87,12 +86,14 @@ type Pending = NonNullable<ReturnType<Board['thread']>['pending']>[number];
 /**
  * How a Question card's turn takes what the owner writes while its agent reads (`passOn`): the words
  * passed in that the agent has not got yet, by their first message, each with how to take it back
- * (`held`); and whether the turn waits for the agent's background work (`waiting`), which gets them at once.
+ * (`held`); whether the turn waits for the agent's background work (`waiting`), which gets them at
+ * once; and what ends the turn, for the owner's pause (`end`).
  */
 interface Listening {
   passOn: () => void;
   held: Map<number, () => boolean>;
   waiting: boolean;
+  end: AbortController;
 }
 
 /** What "Show as walkthrough" asked for: the walkthrough's thread and file, which the page that clicked plays once it can. */
@@ -112,12 +113,8 @@ export class Answers {
   private running = new Map<number, Running>();
   /** The turns of each thread, one after the other: two never run in one session at once. */
   private turns = new Map<number, Promise<unknown>>();
-  /** Question cards whose agent is in a turn. */
-  private reading = new Set<string>();
   /** Question cards whose agent is in a turn, each with how that turn takes what the owner writes meanwhile (`Listening`). */
   private listening = new Map<string, Listening>();
-  /** Ends the running turn of a Question card's agent, for the owner's pause. */
-  private turnEnds = new Map<string, AbortController>();
   /** Question cards whose agent the owner let go on after a pause: its next turn hears so. */
   private resumed = new Set<string>();
   /** Question cards whose agent a restart cut off: its next turn hears so. */
@@ -159,7 +156,7 @@ export class Answers {
     const card = root.movedTo ? this.o.board.item(root.movedTo) : undefined;
     if (card?.kind === 'question') {
       if (!t.movedTo) this.o.board.sheet.moveThread(thread, card.id);
-      if (!(this.o.board.thread(card.id).pending ?? []).some((p) => p.talk === talkId)) this.ask(card.id, this.wordsOf(t), { images: this.o.imageFiles?.(t.images), spoken: true, talk: talkId });
+      if (!(this.o.board.thread(card.id).pending ?? []).some((p) => p.talk === talkId)) this.ask(card.id, this.wordsOf(t), { images: this.o.imageFiles(t.images), spoken: true, talk: talkId });
       return;
     }
     const follow = t.id !== thread;
@@ -194,7 +191,7 @@ export class Answers {
     const said = this.wordsOf(t);
     const fresh = `${this.message(this.wordsOf(root), root.question!, about, project, root.askedIn, root.errand && (follow ? `The errand, as you understood it then: ${root.errand.task}` : task))}${follow ? '' : step}`;
     // written in the project's sheet: Obeya did not read the words, so the agent passes on what asks Obeya
-    const asked = t.askedIn ? { images: this.o.imageFiles?.(t.images) ?? [], from: t.askedIn } : undefined;
+    const asked = t.askedIn ? { images: this.o.imageFiles(t.images), from: t.askedIn } : undefined;
     // following up on a question not answered yet (Obeya restarted while words joined its look-up): it answers both
     const unanswered = follow && t.follows !== undefined && this.o.board.sheet.exchange(t.follows)?.answer === undefined;
     const question = t.askedIn ? undefined : t.question;
@@ -216,7 +213,7 @@ export class Answers {
     const first = cutOff ? `${fresh}\n\n${ONCE}` : fresh;
     // a session that began and broke off may have done part of it already
     const retold = (message: string, failed: boolean) => ({ message: acts && failed && !message.includes(ONCE) ? `${message}\n\n${ONCE}` : message, images });
-    const images = (offer && !asked) || errand ? this.o.imageFiles?.(t.images) : undefined;
+    const images = (offer && !asked) || errand ? this.o.imageFiles(t.images) : undefined;
     // the exchanges this turn answers: its own, and those whose words join it while it reads; the last shows the answer
     const run: Running = { talks: [talkId], files: [], errand: !!errand, end: new AbortController() };
     const last = () => run.talks.at(-1)!;
@@ -386,7 +383,8 @@ export class Answers {
    */
   ask(cardId: string, text: string, { images = [], spoken = false, aloud = false, replyTo, talk, walkthrough }: { images?: string[]; spoken?: boolean; aloud?: boolean; replyTo?: number; talk?: number; walkthrough?: { heard: string; prepared: Told; files: AnswerFile[] } }) {
     const card = this.questionCard(cardId);
-    const e = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: this.reading.has(cardId) && !this.listening.get(cardId)?.waiting && !talk });
+    const turn = this.listening.get(cardId);
+    const e = this.o.board.log(cardId, 'talk', 'owner', text, { images, replyTo, unread: !!turn && !turn.waiting && !talk });
     const quoted = replyTo ? this.o.board.quoted(cardId, replyTo) : undefined;
     const thread = this.o.board.thread(cardId);
     const { change, message } = modelAnswer(text, thread.offer);
@@ -396,7 +394,7 @@ export class Answers {
     const said = walkthrough?.heard ?? `${replyNote(quoted, 'coordinator')}${message}${imageNote(images)}`;
     if (walkthrough) {
       this.preparedOn.set(e.id, walkthrough.prepared);
-      if (!this.reading.has(cardId)) this.showLive(cardId, 'talk', this.agentFor(this.o.board.sheet.exchange(thread.talk)!).by, thread.talk, walkthrough.files);
+      if (!this.listening.has(cardId)) this.showLive(cardId, 'talk', this.agentFor(this.o.board.sheet.exchange(thread.talk)!).by, thread.talk, walkthrough.files);
     }
     // the errand Obeya read in them, passed on to the thread's agent
     const errand = talk ? this.o.board.sheet.exchange(talk)?.errand : undefined;
@@ -419,7 +417,7 @@ export class Answers {
     const card = this.questionCard(cardId);
     if (!pausableNow(card)) throw pauseRefused(card, true);
     this.halt(cardId);
-    this.turnEnds.get(cardId)?.abort();
+    this.listening.get(cardId)?.end.abort();
   }
 
   /**
@@ -430,7 +428,7 @@ export class Answers {
   pauseAtSafePoint(cardId: string) {
     const card = this.questionCard(cardId);
     if (!pausable(card)) throw pauseRefused(card, false);
-    if (!this.reading.has(cardId)) return this.halt(cardId);
+    if (!this.listening.has(cardId)) return this.halt(cardId);
     this.o.board.pausing(cardId);
   }
 
@@ -652,7 +650,7 @@ export class Answers {
     const pending = this.o.board.thread(cardId).pending ?? [];
     this.o.board.readNow(cardId, pending.flatMap((p) => p.said));
     for (const p of pending) if (p.talk) this.o.board.sheet.stop(p.talk, true);
-    this.turnEnds.get(cardId)?.abort();
+    this.listening.get(cardId)?.end.abort();
   }
 
   /** One turn of a Question card's agent: what the owner asked since its last answer, answered on the card. */
@@ -677,7 +675,6 @@ export class Answers {
     const asked = taken.flatMap((p) => p.said).filter((id) => this.preparedOn.has(id));
     const prepared = asked.length ? this.preparedOn.get(asked.at(-1)!) : undefined;
     this.o.board.readNow(cardId, taken.flatMap((p) => p.said));
-    this.reading.add(cardId);
     // what the owner writes while the agent reads goes into this turn: with the agent's next step
     // (`hear`), or at once while it waits for its background work (`pass`); read once the agent has it
     let hear: Hear | undefined;
@@ -688,6 +685,7 @@ export class Answers {
     };
     const listen: Listening = {
       waiting: false,
+      end: new AbortController(),
       held: new Map(),
       passOn: () => {
         const more = (this.o.board.thread(cardId).pending ?? []).filter((p) => !heard(p) && !listen.held.has(p.said[0]!));
@@ -707,8 +705,6 @@ export class Answers {
       },
     };
     this.listening.set(cardId, listen);
-    const end = new AbortController();
-    this.turnEnds.set(cardId, end);
     let a: OwnerAnswer;
     try {
       a = await this.consult({
@@ -735,7 +731,7 @@ export class Answers {
           message: `${intro}\n\n${this.history(stored.talk, cardId)}\n\n${followUp(taken.map((p) => p.text).join('\n\n'), undefined, true)}${failed ? `\n\n${ONCE}` : ''}`,
           images: taken.flatMap((p) => p.images),
         }),
-        signal: end.signal,
+        signal: listen.end.signal,
         onWaiting: (p) => {
           pass = p;
           listen.waiting = !!p;
@@ -761,9 +757,7 @@ export class Answers {
       a = { text: (errand() ? this.o.board.t.answer.errandFailed : this.o.board.t.answer.failed)(messageOf(e)) };
     } finally {
       for (const id of asked) this.preparedOn.delete(id);
-      this.reading.delete(cardId);
       this.listening.delete(cardId);
-      if (this.turnEnds.get(cardId) === end) this.turnEnds.delete(cardId);
     }
     const text = clip(a.text, 12000);
     // the card may have become an idea meanwhile; the answer stands in its conversation all the same
@@ -853,18 +847,18 @@ export class Answers {
         ...(c.onWaiting ? { onWaiting: c.onWaiting } : {}),
         ...(c.onHearing ? { onHearing: c.onHearing } : {}),
         ...(c.asked ? { images: c.asked.images } : {}),
-        ...(from && this.o.toObeya ? { toObeya: (request: string) => this.o.toObeya!(from, request) } : {}),
+        ...(from ? { toObeya: (request: string) => this.o.toObeya(from, request) } : {}),
         ...(told ? { tools: [told.tool()], rules } : {}),
       });
     }
-    const toObeya = c.card && this.o.toObeya ? this.o.toObeya : undefined;
+    const card = c.card;
     const ask = (message: string, images: string[] | undefined, resume?: string) =>
       inform({
         runtime: this.o.runtime,
         agent: c.model ? { harness: 'claude', model: c.model } : undefined,
         cwd: c.cwd,
-        system: `You are the Coordinator of Obeya, a canvas on which the owner directs coding agents; the owner knows you simply as Obeya.\n\n${INFORM_RULES}${rules}${toObeya ? `\n\n${TO_OBEYA}` : ''}`,
-        message: [message, filesNote(dir), this.o.preferences?.() ?? ''].filter(Boolean).join('\n\n'),
+        system: `You are the Coordinator of Obeya, a canvas on which the owner directs coding agents; the owner knows you simply as Obeya.\n\n${INFORM_RULES}${rules}${card ? `\n\n${TO_OBEYA}` : ''}`,
+        message: [message, filesNote(dir), this.o.preferences()].filter(Boolean).join('\n\n'),
         dir,
         errand: c.errand,
         onTool: c.onTool,
@@ -874,7 +868,7 @@ export class Answers {
         ...(resume ? { resume } : {}),
         ...(images?.length ? { images } : {}),
         tools: told ? [told.tool()] : [],
-        ...(toObeya ? { toObeya: (request: string) => toObeya(c.card!, request) } : {}),
+        ...(card ? { toObeya: (request: string) => this.o.toObeya(card, request) } : {}),
         ...(this.o.permissionMode ? { permissionMode: this.o.permissionMode } : {}),
         askBefore: c.askBefore,
         ...(c.signal ? { signal: c.signal } : {}),
@@ -921,7 +915,7 @@ export class Answers {
     const now = errand ?? (began ? root.errand : undefined);
     return {
       cwd: began ? this.o.checkout(about, root.errand!.repo).path : this.o.pathFor(about),
-      askBefore: now ? this.o.checkout(about, now.repo).askBefore : () => this.o.askBefore?.(about) ?? [],
+      askBefore: now ? this.o.checkout(about, now.repo).askBefore : () => this.o.askBefore(about),
     };
   }
 
@@ -934,12 +928,7 @@ export class Answers {
 
   /** The session of the Question card a thread moved onto, archived or deleted since. */
   private cardSession(root: Exchange): string | undefined {
-    if (!root.movedTo) return;
-    try {
-      return this.o.board.row(root.movedTo).session_id ?? undefined;
-    } catch {
-      return;
-    }
+    return (root.movedTo && this.o.board.find(root.movedTo)?.session_id) || undefined;
   }
 
   /** One turn after the other in each thread; with none running, it starts at once. */
@@ -968,7 +957,7 @@ export class Answers {
       const s = this.o.board.thread(moved);
       this.o.board.setThread(moved, { answers: s.answers + 1, files: s.files + (a.files?.length ?? 0) });
     }
-    const aloud = this.o.onAnswer?.(talkId, question, text);
+    const aloud = this.o.onAnswer(talkId, question, text);
     // above the microphone too, wherever the owner is by now, unless the conversation mode tells it; in full on the card or in the sheet
     if (!aloud) this.o.board.notify({ ...(card || moved ? { cardId: card ?? moved, inTalk: true as const } : { talk: talkId, ...(by === 'project' && project ? { project: project.id } : {}) }), text });
   }
@@ -981,13 +970,13 @@ export class Answers {
     const text = clip(replies.join('\n\n'), 12000);
     if (card) this.dropLive(card, thread);
     this.o.board.sheet.answer(talkId, text, 'coordinator');
-    this.o.onAnswer?.(talkId, question, text);
+    this.o.onAnswer(talkId, question, text);
   }
 
   /** An exchange from the sheet answered on its thread's Question card. */
   private answer(talkId: number, question: string, text: string, by: By, files: AnswerFile[] = [], outcome?: ErrandOutcome) {
     this.o.board.sheet.answer(talkId, text, by, files, this.o.board.sheet.exchange(talkId)?.errand && outcome);
-    this.o.onAnswer?.(talkId, question, text);
+    this.o.onAnswer(talkId, question, text);
   }
 
   /** The thread so far, for an agent that starts afresh: the owner's words and the answers, with their files. */
@@ -1006,8 +995,7 @@ export class Answers {
   }
 
   private questionCard(id: string): Item {
-    const i = this.o.board.item(id);
-    if (!i) throw new BadRequest('unknownCard', 'unknown card');
+    const i = this.o.board.known(id);
     if (i.kind !== 'question') throw new BadRequest('notQuestion', 'the card is no Question card');
     return i;
   }

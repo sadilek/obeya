@@ -221,7 +221,7 @@ ${idea.idea.brief}` : '',
     const tryIt = ` Once it runs and opens in a browser, give its address with app_running, so the owner can try it by hand from the card${far}.`;
     if (run?.trim()) parts.push(`How to run the app: ${run.trim()}${parking}${tryIt}`);
     else parts.push(`${parking}${tryIt}`.trim());
-    if (this.o.adapter.checks?.length && !card.prototypeOf) parts.push(`Before ready_for_review, run: ${this.o.adapter.checks.map((c) => `\`${c}\``).join(', ')}.`);
+    if (this.o.adapter.checks.length && !card.prototypeOf) parts.push(`Before ready_for_review, run: ${this.o.adapter.checks.map((c) => `\`${c}\``).join(', ')}.`);
     parts.push(
       [
         `Then show the owner the result with a demo, so they can judge at a glance whether the work is done, and hand it over with ready_for_review.`,
@@ -245,7 +245,7 @@ ${idea.idea.brief}` : '',
     const source = this.w.prSource(c);
     const ref = `refs/pull/${c.number}/head`;
     const { run } = this.o.adapter.app ?? {};
-    const checks = this.o.adapter.checks ?? [];
+    const { checks } = this.o.adapter;
     const parts = [
       `Your card: “${card.title}”.`,
       `This card reviews pull request #${c.number} by ${c.author}, who is not the owner: “${c.title}” (${c.url}). The owner asked for the review; once they approve your handover, Obeya merges exactly the head you reviewed. You never merge it yourself.`,
@@ -289,7 +289,7 @@ ${idea.idea.brief}` : '',
     if (this.o.adapter.setup) parts.push(`First run \`${this.o.adapter.setup}\` in the folder.`);
     const run = this.o.adapter.app?.run?.trim();
     if (run) parts.push(`How to run the app: ${run} Once it runs and opens in a browser, give its address with app_running, so the owner can try it by hand from the card.`);
-    if (this.o.adapter.checks?.length) parts.push(`Before ready_for_review, run: ${this.o.adapter.checks.map((c) => `\`${c}\``).join(', ')}.`);
+    if (this.o.adapter.checks.length) parts.push(`Before ready_for_review, run: ${this.o.adapter.checks.map((c) => `\`${c}\``).join(', ')}.`);
     parts.push(
       [
         'Then hand it over with ready_for_review: your summary says what you did and what the owner needs to know, and its files name the files your card made or changed that are the result for the owner (a document, a report, a spreadsheet), which the card shows first. The card shows the owner what you changed in the folder, file by file (added, changed, moved, deleted, with the changed lines of text files), and they may discard those changes before approving.',

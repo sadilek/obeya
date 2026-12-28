@@ -811,7 +811,7 @@ class GeminiSession extends HarnessSession {
     const acp = this.rpc;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
-    setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref?.();
+    setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref();
   }
 
   /** Cuts off the turn a talker is writing, which then ends (`idle`). */

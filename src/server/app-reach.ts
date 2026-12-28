@@ -370,7 +370,7 @@ export class AppReach {
   private sweepLater() {
     if (this.sweeper || !this.exposures.size) return;
     this.sweeper = setInterval(() => void this.sweep(), this.o.sweepMs ?? SWEEP_MS);
-    this.sweeper.unref?.();
+    this.sweeper.unref();
   }
 
   /** An app that no longer answers loses its proxy. */

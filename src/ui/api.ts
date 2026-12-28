@@ -10,7 +10,7 @@ import { setCostsShown } from './costs';
 import type { Wish } from '../core/wish';
 import { INPUT, noteMessage, watchPageStalls } from './stalls';
 import { linked, ownFetch, ownProtocols, toSignIn } from './session';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 import { errorText, t } from './strings';
 
 /** A request the server refused; `code` picks the owner's text, the message is the server's detail. */

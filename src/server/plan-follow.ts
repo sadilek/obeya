@@ -178,7 +178,7 @@ export class PlanFollower {
     const next = Math.min(...[...this.missing.values()].map((t) => t + LEAVE_AFTER_MS - now).filter((ms) => ms > 0));
     if (Number.isFinite(next)) {
       this.waking = setTimeout(() => this.board.changed(), next + 50);
-      this.waking.unref?.();
+      this.waking.unref();
     }
     if (!read || !this.heldBack.size) return all;
     const kept = new Map(projects.flatMap((p) => (this.heldBack.has(p.plan_ref!) ? [[p.plan_ref!, last(p)!] as const] : [])));
@@ -329,7 +329,7 @@ export class PlanFollower {
     // a workstream planned again after part of it landed is done now that the doc asks no more of it
     const state = row.state === 'planned' && row.shipped ? 'live' : stateOf(row);
     // one the owner marked to check by hand stays on the canvas, as the archive's rules keep it
-    const done = finished(state) && !atWork(row) && (row.check_note ?? null) === null;
+    const done = finished(state) && !atWork(row) && row.check_note === null;
     const at = done ? { x: row.x, y: row.y } : this.besideProject(project);
     this.store.replan(row.id, null, null);
     this.store.update(row.id, {

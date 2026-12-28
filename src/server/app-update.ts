@@ -30,7 +30,7 @@ export class AppUpdates extends Watched<AppUpdate> {
     if (download?.startsWith(RELEASES)) update.download = download;
     clearTimeout(this.expiry);
     this.expiry = setTimeout(() => this.set(null), FRESH_MS);
-    this.expiry.unref?.();
+    this.expiry.unref();
     this.set(update);
     return update;
   }

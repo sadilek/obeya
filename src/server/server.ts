@@ -466,7 +466,7 @@ function siteRoutes(x: Routing) {
   const sites = config
     ? new SiteSetup({
         home: config.home,
-        changed: () => canvases.all().forEach((c) => c.personalSiteChanged()),
+        changed: () => canvases.all().forEach((c) => c.siteCredentials()),
         repos: () => canvases.all().flatMap((c) => c.repos.map((r) => ({ path: r.info.path, name: r.ref.name, isPublic: !!r.isPublic, ownSite: !!r.ref.share && !r.ref.shareOnPersonal, onPersonal: !!r.ref.shareOnPersonal, siteApproved: r.site?.publish === 'approved' }))),
         user: (() => {
           try {

@@ -71,9 +71,8 @@ export class AdoptedBranches {
 
   /** Refuses unless the card is a task nobody has begun to work on. */
   private unbegun(cardId: string) {
-    const card = this.o.board.item(cardId);
+    const card = this.o.board.known(cardId);
     const row = this.o.board.row(cardId);
-    if (!card) throw new BadRequest('unknownCard', 'unknown card');
     if (card.kind !== 'task' || card.state !== 'planned' || row.branch || row.workspace || card.prototypeOf || card.contribution || card.builtOn)
       throw new BadRequest('invalid', 'a task takes a branch of yours only before work on it begins');
   }

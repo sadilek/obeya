@@ -55,12 +55,8 @@ export class WorkRetro {
    */
   ended(cardId: string, workspace: string | null = null) {
     const b = this.o.board;
-    let row;
-    try {
-      row = b.row(cardId);
-    } catch {
-      return;
-    }
+    const row = b.find(cardId);
+    if (!row) return;
     const sessions = [...new Set([...earlierRuns(b.events(cardId)), ...(row.session_id ? [row.session_id] : [])])];
     if (!sessions.length) return;
     const card: Ended = { id: cardId, title: row.title ?? '', repo: row.repo ?? b.home, sessions, workspace: workspace ?? row.workspace };

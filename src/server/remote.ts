@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import type { Language } from '../core/locale';
 import { MESSAGES } from '../core/messages';
 import type { AccessView, DeviceView, Pairing, RemoteProblem, RemoteSetting, TailscaleState } from '../core/types';
+import { signal } from '../core/signal';
 import { LOCAL_HOSTS, hostname, type Gate } from './access';
 import { type App, AppReach, type Where } from './app-reach';
 import { BadRequest } from './board';
@@ -139,7 +140,7 @@ export class Access implements Gate {
   private readonly from = new WeakMap<Request, string>();
   /** The browser on this machine each admitted request came from, likewise. */
   private readonly fromBrowser = new WeakMap<Request, string>();
-  private readonly removedFns = new Set<(id: string) => void>();
+  private readonly removed = signal<[id: string]>();
   /** Changes to the network, one after the other. */
   private applying: Promise<void> = Promise.resolve();
   /** The proxies in front of cards' apps, for other devices to open them. */
@@ -444,14 +445,11 @@ export class Access implements Gate {
   /** Removes a device at once: its cookie lets nothing in any more, and its open pages lose their connection. */
   remove(id: string): boolean {
     const gone = this.store.removeDevice(id);
-    if (gone) for (const fn of this.removedFns) fn(id);
+    if (gone) this.removed.emit(id);
     return gone;
   }
 
-  onRemoved(fn: (id: string) => void) {
-    this.removedFns.add(fn);
-    return () => this.removedFns.delete(fn);
-  }
+  readonly onRemoved = this.removed.on;
 
   // ------------------------------------------------------------ pairing
 

@@ -8,7 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { arrangeWorkstreams, type Bounds, boundsOf, CARD_SIZE, freeSpotNear, GAP, type Place, PROJECT_HEAD, placeProjects, planDirNoteBox, placeWorkstreams, projectSize, sizeOf, unionBounds } from '../core/layout';
+import { arrangeWorkstreams, type Bounds, boundsOf, CARD_SIZE, freeSpotNear, GAP, overlaps, type Place, PROJECT_HEAD, placeProjects, planDirNoteBox, placeWorkstreams, projectSize, sizeOf, unionBounds } from '../core/layout';
 import { entryNoteBox } from '../core/entries';
 import { answerText, validPicks } from '../core/answer';
 import { cardNumbersIn, cardTag } from '../core/card-number';
@@ -24,7 +24,7 @@ import { History } from './history';
 import { Sheet } from './sheet';
 import { atWork, begun, finishing, goesOnElsewhere, stateOf, tickedAhead, toItems, workDone, type Worked } from './items';
 import type { Rewritten } from './workspaces';
-import { docOfRef, keyOfRef, repoOfRef, workstreamRef } from './plan-ref';
+import { docOfRef, keyOfRef, repoOfRef, repoOfRow, workstreamRef } from './plan-ref';
 import { PageNotice } from './shared-pages';
 import { Archive } from './archive';
 import { PlanFollower } from './plan-follow';
@@ -32,6 +32,7 @@ import { fromJson, type PausedState, type Shipped, type StoredAddendum, type Sto
 import type { Images } from './images';
 import { addendumGone, addendumNote } from './worker-texts';
 import { clip, messageOf, oneLine } from '../core/text';
+import { signal } from '../core/signal';
 
 /** A card's place in the queue where it waits behind other cards; none otherwise. */
 const waitOf = (r: Pick<CardRow, 'queue'>) => {
@@ -175,9 +176,9 @@ export class Board {
   private worked: Worked = new Map();
   /** The canvas's prototypes, and those `withPrototypes` handed out so far; gone with `cache`. */
   private prototypeItems: Prototypes | null = null;
-  private eventListeners = new Set<(e: CardEvent) => void>();
-  private goneListeners = new Set<(cardId: string, id: number) => void>();
-  private noticeListeners = new Set<(n: Notice) => void>();
+  private logged = signal<[CardEvent]>();
+  private unlogged = signal<[cardId: string, id: number]>();
+  private notices = signal<[Notice]>();
 
   constructor(
     private store: Store,
@@ -250,26 +251,17 @@ export class Board {
     return () => this.listeners.delete(fn);
   }
 
-  onEvent(fn: (e: CardEvent) => void): () => void {
-    this.eventListeners.add(fn);
-    return () => this.eventListeners.delete(fn);
-  }
+  readonly onEvent = this.logged.on;
 
   /** A line taken out of a card's log (`unlog`). */
-  onEventGone(fn: (cardId: string, id: number) => void): () => void {
-    this.goneListeners.add(fn);
-    return () => this.goneListeners.delete(fn);
-  }
+  readonly onEventGone = this.unlogged.on;
 
   /** Whoever shows the canvas (the server, to its pages) shows what Obeya tells the owner above the microphone. */
-  onNotice(fn: (n: Notice) => void): () => void {
-    this.noticeListeners.add(fn);
-    return () => this.noticeListeners.delete(fn);
-  }
+  readonly onNotice = this.notices.on;
 
   /** A line for the owner above the microphone, wherever they are: an answer looked up, a confirmation that came without a command. */
   notify(n: Notice) {
-    for (const fn of this.noticeListeners) fn(n);
+    this.notices.emit(n);
   }
 
   /** Owner-drawn dependencies, directed from the prerequisite to the waiting card. */
@@ -348,7 +340,7 @@ export class Board {
     for (const r of this.store.landed(this.canvas.id)) {
       const s = fromJson(r.shipped);
       const commit = s?.commit && commits[s.commit];
-      if (!s || !commit || (repo && (r.repo ?? (r.plan_ref ? repoOfRef(r.plan_ref, this.home) : this.home)) !== repo)) continue;
+      if (!s || !commit || (repo && repoOfRow(r, this.home) !== repo)) continue;
       const l = fromJson(r.landed);
       this.work(r.id, {
         shipped: toJson({ ...s, commit, ...(s.base && bases[s.base] ? { base: bases[s.base] } : {}) }),
@@ -373,7 +365,7 @@ export class Board {
   readTreeMoved(repo: string, commit: string) {
     for (const r of this.store.cards(this.canvas.id)) {
       const s = fromJson(r.shipped);
-      if (!commit || !s?.fetch || (r.repo ?? (r.plan_ref ? repoOfRef(r.plan_ref, this.home) : this.home)) !== repo) continue;
+      if (!commit || !s?.fetch || repoOfRow(r, this.home) !== repo) continue;
       const { fetch: _, ...rest } = s;
       this.store.update(r.id, { shipped: toJson({ ...rest, commit }) });
     }
@@ -427,7 +419,7 @@ export class Board {
     extra: Omit<NewEvent, 'cardId' | 'kind' | 'author' | 'text'> = {},
   ): CardEvent {
     const e = this.store.addEvent({ cardId, kind, author, text, ...extra, ...(extra.images ? { images: extra.images.map((f) => basename(f)) } : {}) });
-    for (const fn of this.eventListeners) fn(e);
+    this.logged.emit(e);
     // a line other than tool activity is a change at the card, which the search lists by (`changedAt`)
     if (kind !== 'activity') this.stamp(cardId, e.at);
     return e;
@@ -448,7 +440,7 @@ export class Board {
   /** Takes a line out of the card's log: a comment the owner deleted before anyone read it. */
   unlog(cardId: string, id: number) {
     this.store.deleteEvent(cardId, id);
-    for (const fn of this.goneListeners) fn(cardId, id);
+    this.unlogged.emit(cardId, id);
   }
 
   /**
@@ -457,7 +449,7 @@ export class Board {
    */
   readNow(cardId: string, ids: number[]) {
     if (!ids.length) return;
-    for (const e of this.store.readEvents(cardId, ids)) for (const fn of this.eventListeners) fn(e);
+    for (const e of this.store.readEvents(cardId, ids)) this.logged.emit(e);
   }
 
   /** Attaches cards the Coordinator created to its reply line in `cardId`'s log and updates open views. */
@@ -465,7 +457,7 @@ export class Board {
     const e = this.store.setEventCreated(cardId, id, created);
     if (!e) return;
     const resolved = this.resolveEvents([e])[0]!;
-    for (const fn of this.eventListeners) fn(resolved);
+    this.logged.emit(resolved);
   }
 
   /** Resolves `created` card references against the live store so archived, deleted, or moved cards (on any canvas) reflect their current state. */
@@ -552,6 +544,12 @@ export class Board {
     return this.own(id);
   }
 
+  /** The card's row; none once it was deleted, or for a card of another canvas (`row` refuses both). */
+  find(id: string): CardRow | undefined {
+    const row = this.store.card(id);
+    return row && row.canvas_id === this.canvas.id && !row.deleted_at ? row : undefined;
+  }
+
   /** The directory and kind of the card's latest demo, or of the `n`th of its earlier ones; it stays with the card after approval. */
   demoFiles(id: string, n?: number): { dir: string; kind: DemoKind } | null {
     const r = this.own(id);
@@ -616,6 +614,20 @@ export class Board {
   /** The card as the UI sees it. */
   item(id: string): Item | undefined {
     return this.items().find((i) => i.id === id);
+  }
+
+  /** The card as the UI sees it (`item`); refuses one that is not on the canvas. */
+  known(id: string): Item {
+    const card = this.item(id);
+    if (!card) throw new BadRequest('unknownCard', 'unknown card');
+    return card;
+  }
+
+  /** The idea's card as the UI sees it (`known`); refuses one that is no idea. */
+  ideaCard(id: string): Item {
+    const card = this.known(id);
+    if (card.state !== 'idea') throw new BadRequest('notIdea', 'the card is not an idea');
+    return card;
   }
 
   /** Of these cards, those deleted, archived or not on this canvas: what is kept by card for them may go. */
@@ -1135,8 +1147,9 @@ export class Board {
     return this.store.friction(this.canvas.id, repo, since);
   }
 
-  decide(d: { project_id: string | null; card_id: string; question: string; answer: string; by: 'owner' }) {
-    this.store.addDecision({ canvas_id: this.canvas.id, ...d });
+  /** Records a decision of the owner's. */
+  decide(d: { project_id: string | null; card_id: string; question: string; answer: string }) {
+    this.store.addDecision({ canvas_id: this.canvas.id, ...d, by: 'owner' });
   }
 
   /** The decisions taken on one card, oldest first. */
@@ -2383,7 +2396,7 @@ export class Board {
       if (row.kind !== 'task' || row.prototype_of) throw new BadRequest('invalid', 'only a task is marked to check by hand');
       if (row.archived_at) throw new BadRequest('invalid', 'a card in the archive is not marked');
       // a mark is set once the work is approved; its note can be changed, and the mark removed, whatever the card's state since
-      if (p.check !== null && (row.check_note ?? null) === null && !MARKABLE_STATES.includes(row.state ?? 'planned'))
+      if (p.check !== null && row.check_note === null && !MARKABLE_STATES.includes(row.state ?? 'planned'))
         throw new BadRequest('invalid', 'a task is marked to check by hand once its work is approved');
     }
     const { repo, images, collapsed, newRepo, upstream, check, ...fields } = p;
@@ -2547,8 +2560,8 @@ export class Board {
   }
 
   private own(id: string): CardRow {
-    const row = this.store.card(id);
-    if (!row || row.canvas_id !== this.canvas.id || row.deleted_at) throw new BadRequest('unknownCard', 'unknown card');
+    const row = this.find(id);
+    if (!row) throw new BadRequest('unknownCard', 'unknown card');
     return row;
   }
 
@@ -2635,10 +2648,10 @@ export class Board {
     const moved = kids.map((k) => ({ ...k, ...at.get(k.id)! }));
     const [w, h] = projectSize(moved, project.title);
     const others = items.filter((i) => !i.parent && i.id !== projectId).map((i) => boundsOf(i, items));
-    const overlaps = others.some((b) => project.x < b.x + b.w && b.x < project.x + w && project.y < b.y + b.h && b.y < project.y + h);
+    const covers = others.some((b) => overlaps({ x: project.x, y: project.y, w, h }, b));
     this.store.db.transaction(() => {
       for (const k of moved) this.store.update(k.id, { x: k.x, y: k.y });
-      if (overlaps) this.store.update(projectId, freeSpotNear(project, [w, h], others));
+      if (covers) this.store.update(projectId, freeSpotNear(project, [w, h], others));
     })();
     this.changed();
   }
@@ -2747,7 +2760,7 @@ export class Board {
     const r = this.store.card(ideaId);
     // `done`: approved without a change, its doc written in a plan folder outside the repository
     // a task the owner marked to check by hand stays on the canvas until they remove the mark
-    if (!r || r.deleted_at || r.archived_at || (r.check_note ?? null) !== null || (r.state !== 'live' && r.state !== 'done') || finishing(r)) return false;
+    if (!r || r.deleted_at || r.archived_at || r.check_note !== null || (r.state !== 'live' && r.state !== 'done') || finishing(r)) return false;
     if (!this.store.projects(this.canvas.id).some((p) => p.from_id === ideaId && !p.archived_at)) return false;
     this.store.update(ideaId, { archived_at: new Date().toISOString() });
     this.log(ideaId, 'state', 'obeya', r.idea ? this.t.idea.becameProject : this.t.idea.taskBecameProject);

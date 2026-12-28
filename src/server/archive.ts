@@ -200,7 +200,7 @@ export class Archive {
       this.index = null;
       this.indexDrop = null;
     }, ARCHIVE_INDEX_KEPT_MS);
-    this.indexDrop.unref?.();
+    this.indexDrop.unref();
     if (!this.index) {
       this.indexing ??= this.indexArchive().finally(() => (this.indexing = null));
       this.index = await this.indexing;

@@ -93,7 +93,7 @@ export class Awake {
   /** Looks every few seconds whether the machine should stay awake. */
   start() {
     this.timer ??= setInterval(() => this.check(), this.o.everyMs);
-    this.timer.unref?.();
+    this.timer.unref();
     this.check();
     return this;
   }

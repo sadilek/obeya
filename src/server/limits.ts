@@ -52,7 +52,7 @@ export class HarnessLimits extends Listeners implements LiftNews {
     this.later.delete(key);
     clearTimeout(this.timers.get(key));
     const timer = atTime(until, () => this.drop(key));
-    timer.unref?.();
+    timer.unref();
     this.timers.set(key, timer);
     if (!before || before.until !== until || !!before.outage !== outage) this.emit();
   }
@@ -105,7 +105,7 @@ export class HarnessLimits extends Listeners implements LiftNews {
     };
     if (wait <= 0) return go();
     const timer = setTimeout(go, wait);
-    timer.unref?.();
+    timer.unref();
     this.later.set(key, timer);
   }
 }

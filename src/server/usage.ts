@@ -99,7 +99,7 @@ export class UsageMeter extends Watched<PlanLimits> {
         this.watchers--;
         this.update();
       }, this.lingerMs);
-      leave.unref?.();
+      leave.unref();
       this.leaving.add(leave);
     };
   }
@@ -162,7 +162,7 @@ export class UsageMeter extends Watched<PlanLimits> {
     if (this.running()) {
       if (this.timer) return;
       this.timer = setInterval(() => (this.skip > 0 ? this.skip-- : void this.refresh()), this.everyMs);
-      this.timer.unref?.();
+      this.timer.unref();
       void this.refresh();
       return;
     }

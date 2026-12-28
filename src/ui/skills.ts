@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { Skill } from '../core/types';
 import { api } from './api';
 import { know, known } from './stored';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 /** Set once the owner has used the menu (moved through it with the arrow keys, or picked a skill): its hint under the field goes. */
 export const SKILLS_KNOWN = 'obeya-skills-known';

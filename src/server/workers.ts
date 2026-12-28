@@ -22,7 +22,7 @@ import { type AgentEvent, type AgentSpec, appendSystem, BackgroundWait, atTime, 
 import { hostName, remote } from './hosts';
 import { runAppCommand } from './app-command';
 import { readSettingsAt, REPO_SETTINGS_FILE } from '../adapters';
-import { type AdoptStart, BranchGone, type FileAt, type Lease, shortageOf, textOf } from './workspaces';
+import { type AdoptStart, BranchGone, type FileAt, type Landed, type LandProblem, type Lease, shortageOf, textOf } from './workspaces';
 import { AdoptedBranches, adoptedPrName, adoptedPrState } from './adopted';
 import { branchName } from './branches';
 import { gitAsync, WorkspaceError } from './git';
@@ -40,7 +40,7 @@ import { WorkerBriefing } from './worker-briefing';
 import { appRunning, type Live, newLive, onlyApp } from './worker-live';
 import { WorkerTools } from './worker-tools';
 import { folderOf, sharesOf, type WorkerOptions } from './worker-options';
-import { describeTool, modelAnswer, modelEvent, modelSwitched, permissionWhat, SPOKEN } from './agent-lines';
+import { describeTool, modelAnswer, modelEvent, modelSwitched, permissionWhat, preferencesNews, SPOKEN } from './agent-lines';
 import { mergeBranch, mergeConflictHelp, takeoverNote } from './worker-texts';
 import { AFTER_DONE, AFTER_LANDING, AFTER_RESTART, answerNote, regainedNote, UNPUSHED_LINK, FOLLOW_UP, FOLLOW_UP_FOLDER, ASK_FOR_LINK, failureText, hostResumed, IN_WORKTREE, LINK_DEMO, NOT_LANDED, PAUSE_STILL, PAUSE_TAKEN_BACK, pauseNotice, REPO_RESTARTED, RESTART_OFF, RESTARTED, RESUMED, restartNotice, restartWaits, ROUND_DEMO, RUNS_YOUR_CHANGE, sentence, SESSION_ENDED, spotNote, stillDue, wokeNote } from './worker-texts';
 
@@ -92,6 +92,10 @@ export const finishedRow = (row: CardRow): RowUpdate => ({
 /** What the card's row becomes where the owner's approval holds while its worker fixes what stands in the way of landing it. */
 export const approvalKept = (row: CardRow): RowUpdate => ({ state: 'working', need: null, detail: null, status_line: null, approved_at: row.approved_at ?? new Date().toISOString() });
 
+/** How the worker hears that the owner's approval holds while it fixes what kept its work from landing. */
+const LAND_APPROVAL_HOLDS =
+  'The approval holds for what it takes to land the work: once you hand over again, Obeya lands it without asking the owner again, with the demo already on the card. A change to what the owner approved is theirs to decide.';
+
 /** Which of the owner's approvals waits for the worker's reply, as its lines in the conversation name it. */
 const approvalHow = (how: ApproveAfter) => (how.push ? 'push' : how.direct ? 'direct' : 'approve');
 
@@ -108,6 +112,20 @@ export function releaseHeld(board: Board, cardId: string): HeldComment[] {
   board.readNow(cardId, comments.map((h) => h.id));
   board.work(cardId, { held: null });
   return comments;
+}
+
+/**
+ * What came of pushing the main branch to `origin` after a landing on `commit`. Where `origin`
+ * refused it, the work stays landed: the owner hears why `origin` is behind, on the card and above
+ * the microphone.
+ */
+export function logPushed(board: Board, cardId: string, commit: string, pushed: Landed['pushed']) {
+  if (!pushed) return;
+  const t = board.t.worker;
+  if (!pushed.problem) return void board.log(cardId, 'state', 'obeya', t.pushedLanded(pushed.branch, commit.slice(0, 7)));
+  const text = pushed.moved ? t.landedPushMoved(pushed.branch) : t.landedPushRefused(pushed.branch, pushed.problem);
+  board.log(cardId, 'error', 'obeya', text);
+  board.notify({ cardId, text, inTalk: true });
 }
 
 /**
@@ -287,7 +305,6 @@ export class Workers {
     this.reviews = new ReviewCards(o, {
       sameRun: (id) => this.sameRun(id),
       approving: this.approving,
-      card: (id) => this.card(id),
       deliver: (id, text, images, o) => this.deliver(id, text, images, o),
       unheard: (id) => this.unheard(id),
       unheardBut: (id, prefix) => this.unheardBut(id, prefix),
@@ -305,7 +322,6 @@ export class Workers {
     this.revocations = new Revocations(o, {
       landing: this.landing,
       sameRun: (id) => this.sameRun(id),
-      card: (id) => this.card(id),
       deliver: (id, text, images, o) => this.deliver(id, text, images, o),
       tellLater: (id, text) => this.tellLater(id, text),
       inTurn: (id) => !!this.live.get(id)?.busy,
@@ -380,7 +396,7 @@ export class Workers {
    * is planned again and the promise rejects with that shortage.
    */
   start(cardId: string): Promise<void> {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.kind === 'project') throw new BadRequest('project', 'a project is worked on through its workstreams');
     if (card.state !== 'planned') throw new BadRequest('notPlanned', 'only a planned card can be started');
     if (this.evicting.has(card.id)) throw new BadRequest('evicting', 'its workspace is being given to another card');
@@ -508,7 +524,7 @@ export class Workers {
    * demo video they are about. Such words on a handover are held back while the owner watches (`hold`).
    */
   message(cardId: string, text: string, images: string[] = [], spoken = false, replyTo?: number, spot?: SpotInput, findings?: Record<number, ChangeRoute>, comments?: Record<number, string>) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     const place = spot ? this.place(cardId, spot) : undefined;
     const w: OwnerWords = { text, images, spoken, replyTo, place };
     const handover = handedOver(card);
@@ -755,7 +771,7 @@ export class Workers {
    * (`pickedAnswer`); the worker reads which is which.
    */
   answer(cardId: string, words: string, images: string[] = [], spoken = false, replyTo?: number, picks: string[] = [], spot?: SpotInput) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     const options = card.question?.options ?? [];
     const picked = options.filter((o) => picks.includes(o));
     const w: OwnerWords = { text: pickedAnswer(picked, words), images, spoken, replyTo };
@@ -955,7 +971,7 @@ export class Workers {
    * with the closing takes them instead.
    */
   released(cardId: string, now = false) {
-    this.card(cardId);
+    this.o.board.known(cardId);
     if (!this.held(cardId).length) return;
     // sent by the owner ("Send now"): no approval is on its way to take them instead
     if (now) this.release(cardId);
@@ -968,7 +984,7 @@ export class Workers {
    * and the worker never hears them.
    */
   unsay(cardId: string, id: number) {
-    this.card(cardId);
+    this.o.board.known(cardId);
     const unheard = this.unheard(cardId);
     const words = unheard.find((u) => u.said.includes(id));
     if (words && this.o.board.unread(cardId, id)) {
@@ -1052,7 +1068,7 @@ export class Workers {
     cardId: string,
     { direct = false, findings, comments: remarks, upstream, picks = [] }: { direct?: boolean; findings?: Record<number, ChangeRoute> | undefined; comments?: Record<number, string> | undefined; upstream?: boolean; picks?: string[] } = {},
   ): Promise<ApproveResult | void> {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!handedOver(card) || this.landing.has(cardId) || this.approving.has(cardId)) throw new BadRequest('notReady', 'the card is not ready for review');
     const decided = findings && Object.keys(findings).length ? findings : undefined;
     const said = remarks && Object.keys(remarks).length ? remarks : undefined;
@@ -1064,7 +1080,7 @@ export class Workers {
       if (direct && card.adopted?.pr) throw new BadRequest('branchPr', `the branch ${card.adopted.branch} has an open pull request, which the work goes onto`);
     }
     const how: ApproveAfter = { ...(direct ? { direct } : {}), ...(decided ? { findings: decided } : {}), ...(said ? { comments: said } : {}), ...(upstream !== undefined ? { upstream } : {}) };
-    if (this.answerFirst(card, picks, approvalHow(how))) return this.approveAfterReply(cardId, this.card(cardId), how, true);
+    if (this.answerFirst(card, picks, approvalHow(how))) return this.approveAfterReply(cardId, this.o.board.known(cardId), how, true);
     if (this.atWorkOn(cardId, card)) return this.approveAfterReply(cardId, card, how);
     if (card.contribution) return this.reviews.mergeContribution(cardId, { ...(decided ? { findings: decided } : {}), ...(said ? { comments: said } : {}) });
     // a prototype never lands: approving it is having seen enough
@@ -1101,7 +1117,7 @@ export class Workers {
       throw new BadRequest('branchPr', `the branch ${card.adopted?.branch ?? ''} has an open pull request, which the work goes onto`);
     }
     // stopped meanwhile (and perhaps started and handed over anew: that is not what the owner approved)
-    if (!handedOver(this.card(cardId)) || !still()) throw new BadRequest('notReady', 'the card is not ready for review');
+    if (!handedOver(this.o.board.known(cardId)) || !still()) throw new BadRequest('notReady', 'the card is not ready for review');
     // where work lands on main anyway, approving it directly is approving it
     if (direct && lands.land === 'pr' && !lands.direct) {
       this.o.board.work(cardId, { approved_at: before });
@@ -1172,7 +1188,7 @@ export class Workers {
    * back and what not, and its worker hears it with its next message.
    */
   async undo(cardId: string): Promise<UndoReport> {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!this.folder) throw new BadRequest('notFolder', 'only the changes of a card in a folder without git are undone');
     if (!handedOver(card) || this.landing.has(cardId)) throw new BadRequest('notReady', 'only a card waiting for approval has its changes discarded');
     // what the worker still changes in the folder would come after the undo
@@ -1246,6 +1262,28 @@ export class Workers {
   }
 
   /**
+   * What kept approved work from landing is the owner's to clear: the card waits for their approval
+   * again. The worker hears it with its next step, so it does not tell the owner the card still
+   * waits for their approval as if nothing had happened. Returns the error the landing ends with.
+   */
+  private notLanded(cardId: string, { code, detail }: LandProblem): BadRequest {
+    const text = `${NOT_LANDED} ${detail}\n\nThat is not in your work: the owner sees on the card what to do, and the card waits for their approval again.`;
+    this.o.board.work(cardId, { approved_at: null, unheard: this.unheardWith(cardId, text, { replaces: NOT_LANDED }) });
+    return new BadRequest(code, detail);
+  }
+
+  /**
+   * What kept approved work from landing is the worker's to fix: it goes back to it with the
+   * approval kept, its next handover landing without the owner approving again. `said`: what the
+   * worker hears, before the comments the owner wrote before approving.
+   */
+  private backWithApproval(cardId: string, by: 'owner' | 'obeya', { code, detail }: LandProblem, said: string[], comments?: Comments) {
+    this.o.board.work(cardId, approvalKept(this.o.board.row(cardId)));
+    this.o.board.log(cardId, 'error', 'obeya', detail, { code });
+    this.deliver(cardId, [...said, ...(comments ? [comments.text] : [])].join('\n\n'), comments?.images, { owner: by === 'owner' });
+  }
+
+  /**
    * Approved work of a task on a branch of the owner's that has an open pull request: Obeya pushes
    * the card's branch onto that branch, fast-forward only, and follows the pull request as the card's
    * own (`PrWatcher`), where the owner's account may merge it, as any; where its maintainers merge it
@@ -1255,25 +1293,14 @@ export class Workers {
    */
   private async pushOntoPr(cardId: string, by: 'owner' | 'obeya', branch: string, found: AdoptedPr, comments?: Comments) {
     const result = this.o.workspaces.pushAdopted ? await this.o.workspaces.pushAdopted(cardId, branch) : ({ code: 'land', worker: false, detail: 'its workspace cannot push' } as const);
-    if ('code' in result && !result.worker) {
-      const text = `${NOT_LANDED} ${result.detail}\n\nThat is not in your work: the owner sees on the card what to do, and the card waits for their approval again.`;
-      this.o.board.work(cardId, { approved_at: null, unheard: this.unheardWith(cardId, text, { replaces: NOT_LANDED }) });
-      throw new BadRequest(result.code, result.detail);
-    }
+    if ('code' in result && !result.worker) throw this.notLanded(cardId, result);
     const name = adoptedPrName(found);
     if ('code' in result) {
-      this.o.board.work(cardId, approvalKept(this.o.board.row(cardId)));
-      this.o.board.log(cardId, 'error', 'obeya', result.detail, { code: result.code });
-      this.deliver(
-        cardId,
-        [
-          `The owner approved your work, but Obeya could not push it onto ${branch}, the branch of pull request ${name}: ${result.detail}.`,
-          'The approval holds for what it takes to push the work: once you hand over again, Obeya pushes it without asking the owner again, with the demo already on the card. A change to what the owner approved is theirs to decide.',
-          ...(comments ? [comments.text] : []),
-        ].join('\n\n'),
-        comments?.images,
-        { owner: by === 'owner' },
-      );
+      const said = [
+        `The owner approved your work, but Obeya could not push it onto ${branch}, the branch of pull request ${name}: ${result.detail}.`,
+        'The approval holds for what it takes to push the work: once you hand over again, Obeya pushes it without asking the owner again, with the demo already on the card. A change to what the owner approved is theirs to decide.',
+      ];
+      this.backWithApproval(cardId, by, result, said, comments);
       return;
     }
     this.untell(cardId, NOT_LANDED);
@@ -1282,7 +1309,7 @@ export class Workers {
     // a page that goes out now gets the pull request's link from Obeya
     this.o.onApproval?.(cardId);
     this.o.onPrOpened?.(cardId);
-    const shared = this.card(cardId).share?.url;
+    const shared = this.o.board.known(cardId).share?.url;
     if (shared) this.pageHeard(cardId);
     const merger = found.maintainers ? `its maintainers${found.repo ? ` in ${found.repo}` : ''} merge it, never Obeya, and nobody is asked for a review on your behalf` : this.o.adapter.autoMerge === false ? 'the people on the forge merge it' : 'Obeya merges it once its checks have passed and its review is through';
     this.deliver(
@@ -1315,7 +1342,7 @@ export class Workers {
     // a page that goes out now gets the pull request's link from Obeya
     this.o.onApproval?.(cardId);
     this.o.onPrOpened?.(cardId);
-    const shared = this.card(cardId).share?.url;
+    const shared = this.o.board.known(cardId).share?.url;
     if (shared) this.pageHeard(cardId);
     const merger = (p: AdoptedPr) => (p.maintainers ? `its maintainers${p.repo ? ` in ${p.repo}` : ''} merge it, never Obeya, and nobody is asked for a review on your behalf` : this.o.adapter.autoMerge === false ? 'the people on the forge merge it' : 'Obeya merges it once its checks have passed and its review is through');
     this.deliver(
@@ -1353,25 +1380,9 @@ export class Workers {
     // the demo goes out with the approval, also where it holds for the worker's next handover
     const trailer = this.o.onApproval?.(cardId) ?? undefined;
     const result = await (direct ? this.o.workspaces.pushToMain(cardId, trailer) : this.o.workspaces.landOnMain(cardId, row.branch!, trailer, !!this.o.adapter.push));
-    if ('code' in result && !result.worker) {
-      // the worker hears it with its next step, so it does not tell the owner the card still waits for their approval as if nothing had happened
-      const text = `${NOT_LANDED} ${result.detail}\n\nThat is not in your work: the owner sees on the card what to do, and the card waits for their approval again.`;
-      this.o.board.work(cardId, { approved_at: null, unheard: this.unheardWith(cardId, text, { replaces: NOT_LANDED }) });
-      throw new BadRequest(result.code, result.detail);
-    }
+    if ('code' in result && !result.worker) throw this.notLanded(cardId, result);
     if ('code' in result) {
-      this.o.board.work(cardId, approvalKept(row));
-      this.o.board.log(cardId, 'error', 'obeya', result.detail, { code: result.code });
-      this.deliver(
-        cardId,
-        [
-          `The owner approved your work, but it could not land on main: ${result.detail}`,
-          'The approval holds for what it takes to land the work: once you hand over again, Obeya lands it without asking the owner again, with the demo already on the card. A change to what the owner approved is theirs to decide.',
-          ...(comments ? [comments.text] : []),
-        ].join('\n\n'),
-        comments?.images,
-        { owner: by === 'owner' },
-      );
+      this.backWithApproval(cardId, by, result, [`The owner approved your work, but it could not land on main: ${result.detail}`, LAND_APPROVAL_HOLDS], comments);
       return;
     }
     // an earlier approval that could not land is no news any more
@@ -1387,13 +1398,7 @@ export class Workers {
     const sw = result.switched;
     if (sw) this.o.board.log(cardId, 'state', 'obeya', t.switchedToMain(sw.branch, sw.commit));
     const pushed = result.pushed;
-    if (pushed && !pushed.problem) this.o.board.log(cardId, 'state', 'obeya', t.pushedLanded(pushed.branch, result.to.slice(0, 7)));
-    if (pushed?.problem) {
-      // the work stays landed: the owner hears why origin is behind, on the card and above the microphone
-      const text = pushed.moved ? t.landedPushMoved(pushed.branch) : t.landedPushRefused(pushed.branch, pushed.problem);
-      this.o.board.log(cardId, 'error', 'obeya', text);
-      this.o.board.notify({ cardId, text, inTalk: true });
-    }
+    logPushed(this.o.board, cardId, result.to, pushed);
     if (direct) this.o.onMerged?.(cardId);
     else this.reviews.reprobeClashes();
     this.o.onLanded?.(cardId);
@@ -1446,29 +1451,14 @@ export class Workers {
     const result = based
       ? await ws.mergeIntoMain!(cardId, { branch }, { message: [`Merge branch '${branch}' into ${up.into}`, trailer].filter(Boolean).join('\n\n'), resolved, push })
       : await ws.landOnMain(cardId, branch, trailer, push);
-    if ('code' in result && !result.worker) {
-      const text = `${NOT_LANDED} ${result.detail}\n\nThat is not in your work: the owner sees on the card what to do, and the card waits for their approval again.`;
-      this.o.board.work(cardId, { approved_at: null, unheard: this.unheardWith(cardId, text, { replaces: NOT_LANDED }) });
-      throw new BadRequest(result.code, result.detail);
-    }
+    if ('code' in result && !result.worker) throw this.notLanded(cardId, result);
     if ('code' in result) {
-      this.o.board.work(cardId, approvalKept(row));
-      this.o.board.log(cardId, 'error', 'obeya', result.detail, { code: result.code });
-      this.deliver(
-        cardId,
-        [
-          `The owner approved your work, to go onto ${up.into} and to ${up.name} as a pull request, but it could not land on ${up.into}: ${result.detail}`,
-          based && result.code === 'landConflict'
-            ? mergeConflictHelp(branch, up.into, resolved, 'your branch')
-            : '',
-          'The approval holds for what it takes to land the work: once you hand over again, Obeya lands it without asking the owner again, with the demo already on the card. A change to what the owner approved is theirs to decide.',
-          ...(comments ? [comments.text] : []),
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-        comments?.images,
-        { owner: by === 'owner' },
-      );
+      const said = [
+        `The owner approved your work, to go onto ${up.into} and to ${up.name} as a pull request, but it could not land on ${up.into}: ${result.detail}`,
+        ...(based && result.code === 'landConflict' ? [mergeConflictHelp(branch, up.into, resolved, 'your branch')] : []),
+        LAND_APPROVAL_HOLDS,
+      ];
+      this.backWithApproval(cardId, by, result, said, comments);
       return;
     }
     this.untell(cardId, NOT_LANDED);
@@ -1483,12 +1473,7 @@ export class Workers {
     this.o.board.log(cardId, 'state', by, t.approvedUpstream(up.into, up.name));
     if ('switched' in landed && landed.switched) this.o.board.log(cardId, 'state', 'obeya', t.switchedToMain(landed.switched.branch, landed.switched.commit));
     const pushed = 'pushed' in landed ? landed.pushed : undefined;
-    if (pushed && !pushed.problem) this.o.board.log(cardId, 'state', 'obeya', t.pushedLanded(pushed.branch, landed.to.slice(0, 7)));
-    if (pushed?.problem) {
-      const text = pushed.moved ? t.landedPushMoved(pushed.branch) : t.landedPushRefused(pushed.branch, pushed.problem);
-      this.o.board.log(cardId, 'error', 'obeya', text);
-      this.o.board.notify({ cardId, text, inTalk: true });
-    }
+    logPushed(this.o.board, cardId, landed.to, pushed);
     this.o.onLanded?.(cardId);
     const shared = this.o.board.item(cardId)?.share?.url;
     if (shared) this.pageHeard(cardId);
@@ -1575,7 +1560,7 @@ export class Workers {
    * page, it hears so, and asks the owner rather than leave the link out.
    */
   private pageNote(cardId: string): { text: string; waits?: boolean } {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!card.demo || card.prototypeOf) return { text: '' };
     this.pageHeard(cardId);
     if (!this.shares) return { text: `This repository has no demo site, so your demo is on no page the team can open. ${ASK_FOR_LINK}` };
@@ -1714,7 +1699,7 @@ export class Workers {
    * workspace in the background; it is free once git is done.
    */
   endPrototype(cardId: string, end: 'discarded' | 'built', by: 'owner' | 'obeya' = 'owner', into?: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!card.prototypeOf) throw new BadRequest('notPrototype', 'not a prototype');
     this.o.onWorkEnded?.(cardId, this.o.board.row(cardId).workspace);
     this.end(cardId);
@@ -1760,11 +1745,9 @@ export class Workers {
     const diff = landed ? await this.o.workspaces.landedDiff(landed.base, landed.commit, full) : await this.o.workspaces.diff(cardId, full);
     // its size, for the page to lay out the card's change list before it has read the change
     const size = diff && toJson<ChangeSize>(changeSize(diff));
-    try {
-      if (size && size !== this.o.board.row(cardId).change_size) this.o.board.work(cardId, { change_size: size });
-    } catch {
-      // the card went while its change was read
-    }
+    // none where the card went while its change was read
+    const row = this.o.board.find(cardId);
+    if (row && size && size !== row.change_size) this.o.board.work(cardId, { change_size: size });
     return diff;
   }
 
@@ -1808,17 +1791,15 @@ export class Workers {
    * said: the work is live, the workspace free.
    */
   merged(cardId: string, commit?: string, note = this.o.board.t.worker.merged, comments?: Comments) {
+    const pr = fromJson(this.o.board.row(cardId).pr);
     // the pull request that takes the card's work back: the work goes back onto its branch, for the owner to approve again
-    if (fromJson(this.o.board.row(cardId).pr)?.rollback) return void this.revocations.rolledBack(cardId);
+    if (pr?.rollback) return void this.revocations.rolledBack(cardId);
     // a fork's pull request to the original: its work is on the main branch since the approval, and the maintainers merged it there
-    const upstream = fromJson(this.o.board.row(cardId).pr)?.upstream;
-    if (upstream) return this.upstreamOver(cardId, this.o.board.t.pr.mergedUpstream(upstream.name), `${upstream.name} merged your pull request; the card is live.`);
+    if (pr?.upstream) return this.upstreamOver(cardId, this.o.board.t.pr.mergedUpstream(pr.upstream.name), `${pr.upstream.name} merged your pull request; the card is live.`);
     // one in another repository the work also needed: its landing on main stands, and nothing lands again
-    const elsewhere = fromJson(this.o.board.row(cardId).pr);
-    if (elsewhere?.onMain) return this.onMainOver(cardId, note, `Your pull request${elsewhere.more?.length ? 's' : ''} in ${[elsewhere, ...(elsewhere.more ?? [])].filter((p) => !p.closed).map((p) => `${p.repo ?? ''}#${p.number}`).join(', ')} ${elsewhere.more?.length ? 'were' : 'was'} merged; your work is on main since its landing, and the card is live.`);
+    if (pr?.onMain) return this.onMainOver(cardId, note, `Your pull request${pr.more?.length ? 's' : ''} in ${[pr, ...(pr.more ?? [])].filter((p) => !p.closed).map((p) => `${p.repo ?? ''}#${p.number}`).join(', ')} ${pr.more?.length ? 'were' : 'was'} merged; your work is on main since its landing, and the card is live.`);
     // merged in the original by its maintainers: nothing of it is on this repository's main branch to take back by
-    const theirs = fromJson(this.o.board.row(cardId).pr);
-    if (theirs?.adopted && theirs.repo && note === this.o.board.t.worker.merged) note = this.o.board.t.pr.mergedByMaintainers(adoptedPrName({ number: theirs.number ?? 0, repo: theirs.repo }));
+    if (pr?.adopted && pr.repo && note === this.o.board.t.worker.merged) note = this.o.board.t.pr.mergedByMaintainers(adoptedPrName({ number: pr.number ?? 0, repo: pr.repo }));
     this.bump(cardId);
     this.refuseAsked(cardId, 'meanwhile your pull request was merged, and the card is live.');
     // a review card's PR where work lands on the local main: the checkout gets the merge, as the owner would pull it
@@ -1827,8 +1808,7 @@ export class Workers {
     const added = this.planDocsAdded(cardId).then((a) => this.o.board.planDocsLanded(cardId, a));
     this.reading.set(cardId, added);
     void added.finally(() => this.reading.get(cardId) === added && this.reading.delete(cardId));
-    const { url, number, mergedHead } = fromJson(this.o.board.row(cardId).pr) ?? { url: null, number: undefined };
-    const shipped: Shipped = { ...(commit ? { commit, base: `${commit}^` } : { fetch: true }), ...(url && number ? { pr: { url, number } } : {}), ...(mergedHead ? { head: mergedHead } : {}) };
+    const shipped: Shipped = { ...(commit ? { commit, base: `${commit}^` } : { fetch: true }), ...(pr?.url && pr.number ? { pr: { url: pr.url, number: pr.number } } : {}), ...(pr?.mergedHead ? { head: pr.mergedHead } : {}) };
     const page = this.workOver(cardId, 'live', commit ? { commit } : {}, { shipped: toJson(shipped) });
     this.o.board.log(cardId, 'state', 'obeya', note);
     this.o.onMerged?.(cardId);
@@ -1864,8 +1844,8 @@ export class Workers {
 
   /** "Push only" on a review card (`ReviewCards.pushContribution`); clicked while its worker is still at work on the owner's words, it waits for the reply. */
   pushContribution(cardId: string, picks: string[] = []): Promise<ApproveResult | void> {
-    const card = this.card(cardId);
-    if (card.contribution && handedOver(card) && !this.approving.has(cardId) && !this.landing.has(cardId) && this.answerFirst(card, picks, 'push')) return this.approveAfterReply(cardId, this.card(cardId), { push: true }, true);
+    const card = this.o.board.known(cardId);
+    if (card.contribution && handedOver(card) && !this.approving.has(cardId) && !this.landing.has(cardId) && this.answerFirst(card, picks, 'push')) return this.approveAfterReply(cardId, this.o.board.known(cardId), { push: true }, true);
     if (card.contribution && handedOver(card) && !this.approving.has(cardId) && this.atWorkOn(cardId, card)) return this.approveAfterReply(cardId, card, { push: true });
     return this.reviews.pushContribution(cardId);
   }
@@ -2102,16 +2082,11 @@ export class Workers {
    * once git has told (`hasWork`, without blocking the server), unless the card started again meanwhile.
    */
   stop(cardId: string): Promise<void> {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (this.landing.has(cardId)) throw new BadRequest('notReady', 'the card’s work is landing or being taken back');
-    if (card.finishing) {
-      this.o.board.log(cardId, 'state', 'owner', this.o.board.t.worker.stopped);
-      this.finish(cardId);
-      return Promise.resolve();
-    }
     if (!stoppable(card)) throw new BadRequest('noAgent', 'no agent works on this card');
-    // its work is on main since its landing: stopped while in or asking about its pull request in another repository, the card is live with that landing, and nothing follows the pull request any more
-    if (card.onMain) {
+    // finished, or its work on main since its landing: stopped while in or asking about its pull request in another repository, the card is live with that landing, and nothing follows the pull request any more
+    if (card.finishing || card.onMain) {
       this.o.board.log(cardId, 'state', 'owner', this.o.board.t.worker.stopped);
       this.finish(cardId);
       return Promise.resolve();
@@ -2147,12 +2122,8 @@ export class Workers {
   evictable(cardId: string): boolean {
     if (this.evicting.has(cardId)) return false;
     // from the row: the pools the board's snapshot shows ask for each card
-    let row: CardRow;
-    try {
-      row = this.o.board.row(cardId);
-    } catch {
-      return false;
-    }
+    const row = this.o.board.find(cardId);
+    if (!row) return false;
     const state = row.state ?? 'planned';
     return !!row.workspace && this.o.workspaces.inClone(row.workspace) && !row.landed && !row.prototype_of && (state === 'working' || state === 'waiting' || state === 'planned');
   }
@@ -2168,7 +2139,7 @@ export class Workers {
    */
   async evict(cardId: string): Promise<boolean> {
     if (!this.evictable(cardId)) throw new BadRequest('notEvictable', 'the card holds no clone that can be taken from it');
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     const active = card.state !== 'planned';
     const path = this.o.board.row(cardId).workspace!;
     this.evicting.add(cardId);
@@ -2219,7 +2190,7 @@ export class Workers {
    * worker finishes taking them in once it goes on.
    */
   pause(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!pausableNow(card)) throw pauseRefused(card, true);
     this.halt(cardId);
   }
@@ -2232,7 +2203,7 @@ export class Workers {
    * limit) is paused at once.
    */
   pauseAtSafePoint(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (!pausable(card)) throw pauseRefused(card, false);
     const live = this.live.get(cardId);
     if (!live?.busy || live.limited) return this.halt(cardId);
@@ -2284,7 +2255,7 @@ export class Workers {
    * meanwhile. One about to pause at a safe point hears that it works on instead.
    */
   resume(cardId: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.pausing) {
       this.pauseTakenBack(cardId);
       this.live.get(cardId)?.session.send(PAUSE_TAKEN_BACK);
@@ -2311,7 +2282,7 @@ export class Workers {
    * work) gets a stand-in for it. Returns what the agent would have read as the tool's result.
    */
   async standIn(cardId: string, act: { say: string } | { tool: string; args?: Record<string, unknown> } | { end: true } | { limit: number } | { background: string }): Promise<string> {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     const live = this.live.get(cardId);
     // the agent starts background work (a command run in the background), beside what already runs of it
     if ('background' in act) {
@@ -2360,7 +2331,7 @@ export class Workers {
    * time it goes on where it stopped. A worker snoozed already only gets the new time.
    */
   snooze(cardId: string, until: string) {
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     if (card.snoozed) return this.o.board.snooze(cardId, { ...card.snoozed, until, ...(card.snoozed.by === 'agent' ? { moved: true as const } : {}) }, 'owner');
     this.o.board.work(cardId, { paused: toJson({ held: this.suspend(cardId) }), pausing: null });
     this.o.board.snooze(cardId, { until, by: 'owner' });
@@ -2369,7 +2340,7 @@ export class Workers {
 
   /** The snoozed worker wakes and goes on: at its time (`timeUp`), as the card it waits on got there or no longer can (`met`), or because the owner wakes it now. */
   wake(cardId: string, timeUp = false, met?: Awaited) {
-    this.card(cardId);
+    this.o.board.known(cardId);
     const s = this.o.board.snoozedOf(cardId);
     if (!s || s.waiting) throw new BadRequest('notSnoozed', 'the agent is not snoozed');
     this.deliver(cardId, '', [], { owner: true, woke: { timeUp, met } });
@@ -2433,9 +2404,10 @@ export class Workers {
       }
       // about to pause at a safe point, it paused for the restart: it stays paused (an idea's or
       // Question card's agent, which a restart of this repository's agents leaves running, pauses by itself)
-      if (row.pausing && !row.paused && i.kind !== 'question' && i.state !== 'idea') this.o.board.paused(i.id);
+      const pausing = !!row.pausing && i.kind !== 'question' && i.state !== 'idea';
+      if (pausing && !row.paused) this.o.board.paused(i.id);
       // the owner's pause holds across the restart
-      if (row.paused || (row.pausing && i.kind !== 'question' && i.state !== 'idea')) {
+      if (row.paused || pausing) {
         this.pausedOverRestart(i.id, landed);
         continue;
       }
@@ -2736,7 +2708,7 @@ export class Workers {
     // a harness picked that cannot take over now (not ready, at its own limit) is refused
     if (picked && picked.harness !== move.to.harness && !this.o.moveTo?.(from, live.on?.effort, picked.harness)) throw new BadRequest('notLimited', `${HARNESS_NAMES[picked.harness]} cannot take over now`);
     const to = picked ?? move.to;
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     const row = this.o.board.row(cardId);
     const until = live.limited!;
     const outage = !!live.outage;
@@ -2802,7 +2774,7 @@ export class Workers {
    * approved (a review card's push, comment and merge): a restart would cut off git, or the forge, midway.
    */
   busyCards(): string[] {
-    return [...new Set([...this.inTurn(), ...this.landing, ...this.approving, ...[...this.freeing.values()].map((f) => f.card), ...this.evicting])];
+    return [...new Set([...this.inTurn(), ...this.gitBusy()])];
   }
 
   /**
@@ -2919,7 +2891,7 @@ export class Workers {
       plugins: [OBEYA_PLUGIN],
       env,
       contextUpdate: () =>
-        [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.newsNow(cardId, live), this.approvalNote(cardId, live), this.preferencesUpdate(live), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
+        [this.restartStillDue(cardId, live), this.pauseStillDue(live), this.pageNewsNow(cardId, live), this.newsNow(cardId, live), this.approvalNote(cardId, live), preferencesNews(live, this.o.preferences?.() ?? '', 'while you work'), this.decisionsUpdate(cardId, live)].filter(Boolean).join('\n\n') || undefined,
       ownersWords: () => this.wordsNow(cardId, live),
       askOwner: (request, signal) => this.askOwner(cardId, live, request, signal),
       askBefore: () => this.o.adapter.askBefore,
@@ -3059,7 +3031,7 @@ export class Workers {
     const row = this.o.board.row(cardId);
     if (row.session_id && !this.sessionElsewhere(cardId)) return this.launch(cardId, text, row.session_id, images);
     // no session to resume (it never reported one, or it is on another machine): a new one needs the card first
-    const card = this.card(cardId);
+    const card = this.o.board.known(cardId);
     this.launch(cardId, `${this.brief.briefing(card, row.branch ?? '', true)}\n\n${text}`, undefined, [...this.brief.taskImages(card), ...images]);
   }
 
@@ -3102,7 +3074,7 @@ export class Workers {
     if (!goesOnElsewhere(row)) return true;
     let lease: Lease;
     try {
-      lease = this.o.workspaces.lease(cardId, row.branch!, { overSlots: true, from: row.kept_in, ...onMachine(this.card(cardId)), keep: true });
+      lease = this.o.workspaces.lease(cardId, row.branch!, { overSlots: true, from: row.kept_in, ...onMachine(this.o.board.known(cardId)), keep: true });
     } catch (e) {
       if (e instanceof WorkspaceError && shortageOf(e.code)) {
         if (!row.awaits_clone) {
@@ -3128,7 +3100,7 @@ export class Workers {
         const text = regainedNote(now.workspace!, row.branch!);
         if (now.session_id && !this.sessionElsewhere(cardId)) return this.launch(cardId, text, now.session_id);
         // a card that never reported a session, or whose session is on another machine: a new one needs the card first
-        const card = this.card(cardId);
+        const card = this.o.board.known(cardId);
         this.launch(cardId, `${this.brief.briefing(card, row.branch!, true)}\n\n${text}`, undefined, this.brief.taskImages(card));
       },
       // without a workspace again, what came waits on for the next try; nothing works on the owner's words meanwhile
@@ -3247,14 +3219,6 @@ export class Workers {
   private pageNewsNow(cardId: string, live: Live): string | undefined {
     if (this.live.get(cardId) !== live) return;
     return this.pageNews(cardId);
-  }
-
-  /** Preferences the owner gave or changed since the worker last heard them, passed with its next tool result. */
-  private preferencesUpdate(live: Live): string | undefined {
-    const now = this.o.preferences?.() ?? '';
-    if (now === live.preferences) return;
-    live.preferences = now;
-    return now ? `The owner's preferences changed while you work; they now read:\n\n${now}` : 'The owner withdrew their standing preferences; none apply any more.';
   }
 
   /** Decisions taken in the card's project since the worker last heard of them, passed with its next tool result; those on its own card it heard as answers. */
@@ -3907,7 +3871,7 @@ export class Workers {
   /** The owner's answer to the question `q`: in the card's log, as a decision, and for whoever learns from it. */
   private recordAnswer(card: Item, q: string, { text, images, replyTo, place }: OwnerWords, picks: string[]): number {
     const e = this.o.board.log(card.id, 'answer', 'owner', text, { images, replyTo, picks, ...(place ? { spot: place } : {}) });
-    this.o.board.decide({ project_id: card.parent ?? null, card_id: card.id, question: q, answer: text || '(Screenshot)', by: 'owner' });
+    this.o.board.decide({ project_id: card.parent ?? null, card_id: card.id, question: q, answer: text || '(Screenshot)' });
     if (text) this.o.onOwnerInput?.(card, 'answer', text, { question: q });
     if (card.prototypeOf) this.o.onPrototypeAnswer?.(card, q, text || '(Screenshot)');
     return e.id;
@@ -3927,12 +3891,6 @@ export class Workers {
   startBrief(card: Item): string {
     const row = this.o.board.row(card.id);
     return this.brief.briefing(card, row.branch ?? branchName(card.title, card.id), !!row.branch);
-  }
-
-  private card(id: string): Item {
-    const i = this.o.board.item(id);
-    if (!i) throw new BadRequest('unknownCard', 'unknown card');
-    return i;
   }
 }
 

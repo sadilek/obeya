@@ -78,7 +78,7 @@ export class ScratchEnd {
         this.o.end(why);
       }
     }, Math.min(60_000, Math.max(1000, this.idleMs / 4)));
-    this.timer.unref?.();
+    this.timer.unref();
     return this;
   }
 

@@ -79,7 +79,7 @@ export class Entries {
 
   start(everyMs = 120_000) {
     this.timer = setInterval(() => this.look(), everyMs);
-    this.timer.unref?.();
+    this.timer.unref();
     this.look();
   }
 

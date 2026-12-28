@@ -11,7 +11,7 @@ import { cite } from './draft';
 import { useKnown } from './stored';
 import { t } from './strings';
 import { oneLine } from '../core/text';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 
 const KNOWN = 'obeya-cite-known';
 

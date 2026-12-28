@@ -45,7 +45,7 @@ export class SourceUpdates extends Watched<SourceUpdate> {
   start(): () => void {
     void this.check();
     this.timer = setInterval(() => void this.check(), this.o.fetchEveryMs ?? FETCH_EVERY_MS);
-    this.timer.unref?.();
+    this.timer.unref();
     return () => clearInterval(this.timer);
   }
 

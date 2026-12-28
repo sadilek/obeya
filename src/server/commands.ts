@@ -864,15 +864,21 @@ export class Commander {
     return [...this.waiting.values()].some((w) => w.timer);
   }
 
-  /** The cards as the Coordinator reads them, a line each, with the handover summaries of those that wait: what the conversation mode's answerer knows. */
-  digest(): string[] {
-    const { items, groups: groupList } = this.o.board.snapshot();
+  /** The cards as they are now, with what a card's line names of others (`cardLine`). */
+  private lineContext(): LineContext {
+    const { items, groups } = this.o.board.snapshot();
     const numbers = new Map(items.map((i) => [i.id, i.number]));
     const tag = (id: string) => {
       const n = numbers.get(id);
       return n ? cardTag(n) : this.o.board.tagOf(id);
     };
-    const line: LineContext = { items, groups: new Map(groupList.map((g) => [g.id, g.name])), tag, repos: this.o.board.canvas.repos };
+    return { items, groups: new Map(groups.map((g) => [g.id, g.name])), tag, repos: this.o.board.canvas.repos };
+  }
+
+  /** The cards as the Coordinator reads them, a line each, with the handover summaries of those that wait: what the conversation mode's answerer knows. */
+  digest(): string[] {
+    const line = this.lineContext();
+    const { items } = line;
     const listed = items.filter(inFull);
     return [
       ...listed.map((i) => {
@@ -1867,17 +1873,11 @@ export class Commander {
 
   /** The message for one command: what the Coordinator needs to know besides what it already knows. */
   private brief(s: Session, transcript: string, focus: Focus, input: Input, shots = 0, before?: Language): string {
-    const { items, groups: groupList } = this.o.board.snapshot();
-    const groups = new Map(groupList.map((g) => [g.id, g.name]));
+    const line = this.lineContext();
+    const { items, groups, tag } = line;
     // a finished card the owner marked to check by hand among them, so they can ask which are left to check
     const relevant = items.filter((i) => inFull(i) || (i.kind !== 'project' && i.id === focus.card));
-    const numbers = new Map(items.map((i) => [i.id, i.number]));
-    const tag = (id: string) => {
-      const n = numbers.get(id);
-      return n ? cardTag(n) : this.o.board.tagOf(id);
-    };
     const pools = this.o.board.clonePools();
-    const line: LineContext = { items, groups, tag, repos: this.o.board.canvas.repos };
     const describe = (i: Item) => cardLine(i, line);
     const step = (m: Moment) => {
       const card = items.find((i) => i.id === m.cardId);
@@ -2056,7 +2056,7 @@ export class Commander {
             `What you confirmed that has not happened yet, as the owner has not heard your confirmation yet or not said yes to it (they may still take it back); the cards it creates come onto the canvas once it happens:\n${unrun.map((w) => `- "${clip(oneLine(w.confirm), 300)}": ${w.commands.map((c) => pendingLine(c, tag)).join('; ')}`).join('\n')}`,
           ]
         : []),
-      `Groups on the canvas: ${groupList.map((g) => `"${g.name}"`).join(', ') || '(none yet)'}`,
+      `Groups on the canvas: ${[...groups.values()].map((name) => `"${name}"`).join(', ') || '(none yet)'}`,
       rules.length
         ? `The owner's rules, which every agent follows (follow them yourself too):\n${rules.map((r, n) => `${n + 1}. ${r.text}`).join('\n')}`
         : 'The owner has recorded no rules yet.',

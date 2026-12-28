@@ -525,7 +525,7 @@ export class MachineSetup {
           await this.o.voice!.install();
           await this.o.voice!.finished();
         } else if (section === 'demos' && id === 'voice') await installVoice(readDemoSettings(this.o.home), log, this.o.home);
-        else await this.run(runnable(item.install!.commands[0]!, this.env, this.platform)!, log);
+        else await runLogged(runnable(item.install!.commands[0]!, this.env, this.platform)!, this.env, log);
         // the official installers' directory, which the first of them creates, and Windows' PATH
         extendPath(this.env, this.platform);
         await freshPath(this.env, this.platform);
@@ -559,11 +559,6 @@ export class MachineSetup {
   /** Settles once the job under way is done: for tests, which would otherwise ask `view` (a look at the whole machine) again and again. */
   async done(): Promise<void> {
     await this.jobDone;
-  }
-
-  /** Runs a program for a job, its output's last line shown as it goes. */
-  private run(argv: string[], log: (line: string) => void): Promise<void> {
-    return runLogged(argv, this.env, log);
   }
 
   /**
@@ -693,7 +688,7 @@ export class MachineSetup {
     return this.startJob(
       { kind: 'clone' },
       async (log, job) => {
-        await this.run(argv, log);
+        await runLogged(argv, this.env, log);
         // a clone of an empty remote holds nothing to look at first: it gets its first commit (the default .gitignore) right away
         if (withoutCommit(dest) && readdirSync(dest).every((f) => f === '.git')) setUpGit(dest);
         ({ canvas: job.canvas, branch: job.branch, opens: job.opens } = await this.add(dest));

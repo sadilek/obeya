@@ -1008,11 +1008,7 @@ export class Sharing {
 
   /** A card on the canvas or in the archive; none once it was deleted. */
   private find(cardId: string): Item | undefined {
-    try {
-      return this.o.board.card(cardId);
-    } catch {
-      return undefined;
-    }
+    return this.o.board.find(cardId) && this.o.board.card(cardId);
   }
 
   /**

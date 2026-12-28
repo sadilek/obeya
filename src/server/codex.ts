@@ -832,7 +832,7 @@ export class CodexLogins {
       loginId = r.loginId;
       this.logins.set(id, login);
       void server.exited.then(() => login.state.state === 'waiting' && this.end(id, { state: 'failed', error: withStderr(ENDED, server.stderr) }));
-      setTimeout(() => login.state.state === 'waiting' && this.end(id, { state: 'failed', error: 'nobody signed in' }), LOGIN_WAIT).unref?.();
+      setTimeout(() => login.state.state === 'waiting' && this.end(id, { state: 'failed', error: 'nobody signed in' }), LOGIN_WAIT).unref();
       return { id, url: r.authUrl };
     } catch (e) {
       server.close();

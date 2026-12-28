@@ -241,7 +241,7 @@ export class ReadTree {
         wait.then();
       }, 100),
     };
-    wait.timer.unref?.();
+    wait.timer.unref();
     this.gitWait = wait;
   }
 

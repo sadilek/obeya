@@ -27,7 +27,7 @@ const card = () => board.snapshot().items.find((i) => i.label === 'W1')!;
 
 describe('project agents', () => {
   test("answer the owner's question in a session with a worker's tools on the repository, with the decision log", async () => {
-    board.decide({ project_id: project().id, card_id: card().id, question: 'Trennzeichen?', answer: 'Semikolon', by: 'owner' });
+    board.decide({ project_id: project().id, card_id: card().id, question: 'Trennzeichen?', answer: 'Semikolon' });
     const answer = agents.inform(project(), 'Was macht W1 als Nächstes?', () => {});
     await heard();
     const s = runtime.last;

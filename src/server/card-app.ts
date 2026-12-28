@@ -113,12 +113,7 @@ export class CardApps {
     const there = remote(workspace);
     if (!there) return app;
     if (this.w.shut()) return null;
-    let url: URL;
-    try {
-      url = new URL(app);
-    } catch {
-      return null;
-    }
+    const url = new URL(app);
     let f = this.forwards.get(cardId);
     if (f && !(await f.forward.live())) {
       // unless another call made it anew meanwhile; the card may no longer offer that app either

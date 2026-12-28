@@ -347,7 +347,7 @@ describe('the archive of projects', () => {
 
   test('a project lists its decisions and those of the idea its doc was written from', () => {
     const idea = board.create({ idea: true, title: 'Idee B', x: 0, y: 0 });
-    board.decide({ project_id: null, card_id: idea.id, question: 'Idee „Idee B“: wie weiter?', answer: 'Als Projekt.', by: 'owner' });
+    board.decide({ project_id: null, card_id: idea.id, question: 'Idee „Idee B“: wie weiter?', answer: 'Als Projekt.' });
     board.work(idea.id, { state: 'live' });
     board.planDocsLanded(idea.id, ['docs/plan/b.md']);
     docs = [docA, docB];

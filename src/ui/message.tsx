@@ -11,7 +11,7 @@ import { stamp, t } from './strings';
 import type { Quoted } from './reply';
 import { clip } from '../core/text';
 import { isWalkthrough } from '../core/walkthrough';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 import { WalkthroughButton, WalkthroughPlayer } from './walkthrough';
 
 /**

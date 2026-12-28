@@ -5,15 +5,14 @@
 // for the owner again with its demo, its work back on its branch, so that approving it once more
 // lands it again.
 
-import { REVOKE_HOLD_MS, type Item } from '../core/types';
+import { REVOKE_HOLD_MS } from '../core/types';
 import { messageOf } from '../core/text';
 import { BadRequest } from './board';
 import { parsePrUrl } from './forge';
-import { hostName } from './hosts';
 import { fromJson, type LandedState, type PrState, toJson } from './row';
 import { revocable } from './revocable';
-import type { Delivery } from './workers';
-import type { WorkerOptions } from './worker-options';
+import { type Delivery, logPushed } from './workers';
+import { forgeCwd, type WorkerOptions } from './worker-options';
 import { type Landed, type LandProblem, shortageOf } from './workspaces';
 import { WorkspaceError } from './git';
 
@@ -22,7 +21,6 @@ export interface RevokeHost {
   /** Cards whose work is landing, or being taken back: approving again is refused meanwhile, and a restart waits. */
   landing: Set<string>;
   sameRun(cardId: string): () => boolean;
-  card(id: string): Item;
   deliver(cardId: string, text: string, images?: string[], o?: Delivery): void;
   tellLater(cardId: string, text: string): void;
   /** Whether the card's worker is in the middle of a turn. */
@@ -123,12 +121,6 @@ export class Revocations {
     this.w.tellLater(cardId, 'The owner took back their approval of your work: once you hand over again, it waits for their approval, as any handover, instead of landing by itself.');
   }
 
-  /** Where the forge's calls for the card run: its workspace on this machine, else the repository's checkout. */
-  private forgeCwd(cardId: string): string {
-    const ws = this.o.board.row(cardId).workspace;
-    return ws && !hostName(ws) ? ws : (this.o.repoPath ?? process.cwd());
-  }
-
   /**
    * Its pull requests, none merged yet, are closed unmerged, their branches left as they are; the
    * card waits for the owner again with its demo, and its worker hears so with its next step (at
@@ -142,7 +134,7 @@ export class Revocations {
       const open = [root, ...(root?.more ?? [])].filter((p): p is PrState => !!p?.url && !p.closed && !p.merged && !closed.some((c) => c.url === p.url));
       if (!open.length) break;
       if (!this.o.forge) return this.failed(cardId, 'no forge to close the pull request on');
-      const cwd = this.forgeCwd(cardId);
+      const cwd = forgeCwd(this.o, cardId);
       const results = await Promise.allSettled(open.map((p) => this.o.forge!.close(cwd, p.url!)));
       if (!this.o.board.item(cardId)) return;
       const still = results.flatMap((r, i) => (r.status === 'rejected' ? [`${open[i]!.url}: ${messageOf(r.reason)}`] : []));
@@ -188,7 +180,7 @@ export class Revocations {
       }
       return true;
     };
-    const made = await this.o.workspaces.revertLanded(cardId, landed, onto, this.w.card(cardId).title);
+    const made = await this.o.workspaces.revertLanded(cardId, landed, onto, this.o.board.known(cardId).title);
     if (!(await ok(made)) || 'code' in made) return;
     // a rebase merge brought several commits, of which the forge named the last
     landed.base = made.base;
@@ -196,14 +188,7 @@ export class Revocations {
     // where landed work goes on to `origin` (`push`), its revert does too
     const result: Landed | LandProblem = onto === 'local' ? await this.o.workspaces.landOnMain(cardId, row.branch!, undefined, !!this.o.adapter.push) : await this.o.workspaces.pushToMain(cardId);
     if (!(await ok(result)) || 'code' in result) return;
-    const pushed = result.pushed;
-    if (pushed && !pushed.problem) this.o.board.log(cardId, 'state', 'obeya', this.o.board.t.worker.pushedLanded(pushed.branch, result.to.slice(0, 7)));
-    if (pushed?.problem) {
-      const t = this.o.board.t.worker;
-      const text = pushed.moved ? t.landedPushMoved(pushed.branch) : t.landedPushRefused(pushed.branch, pushed.problem);
-      this.o.board.log(cardId, 'error', 'obeya', text);
-      this.o.board.notify({ cardId, text, inTalk: true });
-    }
+    logPushed(this.o.board, cardId, result.to, result.pushed);
     const restarts = (await this.o.restartsFor?.(result, direct ? ws : undefined)) ?? false;
     this.o.onMerged?.(cardId);
     await this.backToOwner(cardId, landed, onto, this.o.board.t.worker.reverted(result.to.slice(0, 7)), [
@@ -260,12 +245,12 @@ export class Revocations {
   private async openRollback(cardId: string, landed: { base: string; commit: string }, main: string, of: number) {
     const row = this.o.board.row(cardId);
     const head = `${row.branch}-rollback`;
-    const card = this.w.card(cardId);
+    const card = this.o.board.known(cardId);
     let url: string;
     try {
       if (!this.o.forge) throw new Error('no forge to open the pull request on');
       await this.o.workspaces.pushAs(cardId, head);
-      url = await this.o.forge.open(this.forgeCwd(cardId), { base: main, head, title: `Revert "${card.title}"`, body: `Reverts #${of}.` });
+      url = await this.o.forge.open(forgeCwd(this.o, cardId), { base: main, head, title: `Revert "${card.title}"`, body: `Reverts #${of}.` });
     } catch (e) {
       if (!this.o.board.item(cardId)) return;
       await this.giveBack(cardId, landed.commit);

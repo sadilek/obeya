@@ -13,6 +13,7 @@ import type { Board } from './board';
 import type { Duplicates } from './duplicates';
 import type { FolderWorkspaces } from './folder';
 import type { Forge } from './forge';
+import { hostName } from './hosts';
 import type { InputContext } from './learner';
 import type { listenerOf } from './listeners';
 import type { StoredDemo } from './row';
@@ -158,6 +159,14 @@ export interface WorkerOptions {
   revokeHold?: number;
   /** How long Obeya waits between looks at whether the forge shows a review card's pushed commits as the PR's head; a second when left out. */
   pushSettle?: number;
+}
+
+/** A workspace as a directory on this machine, for a program that runs here (gh on a pull request's URL); none for one on another machine. */
+export const localDir = (workspace: string | null) => (workspace && !hostName(workspace) ? workspace : null);
+
+/** Where the forge's calls for a card run: its workspace on this machine, else the repository's checkout. */
+export function forgeCwd(o: WorkerOptions, cardId: string): string {
+  return localDir(o.board.row(cardId).workspace) ?? o.repoPath ?? process.cwd();
 }
 
 /** The folder without git the cards work in, where the repository is one (design: Folders without git). */

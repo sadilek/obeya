@@ -200,7 +200,7 @@ export class IdeaActions {
    * brief, with the options picked for its open questions (`picks`) as decided.
    */
   build(cardId: string, picks?: unknown) {
-    const card = this.ideaCard(cardId);
+    const card = this.board.ideaCard(cardId);
     if (card.idea?.thinking) {
       // the owner knows what comes; the reply still may ask what must be settled first
       if (card.idea.buildAfterReply) return;
@@ -411,7 +411,7 @@ export class IdeaActions {
     if (idea.machine) this.board.chooseMachine(task.id, idea.machine);
     this.board.log(task.id, 'state', 'owner', t.settledFrom(idea.title));
     this.board.setIdea(cardId, { split: undefined });
-    this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(idea.title), answer: t.splitOffAnswer(split.title), by: 'owner' });
+    this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(idea.title), answer: t.splitOffAnswer(split.title) });
     this.board.log(cardId, 'state', 'owner', t.splitOffLog(split.title));
     this.coordinator.request(task.id);
     this.explorers.tell(
@@ -423,7 +423,7 @@ export class IdeaActions {
 
   /** Building after the reply is taken back: the idea stays in its discussion. */
   unbuild(cardId: string) {
-    if (!this.ideaCard(cardId).idea?.buildAfterReply) return;
+    if (!this.board.ideaCard(cardId).idea?.buildAfterReply) return;
     this.board.setIdea(cardId, { buildAfterReply: false });
     this.board.log(cardId, 'state', 'owner', this.board.t.idea.unbuild);
   }
@@ -480,7 +480,7 @@ export class IdeaActions {
       const open = items.filter((i) => i.parent === project.id && i.kind === 'task' && i.state !== 'live' && i.state !== 'done');
       const build = prototypeBuild(open, prototypes);
       const t = this.board.t.idea;
-      const decide = (answer: string, cardId = project.id) => this.board.decide({ project_id: project.id, card_id: cardId, question: t.whichPrototype, answer, by: 'owner' });
+      const decide = (answer: string, cardId = project.id) => this.board.decide({ project_id: project.id, card_id: cardId, question: t.whichPrototype, answer });
       if (!('workstream' in build) || !buildableOn(build.workstream) || !this.board.row(build.prototype.id).workspace) {
         decide(t.onNoPrototype(!('none' in build)));
         this.discardPrototypes(ideaId);
@@ -533,7 +533,7 @@ export class IdeaActions {
     // the screenshots the owner showed in the discussion belong to what is built
     const shown = this.board.events(idea.id).flatMap((e) => (e.kind === 'talk' && e.author === 'owner' ? (e.images ?? []) : []));
     if (shown.length) this.addTaskImages(idea.id, shown);
-    this.board.decide({ project_id: null, card_id: idea.id, question: this.board.t.idea.howOn(idea.title), answer: how.answer, by: 'owner' });
+    this.board.decide({ project_id: null, card_id: idea.id, question: this.board.t.idea.howOn(idea.title), answer: how.answer });
     this.board.log(idea.id, 'state', 'owner', how.log);
   }
 
@@ -574,7 +574,7 @@ export class IdeaActions {
         .filter(Boolean)
         .join('\n\n'),
     });
-    this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(card.title), answer: t.planDocAnswer, by: 'owner' });
+    this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(card.title), answer: t.planDocAnswer });
     this.board.pickedAlong(cardId, openQuestions(card), picks);
     this.board.log(cardId, 'state', 'owner', t.planDocLog);
     this.coordinator.request(cardId);
@@ -591,7 +591,7 @@ export class IdeaActions {
     const dir = this.repoOf(card).adapter.planDocs.dir;
     const outside = this.outsidePlanDoc(card);
     this.board.work(card.id, { becomes_project: 1, ...outside?.row, body: [t.planDocTask(dir, true, outside?.file), t.planDocCard(card.title), card.body.trim()].filter(Boolean).join('\n\n') });
-    this.board.decide({ project_id: null, card_id: card.id, question: t.howOnTask(card.title), answer: t.planDocAnswer, by: 'owner' });
+    this.board.decide({ project_id: null, card_id: card.id, question: t.howOnTask(card.title), answer: t.planDocAnswer });
     this.board.log(card.id, 'state', 'owner', t.planDocTaskLog);
     this.coordinator.request(card.id);
   }
@@ -620,13 +620,13 @@ export class IdeaActions {
 
   /** Parked or dropped, the idea stays on the canvas with its brief; what its agent has not answered yet waits for the conversation to go on. */
   shelve(cardId: string, how: 'park' | 'drop') {
-    const card = this.ideaCard(cardId);
+    const card = this.board.ideaCard(cardId);
     // parked or dropped in the undo window of its new repository: it is not built there
     this.keepHere(cardId);
     this.explorers.interrupt(cardId, how === 'park' ? 'parked' : 'dropped');
     this.board.setIdea(cardId, { status: how === 'park' ? 'parked' : 'dropped', buildAfterReply: false });
     const t = this.board.t.idea;
-    if (how === 'drop') this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(card.title), answer: t.dropped, by: 'owner' });
+    if (how === 'drop') this.board.decide({ project_id: null, card_id: cardId, question: t.howOn(card.title), answer: t.dropped });
     this.board.log(cardId, 'state', 'owner', how === 'park' ? t.parked : t.dropped);
   }
 
@@ -637,7 +637,7 @@ export class IdeaActions {
    * on the canvas, or, with none planned, the idea as it stands.
    */
   prototype(cardId: string, what: string, chosen?: string[]) {
-    const card = this.ideaCard(cardId);
+    const card = this.board.ideaCard(cardId);
     // a prototype is a branch thrown away or built on: a folder without git has none
     if (this.repoOf(card).info.folder) throw new BadRequest('inFolder', 'a folder without git has no prototypes: its cards change the folder itself');
     const { variants = [] } = this.board.idea(cardId);
@@ -712,22 +712,14 @@ export class IdeaActions {
   }
 
   private prototypeCard(cardId: string): Item {
-    const card = this.board.item(cardId);
-    if (!card) throw new BadRequest('unknownCard', 'unknown card');
+    const card = this.board.known(cardId);
     if (!card.prototypeOf) throw new BadRequest('notPrototype', 'the card is not a prototype');
-    return card;
-  }
-
-  private ideaCard(cardId: string): Item {
-    const card = this.board.item(cardId);
-    if (!card) throw new BadRequest('unknownCard', 'unknown card');
-    if (card.state !== 'idea') throw new BadRequest('notIdea', 'the card is not an idea');
     return card;
   }
 
   /** An idea to build or plan: not while its agent works on a reply, which will change the brief the owner decides on. */
   private settledIdea(cardId: string): Item {
-    const card = this.ideaCard(cardId);
+    const card = this.board.ideaCard(cardId);
     if (card.idea?.thinking) throw new BadRequest('ideaThinking', 'the idea’s agent is still working on its reply; decide once it is there');
     return card;
   }

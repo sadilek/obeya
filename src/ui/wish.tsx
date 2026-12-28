@@ -15,7 +15,7 @@ import { imageUrl, Shots } from './shots';
 import { readJson, type Store, writeJson } from './stored';
 import { clock, errorText, t } from './strings';
 import { oneLine } from '../core/text';
-import { signal } from './signal';
+import { signal } from '../core/signal';
 import { Over } from './over';
 
 /** The issue as it will go out; `raw`: the job wrote nothing, the owner's words stand as they are. */
