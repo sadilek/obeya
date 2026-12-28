@@ -870,8 +870,9 @@ export async function gitHttpsServer(root: string): Promise<{ url: string; host:
 /**
  * Removes `path` with all in it, as a test's cleanup does. On Windows a file a process still has
  * open cannot go (EBUSY): git freeing a workspace, a program the test started and stopped, may
- * hold one for a moment after the test is through. So it tries again for a while; Bun ignores
- * `rmSync`'s own `maxRetries`.
+ * hold one for a moment after the test is through, and a closed database stays open until its last
+ * statement is garbage, which nothing collects while the test only waits. So it collects that and
+ * tries again for a while; Bun ignores `rmSync`'s own `maxRetries`.
  */
 export async function removeDir(path: string) {
   for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
@@ -880,6 +881,7 @@ export async function removeDir(path: string) {
       return;
     } catch (e) {
       if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes((e as NodeJS.ErrnoException).code ?? '') || Date.now() > end) throw e;
+      Bun.gc(true);
     }
   }
 }

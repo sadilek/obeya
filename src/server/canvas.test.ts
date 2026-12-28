@@ -2118,6 +2118,12 @@ async function atWork(title: string) {
   return x;
 }
 
+/** What the card waits behind, once the Coordinator has judged it. */
+const waits = (id: string): { behind?: string[]; manualWait?: string[] } => {
+  const queue = item(id).queue;
+  return queue && 'behind' in queue ? queue : {};
+};
+
 describe('owner-drawn dependencies in the queue', () => {
   beforeEach(produktInFolders);
 
@@ -2130,7 +2136,7 @@ describe('owner-drawn dependencies in the queue', () => {
     const p = canvas.board.create({ title: 'Prerequisite', x: 0, y: 400 });
     canvas.board.connect(a.id, b.id);
     canvas.board.connect(p.id, b.id);
-    await settle();
+    await until(() => waits(b.id).manualWait);
     expect(item(b.id).queue).toMatchObject({ behind: [a.id, p.id], manualWait: [p.id] });
     // the arrow drawn while it waited is said once; the one over the inferred wait adds nothing to say
     const t = canvas.board.t.coordinator;
@@ -2139,7 +2145,7 @@ describe('owner-drawn dependencies in the queue', () => {
     await settle();
     // a likely conflict holds only while A is in progress; the other arrow holds on
     await canvas.repoOf(a.id).workers.stop(a.id);
-    await settle();
+    await until(() => !waits(b.id).behind?.includes(a.id));
     expect(item(b.id).queue).toEqual(expect.objectContaining({ behind: [p.id], manualWait: [p.id] }));
     expect(item(b.id).queue).not.toHaveProperty('buildsOn');
     canvas.board.connect(p.id, b.id, true);
