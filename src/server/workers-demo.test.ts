@@ -11,7 +11,7 @@ import { Images } from './images';
 import type { Listener } from './listeners';
 import { artifact, until } from './testing';
 import { ANSWERED } from './to-obeya';
-import { board, dir, eachStateTest, fake, handedOver, manual, rebuild, runtime, state, workers } from './workers-fixture';
+import { board, dir, eachStateTest, fake, handedOver, manual, rebuild, runtime, started, state, workers } from './workers-fixture';
 
 eachStateTest();
 
@@ -59,8 +59,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('a paused worker has its app stopped like a waiting card, and hears so when it goes on', async () => {
     parking();
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     workers.pause(c.id);
     await until(() => board.row(c.id).parked);
     expect(stopped(c.id)).toBe(true);
@@ -71,8 +70,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('an answer within the grace keeps the app running', async () => {
     parking({}, 60);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'Welche Spalten?' });
     runtime.last.emit({ type: 'idle' });
     workers.answer(c.id, 'Datum und Stand.');
@@ -91,8 +89,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('a card still at work keeps its app', async () => {
     parking();
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Weiter.' });
     runtime.last.emit({ type: 'idle' });
     await Bun.sleep(60);
@@ -153,8 +150,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('after a restart, a card that waits is parked; its worker hears so when the session resumes', async () => {
     parking();
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     runtime.last.call('ask', { question: 'Welche Spalten?' });
     workers.shutdown();
@@ -168,8 +164,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('an app that is not the card’s own is not offered', async () => {
     parking({}, 40, undefined, { state: 'other', by: 'postgres (process 42)' });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const heard = await runtime.last.call('app_running', { url: 'http://localhost:5432/' });
     expect(heard).toContain('Not recorded: what listens on port 5432, postgres (process 42), neither runs from your workspace');
     expect(board.item(c.id)!.app).toBeUndefined();
@@ -177,8 +172,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('the app the worker says runs is offered on the card until Obeya stops it', async () => {
     parking({}, 40);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('give its address with app_running');
     expect(await runtime.last.call('app_running', { url: 'localhost:5173' })).toContain('Not recorded');
     // only an app on the workspace's machine
@@ -198,8 +192,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('the owner opening the app keeps it running past the grace', async () => {
     parking({}, 10, 150);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     await runtime.last.call('app_running', { url: 'http://localhost:5173/' });
     await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
     runtime.last.emit({ type: 'idle' });
@@ -213,8 +206,7 @@ describe('parking: the app of a card that waits for the owner', () => {
 
   test('the app counts as running while it answers at its address', async () => {
     parking();
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(await workers.appUp(c.id)).toBe(false);
     const app = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('nicht gefunden', { status: 404 }) });
     try {
@@ -249,8 +241,7 @@ describe('handing over with a demo', () => {
 
   test('the worker gets the demo skill from the plugin that comes with Obeya, its brief names it, and it knows where Obeya is', async () => {
     rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.spec.plugins).toEqual([OBEYA_PLUGIN]);
     // a demo's narration finds Obeya, which holds the voice across renders
     expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id });
@@ -265,8 +256,7 @@ describe('handing over with a demo', () => {
     const read = new Promise<void>((r) => (release = r));
     rebuild({ adapter: BARE, githubLogin: { env: () => (token ? { GH_TOKEN: token } : undefined), ready: () => read } });
     const before = runtime.sessions.length;
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     // not started on whatever gh has active meanwhile
     expect(runtime.sessions.length).toBe(before);
     token = 'gho_work';
@@ -277,8 +267,7 @@ describe('handing over with a demo', () => {
 
   test("a repository that names the language of its demos gives it to the worker's demo skill", async () => {
     rebuild({ adapter: { ...BARE, demo: { language: 'en' } } });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.spec.env).toEqual({ OBEYA_URL: 'http://127.0.0.1:4417', OBEYA_CARD: c.id, DEMO_LANGUAGE: 'en' });
     // named in its instructions too: an HTML artifact is written without the skill, which reads it
     expect(runtime.last.spec.system).toContain("A demo (its narration, report, or an HTML artifact's words) is in English, whatever language the owner talks in. This repository's settings name English for its demos, which holds over the narration language of the demo settings.");
@@ -287,8 +276,7 @@ describe('handing over with a demo', () => {
 
   test("a repository that names no language for its demos has its worker demo in the demo settings' narration language, else the conversation's", async () => {
     rebuild({ adapter: BARE });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.spec.system).toContain("A demo (its narration, report, or an HTML artifact's words) is in German, whatever language the owner talks in.");
     await workers.stop(c.id);
     rebuild({ adapter: BARE, demoLanguage: () => 'en' });
@@ -297,8 +285,7 @@ describe('handing over with a demo', () => {
   });
 
   test('the brief names the demo directory of the demo settings, else ~/demos', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('an index.html in a new directory under ~/demos (never in git)');
     await workers.stop(c.id);
     rebuild({ demoDirectory: () => '/opt/work/demos' });
@@ -307,8 +294,7 @@ describe('handing over with a demo', () => {
   });
 
   test('the card waits with the demo; its files are found; words under it answer its question and leave the demo', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const d = demoDir();
     expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(d) })).toContain('End your turn');
     expect(state(c.id)).toBe('waiting:demo');
@@ -351,8 +337,7 @@ describe('handing over with a demo', () => {
   });
 
   test('the question in the demo report offers options and the worker’s pick, answered with a click like a worker’s question', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const question = { text: 'Semikolon oder Komma?', options: ['Semikolon', 'Komma', ' Semikolon '], pick: ['Komma', 'Tab'], pick_why: 'Excel liest es überall.' };
     await runtime.last.call('ready_for_review', { summary: 'S', demo: { ...demo(demoDir()), question } });
     runtime.last.emit({ type: 'idle' });
@@ -367,8 +352,7 @@ describe('handing over with a demo', () => {
   });
 
   test('several options of the demo report’s question go together when it allows several', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const question = { text: 'Welche Spalten?', options: ['Datum', 'Betrag', 'Notiz'], multiple: true, pick: ['Datum', 'Betrag'], pick_why: 'Die braucht jeder.' };
     await runtime.last.call('ready_for_review', { summary: 'S', demo: { ...demo(demoDir()), question } });
     runtime.last.emit({ type: 'idle' });
@@ -388,8 +372,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a stand-in’s tool call takes in the owner’s words that waited for its next step, as a step of the agent’s own does', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     workers.message(c.id, 'Bitte auch Excel.');
     const said = board.events(c.id).find((e) => e.text === 'Bitte auch Excel.')!;
     expect(said.unread).toBe(true);
@@ -398,8 +381,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a stand-in starts background work beside what already runs, which the card shows while its agent works', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     await workers.standIn(c.id, { background: 'bun test' });
     await workers.standIn(c.id, { background: 'codex exec "Review the changes"' });
     expect(board.item(c.id)!.background).toMatchObject([{ description: 'bun test' }, { description: 'codex exec "Review the changes"' }]);
@@ -622,8 +604,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a worker taking in an answer resumes after a restart; a session that ends gives the demo back to the owner', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(demoDir()) });
     runtime.last.emit({ type: 'idle' });
@@ -639,8 +620,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a worker taking in an answer that pauses for a restart is resumed by it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(demoDir()) });
     runtime.last.emit({ type: 'idle' });
@@ -671,8 +651,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a new demo keeps the one it replaces for the owner to go back to, while its files are on disk', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const first = artifact();
     await runtime.last.call('ready_for_review', { summary: 'S', demo: first });
     const handover = board.events(c.id).findLast((e) => e.kind === 'review')!;
@@ -706,8 +685,7 @@ describe('handing over with a demo', () => {
 
   test('a demo handed over before Obeya kept copies is gone once a later one is rendered into its directory', async () => {
     rebuild({ keptDemos: undefined });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const d = demoDir();
     await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(d) });
     workers.message(c.id, 'Nochmal.');
@@ -716,8 +694,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a question may bring drafts to look at: the card shows them as its demo while the question waits', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const drafts = artifact();
     const asked = await runtime.last.call('ask', { question: 'Welche Richtung?', options: ['A', 'B'], demo: drafts });
     expect(asked).toContain('End your turn');
@@ -732,8 +709,7 @@ describe('handing over with a demo', () => {
   });
 
   test('a question whose drafts are not there is not asked', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const empty = artifact();
     rmSync(join(empty.dir, 'index.html'));
     expect(await runtime.last.call('ask', { question: 'Welche Richtung?', demo: empty })).toContain('Not asked: index.html is missing');
@@ -743,8 +719,7 @@ describe('handing over with a demo', () => {
   });
 
   test("the drafts of a question are no handover's demo: the handover brings its own, and they stay with the card's earlier demos", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const drafts = artifact();
     await runtime.last.call('ask', { question: 'Welche Richtung?', demo: drafts });
     const question = board.events(c.id).findLast((e) => e.kind === 'question')!;
@@ -761,8 +736,7 @@ describe('handing over with a demo', () => {
 
   test("a question's demo that shows the result comes with its page where demos are shared, and stands for the handover's demo", async () => {
     rebuild({ adapter: SHARING });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const d = demoDir();
     // drafts need no page
     expect(await runtime.last.call('ask', { question: 'Welche Richtung?', demo: demo(d) })).toContain('End your turn');
@@ -805,8 +779,7 @@ describe('handing over with a demo', () => {
 
   test('where demos are shared, a video or an artifact comes with its page for colleagues, kept with the demo', async () => {
     rebuild({ adapter: SHARING });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('share the demo, a video or an HTML artifact, with colleagues');
     const d = demoDir();
     expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(d) })).toContain('needs its page');
@@ -829,8 +802,7 @@ describe('handing over with a demo', () => {
   test('a session whose tools took no page when it started is not asked for one once the repository shares', async () => {
     let shares = false;
     rebuild({ shares: () => shares });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     // the forge says only now that the repository is public: it shares on the owner's personal site
     shares = true;
     const tool = runtime.last.spec.tools!.find((t) => t.name === 'ready_for_review')!;
@@ -844,8 +816,7 @@ describe('handing over with a demo', () => {
   test("where the site names tags, the page comes with them, each dimension's from its values alone", async () => {
     const tags = { Area: ['Billing', 'Reports'], Audience: ['Admins', 'Customers'] };
     rebuild({ adapter: { ...SHARING, demo: { site: { ...SHARING.demo.site, tags } } } });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('hand it over with that page (title, text, tags)');
     const tool = runtime.last.spec.tools!.find((t) => t.name === 'ready_for_review')!;
     expect(JSON.stringify(z.toJSONSchema(z.object(tool.schema as z.ZodRawShape)))).toContain('Area: Billing, Reports; Audience: Admins, Customers');
@@ -862,14 +833,12 @@ describe('handing over with a demo', () => {
   });
 
   test('a broken demo or a missing one is refused, and the worker keeps the card', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(await runtime.last.call('ready_for_review', { summary: 'S', demo: demo(demoDir(), ['Nur eins']) })).toContain('Not handed over');
     expect(state(c.id)).toBe('working');
     await workers.stop(c.id);
     rebuild({ adapter: { ...BARE, app: { run: 'bun start' } } });
-    const d = manual();
-    await workers.start(d.id);
+    const d = await started();
     expect(runtime.last.inbox[0]).toContain('How to run the app: bun start');
     fake.commit(d.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'S' })).toContain(`every handover brings a demo, unless the change touches nothing but documents (Markdown, reStructuredText, AsciiDoc) or your branch changes nothing. Record it with the demo skill (\`${demoSkillName()}\`; if your session does not know it, read its file ${DEMO_SKILL_FILE} and follow that)`);
@@ -877,8 +846,7 @@ describe('handing over with a demo', () => {
   });
 
   test('an HTML artifact instead of a video: it needs its page', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const d = join(dir, 'logos');
     mkdirSync(join(d, 'img'), { recursive: true });
     const html = { kind: 'html', dir: d };
@@ -894,8 +862,7 @@ describe('handing over with a demo', () => {
 
   test('every handover brings a demo: one without is refused; without a recipe the worker finds out how to run the app', async () => {
     rebuild({ adapter: BARE });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('Then show the owner the result with a demo');
     expect(runtime.last.inbox[0]).toContain("The repository's settings say nothing yet about how to run the app: find it out from the repository");
     expect(runtime.last.inbox[0]).not.toContain('How to run the app:');
@@ -914,8 +881,7 @@ describe('handing over with a demo', () => {
   });
 
   test('work that changed nothing in the repository is handed over without one, and still waits for approval; a prototype needs one', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('Work that changed nothing in the repository');
     expect(await runtime.last.call('ready_for_review', { summary: 'The alert is dismissed.' })).toContain('Obeya sees no change on your branch: approving closes the card, and nothing lands.');
     expect(state(c.id)).toBe('waiting:review');

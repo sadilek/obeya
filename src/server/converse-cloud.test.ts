@@ -199,6 +199,20 @@ test('CloudAnswerer knows its room from the headers of its last answer, a refusa
   expect(ans.room()).toBe(0);
 });
 
+/** The model that stands in for the cloud: always answers, and keeps what it was asked in `inbox`. */
+const haiku = (inbox: string[] = []): Talker => ({
+  read: 0,
+  label: 'Haiku',
+  async ask(_by, text, delta) {
+    const m = text();
+    if (m) inbox.push(m);
+    delta?.('@say From Haiku.');
+    return undefined;
+  },
+  interrupt() {},
+  close() {},
+});
+
 test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, and goes back to the cloud after the cooldown, seeded', async () => {
   let cloudCalls = 0;
   let cloudStatus = 429;
@@ -212,21 +226,7 @@ test('FallbackAnswerer falls back seamlessly to Haiku on 429 rate limit, and goe
 
   const haikuInbox: string[] = [];
   let haikuCreated = 0;
-  const makeFallback = (): Talker => {
-    haikuCreated++;
-    return {
-      read: 0,
-      label: 'Haiku',
-      async ask(_by, text, delta) {
-        const m = text();
-        if (m) haikuInbox.push(m);
-        delta?.('@say From Haiku.');
-        return undefined;
-      },
-      interrupt() {},
-      close() {},
-    };
-  };
+  const makeFallback = () => (haikuCreated++, haiku(haikuInbox));
 
   let clock = 1000;
   // a new one each time it is tried again, as the canvas makes them
@@ -276,21 +276,10 @@ test('FallbackAnswerer leaves the cloud model alone only as long as its rate lim
   }) as unknown as typeof fetch;
   const budget = new RateBudget(() => clock);
   const cerebras = { preset: 'cerebras' as const, baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', key: 'csk-x' };
-  const haiku = (): Talker => ({
-    read: 0,
-    label: 'Haiku',
-    async ask(_by, text, delta) {
-      text();
-      delta?.('@say From Haiku.');
-      return undefined;
-    },
-    interrupt() {},
-    close() {},
-  });
   const fb = new FallbackAnswerer(
     [
       { label: 'Cerebras', by: { model: 'gpt-oss-120b', via: 'Cerebras' }, make: () => new CloudAnswerer(cerebras, 'Sys', fetcher, budget) },
-      { label: 'Haiku', by: { model: 'Claude Haiku 5.5' }, make: haiku },
+      { label: 'Haiku', by: { model: 'Claude Haiku 5.5' }, make: () => haiku() },
     ],
     () => '',
     () => clock,
@@ -342,11 +331,10 @@ test('FallbackAnswerer asks a new cloud answerer nothing while the shared limit 
     if (status === 429) return new Response('{}', { status, headers: { 'retry-after': '0' } });
     return sseResponse([{ choices: [{ delta: { content: '@say From Cerebras.' } }] }]);
   }) as unknown as typeof fetch;
-  const haiku = (): Talker => ({ read: 0, label: 'Haiku', async ask(_by, text, delta) { text(); delta?.('@say From Haiku.'); return undefined; }, interrupt() {}, close() {} });
   const cerebras = { preset: 'cerebras' as const, baseUrl: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', key: 'csk-y' };
   const budget = new RateBudget(() => clock);
   const chain = () =>
-    new FallbackAnswerer([{ label: 'Cerebras', wait: () => budget.wait(1000), make: () => new CloudAnswerer(cerebras, 'Sys', fetcher, budget) }, { label: 'Haiku', make: haiku }], () => '', () => clock);
+    new FallbackAnswerer([{ label: 'Cerebras', wait: () => budget.wait(1000), make: () => new CloudAnswerer(cerebras, 'Sys', fetcher, budget) }, { label: 'Haiku', make: () => haiku() }], () => '', () => clock);
   // refused with retry-after 0: tried again with the next message, not a minute later
   const fb = chain();
   expect(await fb.ask({}, () => 'One?')).toBeUndefined();

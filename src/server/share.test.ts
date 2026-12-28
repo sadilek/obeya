@@ -13,7 +13,7 @@ import { DEMO_MARKER, Sharing, withDemoLink } from './share';
 import { SHARE_CWD, siteKey, type SiteOptions } from './site';
 import { missedChanges, PAGE_CHANGES, pagesVersion } from '../core/page-changes';
 import type { Theme } from './theme';
-import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noContributions, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
+import { deployScript, FakeRuntime, fakeSiteHost, gitRepo, noForge, removeDir, runDeployHere, testBoard, until, videoDemo } from './testing';
 import { git } from './git';
 
 let dir: string;
@@ -111,10 +111,8 @@ function make(repo = dir, siteOptions: SiteOptions = { runDeploy: runDeployHere,
 let comments: string[] = [];
 
 const forge: Forge = {
-  ...noContributions,
+  ...noForge,
   comment: async (_cwd, url, body) => `${url}#issuecomment-${comments.push(`${url} ${body}`)}`,
-  open: async () => '',
-  status: async () => ({}) as never,
   body: async (_cwd, url) => {
     const b = bodies.get(url);
     if (b === undefined) throw new Error(`gh pr view: no pull request ${url}`);
@@ -124,7 +122,6 @@ const forge: Forge = {
     bodies.set(url, body);
     edits.push(url);
   },
-  merge: async () => {},
 };
 
 const PR = 'https://github.com/acme/app/pull/42';
@@ -158,6 +155,17 @@ const log = (id: string) => board.events(id).map((e) => e.text);
 async function shared(id: string, act = () => sharing.share(id)) {
   act();
   await until(() => share(id)?.state === 'shared');
+}
+
+/** A later handover's demo: the one on the card goes to its earlier demos. */
+function later(id: string, handover: number, extra: Record<string, unknown> = {}) {
+  const row = board.row(id);
+  const d = videoDemo(join(dir, `demo-${id}-${handover}`));
+  writeFileSync(join(d, 'demo.mp4'), `video ${handover}`);
+  board.work(id, {
+    demos: JSON.stringify([...JSON.parse(row.demos ?? '[]'), JSON.parse(row.demo!)]),
+    demo: JSON.stringify({ kind: 'video', dir: d, chapters: [[0, 'Nachher']], page: { title: `Ergänzung ${handover}`, text: 'Der Reset leert auch die Daten.' }, handover, at: '2026-10-16T11:37:00.000Z', ...extra }),
+  });
 }
 
 describe('sharing a demo', () => {
@@ -534,16 +542,6 @@ describe('the tags of a page', () => {
 describe('several demo versions on one page', () => {
   /** A card whose first demo came with handover 1. */
   const first = () => card('Filter bleiben', { handover: 1, at: '2026-10-16T09:00:00.000Z' });
-  /** A later handover's demo: the one on the card goes to its earlier demos. */
-  function later(id: string, handover: number, extra: Record<string, unknown> = {}) {
-    const row = board.row(id);
-    const d = videoDemo(join(dir, `demo-${id}-${handover}`));
-    writeFileSync(join(d, 'demo.mp4'), `video ${handover}`);
-    board.work(id, {
-      demos: JSON.stringify([...JSON.parse(row.demos ?? '[]'), JSON.parse(row.demo!)]),
-      demo: JSON.stringify({ kind: 'video', dir: d, chapters: [[0, 'Nachher']], page: { title: `Ergänzung ${handover}`, text: 'Der Reset leert auch die Daten.' }, handover, at: '2026-10-16T11:37:00.000Z', ...extra }),
-    });
-  }
   const stored = (id: string) => JSON.parse(board.row(id).share!) as { demos?: { handover?: number; dir: string }[]; dir?: string; shown?: unknown };
   const page = (id: string) => readFileSync(join(deployed(), slug(id), 'index.html'), 'utf8');
   test('"Add to the page" puts a later demo below the shared one, under the same link', async () => {
@@ -929,16 +927,6 @@ describe('publishing on approval', () => {
   beforeEach(() => {
     publish = 'approved';
   });
-  /** A later handover's demo, with what its worker said of it. */
-  function later(id: string, handover: number, extra: Record<string, unknown> = {}) {
-    const row = board.row(id);
-    const d = videoDemo(join(dir, `demo-${id}-${handover}`));
-    writeFileSync(join(d, 'demo.mp4'), `video ${handover}`);
-    board.work(id, {
-      demos: JSON.stringify([...JSON.parse(row.demos ?? '[]'), JSON.parse(row.demo!)]),
-      demo: JSON.stringify({ kind: 'video', dir: d, chapters: [], page: { title: `Demo ${handover}`, text: 'T.' }, handover, ...extra }),
-    });
-  }
   const on = (id: string) => (JSON.parse(board.row(id).share!) as { demos: { handover?: number }[] }).demos.map((d) => d.handover);
 
   test('the latest demo goes on its page, and the trailer names the page before the deploy is done', async () => {
@@ -987,7 +975,7 @@ describe('publishing on approval', () => {
     expect(log(c.id).at(-1)).toBe('Mit der Freigabe geteilt: Die Seite geht online.');
     await until(() => share(c.id)?.state === 'shared');
     expect(on(c.id)).toEqual([1, 2, 3]);
-    expect(meta(c.id)).toMatchObject({ title: 'CSV-Export', more: [{ title: 'Demo 2' }, { title: 'Demo 3' }] });
+    expect(meta(c.id)).toMatchObject({ title: 'CSV-Export', more: [{ title: 'Ergänzung 2' }, { title: 'Ergänzung 3' }] });
     // a demo recorded afresh ends what a later supplement takes along
     later(c.id, 4, { follows: 'replaces' });
     later(c.id, 5, { follows: 'supplements' });

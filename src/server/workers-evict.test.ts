@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequest } from './board';
 import { commit, identify, until } from './testing';
-import { board, eachTest, main, manual, runtime, spaces, state, workers } from './workers-fixture';
+import { board, eachTest, main, runtime, spaces, started, state, workers } from './workers-fixture';
 import { git, gitOrNull } from './git';
 
 eachTest();
@@ -16,8 +16,7 @@ async function freed(done: () => boolean) {
 
 describe("taking a card's workspace", () => {
   test('the worker stops, its uncommitted work goes into a commit on its branch, and the clone is free and clean', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const { workspace, branch } = board.row(c.id);
     commit(workspace!, 'work.ts', 'x', 'Work');
     writeFileSync(join(workspace!, 'README.md'), 'changed\n');
@@ -39,19 +38,16 @@ describe("taking a card's workspace", () => {
   test('the card goes on in another clone of the machine, which takes the branch from the one that kept it, the work uncommitted again', async () => {
     await spaces.ensureClones(main, 2);
     for (const w of spaces.list()) identify(w.path);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const { workspace: first, branch } = board.row(c.id);
     commit(first!, 'work.ts', 'x', 'Work');
     writeFileSync(join(first!, 'README.md'), 'changed\n');
     writeFileSync(join(first!, 'new.ts'), 'new');
-    const e = manual();
-    await workers.start(e.id);
+    const e = await started();
     await workers.evict(c.id);
 
     // another card takes the clone the branch was kept in, and the other one is free again
-    const d = manual();
-    await workers.start(d.id);
+    const d = await started();
     expect(board.row(d.id).workspace).toBe(first);
     await workers.stop(e.id);
     await workers.start(c.id);
@@ -71,18 +67,15 @@ describe("taking a card's workspace", () => {
   test("the card's change stays complete in another clone that has its commits on a temporary branch too", async () => {
     await spaces.ensureClones(main, 2);
     for (const w of spaces.list()) identify(w.path);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const first = board.row(c.id).workspace!;
     commit(first, 'one.ts', '1', 'One');
     commit(first, 'two.ts', '2', 'Two');
     git(first, 'push', '--quiet', 'origin', 'HEAD:refs/heads/measure');
     expect(await spaces.changedFiles(c.id)).toEqual(['one.ts', 'two.ts']);
-    const e = manual();
-    await workers.start(e.id);
+    const e = await started();
     await workers.evict(c.id);
-    const d = manual();
-    await workers.start(d.id);
+    const d = await started();
     expect(board.row(d.id).workspace).toBe(first);
     await workers.stop(e.id);
     await workers.start(c.id);
@@ -98,15 +91,12 @@ describe("taking a card's workspace", () => {
   test('a card stopped while git takes its branch to another clone leaves that clone clean, and the one that kept the branch keeps it', async () => {
     await spaces.ensureClones(main, 2);
     for (const w of spaces.list()) identify(w.path);
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const { workspace: first, branch } = board.row(c.id);
     writeFileSync(join(first!, 'new.ts'), 'new');
-    const e = manual();
-    await workers.start(e.id);
+    const e = await started();
     await workers.evict(c.id);
-    const d = manual();
-    await workers.start(d.id);
+    await started();
     await workers.stop(e.id);
 
     void workers.start(c.id);
@@ -120,8 +110,7 @@ describe("taking a card's workspace", () => {
   });
 
   test('a card that waits for the owner, or was stopped with work, gives its clone up too; one whose work landed does not', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     await runtime.last.call('ask', { question: 'Welche Farbe?' });
     runtime.last.emit({ type: 'idle' });
     expect(state(c.id)).toBe('waiting:question');

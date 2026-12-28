@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { join, resolve } from 'node:path';
 import { canvas, dir, eachTest, item, main, restart, runtime, say, settle, start, store } from './canvas-fixture';
 import { Inbox } from './inbox';
+import { until } from './testing';
 import { overlapText } from './worker-texts';
 
 // a folder without git, as a canvas for documents has it
@@ -16,7 +17,7 @@ eachTest({ repo: { git: false } });
 async function lookChecked(verdict: Record<string, unknown> = { result: 'new' }) {
   const before = runtime.sessions.length;
   const looked = inbox().look();
-  while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+  await until(() => runtime.sessions.length > before);
   const check = runtime.last;
   check.call('verdict', verdict);
   await looked;
@@ -148,7 +149,7 @@ describe('a file in the inbox', () => {
     const before = runtime.sessions.length;
     const it = inbox();
     const looked = it.look();
-    while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+    await until(() => runtime.sessions.length > before);
     it.stop();
     runtime.last.call('verdict', { result: 'new' });
     await looked;
@@ -264,7 +265,7 @@ describe('the canvas a file goes to', () => {
     const looked = inbox({ ...o, canvases: () => [canvas, drive] }).look();
     // the second of the two is compared with the first
     const before = runtime.sessions.length;
-    while (runtime.sessions.length === before) await new Promise((r) => setTimeout(r, 2));
+    await until(() => runtime.sessions.length > before);
     runtime.last.call('verdict', { result: 'new' });
     await looked;
     expect(drive.board.items().map((i) => i.title).sort()).toEqual(['By folder', 'By name']);

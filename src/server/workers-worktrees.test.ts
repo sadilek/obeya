@@ -5,7 +5,7 @@ import { generic } from '../adapters/generic';
 import type { RepoAdapter } from '../adapters/types';
 import { BadRequest, Board } from './board';
 import { artifact, commit, heard, stillClock, until, ws } from './testing';
-import { board, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setDocs, setWorkers, spaces, state, store, workers } from './workers-fixture';
+import { board, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setDocs, setWorkers, spaces, started, state, store, workers } from './workers-fixture';
 import { git, gitOrNull } from './git';
 import { HarnessLimits } from './limits';
 
@@ -14,8 +14,7 @@ const CLONES: RepoAdapter = { ...WORKTREES, workspaces: 'clones' };
 
 /** A card whose work landed from the only clone, which another card holds now. */
 async function landedWithoutClone(commitIn: (clone: string, file: string) => unknown) {
-  const c = manual();
-  await workers.start(c.id);
+  const c = await started();
   const clone = board.row(c.id).workspace!;
   const branch = board.row(c.id).branch!;
   commitIn(clone, 'c.ts');
@@ -149,8 +148,7 @@ describe('a worktree per card', () => {
   test('a repository on master without a remote: cards start from master and land there', async () => {
     git(main, 'branch', '-m', 'master');
     commitIn(main, 'base.ts', 'Auf master');
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     expect(git(wa, 'log', '--format=%s', '-1')).toBe('Auf master');
     commitIn(wa, 'a.ts', 'A');
@@ -166,8 +164,7 @@ describe('a worktree per card', () => {
     git(main, 'checkout', '--quiet', '-b', 'feature');
     for (const n of [1, 2, 3]) commitIn(main, `feature${n}.ts`, `Feature ${n}`);
     git(main, 'checkout', '--quiet', 'main');
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     // the worker goes onto the long-lived branch and builds on it
     git(wa, 'reset', '--quiet', '--hard', 'feature');
@@ -208,8 +205,7 @@ describe('a worktree per card', () => {
       expect((await spaces.diff(id, true))!.files.map((f) => f.file)).toEqual(changed);
       return changed;
     };
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const session = runtime.last;
     const wa = board.row(a.id).workspace!;
     commitIn(wa, 'a1.ts', 'A1');
@@ -255,8 +251,7 @@ describe('a worktree per card', () => {
 
   test("main's commits rebased by a pull after a card left them are not the card's work: it holds none until it commits, then lands only its own", async () => {
     commitIn(main, 'voice.ts', 'Voice');
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     // a pull rebases main's unpushed commit onto what came from origin: the card's branch keeps it as it was
     git(main, 'reset', '--quiet', '--hard', 'HEAD~1');
@@ -282,8 +277,7 @@ describe('a worktree per card', () => {
   });
 
   test("a card's branch that another card is built on still holds the first card's work", async () => {
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     commitIn(wa, 'a.ts', 'A');
     const b = board.create({ title: 'Zweite Karte', x: 0, y: 0 });
@@ -296,8 +290,7 @@ describe('a worktree per card', () => {
   });
 
   test('a branch that changes thousands of files gives the Coordinator the changed lines of the first 200', async () => {
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     for (let n = 0; n < 250; n++) writeFileSync(join(wa, `f${String(n).padStart(3, '0')}.ts`), 'one\ntwo\n');
     git(wa, 'add', '.');
@@ -425,8 +418,7 @@ describe('a worktree per card', () => {
   });
 
   test('feedback instead of an approval is reviewed again; a blocked checkout waits for the owner', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const wc = board.row(c.id).workspace!;
     commitIn(wc, 'c.ts', 'C');
     commitIn(main, 'c.ts', 'main');
@@ -455,8 +447,7 @@ describe('a worktree per card', () => {
   });
 
   test('a checkout found on another branch with everything committed goes back on main by itself, and the work lands', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     commitIn(board.row(c.id).workspace!, 'c.ts', 'C');
     // an agent worked in the Obeya checkout on a branch of its own
     git(main, 'checkout', '--quiet', '-b', 'foundation');
@@ -474,8 +465,7 @@ describe('a worktree per card', () => {
   });
 
   test('a checkout found on another branch with uncommitted changes goes to the worker, the approval held', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const wc = board.row(c.id).workspace!;
     commitIn(wc, 'c.ts', 'C');
     git(main, 'checkout', '--quiet', '-b', 'foundation');
@@ -502,8 +492,7 @@ describe('a worktree per card', () => {
   });
 
   test('commits that conflict one by one but not as a whole land as one commit', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const wc = board.row(c.id).workspace!;
     const trailer = 'Co-Authored-By: W <w@example.com>';
     commit(wc, 'same.ts', 'C draft', `C draft\n\n${trailer}`);
@@ -520,8 +509,7 @@ describe('a worktree per card', () => {
   });
 
   test('after landing, the worker finishes what remains in its worktree; then worktree and branch go', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const wc = board.row(c.id).workspace!;
     const branch = board.row(c.id).branch!;
     commitIn(wc, 'c.ts', 'C');
@@ -575,8 +563,7 @@ describe('a worktree per card', () => {
   });
 
   test('a stopped card keeps its worktree and picks it up again', async () => {
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     writeFileSync(join(wa, 'draft.ts'), 'draft');
     await workers.stop(a.id);
@@ -586,8 +573,7 @@ describe('a worktree per card', () => {
   });
 
   test('a deleted card loses its worktree once nothing in it is uncommitted; its branch stays, and a restored card starts there again', async () => {
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     const branch = board.row(a.id).branch!;
     commitIn(wa, 'a.ts', 'A');
@@ -605,8 +591,7 @@ describe('a worktree per card', () => {
   });
 
   test('a deleted card whose worktree holds uncommitted changes keeps it as it is', async () => {
-    const a = manual();
-    await workers.start(a.id);
+    const a = await started();
     const wa = board.row(a.id).workspace!;
     writeFileSync(join(wa, 'draft.ts'), 'draft');
     await workers.stop(a.id);
@@ -723,13 +708,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   test('asked about a live card, its worker is resumed in a fresh workspace, answers, and ends again', async () => {
     const ended: string[] = [];
     rebuild({ onWorkEnded: (id) => void ended.push(id) });
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    const s = runtime.last;
-    s.emit({ type: 'session', id: 'sess-1' });
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s } = await handedOver({ sessionId: 'sess-1', commit: 'c.ts' });
     await workers.approve(c.id);
     s.emit({ type: 'idle' });
     expect(s.closed).toBe(true);
@@ -771,11 +750,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('a card closed without a change can be asked about too; it stays done', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    runtime.last.emit({ type: 'session', id: 'sess-1' });
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
+    const { card: c } = await handedOver({ sessionId: 'sess-1' });
     await workers.approve(c.id);
     runtime.last.emit({ type: 'idle' });
     workers.message(c.id, 'Warum?');
@@ -796,14 +771,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   test('a worker whose remaining work needs the new code waits for the restart and goes on after it', async () => {
     const restarting = (b: Board) => newWorkers({ board: b, restartsFor: () => 'obeya' });
     setWorkers(restarting(board));
-    const c = manual();
-    await workers.start(c.id);
-    const wc = board.row(c.id).workspace!;
-    fake.commit(wc, 'c.ts');
-    const s = runtime.last;
-    s.emit({ type: 'session', id: 'sess-1' });
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s, workspace: wc } = await handedOver({ sessionId: 'sess-1', commit: 'c.ts' });
     await workers.approve(c.id);
     expect(s.inbox.at(-1)).toContain('call after_restart');
     expect(s.call('after_restart', {})).toContain('Recorded');
@@ -830,11 +798,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('stopping a worker that finishes after the landing frees its worktree; the card stays live', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
+    const { card: c } = await handedOver({ commit: 'c.ts' });
     await workers.approve(c.id);
     await workers.stop(c.id);
     expect(state(c.id)).toBe('live');
@@ -845,12 +809,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('a turn after the landing that an error cut off is tried once more, then goes to the owner; the card does not finish', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s } = await handedOver({ commit: 'c.ts' });
     await workers.approve(c.id);
     s.emit({ type: 'error', message: 'API Error: 529 Overloaded' });
     s.emit({ type: 'idle' });
@@ -875,12 +834,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('a worker that works on by itself after its failed turn went to the owner takes the question back, and the card stays live', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s } = await handedOver({ commit: 'c.ts' });
     await workers.approve(c.id);
     for (let i = 0; i < 2; i++) {
       s.emit({ type: 'error', message: 'API Error: 529 Overloaded' });
@@ -892,14 +846,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('a worker that pauses after the landing for a restart it was told of keeps its workspace, and goes on after the restart', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const wc = board.row(c.id).workspace!;
-    fake.commit(wc, 'c.ts');
-    const s = runtime.last;
-    s.emit({ type: 'session', id: 'sess-1' });
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s, workspace: wc } = await handedOver({ sessionId: 'sess-1', commit: 'c.ts' });
     await workers.approve(c.id);
     // a restart Obeya does not start for this landing (another repository's adapter, say) comes while it finishes
     workers.restartDue({ reason: 'repository', deadline: Date.now() + 60_000 });
@@ -928,13 +875,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
 
   test('after the landing, a worker waiting for a deploy in the background keeps its workspace until the watcher wakes it', async () => {
     rebuild({ backgroundGrace: 5 });
-    const c = manual();
-    await workers.start(c.id);
-    const wc = board.row(c.id).workspace!;
-    fake.commit(wc, 'c.ts');
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s, workspace: wc } = await handedOver({ commit: 'c.ts' });
     await workers.approve(c.id);
     s.emit({ type: 'tool', name: 'Bash', input: { command: 'until deployed; do sleep 30; done', run_in_background: true } });
     s.emit({ type: 'background', tasks: [{ id: 'w1', description: 'Wait for the deploy' }] });
@@ -955,13 +896,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test('a turn after the landing that an error cut off while a restart is due waits for the restart, which resumes it', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    const s = runtime.last;
-    s.emit({ type: 'session', id: 'sess-1' });
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s } = await handedOver({ sessionId: 'sess-1', commit: 'c.ts' });
     await workers.approve(c.id);
     workers.restartDue({ reason: 'code', deadline: Date.now() + 60_000 });
     const sent = s.inbox.length;
@@ -984,8 +919,7 @@ describe('what remains after the landing, and limits and restarts on the way', (
     let codexFree = true;
     // Codex takes over while it can; Gemini is not ready
     rebuild({ limitMargin: 30, limits, moveTo: (on, _effort, to) => (on === 'claude' && codexFree && (!to || to === 'codex') ? { harness: 'codex', model: 'gpt-#-sol', effort: 'high' } : undefined) });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'session', id: 'claude-1', effort: 'high' });
     s.emit({ type: 'text', text: 'Ich baue den Import.' });
@@ -1020,20 +954,14 @@ describe('what remains after the landing, and limits and restarts on the way', (
   });
 
   test("a worker placed on the group's fallback says so in its conversation", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'moved', from: 'claude', to: { harness: 'codex', model: 'gpt-#-sol', effort: 'high' }, until: Date.now() + 60_000 });
     expect(board.events(c.id).at(-1)!.text).toMatch(/^Claude Code hat sein Nutzungslimit erreicht \(bis um \d\d:\d\d\): Der Agent dieser Karte läuft stattdessen auf Codex · Sol\.$/);
   });
 
   test('a turn after the landing that the usage limit stopped waits for the limit and goes on; the card does not finish', async () => {
     rebuild({ limitMargin: 30 });
-    const c = manual();
-    await workers.start(c.id);
-    fake.commit(board.row(c.id).workspace!, 'c.ts');
-    const s = runtime.last;
-    await s.call('ready_for_review', { summary: 'S', demo: artifact() });
-    s.emit({ type: 'idle' });
+    const { card: c, session: s } = await handedOver({ commit: 'c.ts' });
     await workers.approve(c.id);
     const hit = "You've hit your session limit · resets 2:40pm (Europe/Berlin)";
     stillClock(() => s.emit({ type: 'error', message: hit, limit: { resetsAt: Date.now() + 20 } }));

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { generic } from '../adapters/generic';
 import type { PlanDoc } from '../core/plan-doc';
 import { needsYou, stopped } from '../core/card';
-import { artifact, commit, gitClone, heard, identify, testBoard, until, ws } from './testing';
+import type { Item } from '../core/types';
+import { artifact, commit, type FakeSession, gitClone, heard, identify, testBoard, until, ws } from './testing';
 import type { Board } from './board';
-import { board, defaultAdapter, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, merged, newWorkers, origin, rebuild, runtime, setDocs, setWorkers, spaces, state, store, workers } from './workers-fixture';
+import { board, defaultAdapter, dir, doc, eachStateTest, eachTest, fake, handedOver, main, manual, merged, newWorkers, origin, rebuild, runtime, setDocs, setWorkers, spaces, started, state, store, workers } from './workers-fixture';
 import { git } from './git';
 import { type RepoAdapter } from '../adapters/types';
 
@@ -18,8 +19,7 @@ describe('landing through a pull request', () => {
   eachTest(PR);
 
   test('approval starts the PR phase: the branch stays in the clone, main is left alone', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const clone = board.row(c.id).workspace!;
     commit(clone, 'x.ts', '', 'X');
     runtime.last.call('report', { status: 'Demo fertig, übergebe' });
@@ -34,8 +34,7 @@ describe('landing through a pull request', () => {
   });
 
   test('a worker whose approved work turns out to change nothing closes the card itself instead of opening a pull request', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     expect(await s.call('close_unchanged', {})).toContain('only work the owner approved');
     const clone = board.row(c.id).workspace!;
@@ -124,8 +123,7 @@ describe('approved where work goes out as a pull request', () => {
 describe('a card whose own branch changes how work lands', () => {
   eachTest(PR);
   const settingUp = async (settings: object) => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const clone = board.row(c.id).workspace!;
     commit(clone, '.obeya/settings.json', JSON.stringify(settings), 'Obeya settings');
     await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
@@ -165,13 +163,9 @@ describe('landing on main from a clone of the remote', () => {
   eachTest(MAIN, true);
 
   test('main moved on in the checkout, not on the remote: the work is rebased onto the checkout’s main and lands', async () => {
-    const c = board.create({ title: 'Zählerstände exportieren', x: 0, y: 0 });
-    await workers.start(c.id);
-    const clone = board.row(c.id).workspace!;
-    commit(clone, 'k.ts', 'k', 'Zählerstände als CSV');
+    const { card: c } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV', idle: false });
     // another card landed on the checkout's main meanwhile, which nobody pushed
     commit(main, 'other.ts', 'other', 'Andere Karte');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
     await workers.approve(c.id);
     expect(state(c.id)).toBe('live');
     expect(git(main, 'log', '--format=%s', '-3').split('\n')).toEqual(['Zählerstände als CSV', 'Andere Karte', 'init']);
@@ -179,10 +173,7 @@ describe('landing on main from a clone of the remote', () => {
 
   test('landed on a main origin lacks yet: the worker hears to link no commit of it, as a pull before the push gives it a new hash', async () => {
     rebuild({ remote: origin });
-    const c = board.create({ title: 'Zählerstände exportieren', x: 0, y: 0 });
-    await workers.start(c.id);
-    commit(board.row(c.id).workspace!, 'k.ts', 'k', 'Zählerstände als CSV');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const { card: c } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV', idle: false });
     await workers.approve(c.id);
     expect(runtime.last.inbox.at(-1)).toContain('Origin does not have it yet');
     expect(runtime.last.inbox.at(-1)).toContain('Link no commit of it');
@@ -194,20 +185,10 @@ describe('landing on main, then pushing main to origin (`push`)', () => {
   // the checkout's main is shared on origin, as a fork's
   beforeEach(() => void git(main, 'remote', 'add', 'origin', origin));
 
-  const handedOverWith = async (file: string, msg: string) => {
-    const c = board.create({ title: 'Zählerstände exportieren', x: 0, y: 0 });
-    await workers.start(c.id);
-    const session = runtime.last;
-    commit(board.row(c.id).workspace!, file, msg, msg);
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
-    session.emit({ type: 'idle' });
-    return { c, session };
-  };
-
   test('the approved work is on origin’s main right after the approval, with what landed before it unpushed', async () => {
     // another card landed on the checkout's main before, which nobody pushed
     commit(main, 'other.ts', 'other', 'Andere Karte');
-    const { c, session } = await handedOverWith('k.ts', 'Zählerstände als CSV');
+    const { card: c, session } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV' });
     await workers.approve(c.id);
     expect(state(c.id)).toBe('live');
     expect(git(origin, 'log', '--format=%s', 'main').split('\n')).toEqual(['Zählerstände als CSV', 'Andere Karte', 'init']);
@@ -221,7 +202,7 @@ describe('landing on main, then pushing main to origin (`push`)', () => {
     const notices: string[] = [];
     board.onNotice((n) => void notices.push(n.text));
     writeFileSync(join(origin, 'hooks/pre-receive'), '#!/bin/sh\necho "protected branch" >&2\nexit 1\n', { mode: 0o755 });
-    const { c, session } = await handedOverWith('k.ts', 'Zählerstände als CSV');
+    const { card: c, session } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV' });
     await workers.approve(c.id);
     expect(state(c.id)).toBe('live');
     expect(git(main, 'log', '--format=%s', '-1')).toBe('Zählerstände als CSV');
@@ -237,13 +218,13 @@ describe('landing on main, then pushing main to origin (`push`)', () => {
     await until(() => spaces.list().every((w) => !w.card_id));
     // the next landing pushes what is on main, the earlier card's work with it
     rmSync(join(origin, 'hooks/pre-receive'));
-    const d = await handedOverWith('l.ts', 'Logo');
-    await workers.approve(d.c.id);
+    const { card: d } = await handedOver({ commit: 'l.ts', message: 'Logo' });
+    await workers.approve(d.id);
     expect(git(origin, 'log', '--format=%s', 'main').split('\n')).toEqual(['Logo', 'Zählerstände als CSV', 'init']);
   });
 
   test('never forced: where origin’s main moved, the push is refused and origin keeps its commit', async () => {
-    const { c } = await handedOverWith('k.ts', 'Zählerstände als CSV');
+    const { card: c } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV' });
     // someone pushed onto origin's main meanwhile
     const other = join(dir, 'other');
     gitClone(origin, other);
@@ -258,7 +239,7 @@ describe('landing on main, then pushing main to origin (`push`)', () => {
 
   test('without `push`, nothing goes to origin', async () => {
     rebuild({ adapter: MAIN });
-    const { c } = await handedOverWith('k.ts', 'Zählerstände als CSV');
+    const { card: c } = await handedOver({ commit: 'k.ts', message: 'Zählerstände als CSV' });
     await workers.approve(c.id);
     expect(state(c.id)).toBe('live');
     expect(git(origin, 'log', '--format=%s', 'main')).toBe('init');
@@ -269,28 +250,17 @@ describe('landing on main, then pushing main to origin (`push`)', () => {
 describe('approving directly onto main where work goes out as a pull request', () => {
   eachTest(DIRECT, true);
 
-  /** A commit of `file` in `path` with `msg` as its text and message. */
-  const commitIn = (path: string, file: string, msg: string) => commit(path, file, msg, msg);
   /** Someone else pushes a commit onto origin's main. */
   const pushElsewhere = (file: string, msg: string) => {
     const other = join(dir, `other-${msg}`);
     gitClone(origin, other);
     identify(other);
-    commitIn(other, file, msg);
+    commit(other, file, msg, msg);
     git(other, 'push', '--quiet', 'origin', 'main');
-  };
-  const started = async (title = 'Zählerstände exportieren') => {
-    const c = board.create({ title, x: 0, y: 0 });
-    await workers.start(c.id);
-    const session = runtime.last;
-    return { c, session, clone: board.row(c.id).workspace! };
   };
 
   test('Obeya pushes the work onto origin/main itself: no pull request, the card is live, the Obeya checkout stays', async () => {
-    const { c, session, clone } = await started();
-    commitIn(clone, 'x.ts', 'X');
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
-    session.emit({ type: 'idle' });
+    const { card: c, session } = await handedOver({ commit: 'x.ts', message: 'X' });
     const approved = workers.approve(c.id, { direct: true });
     // the click ends the owner's turn: the card no longer needs them while the push runs
     expect(board.item(c.id)).toMatchObject({ state: 'waiting', landing: true });
@@ -311,9 +281,7 @@ describe('approving directly onto main where work goes out as a pull request', (
   });
 
   test('main moved on: the work is rebased onto it, also when it moves again between fetch and push', async () => {
-    const { c, session, clone } = await started();
-    commitIn(clone, 'x.ts', 'X');
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const { card: c, workspace: clone } = await handedOver({ commit: 'x.ts', message: 'X', idle: false });
     pushElsewhere('y.ts', 'Y');
     // the first push finds main moved once more, as when someone pushes while Obeya rebases
     const hook = join(clone, '.git/hooks/pre-push');
@@ -330,9 +298,7 @@ describe('approving directly onto main where work goes out as a pull request', (
   });
 
   test('a conflict goes back to the worker with the approval kept: its next handover is pushed directly too', async () => {
-    const { c, session, clone } = await started();
-    commitIn(clone, 'same.ts', 'A');
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const { card: c, session, workspace: clone } = await handedOver({ commit: 'same.ts', message: 'A', idle: false });
     pushElsewhere('same.ts', 'B');
     await workers.approve(c.id, { direct: true });
     expect(state(c.id)).toBe('working');
@@ -341,7 +307,7 @@ describe('approving directly onto main where work goes out as a pull request', (
     expect(git(origin, 'log', '--format=%s', 'main').split('\n')).toEqual(['B', 'init']);
     // the worker brings its branch up to date and hands over again
     git(clone, 'reset', '--quiet', '--hard', 'origin/main');
-    commitIn(clone, 'same.ts', 'A nach B');
+    commit(clone, 'same.ts', 'A nach B', 'A nach B');
     await session.call('ready_for_review', { summary: 'S', demo: artifact() });
     expect(board.item(c.id)!.statusLine).toBe('Landet auf main');
     session.emit({ type: 'idle' });
@@ -352,9 +318,7 @@ describe('approving directly onto main where work goes out as a pull request', (
   });
 
   test('a push the remote turns away (a protected branch) stays with the owner, who approves again', async () => {
-    const { c, session, clone } = await started();
-    commitIn(clone, 'x.ts', 'X');
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const { card: c } = await handedOver({ commit: 'x.ts', message: 'X', idle: false });
     writeFileSync(join(origin, 'hooks/pre-receive'), '#!/bin/sh\necho "protected branch" >&2\nexit 1\n', { mode: 0o755 });
     const approved = workers.approve(c.id, { direct: true }).catch((e) => e);
     expect(needsYou(board.item(c.id)!)).toBe(false);
@@ -374,19 +338,12 @@ describe('approving directly onto main where work goes out as a pull request', (
 describe('when an approval onto main goes through, waits or lapses', () => {
   eachStateTest(DIRECT);
 
-  const started = async (title = 'Zählerstände exportieren') => {
-    const c = board.create({ title, x: 0, y: 0 });
-    await workers.start(c.id);
-    return { c, session: runtime.last, clone: board.row(c.id).workspace! };
-  };
   /** The files that landed on main so far. */
   const landed = () => fake.landed.flatMap((l) => l.files);
 
   test('without `direct` in the settings the approval is refused', async () => {
     rebuild({ adapter: PR });
-    const { c, session, clone } = await started();
-    fake.commit(clone, 'x.ts');
-    await session.call('ready_for_review', { summary: 'S', demo: artifact() });
+    const { card: c } = await handedOver({ commit: 'x.ts', idle: false });
     const err = await workers.approve(c.id, { direct: true }).catch((e) => e);
     expect(err).toMatchObject({ code: 'noDirect' });
     expect(state(c.id)).toBe('waiting:demo');
@@ -395,17 +352,14 @@ describe('when an approval onto main goes through, waits or lapses', () => {
 
   test('where work lands on main anyway, approving directly is a plain approval', async () => {
     rebuild({ adapter: MAIN });
-    const d = await started('Logo');
-    fake.commit(d.clone, 'logo.svg');
-    await d.session.call('ready_for_review', { summary: 'S', demo: artifact() });
-    await workers.approve(d.c.id, { direct: true });
-    expect(state(d.c.id)).toBe('live');
+    const { card: c } = await handedOver({ commit: 'logo.svg', idle: false });
+    await workers.approve(c.id, { direct: true });
+    expect(state(c.id)).toBe('live');
     expect(landed()).toEqual(['logo.svg']);
   });
 
   test('work that changed nothing closes as done, approved directly or not', async () => {
-    const { c, session } = await started();
-    await session.call('ready_for_review', { summary: 'Nur eine Analyse.', demo: artifact() });
+    const { card: c } = await handedOver({ summary: 'Nur eine Analyse.', idle: false });
     await workers.approve(c.id, { direct: true });
     expect(state(c.id)).toBe('done');
     expect(landed()).toEqual([]);
@@ -414,17 +368,14 @@ describe('when an approval onto main goes through, waits or lapses', () => {
   describe('approved while the worker is still at work on the owner’s words', () => {
     /** A handover of `X`, then the owner's words on it, which the worker is taking in. */
     const answering = async () => {
-      const s = await started();
-      fake.commit(s.clone, 'x.ts');
-      await s.session.call('ready_for_review', { summary: 'S', demo: artifact() });
-      s.session.emit({ type: 'idle' });
-      workers.message(s.c.id, 'Bitte die Goldens erneuern.');
-      expect(board.item(s.c.id)).toMatchObject({ state: 'waiting', answering: true });
+      const s = await handedOver({ commit: 'x.ts' });
+      workers.message(s.card.id, 'Bitte die Goldens erneuern.');
+      expect(board.item(s.card.id)).toMatchObject({ state: 'waiting', answering: true });
       return s;
     };
 
     test('the push waits for the reply: the work its new handover brings goes onto main', async () => {
-      const { c, session, clone } = await answering();
+      const { card: c, session, workspace: clone } = await answering();
       expect(await workers.approve(c.id, { direct: true })).toEqual({ afterReply: true });
       // the card stays at work on the owner's words, and says the approval waits
       expect(board.item(c.id)).toMatchObject({ state: 'waiting', answering: true, approvesAfterReply: 'approve' });
@@ -445,7 +396,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a reply without a new handover lands the branch as it stands then', async () => {
-      const { c, session, clone } = await answering();
+      const { card: c, session, workspace: clone } = await answering();
       await workers.approve(c.id, { direct: true });
       session.emit({ type: 'tool', name: 'Bash', input: {} });
       fake.commit(clone, 'golden.json');
@@ -457,7 +408,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
 
     test('where work lands on main, the approval waits as well', async () => {
       rebuild({ adapter: MAIN });
-      const { c, session, clone } = await answering();
+      const { card: c, session, workspace: clone } = await answering();
       await workers.approve(c.id);
       expect(landed()).toEqual([]);
       session.emit({ type: 'tool', name: 'Bash', input: {} });
@@ -469,7 +420,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a question from the worker instead lets the approval lapse: the card waits for the owner', async () => {
-      const { c, session } = await answering();
+      const { card: c, session } = await answering();
       await workers.approve(c.id, { direct: true });
       session.emit({ type: 'tool', name: 'Read', input: {} });
       session.call('ask', { question: 'Alle Goldens oder nur die zwei?' });
@@ -481,7 +432,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('“Don’t approve after all” takes it back: after the reply the card waits for the owner', async () => {
-      const { c, session } = await answering();
+      const { card: c, session } = await answering();
       await workers.approve(c.id, { direct: true });
       session.toolStep();
       workers.unapprove(c.id);
@@ -498,7 +449,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a new handover that asks something in its demo report lets the approval lapse too', async () => {
-      const { c, session, clone } = await answering();
+      const { card: c, session, workspace: clone } = await answering();
       await workers.approve(c.id, { direct: true });
       fake.commit(clone, 'golden.json');
       await session.call('ready_for_review', { summary: 'Goldens erneuert.', demo: { ...artifact(), question: { text: 'Auch die dritte Szene?' } } });
@@ -509,7 +460,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('asking the owner for a permission lets it lapse at once', async () => {
-      const { c, session } = await answering();
+      const { card: c, session } = await answering();
       await workers.approve(c.id, { direct: true });
       void session.spec.askOwner!({ name: 'Bash', input: { command: 'rm -rf build' } }, new AbortController().signal);
       await until(() => board.item(c.id)!.need === 'question');
@@ -519,7 +470,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a restart after the new handover, before the turn ended, carries the approval out', async () => {
-      const { c, session, clone } = await answering();
+      const { card: c, session, workspace: clone } = await answering();
       await workers.approve(c.id, { direct: true });
       fake.commit(clone, 'golden.json');
       await session.call('ready_for_review', { summary: 'Goldens erneuert.', demo: artifact() });
@@ -531,7 +482,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a turn that broke off without a reply carries out nothing', async () => {
-      const { c, session } = await answering();
+      const { card: c, session } = await answering();
       await workers.approve(c.id, { direct: true });
       session.emit({ type: 'tool', name: 'Read', input: {} });
       session.emit({ type: 'error', message: 'API Error: 500' });
@@ -545,22 +496,19 @@ describe('when an approval onto main goes through, waits or lapses', () => {
   describe('approved with an answer picked for the question in the demo report', () => {
     /** A handover of `X` whose demo report asks which separator; the worker's turn is over. */
     const asking = async () => {
-      const s = await started();
-      fake.commit(s.clone, 'x.ts');
-      await s.session.call('ready_for_review', { summary: 'S', demo: { ...artifact(), question: { text: 'Semikolon oder Komma?', options: ['Semikolon', 'Komma'] } } });
-      s.session.emit({ type: 'idle' });
-      expect(board.item(s.c.id)!.question).toMatchObject({ text: 'Semikolon oder Komma?' });
+      const s = await handedOver({ commit: 'x.ts', demo: { ...artifact(), question: { text: 'Semikolon oder Komma?', options: ['Semikolon', 'Komma'] } } });
+      expect(board.item(s.card.id)!.question).toMatchObject({ text: 'Semikolon oder Komma?' });
       return s;
     };
     /** The worker takes in the answer, replies, and its turn ends. */
-    const replies = (session: Awaited<ReturnType<typeof started>>['session'], text = 'Bleibt beim Semikolon.') => {
+    const replies = (session: FakeSession, text = 'Bleibt beim Semikolon.') => {
       session.emit({ type: 'tool', name: 'Read', input: {} });
       session.call('reply', { text });
       session.emit({ type: 'idle' });
     };
 
     test('the answer goes to the worker first, checked at the question; the pull request opens after its reply', async () => {
-      const { c, session } = await asking();
+      const { card: c, session } = await asking();
       expect(await workers.approve(c.id, { picks: ['Semikolon'] })).toEqual({ afterReply: true });
       // answered before anything lands: the conversation has it as the owner's answer, the approval waiting under it
       expect(board.item(c.id)).toMatchObject({ state: 'waiting', need: 'demo', answering: true, approvesAfterReply: 'approve' });
@@ -583,7 +531,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('approved directly, the work goes onto main once the worker has replied, with what its reply changed', async () => {
-      const { c, session, clone } = await asking();
+      const { card: c, session, workspace: clone } = await asking();
       expect(await workers.approve(c.id, { direct: true, picks: ['Komma'] })).toEqual({ afterReply: true });
       expect(session.inbox.at(-1)).toContain('With it, they approved your work to go directly onto main');
       expect(landed()).toEqual([]);
@@ -596,7 +544,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('a question from the worker after the answer lets the approval lapse', async () => {
-      const { c, session } = await asking();
+      const { card: c, session } = await asking();
       await workers.approve(c.id, { picks: ['Komma'] });
       session.emit({ type: 'tool', name: 'Read', input: {} });
       session.call('ask', { question: 'Auch in der Kopfzeile?' });
@@ -607,7 +555,7 @@ describe('when an approval onto main goes through, waits or lapses', () => {
     });
 
     test('options not among the question’s are no answer: the approval goes through at once, the question stays unanswered', async () => {
-      const { c } = await asking();
+      const { card: c } = await asking();
       await workers.approve(c.id, { picks: ['Tab'] });
       expect(state(c.id)).toBe('inPr');
       expect(board.events(c.id).some((e) => e.kind === 'answer')).toBe(false);
@@ -788,8 +736,12 @@ describe('a branch with merge commits', () => {
   });
 });
 
+const URL_ = 'https://demos.example.dev/zahlerstande-exportieren-1/';
+const demoDir = (id: string) => (JSON.parse(board.row(id).demo!) as { dir: string }).dir;
+/** The card's demo is on its page. */
+const online = (id: string) => board.work(id, { share: JSON.stringify({ slug: 's', url: URL_, demos: [{ dir: demoDir(id), shown: { title: 'T', text: 'T', chapters: [], kind: 'html' } }] }) });
+
 describe('the landing message names the demo’s page', () => {
-  const URL_ = 'https://demos.example.dev/zahlerstande-exportieren-1/';
   /** Whether the repository has a demo site; on approval, the page goes out (`publishing`) unless `share` says otherwise. */
   let site: boolean;
   let onApproval: (id: string) => void;
@@ -801,11 +753,9 @@ describe('the landing message names the demo’s page', () => {
     rebuild({ adapter, shares: () => site, onApproval: (id) => (onApproval(id), null) });
   }
   const withPage = async (commits = true) => (await handedOver({ commit: commits ? 'x.ts' : undefined, demo: { ...artifact(), page: DEMO_PAGE } })).card;
-  const demoDir = (id: string) => (JSON.parse(board.row(id).demo!) as { dir: string }).dir;
   /** The page went out, as the demo site tells it. */
   function published(id: string) {
-    const dir = demoDir(id);
-    board.work(id, { share: JSON.stringify({ slug: 's', url: URL_, demos: [{ dir, shown: { title: 'T', text: 'T', chapters: [], kind: 'html' } }] }) });
+    online(id);
     workers.pageSettled(id, { url: URL_ });
   }
 
@@ -843,7 +793,7 @@ describe('the landing message names the demo’s page', () => {
     const session = runtime.last;
     await workers.approve(c.id);
     // the page went out while nobody told the workers (a restart in between, say)
-    board.work(c.id, { share: JSON.stringify({ slug: 's', url: URL_, demos: [{ dir: demoDir(c.id), shown: { title: 'T', text: 'T', chapters: [], kind: 'html' } }] }) });
+    online(c.id);
     session.emit({ type: 'idle' });
     expect(session.inbox.at(-1)).toContain(`shared with the team on a page of its own: ${URL_}`);
     expect(session.closed).toBe(false);
@@ -909,13 +859,10 @@ describe('the landing message names the demo’s page', () => {
 });
 
 describe('the worker hears what became of its demo’s page', () => {
-  const URL_ = 'https://demos.example.dev/zahlerstande-exportieren-1/';
   eachStateTest(MAIN);
   beforeEach(() => rebuild({ shares: () => true, onApproval: () => null }));
   const withPage = async () => (await handedOver({ demo: { ...artifact(), page: DEMO_PAGE } })).card;
-  const demoDir = (id: string) => (JSON.parse(board.row(id).demo!) as { dir: string }).dir;
   const going = (id: string) => board.work(id, { share: JSON.stringify({ slug: 's', state: 'publishing', next: [{ dir: demoDir(id) }] }) });
-  const online = (id: string) => board.work(id, { share: JSON.stringify({ slug: 's', url: URL_, demos: [{ dir: demoDir(id), shown: { title: 'T', text: 'T', chapters: [], kind: 'html' } }] }) });
 
   test('shared by the owner after the handover: their next words come with the page’s address and where Obeya links it', async () => {
     const c = await withPage();
@@ -997,6 +944,11 @@ describe('a prototype built on in a clone', () => {
 
 /** The workstream of the setup's plan doc. */
 const w1 = () => board.snapshot().items.find((i) => i.label === 'W1')!;
+/** The plan doc on the default branch ticks W1 off. */
+const ticked = () => {
+  setDocs([{ ...doc, workstreams: [{ ...ws('W1'), done: true }, ws('W2')] }]);
+  board.docsChanged();
+};
 
 describe('a workstream whose plan doc keeps it open after its work landed', () => {
   eachStateTest();
@@ -1179,10 +1131,6 @@ describe('a workspace its card will not work in again goes back to the pool', ()
     expect(spaces.leasedBy(id)).toBe(clone);
     return clone;
   };
-  const ticked = () => {
-    setDocs([{ ...doc, workstreams: [{ ...ws('W1'), done: true }, ws('W2')] }]);
-    board.docsChanged();
-  };
 
   test('a stopped workstream the plan doc ticks off frees its clone; its branch stays there', async () => {
     const w = w1();
@@ -1238,8 +1186,7 @@ describe('a workspace its card will not work in again goes back to the pool', ()
     const clone = await stoppedWithWork(c.id);
     board.remove(c.id);
     await heard();
-    const other = manual();
-    await workers.start(other.id);
+    const other = await started();
     board.restore(c.id);
     workers.restored(c.id);
     expect(board.row(c.id).workspace).toBeNull();
@@ -1255,43 +1202,34 @@ describe('a workspace its card will not work in again goes back to the pool', ()
     expect(git(clone, 'branch', '--show-current')).toBe(board.row(other.id).branch!);
   });
 
-  test('restored after another card worked in its clone and gave it back, it works on its own branch there', async () => {
-    const c = manual();
-    const clone = await stoppedWithWork(c.id);
-    const branch = board.row(c.id).branch!;
-    board.remove(c.id);
+  /** Deletes the card, whose clone another card then takes, commits its own work in (or does `work` there) and is deleted too. */
+  const workedInByAnother = async (id: string, work = (path: string): unknown => commit(path, 'other.ts', 'export {}\n', 'Other')) => {
+    const clone = await stoppedWithWork(id);
+    board.remove(id);
     await heard();
     const other = board.create({ title: 'Export readings', x: 0, y: 0 });
     await workers.start(other.id);
     expect(board.row(other.id).workspace).toBe(clone);
-    commit(clone, 'other.ts', 'export {}\n', 'Other');
+    work(clone);
     await workers.stop(other.id);
     board.remove(other.id);
     await heard();
     await workers.freed();
     expect(spaces.leasedBy(other.id)).toBeNull();
+    return clone;
+  };
+
+  test('restored after another card worked in its clone and gave it back, it works on its own branch there', async () => {
+    const c = manual();
+    const clone = await workedInByAnother(c.id);
     board.restore(c.id);
+    const branch = board.row(c.id).branch!;
     workers.restored(c.id);
     await workers.start(c.id);
     expect(board.row(c.id).workspace).toBe(clone);
     expect(git(clone, 'branch', '--show-current')).toBe(branch);
     expect(git(clone, 'log', '--format=%s', '-1')).toBe('Config');
   });
-
-  /** Deletes the card, whose clone another card then takes, commits its own work in and is deleted too. */
-  const workedInByAnother = async (id: string) => {
-    const clone = await stoppedWithWork(id);
-    board.remove(id);
-    await heard();
-    const other = board.create({ title: 'Export readings', x: 0, y: 0 });
-    await workers.start(other.id);
-    commit(clone, 'other.ts', 'export {}\n', 'Other');
-    await workers.stop(other.id);
-    board.remove(other.id);
-    await heard();
-    await workers.freed();
-    return clone;
-  };
 
   test('started and stopped right after its restore, before git put its clone back on its branch, it keeps the clone', async () => {
     const c = manual();
@@ -1338,17 +1276,7 @@ describe('a workspace its card will not work in again goes back to the pool', ()
 
   /** Deletes the card, whose clone another card then takes, leaves uncommitted changes in and is deleted too; a second clone is free. */
   const leftDirtyByAnother = async (id: string) => {
-    const clone = await stoppedWithWork(id);
-    board.remove(id);
-    await heard();
-    const other = board.create({ title: 'Export readings', x: 0, y: 0 });
-    await workers.start(other.id);
-    expect(board.row(other.id).workspace).toBe(clone);
-    writeFileSync(join(clone, 'other.ts'), 'export {}\n');
-    await workers.stop(other.id);
-    board.remove(other.id);
-    await heard();
-    await workers.freed();
+    const clone = await workedInByAnother(id, (path) => writeFileSync(join(path, 'other.ts'), 'export {}\n'));
     const second = join(dir, 'ws', '2');
     gitClone(main, second);
     await spaces.ensureClones(main, 2);
@@ -1398,10 +1326,6 @@ describe('which cards keep their workspace, and which give it back to the pool',
     expect(fake.leasedBy(id)).toBe(clone);
     return clone;
   };
-  const ticked = () => {
-    setDocs([{ ...doc, workstreams: [{ ...ws('W1'), done: true }, ws('W2')] }]);
-    board.docsChanged();
-  };
 
   /** An Obeya started anew on the same database, which settles the leases as it starts. */
   const restart = () => {
@@ -1411,15 +1335,11 @@ describe('which cards keep their workspace, and which give it back to the pool',
   };
 
   /** Approves the workstream's handed-over work into its pull request phase; the PR is not reported yet. */
-  const approvedIntoPr = async (id: string) => {
-    await workers.start(id);
-    const clone = board.row(id).workspace!;
-    fake.commit(clone, 'config.ts');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
-    await workers.approve(id);
-    expect(state(id)).toBe('inPr');
-    return clone;
+  const approvedIntoPr = async (card: Item) => {
+    const { workspace } = await handedOver({ card, commit: 'config.ts' });
+    await workers.approve(card.id);
+    expect(state(card.id)).toBe('inPr');
+    return workspace;
   };
 
   test('one left taken before Obeya started is freed when it starts', async () => {
@@ -1466,8 +1386,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
   });
 
   test('a finished card whose worker is done gives back the clone the pool still counts taken, at the latest when Obeya starts', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     // closed as done, its worker through, and only the lease left behind (by an Obeya before this one)
     store.update(c.id, { state: 'done', landed: null });
     expect(fake.leasable()).toBe(false);
@@ -1479,8 +1398,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
   });
 
   test('a lease its card knows nothing of goes back to the pool; the card keeps what it names', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     store.update(c.id, { state: 'planned', workspace: null });
     restart();
     expect(fake.leasedBy(c.id)).toBeNull();
@@ -1488,11 +1406,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
   });
 
   test('a card whose worker still finishes after the landing keeps its clone', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    const clone = board.row(c.id).workspace!;
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
+    const { card: c, workspace: clone } = await handedOver();
     await workers.approve(c.id);
     expect(state(c.id)).toBe('done');
     await heard();
@@ -1504,12 +1418,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
   test('a workstream in its pull request that the doc on the default branch ticks off counts as merged', async () => {
     rebuild({ adapter: PR });
     const w = w1();
-    await workers.start(w.id);
-    const clone = board.row(w.id).workspace!;
-    fake.commit(clone, 'config.ts');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact() });
-    runtime.last.emit({ type: 'idle' });
-    await workers.approve(w.id);
+    await approvedIntoPr(w);
     board.work(w.id, { pr: JSON.stringify({ url: 'https://github.com/acme/app/pull/821', number: 821, seen: [], reported: [] }) });
     runtime.last.emit({ type: 'idle' });
     expect(state(w.id)).toBe('inPr');
@@ -1526,7 +1435,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
   test('a workstream the doc on the default branch ticks off counts as merged though its worker never reported the pull request', async () => {
     rebuild({ adapter: PR });
     const w = w1();
-    await approvedIntoPr(w.id);
+    await approvedIntoPr(w);
     // the worker opened the pull request without reporting it, and someone merged it by hand
     ticked();
     await heard();
@@ -1540,7 +1449,7 @@ describe('which cards keep their workspace, and which give it back to the pool',
     setDocs([outside]);
     board.docsChanged();
     const w = board.snapshot().items.find((i) => i.label === 'W1' && board.row(i.id).plan_ref?.startsWith('/plans/'))!;
-    const clone = await approvedIntoPr(w.id);
+    const clone = await approvedIntoPr(w);
     // the worker ticks its box in the folder, which takes effect at once, then opens the pull request
     setDocs([{ ...outside, workstreams: [{ ...ws('W1'), done: true }] }]);
     board.docsChanged();

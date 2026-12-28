@@ -10,7 +10,7 @@ import type { Board } from './board';
 import { Store } from './db';
 import { ghCli, makeGhForge, type Forge, type PrStatus } from './forge';
 import { PrWatcher } from './pr-watcher';
-import { fakeGh, FakeRuntime, FakeWorkspaces, handedOverOn, heard, noContributions, PATIENCE, removeDir, stateOn, testBoard, until } from './testing';
+import { fakeGh, FakeRuntime, FakeWorkspaces, handedOverOn, heard, noForge, PATIENCE, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
 
 let dir: string;
@@ -56,14 +56,11 @@ beforeEach(() => {
   refuse = undefined;
   unreadable = undefined;
   const forge: Forge = {
-    ...noContributions,
-    open: async () => '',
+    ...noForge,
     status: async () => {
       if (unreadable) throw new Error(unreadable);
       return status;
     },
-    body: async () => '',
-    setBody: async () => {},
     merge: async (_cwd, url, head) => {
       if (refuse) throw new Error(`gh pr merge ${url}: ${refuse}`);
       merges.push(head);
@@ -88,6 +85,15 @@ async function inPr() {
   const c = await handedOver();
   await workers.approve(c.id);
   return c.id;
+}
+
+/** Its PR reported by the worker, whose turn is over. */
+async function openPr() {
+  const id = await inPr();
+  runtime.last.call('pr_opened', { url: URL_ });
+  runtime.last.emit({ type: 'idle' });
+  runtime.last.emit({ type: 'idle' });
+  return id;
 }
 
 describe('the PR phase', () => {
@@ -283,10 +289,7 @@ describe('watching', () => {
 
   test('a summary without findings that the worker thanks for is merged: a reply mentioning nobody asks for no new review', async () => {
     // a PR on 2026-11-02: Greptile gave 5/5 with no findings, the worker answered the summary, and the PR sat unmerged for an hour
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.checks = [{ name: 'Greptile Review', state: 'success' }];
     status.comments = [{ id: 'cSUM', author: 'greptile-apps', body: 'Confidence Score: 5/5\n\nNo issues found.', at: '2026-11-02T12:42:00Z' }];
     await watcher.poll();
@@ -302,10 +305,7 @@ describe('watching', () => {
   });
 
   test('a request for changes that mentions nobody reaches the worker, and its plain reply is not merged before the reviewer answers', async () => {
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.checks = [{ name: 'CI', state: 'success' }];
     status.comments = [{ id: 'cLEAD', author: 'lead', body: 'Please rename the export to invoices.csv.', at: '2026-11-02T12:20:00Z' }];
     await watcher.poll();
@@ -332,10 +332,7 @@ describe('watching', () => {
   });
 
   test('a seen comment rewritten into a request reaches the worker again; a summary rewritten to a passing verdict does not', async () => {
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.checks = [{ name: 'CI', state: 'pending' }];
     status.comments = [{ id: 'cSUM', author: 'greptile', body: 'Confidence Score: 5/5', at: '2026-11-02T12:10:00Z' }];
     await watcher.poll();
@@ -356,10 +353,7 @@ describe('watching', () => {
   });
 
   test('the card says what its PR waits for, and the worker hears of a branch behind its base once per commit', async () => {
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.checks = [{ name: 'CI', state: 'pending' }];
     status.comments = [
       { id: 'cSUM', author: 'greptile', body: 'Confidence Score: 5/5', at: '2026-11-02T12:42:00Z' },
@@ -391,10 +385,7 @@ describe('watching', () => {
 
   test('a push the reviewer has not seen is not merged: the worker is asked to request a new review, once per commit', async () => {
     // a PR on 2026-10-02: the fix after Greptile's 3/5 was pushed without a re-review request
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.head = 'bbb';
     status.changedAt = '2026-10-02T12:49:20Z';
     status.comments = [
@@ -424,10 +415,7 @@ describe('watching', () => {
   });
 
   test('a reviewer confidence below 4/5 leaves the merge to the owner; a better one lets Obeya merge', async () => {
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     status.comments = [{ id: 'cSUM', author: 'greptile', body: 'Confidence Score: 3/5', at: '2026-10-02T08:34:00Z' }];
     board.work(id, { pr: JSON.stringify({ ...JSON.parse(board.row(id).pr!), seen: ['cSUM'] }) });
     await watcher.poll();
@@ -449,10 +437,7 @@ describe('watching', () => {
 
   test('a repository that does not merge automatically leaves a ready PR to the owner, who merges it on the forge', async () => {
     settings.autoMerge = false;
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     await watcher.poll();
     expect(merges).toEqual([]);
     expect(state(id)).toBe('inPr');
@@ -481,10 +466,7 @@ describe('watching', () => {
   });
 
   test('a merge GitHub refuses leaves it to the owner, tried again each round; new work takes that back', async () => {
-    const id = await inPr();
-    runtime.last.call('pr_opened', { url: URL_ });
-    runtime.last.emit({ type: 'idle' });
-    runtime.last.emit({ type: 'idle' });
+    const id = await openPr();
     refuse = 'At least 1 approving review is required by reviewers with write access.';
     await watcher.poll();
     expect(state(id)).toBe('inPr');
@@ -548,7 +530,7 @@ describe('watching', () => {
     // not yet ready, so Obeya does not merge it itself
     status.checks = [{ name: 'build', state: 'pending' }];
     let asked = 0;
-    const counting = new PrWatcher(board, workers, { status: async () => (asked++, status), body: async () => '', setBody: async () => {}, merge: async () => {}, open: async () => '', ...noContributions }, () => dir);
+    const counting = new PrWatcher(board, workers, { ...noForge, status: async () => (asked++, status) }, () => dir);
     counting.soon();
     counting.soon();
     await until(() => asked);
@@ -653,11 +635,8 @@ describe('a merge that takes a while', () => {
     let answer: ((refused?: string) => void) | undefined;
     let asked = 0;
     const slow: Forge = {
-      ...noContributions,
-      open: async () => '',
+      ...noForge,
       status: async () => (asked++, status),
-      body: async () => '',
-      setBody: async () => {},
       merge: () =>
         new Promise((resolve, reject) => {
           answer = (refused) => (refused ? reject(new Error(refused)) : resolve('f00d'));
@@ -764,11 +743,8 @@ describe('pull requests in several repositories', () => {
     const open = (): PrStatus => ({ state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: 'aaa', author: 'owner', checks: [{ name: 'CI', state: 'pending' }], comments: [] });
     statuses = { [URL_]: open(), [OTHER]: { ...open(), head: 'ddd' } };
     const forge: Forge = {
-      ...noContributions,
-      open: async () => '',
+      ...noForge,
       status: async (_cwd, url) => statuses[url]!,
-      body: async () => '',
-      setBody: async () => {},
       merge: async (_cwd, url, head) => {
         merges.push(head);
         statuses[url]!.state = 'MERGED';

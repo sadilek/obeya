@@ -676,34 +676,23 @@ describe('archive', () => {
     expect(board.archived.all().map((a) => a.id)).toEqual([c.id]);
   });
 
-  test('a dropped idea goes into the archive with its brief, an open one does not', () => {
-    const idea = board.create({ idea: true, title: 'Idee', x: 30, y: 40 });
-    expect(() => board.archive([idea.id])).toThrow(expect.objectContaining({ code: 'notDone' }));
-    board.setIdea(idea.id, { status: 'dropped', brief: '**Ziel:** nichts' });
-    board.addPrototype(idea.id, 'Prototyp: Idee', 'zeigen');
-    expect(() => board.archive([idea.id])).toThrow(expect.objectContaining({ code: 'prototypeRunning' }));
-    board.remove(board.snapshot().items.find((i) => i.prototypeOf === idea.id)!.id);
-    board.archive([idea.id]);
-    expect(board.snapshot().items.some((i) => i.id === idea.id)).toBe(false);
-    expect(board.archived.all()).toMatchObject([{ id: idea.id, state: 'idea', idea: { status: 'dropped', brief: '**Ziel:** nichts' } }]);
-    // archiving everything finished leaves ideas alone
-    expect(board.archiveDone()).toEqual([]);
-    board.unarchive(idea.id);
-    expect(board.snapshot().items.find((i) => i.id === idea.id)).toMatchObject({ x: 30, y: 40, idea: { status: 'dropped' } });
-  });
-
-  test('a parked idea goes into the archive and comes back parked', () => {
-    const idea = board.create({ idea: true, title: 'Idee', x: 30, y: 40 });
-    board.setIdea(idea.id, { status: 'parked', brief: '**Ziel:** ein Post' });
-    board.addPrototype(idea.id, 'Prototyp: Idee', 'zeigen');
-    expect(() => board.archive([idea.id])).toThrow(expect.objectContaining({ code: 'prototypeRunning' }));
-    board.remove(board.snapshot().items.find((i) => i.prototypeOf === idea.id)!.id);
-    board.archive([idea.id]);
-    expect(board.archived.all()).toMatchObject([{ id: idea.id, state: 'idea', idea: { status: 'parked', brief: '**Ziel:** ein Post' } }]);
-    expect(board.archiveDone()).toEqual([]);
-    board.unarchive(idea.id);
-    expect(board.snapshot().items.find((i) => i.id === idea.id)).toMatchObject({ x: 30, y: 40, idea: { status: 'parked' } });
-  });
+  for (const status of ['dropped', 'parked'] as const) {
+    test(`a ${status} idea goes into the archive with its brief and comes back ${status}, an open one does not go`, () => {
+      const idea = board.create({ idea: true, title: 'Idee', x: 30, y: 40 });
+      expect(() => board.archive([idea.id])).toThrow(expect.objectContaining({ code: 'notDone' }));
+      board.setIdea(idea.id, { status, brief: '**Ziel:** nichts' });
+      board.addPrototype(idea.id, 'Prototyp: Idee', 'zeigen');
+      expect(() => board.archive([idea.id])).toThrow(expect.objectContaining({ code: 'prototypeRunning' }));
+      board.remove(board.snapshot().items.find((i) => i.prototypeOf === idea.id)!.id);
+      board.archive([idea.id]);
+      expect(board.snapshot().items.some((i) => i.id === idea.id)).toBe(false);
+      expect(board.archived.all()).toMatchObject([{ id: idea.id, state: 'idea', idea: { status, brief: '**Ziel:** nichts' } }]);
+      // archiving everything finished leaves ideas alone
+      expect(board.archiveDone()).toEqual([]);
+      board.unarchive(idea.id);
+      expect(board.snapshot().items.find((i) => i.id === idea.id)).toMatchObject({ x: 30, y: 40, idea: { status } });
+    });
+  }
 
   test('archiving everything finished leaves the rest on the canvas', () => {
     const a = done('A');

@@ -5,7 +5,7 @@ import { AGENT_DEFAULTS, type AgentSetting, type HarnessView } from '../core/age
 import type { CanvasConfig, ConfigProblem, ConfigView } from '../core/config';
 import { type CanvasChange, changedCanvases } from './config-changes';
 import { Board } from './board';
-import { type Command, Commander } from './commands';
+import { type Command, Commander, type CommanderOptions, type Focus, type Input } from './commands';
 import { Store } from './db';
 import { FakeRuntime, heard as delivered, type FakeSession, settle, stillClock, tag, testBoard, until } from './testing';
 
@@ -20,15 +20,43 @@ const ran = (k: Commander) => until(() => !k.holding());
 const commander = (o: { sessionCommands?: number; delayMs?: number } = {}) =>
   new Commander({ board, runtime, cwd: '/r', execute: (c) => void executed.push(c), delayMs: 0, ...o });
 
-/** Says `text`, lets the Coordinator answer with `tool`, and ends its turn. */
-async function say(k: Commander, text: string, tool: string, args: Record<string, unknown>) {
-  const heard = k.hear(text, {});
+/** Says `text` (on the card of `focus`, `input` as the page sends it), lets the Coordinator answer with `tool`, and ends its turn. */
+async function say(k: Commander, text: string, tool: string, args: Record<string, unknown>, focus: Focus = {}, input?: Input) {
+  const heard = k.hear(text, focus, [], input);
   await delivered();
   const s = runtime.last;
   s.call(tool, args);
   s.emit({ type: 'idle' });
   return { heard: await heard, session: s, brief: s.inbox.at(-1)! };
 }
+
+/** A commander that runs commands as the canvas does: a new card is created, and its id comes back for a wait on it. */
+const making = (o: Partial<CommanderOptions> = {}) =>
+  new Commander({
+    board,
+    runtime,
+    cwd: '/r',
+    delayMs: 20,
+    execute: (c) => {
+      executed.push(c);
+      if (c.do === 'newCard') return board.create({ title: c.title, x: 0, y: 0 }).id;
+    },
+    ...o,
+  });
+
+/** The card “Export” in `state`. */
+const exportIn = (state: Record<string, string>) => {
+  const a = board.create({ title: 'Export', x: 0, y: 0 });
+  board.work(a.id, state);
+  return a;
+};
+
+/** 08:00 local, `days` from today, as the assistant names a time. */
+const localDay = (days: number) => {
+  const d = new Date(Date.now() + days * 86_400_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T08:00`;
+};
 
 beforeEach(() => {
   store = new Store(':memory:');
@@ -418,28 +446,23 @@ describe('the Coordinator remembers', () => {
 
   test('a new card for a named later time is planned to start then („Folgekarte für Anfang Dezember“); a time passed or no time is refused', async () => {
     const k = commander();
-    const p = (n: number) => String(n).padStart(2, '0');
-    const local = (days: number) => {
-      const d = new Date(Date.now() + days * 86_400_000);
-      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T08:00`;
-    };
     const { heard, session } = await say(k, 'Leg eine Folgekarte an, dass ich mich Anfang Dezember um die Depots kümmere', 'act', {
-      actions: [{ do: 'new_card', title: 'Depots einrichten', body: 'Anfang Dezember die Depots einrichten.', until: local(40) }],
+      actions: [{ do: 'new_card', title: 'Depots einrichten', body: 'Anfang Dezember die Depots einrichten.', until: localDay(40) }],
       confirm: 'Neue Aufgabe „Depots einrichten“, sie startet am 1. Dezember um 8 Uhr.',
     });
     expect(session.spec.tools.find((t) => t.name === 'act')!.description).toContain('until when the owner names a time for the work');
     k.arm(heard.token!);
     await ran(k);
-    expect(executed).toEqual([{ do: 'newCard', title: 'Depots einrichten', body: 'Anfang Dezember die Depots einrichten.', start: true, until: new Date(local(40)).toISOString(), spoken: true }]);
+    expect(executed).toEqual([{ do: 'newCard', title: 'Depots einrichten', body: 'Anfang Dezember die Depots einrichten.', start: true, until: new Date(localDay(40)).toISOString(), spoken: true }]);
     // a day without an hour is 08:00 that day, local
-    const day = local(40).slice(0, 10);
+    const day = localDay(40).slice(0, 10);
     const { heard: dated } = await say(k, 'und eine fürs Trinkgeld, auch Anfang Dezember', 'act', { actions: [{ do: 'new_card', title: 'Trinkgeld', body: 'Trinkgeld.', until: day }], confirm: '…' });
     k.arm(dated.token!);
     await ran(k);
     expect(executed[1]).toMatchObject({ do: 'newCard', until: new Date(`${day}T08:00`).toISOString() });
     for (const [until, why] of [
-      [local(-1), 'that time has passed'],
-      [local(400), 'more than a year ahead'],
+      [localDay(-1), 'that time has passed'],
+      [localDay(400), 'more than a year ahead'],
       ['Anfang Dezember', 'until is no time'],
     ])
       expect(String(runtime.last.call('act', { actions: [{ do: 'new_card', title: 'X', body: 'Y', until }], confirm: 'x' }))).toContain(why!);
@@ -683,11 +706,8 @@ describe('the Coordinator remembers', () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     board.work(a.id, { state: 'working' });
     const k = commander();
-    const heard = k.hear('halt ihn an', { card: a.id });
-    await delivered();
-    runtime.last.call('act', { actions: [{ do: 'stop', card: tag(a) }], confirm: '„Export“ wird angehalten.' });
-    runtime.last.emit({ type: 'idle' });
-    k.undo((await heard).token!);
+    const { heard } = await say(k, 'halt ihn an', 'act', { actions: [{ do: 'stop', card: tag(a) }], confirm: '„Export“ wird angehalten.' }, { card: a.id });
+    k.undo(heard.token!);
     expect(board.events(a.id).map((e) => [e.kind, e.author, e.text])).toEqual([
       ['say', 'owner', 'halt ihn an'],
       ['say', 'coordinator', '„Export“ wird angehalten.'],
@@ -704,16 +724,8 @@ describe('the Coordinator remembers', () => {
   test("on a card, a reply that only answers is marked to stand in its conversation, a confirmation of actions is not; so is one to a request its agent passed on", async () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const k = commander();
-    const asked = k.hear('überlappt die mit Login?', { card: a.id }, [], { typed: true });
-    await delivered();
-    runtime.last.call('reply', { confirm: 'Nein, Login ändert nur die Anmeldung.' });
-    runtime.last.emit({ type: 'idle' });
-    await asked;
-    const started = k.hear('starte sie', { card: a.id }, [], { typed: true });
-    await delivered();
-    runtime.last.call('act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' });
-    runtime.last.emit({ type: 'idle' });
-    await started;
+    await say(k, 'überlappt die mit Login?', 'reply', { confirm: 'Nein, Login ändert nur die Anmeldung.' }, { card: a.id }, { typed: true });
+    await say(k, 'starte sie', 'act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' }, { card: a.id }, { typed: true });
     const forwarded = k.forward(a.id, 'Does this overlap with Login?', { text: 'überlappt die mit Login?', spoken: false });
     await delivered();
     runtime.last.call('reply', { confirm: 'Nein.' });
@@ -733,11 +745,7 @@ describe('the Coordinator remembers', () => {
     expect((await say(k, 'wo ist der Chatverlauf?', 'reply', { confirm: long })).heard.confirm).toBe(long);
     expect(board.snapshot().talk.at(-1)!.reply).toBe(long);
     const a = board.create({ title: 'Export', x: 0, y: 0 });
-    const heard = k.hear('und hier?', { card: a.id });
-    await delivered();
-    runtime.last.call('reply', { confirm: long });
-    runtime.last.emit({ type: 'idle' });
-    await heard;
+    await say(k, 'und hier?', 'reply', { confirm: long }, { card: a.id });
     expect(board.events(a.id).at(-1)!.text).toBe(long);
   });
 
@@ -752,11 +760,7 @@ describe('the Coordinator remembers', () => {
     expect(board.snapshot().talk.at(-1)!.unread).toBeUndefined();
     await say(k, 'starte Export', 'act', { actions: [{ do: 'start', card: tag(a) }], confirm: '„Export“ startet.' });
     expect(board.snapshot().talk.at(-1)!.unread).toBeUndefined();
-    const heard = k.hear('was macht er?', { card: a.id });
-    await delivered();
-    runtime.last.call('reply', { confirm: 'Er wartet.' });
-    runtime.last.emit({ type: 'idle' });
-    await heard;
+    await say(k, 'was macht er?', 'reply', { confirm: 'Er wartet.' }, { card: a.id });
     expect(board.sheet.latest().at(-1)!.unread).toBeUndefined();
   });
 
@@ -1025,17 +1029,12 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
     inPr: { state: 'inPr' },
     finishing: { state: 'live', workspace: '/w', landed: '{}' },
   };
-  const open = (state: string) => {
-    const a = board.create({ title: 'Export', x: 0, y: 0 });
-    board.work(a.id, STATES[state]!);
-    return a;
-  };
   const said = (id: string) => board.events(id).filter((e) => e.kind === 'say').map((e) => [e.author, e.text]);
 
   for (const state of ['working', 'question', 'demo', 'review', 'inPr', 'finishing'])
     for (const spoken of [false, true])
       test(`on a card ${state}, ${spoken ? 'spoken' : 'typed'}: Obeya's commands wait for undo; the words do not go back to the agent`, async () => {
-        const a = open(state);
+        const a = exportIn(STATES[state]!);
         const k = commander();
         // a follow-up, a rule, a stop, an approval: confirmed, and taken back within the window
         const commands: [string, string, Record<string, unknown>[], Command][] = [
@@ -1070,7 +1069,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
       });
 
   test("a reply is the agent's answer, and a question about the card itself is not refused as one for its agent", async () => {
-    const a = open('working');
+    const a = exportIn(STATES.working!);
     const k = commander();
     const heard = k.forward(a.id, 'How many tasks are running?', { text: 'wie viele Aufgaben laufen gerade?', spoken: true });
     await delivered();
@@ -1081,7 +1080,7 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
   });
 
   test('without the owner\'s words, the request alone is read', async () => {
-    const a = open('working');
+    const a = exportIn(STATES.working!);
     const k = commander();
     const heard = k.forward(a.id, 'Start the card Login');
     await delivered();
@@ -1095,12 +1094,6 @@ describe('what the agent of a card passes on from the owner\'s words', () => {
 });
 
 describe('what the owner says or types to the Coordinator about a card with an agent', () => {
-  const open = (state: Record<string, string>) => {
-    const a = board.create({ title: 'Export', x: 0, y: 0 });
-    board.work(a.id, state);
-    return a;
-  };
-
   test('the Coordinator learns the language the owner spoke where their words alone may mislead it', async () => {
     board.sheet.add('Mach bitte eine neue Karte für das Release.', 'Gut.');
     const k = commander();
@@ -1136,7 +1129,7 @@ describe('what the owner says or types to the Coordinator about a card with an a
   });
 
   test('a question about the work of an agent goes to that agent, not to a look-up of main', async () => {
-    const a = open({ state: 'waiting', need: 'demo', demo: JSON.stringify({ kind: 'video', dir: '/d', chapters: [] }) });
+    const a = exportIn({ state: 'waiting', need: 'demo', demo: JSON.stringify({ kind: 'video', dir: '/d', chapters: [] }) });
     const k = commander();
     const question = 'Ist bei Export sichergestellt, dass beim Anhalten alles committed ist?';
     const heard = k.hear(question, {}, [], { typed: true });
@@ -1152,13 +1145,9 @@ describe('what the owner says or types to the Coordinator about a card with an a
   });
 
   test('a note together with a command waits with it', async () => {
-    const a = open({ state: 'waiting', need: 'review' });
+    const a = exportIn({ state: 'waiting', need: 'review' });
     const k = commander();
-    const heard = k.hear('gib Export frei und sag dem Agenten danke', {});
-    await delivered();
-    runtime.last.call('act', { actions: [{ do: 'approve', card: tag(a) }, { do: 'note', card: tag(a), text: 'Danke.' }], confirm: 'Freigegeben.' });
-    runtime.last.emit({ type: 'idle' });
-    const { token } = await heard;
+    const { token } = (await say(k, 'gib Export frei und sag dem Agenten danke', 'act', { actions: [{ do: 'approve', card: tag(a) }, { do: 'note', card: tag(a), text: 'Danke.' }], confirm: 'Freigegeben.' })).heard;
     expect(token).toBeDefined();
     expect(executed).toEqual([]);
     k.arm(token!);
@@ -1172,11 +1161,7 @@ describe('„Merk dir“', () => {
   test('records a rule after the undo window, with the open card as its occasion; undo takes it back', async () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     const k = commander({ delayMs: 20 });
-    const heard = k.hear('Merk dir: Demos immer mit Ton', { card: a.id });
-    await delivered();
-    runtime.last.call('act', { actions: [{ do: 'remember', text: 'Demos immer mit Ton.' }], confirm: 'Gemerkt: Demos immer mit Ton.' });
-    runtime.last.emit({ type: 'idle' });
-    const { token } = await heard;
+    const { token } = (await say(k, 'Merk dir: Demos immer mit Ton', 'act', { actions: [{ do: 'remember', text: 'Demos immer mit Ton.' }], confirm: 'Gemerkt: Demos immer mit Ton.' }, { card: a.id })).heard;
     k.arm(token!);
     expect(executed).toEqual([]);
     await ran(k);
@@ -1246,11 +1231,8 @@ describe('what the owner says to the Coordinator is offered for learning', () =>
     await say(k, 'was würde der Agent bei Export tun?', 'look_up', { question: 'Was würde der Agent tun?', confirm: 'Ich schaue nach.' });
     expect(heard).toEqual(['talk: warum dauert das so lange? → Der Agent wartet auf die Tests.', 'talk: was würde der Agent bei Export tun? → Ich schaue nach.']);
 
-    const started = k.hear('mach eine Karte für den Import und fang gleich an, Tests immer zuerst', { card: a.id });
-    await delivered();
-    runtime.last.call('act', { actions: [{ do: 'new_card', title: 'Import', body: 'Import, Tests zuerst', start: true }], confirm: 'Neue Karte „Import“.' });
-    runtime.last.emit({ type: 'idle' });
-    k.arm((await started).token!);
+    const { heard: started } = await say(k, 'mach eine Karte für den Import und fang gleich an, Tests immer zuerst', 'act', { actions: [{ do: 'new_card', title: 'Import', body: 'Import, Tests zuerst', start: true }], confirm: 'Neue Karte „Import“.' }, { card: a.id });
+    k.arm(started.token!);
     expect(heard).toHaveLength(2);
     await ran(k);
     expect(heard[2]).toBe('command on Export: mach eine Karte für den Import und fang gleich an, Tests immer zuerst → Neue Karte „Import“.');
@@ -1524,11 +1506,8 @@ describe("wishes for Obeya's makers", () => {
 
   test('a question looked up is never a wish, even flagged', async () => {
     const k = commander();
-    const heard = k.hear('kann Obeya Karten nach Datum sortieren?', {});
-    await delivered();
-    runtime.last.call('look_up', { question: 'Kann Obeya Karten nach Datum sortieren?', confirm: 'Ich schaue nach.' });
-    runtime.last.emit({ type: 'idle' });
-    expect(await heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1, looksUp: true });
+    const { heard } = await say(k, 'kann Obeya Karten nach Datum sortieren?', 'look_up', { question: 'Kann Obeya Karten nach Datum sortieren?', confirm: 'Ich schaue nach.' });
+    expect(heard).toEqual({ confirm: 'Ich schaue nach.', talk: 1, looksUp: true });
     expect(board.snapshot().talk.at(-1)!.wish).toBeUndefined();
   });
 
@@ -1586,27 +1565,17 @@ describe("wishes for Obeya's makers", () => {
 });
 
 describe('snoozing by voice', () => {
-  /** 08:00 local, `days` from today, as the assistant names a time. */
-  const localDay = (days: number) => {
-    const d = new Date(Date.now() + days * 86_400_000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T08:00`;
-  };
-
   test('„stell das bis morgen früh zurück“ snoozes the card until that local time; wake brings a snoozed one back; the card list says it is snoozed', async () => {
     const a = board.create({ title: 'Export', x: 0, y: 0 });
     board.work(a.id, { state: 'waiting', need: 'question', detail: JSON.stringify({ question: { text: 'CSV?', options: [] } }) });
     const k = commander();
-    const next = new Date(Date.now() + 86_400_000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    const local = `${next.getFullYear()}-${p(next.getMonth() + 1)}-${p(next.getDate())}T08:00`;
-    const { heard, brief } = await say(k, 'stell Export bis morgen früh zurück', 'act', { actions: [{ do: 'snooze', card: tag(a), until: local }], confirm: '„Export“ bis morgen 8 Uhr zurückgestellt.' });
+    const { heard, brief } = await say(k, 'stell Export bis morgen früh zurück', 'act', { actions: [{ do: 'snooze', card: tag(a), until: localDay(1) }], confirm: '„Export“ bis morgen 8 Uhr zurückgestellt.' });
     expect(brief).toContain('Now: ');
     k.arm(heard.token!);
     await until(() => executed.length > 0);
-    expect(executed).toEqual([{ do: 'snooze', card: a.id, until: new Date(local).toISOString() }]);
+    expect(executed).toEqual([{ do: 'snooze', card: a.id, until: new Date(localDay(1)).toISOString() }]);
 
-    board.snooze(a.id, { until: new Date(local).toISOString(), by: 'owner', waiting: true });
+    board.snooze(a.id, { until: new Date(localDay(1)).toISOString(), by: 'owner', waiting: true });
     const back = await say(k, 'hol Export zurück', 'act', { actions: [{ do: 'wake', card: tag(a) }], confirm: '„Export“ ist zurück.' });
     expect(back.brief).toContain('snoozed by the owner until');
     k.arm(back.heard.token!);
@@ -1659,19 +1628,6 @@ describe('snoozing by voice', () => {
 });
 
 describe('a step the Coordinator takes once a card gets somewhere', () => {
-  /** Runs commands as the canvas does: a new card is created, and its id comes back for a wait on it. */
-  const making = () =>
-    new Commander({
-      board,
-      runtime,
-      cwd: '/r',
-      delayMs: 20,
-      execute: (c) => {
-        executed.push(c);
-        if (c.do === 'newCard') return board.create({ title: c.title, x: 0, y: 0 }).id;
-      },
-    });
-
   test('it waits on the new card of the same command, and once that is done takes the step up by itself, with "Undo"', async () => {
     const other = board.create({ title: 'Recipes einrichten', x: 0, y: 0 });
     const notices: Notice[] = [];
@@ -1806,7 +1762,6 @@ describe('a step the Coordinator takes once a card gets somewhere', () => {
     await until(() => board.snapshot().talk[1]!.undone);
     await delivered();
     expect(executed.filter((c) => c.do === 'start')).toEqual([]);
-    expect(b.id).toBeString();
   });
 
   test('a card there already is refused, and so is a wait that names two cards; stop_waiting and "Stop waiting" drop the step, and it hears of the latter', async () => {
@@ -1849,19 +1804,8 @@ describe('a step the Coordinator takes once a card gets somewhere', () => {
 });
 
 describe('a step the Coordinator takes once it has looked something up', () => {
-  /** Runs commands as the canvas does; a question it looks up is answered when the test says. */
-  const looking = (asked: number[] = []) =>
-    new Commander({
-      board,
-      runtime,
-      cwd: '/r',
-      delayMs: 20,
-      lookUp: (talk) => void asked.push(talk),
-      execute: (c) => {
-        executed.push(c);
-        if (c.do === 'newCard') return board.create({ title: c.title, x: 0, y: 0 }).id;
-      },
-    });
+  /** A question it looks up is answered when the test says. */
+  const looking = (asked: number[] = []) => making({ lookUp: (talk) => void asked.push(talk) });
 
   test('a task for each open issue: it looks them up, then creates the tasks itself, with "Undo"', async () => {
     const notices: Notice[] = [];
@@ -1919,11 +1863,7 @@ describe('a step the Coordinator takes once it has looked something up', () => {
   test("on a card, what it did with the answer stands at that answer's end", async () => {
     const card = board.create({ title: 'Agent fragt nach', x: 0, y: 0 });
     const k = looking();
-    const heard = k.hear('Warum fragt der Agent nach? Deckt der Vorschlag das ab, nimm ihn an.', { card: card.id });
-    await delivered();
-    runtime.last.call('look_up', { question: 'Warum fragt der Agent nach?', then: 'Accept and start the proposal if it covers it.', confirm: 'Ich schaue nach und nehme den Vorschlag dann an.' });
-    runtime.last.emit({ type: 'idle' });
-    await heard;
+    await say(k, 'Warum fragt der Agent nach? Deckt der Vorschlag das ab, nimm ihn an.', 'look_up', { question: 'Warum fragt der Agent nach?', then: 'Accept and start the proposal if it covers it.', confirm: 'Ich schaue nach und nehme den Vorschlag dann an.' }, { card: card.id });
     const [asking] = board.sheet.latest();
     // the answer stands in the card's conversation, as the look-up delivers it
     board.sheet.answer(asking!.id, 'Der Vorschlag deckt genau das ab.', 'coordinator');
@@ -1940,11 +1880,7 @@ describe('a step the Coordinator takes once it has looked something up', () => {
   test('the tasks of a step it looked up land where the owner was when they asked, also after a restart', async () => {
     const place = { x: 1200, y: -300, view: { x: 800, y: -600, w: 900, h: 700 } };
     const k = looking();
-    const heard = k.hear('leg für jedes offene Issue eine Aufgabe an', { place });
-    await delivered();
-    runtime.last.call('look_up', { question: 'Welche Issues sind offen?', then: 'Create a task for each.', confirm: 'Ich lese nach und lege sie dann an.' });
-    runtime.last.emit({ type: 'idle' });
-    await heard;
+    await say(k, 'leg für jedes offene Issue eine Aufgabe an', 'look_up', { question: 'Welche Issues sind offen?', then: 'Create a task for each.', confirm: 'Ich lese nach und lege sie dann an.' }, { place });
     const [asking] = board.snapshot().talk;
     board.sheet.answer(asking!.id, '#3 Login\n#4 Logout', 'coordinator');
     // the server stops before it takes the step up; the next one takes it up where the owner was
@@ -2137,14 +2073,10 @@ describe('created card links in replies', () => {
     expect(board.snapshot().talk[1]!.created).toBeUndefined();
 
     // with a card open: attached to the coordinator's reply event in that card's log too
-    const opened = k.hear('mach eine Folgeaufgabe Export', { card: task.id });
-    await delivered();
-    runtime.last.call('act', {
+    const { heard: h } = await say(k, 'mach eine Folgeaufgabe Export', 'act', {
       actions: [{ do: 'new_card', title: 'Export', body: 'Export bauen.' }],
       confirm: 'Neue Aufgabe „Export“, der Agent startet.',
-    });
-    runtime.last.emit({ type: 'idle' });
-    const h = await opened;
+    }, { card: task.id });
     k.arm(h.token!);
     await until(() => board.events(task.id).some((e) => e.created?.length === 1));
     const exportCard = board.items().find((i) => i.title === 'Export')!;

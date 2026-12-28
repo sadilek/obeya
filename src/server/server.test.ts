@@ -100,6 +100,18 @@ function gates() {
 }
 const card = () => board.create({ title: 'A', x: 0, y: 0 });
 const post = (path: string, body: string) => fetch(new URL(path, server.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+/** A page on the canvas, with the messages it got. */
+function openPage() {
+  const messages: ServerMessage[] = [];
+  const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
+  ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+  return { ws, messages };
+}
+/** Replaces the server with one that serves `canvases` with `options`. */
+function serveAnew(canvases: Parameters<typeof serve>[0], options: Partial<Parameters<typeof serve>[2]> = {}) {
+  server.stop(true);
+  server = serve(canvases, 0, { transcriber: silent, ...options });
+}
 const codeOf = async (res: Promise<Response>) => ((await (await res).json()) as { code: string }).code;
 const api = (path: string) => `/api/c/main${path}`;
 const act = (id: string, a: CardAction | { action: string; text?: unknown }) => post(api(`/cards/${id}/act`), JSON.stringify(a));
@@ -158,8 +170,7 @@ describe('refused requests', () => {
   test('a start without a free workspace waits for one', async () => {
     // in clones, none of them there
     const none = await start({ name: 'Clones', repos: [{ path: gitRepo(join(dir, 'cloned')), settings: { workspaces: 'clones' } }] }, { store: new Store(':memory:'), home: join(dir, 'home-clones') });
-    server.stop(true);
-    server = serve([canvas, none], 0, { transcriber: silent });
+    serveAnew([canvas, none]);
     const c = none.board.create({ title: 'A', x: 0, y: 0 });
     expect((await post(`/api/c/clones/cards/${c.id}/act`, JSON.stringify({ action: 'start' }))).status).toBe(204);
     await until(() => none.board.item(c.id)!.queue && 'workspace' in none.board.item(c.id)!.queue!);
@@ -461,9 +472,7 @@ describe("a card's app", () => {
 describe('the log', () => {
   test('a line taken out of it leaves every page', async () => {
     const c = card();
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    const { ws, messages } = openPage();
     await until(() => ws.readyState === WebSocket.OPEN && messages.some((m) => m.type === 'snapshot'));
     const e = board.log(c.id, 'hint', 'owner', 'Doch nicht.');
     board.unlog(c.id, e.id);
@@ -563,9 +572,7 @@ function slowPage(server: ReturnType<typeof serve>) {
 describe('groups', () => {
   test('are created with cards, renamed and assigned, and every page hears of it', async () => {
     const [a, b] = [card(), card()];
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    const { ws, messages } = openPage();
     await until(() => ws.readyState === WebSocket.OPEN && messages.some((m) => m.type === 'snapshot'));
     const g = (await (await post(api('/groups'), JSON.stringify({ name: 'Abrechnung', cards: [a.id] }))).json()) as { id: string; name: string; hue: number };
     expect(g).toMatchObject({ name: 'Abrechnung', hue: expect.any(Number) });
@@ -672,38 +679,27 @@ describe('voice', () => {
     await res;
   });
 
-  test('a recording Whisper loops on is transcribed once more without the card titles', async () => {
-    board.create({ title: 'Export für Vermieter', x: 0, y: 0 });
-    const prompts: string[] = [];
-    whisper = (vocabulary) => (prompts.push(vocabulary), vocabulary ? 'Fall '.repeat(40) : 'Starte Export');
-    const res = fetch(new URL(api('/voice'), server.url), { method: 'POST', body: 'AUDIO' });
-    const s = await briefed();
-    expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toContain('Export für Vermieter');
-    expect(prompts[1]).toBe('');
-    expect(heardAudio).toEqual(['AUDIO', 'AUDIO']);
-    expect(s.inbox[0]).toContain('"Starte Export"');
-    expect(s.inbox[0]).not.toContain('Fall Fall');
-    s.call('act', { actions: [], confirm: 'Ok.' });
-    s.emit({ type: 'idle' });
-    await res;
-  });
-
-  test('a recording Whisper is unsure of is transcribed once more without the card titles', async () => {
-    board.create({ title: 'Export für Vermieter', x: 0, y: 0 });
-    const prompts: string[] = [];
-    whisper = (vocabulary) => (prompts.push(vocabulary), vocabulary ? { text: 'www.pap.com', doubtful: true } : 'Starte Export');
-    const res = fetch(new URL(api('/voice'), server.url), { method: 'POST', body: 'AUDIO' });
-    const s = await briefed();
-    expect(prompts).toEqual([expect.stringContaining('Export für Vermieter'), '']);
-    expect(s.inbox[0]).toContain('"Starte Export"');
-    expect(s.inbox[0]).not.toContain('pap');
-    s.call('act', { actions: [], confirm: 'Ok.' });
-    s.emit({ type: 'idle' });
-    await res;
-  });
-
   const unsure = (text: string): Transcript => ({ text, doubtful: true });
+  for (const [what, first, bad] of [
+    ['loops on', 'Fall '.repeat(40), 'Fall Fall'],
+    ['is unsure of', unsure('www.pap.com'), 'pap'],
+  ] as [string, string | Transcript, string][]) {
+    test(`a recording Whisper ${what} is transcribed once more without the card titles`, async () => {
+      board.create({ title: 'Export für Vermieter', x: 0, y: 0 });
+      const prompts: string[] = [];
+      whisper = (vocabulary) => (prompts.push(vocabulary), vocabulary ? first : 'Starte Export');
+      const res = fetch(new URL(api('/voice'), server.url), { method: 'POST', body: 'AUDIO' });
+      const s = await briefed();
+      expect(prompts).toEqual([expect.stringContaining('Export für Vermieter'), '']);
+      expect(heardAudio).toEqual(['AUDIO', 'AUDIO']);
+      expect(s.inbox[0]).toContain('"Starte Export"');
+      expect(s.inbox[0]).not.toContain(bad);
+      s.call('act', { actions: [], confirm: 'Ok.' });
+      s.emit({ type: 'idle' });
+      await res;
+    });
+  }
+
   for (const [what, first, again, confirm] of [
     ['loops on with and without the card titles is not understood', 'lächpt '.repeat(30), 'PLEASE PLEASE PLEASE PLEASE PLEASE PLEASE PLEASE', 'Das habe ich nicht verstanden.'],
     ['is unsure of with and without the card titles is not understood', unsure('www.pap.com'), unsure('Hm.'), 'Das habe ich nicht verstanden.'],
@@ -737,9 +733,7 @@ describe('voice', () => {
   test('a page that opens while a command waits for undo (a reload) offers "Undo" again', async () => {
     const c = card();
     canvas.commander.undoable = () => [{ text: '„A“ startet.', token: 'tok', undoMs: 3000, cardId: c.id }];
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    const { ws, messages } = openPage();
     await until(() => messages.some((m) => m.type === 'notice'));
     expect(messages.find((m) => m.type === 'notice')).toEqual({ type: 'notice', text: '„A“ startet.', token: 'tok', undoMs: 3000, cardId: c.id });
     ws.close();
@@ -1112,11 +1106,8 @@ describe('a newer version of the app', () => {
     let busy = [{ canvas: 'main', card: 'k1' }];
     const restarter = new Restarter({ busy: () => busy, go: (reason) => gone.push(reason), patienceMs: 60_000, intervalMs: 10 });
     const updates = new AppUpdates();
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew([canvas], { restarter, updates });
+    const { ws, messages } = openPage();
     const shown = () => messages.filter((m): m is Extract<ServerMessage, { type: 'update' }> => m.type === 'update');
     await until(() => shown().length === 1);
     expect(shown()[0]!.update).toBeNull();
@@ -1145,8 +1136,7 @@ describe('a newer version of the app', () => {
   test('one the app cannot install (a .deb) is only shown, with where to get it', async () => {
     const restarter = new Restarter({ busy: () => [], go: () => {} });
     const updates = new AppUpdates();
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates });
+    serveAnew([canvas], { restarter, updates });
     await post('/api/app-update', JSON.stringify({ version: '0.2.0', download: 'https://github.com/sadilek/obeya/releases/tag/v0.2.0' }));
     expect(updates.current()).toEqual({ version: '0.2.0', download: 'https://github.com/sadilek/obeya/releases/tag/v0.2.0' });
     expect(await codeOf(post('/api/app-update/install', ''))).toBe('invalid');
@@ -1161,8 +1151,7 @@ describe('a newer version of the app', () => {
     let busy = [{ canvas: 'main', card: 'k1' }];
     const restarter = new Restarter({ busy: () => busy, go: (reason) => gone.push(reason), patienceMs: 60_000, intervalMs: 10 });
     const updates = new AppUpdates();
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates });
+    serveAnew([canvas], { restarter, updates });
     expect(await (await post('/api/app-update', JSON.stringify({ rebuilt: true }))).json()).toEqual({ updating: true });
     // no button in the bar: the restart shows what it waits for
     expect(updates.current()).toBeNull();
@@ -1178,8 +1167,7 @@ describe('a newer version of the app', () => {
   test('with no worker busy, a shell that built itself anew has the update go ahead at once', async () => {
     const gone: string[] = [];
     const restarter = new Restarter({ busy: () => [], go: (reason) => gone.push(reason) });
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates: new AppUpdates() });
+    serveAnew([canvas], { restarter, updates: new AppUpdates() });
     expect(await (await post('/api/app-update', JSON.stringify({ rebuilt: true }))).json()).toEqual({ updating: true });
     expect(gone).toEqual(['update']);
   });
@@ -1188,8 +1176,7 @@ describe('a newer version of the app', () => {
     const gone: string[] = [];
     let busy = [{ canvas: 'main', card: 'k1' }];
     const restarter = new Restarter({ busy: () => busy, go: (reason) => gone.push(reason), patienceMs: 60_000, intervalMs: 10 });
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates: new AppUpdates() });
+    serveAnew([canvas], { restarter, updates: new AppUpdates() });
     restarter.request('code');
     expect(await (await post('/api/app-takeover', '')).json()).toEqual({ taking: true });
     await until(() => restarter.due()?.reason === 'takeover');
@@ -1206,8 +1193,7 @@ describe('a newer version of the app', () => {
   test('a new build of the shell starts again without the server, not while the owner speaks, and the page hands over what a reload keeps', async () => {
     const gone: string[] = [];
     const restarter = new Restarter({ busy: () => [{ canvas: 'main', card: 'k1' }], go: (reason) => gone.push(reason) });
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter, updates: new AppUpdates() });
+    serveAnew([canvas], { restarter, updates: new AppUpdates() });
     const ask = async (kept = '') => (await post('/api/app-rebuilt', JSON.stringify({ kept }))).json();
     // a worker in the middle of a turn does not hold it off: the server and its workers run on
     expect(await ask()).toEqual({ now: true, kept: false });
@@ -1239,11 +1225,8 @@ describe('new commits on the upstream of the checkout Obeya runs from', () => {
     identify(up);
     git(up, 'commit', '--quiet', '-am', 'Faster');
     const sources = new SourceUpdates(clone);
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, sources });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew([canvas], { sources });
+    const { ws, messages } = openPage();
     const shown = () => messages.filter((m): m is Extract<ServerMessage, { type: 'source' }> => m.type === 'source');
     await until(() => shown().length === 1);
     expect(shown()[0]!.source).toBeNull();
@@ -1279,11 +1262,8 @@ describe('the usage limits in the bar', () => {
     let closed = 0;
     const meter = new UsageMeter(() => ({ fetch: async () => ({ at: '2026-10-28T08:00:00.000Z', limits: [{ kind: 'session', group: 'session', percent: 7, severity: 'normal' }] }), close: () => void closed++ }), { lingerMs: 10 });
     const usage = new UsageMeters([{ harness: 'claude', meter }], { on: true, ready: () => true });
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, usage });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew([canvas], { usage });
+    const { ws, messages } = openPage();
     const shown = () => messages.filter((m): m is Extract<ServerMessage, { type: 'usage' }> => m.type === 'usage');
     await until(() => shown().length === 2);
     expect(shown()[0]!.usage).toBeNull();
@@ -1296,8 +1276,7 @@ describe('the usage limits in the bar', () => {
 
 test('a page that froze has its stall logged, with this machine and the canvas as where', async () => {
   const lines: string[] = [];
-  server.stop(true);
-  server = serve([canvas], 0, { transcriber: silent, stalls: new Stalls({ home: dir, log: (l) => lines.push(l) }) });
+  serveAnew([canvas], { stalls: new Stalls({ home: dir, log: (l) => lines.push(l) }) });
   const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
   await new Promise((r) => (ws.onopen = r));
   ws.send(JSON.stringify({ type: 'stall', ms: 200, scripts: [], before: [] } satisfies ClientMessage));
@@ -1319,11 +1298,8 @@ describe('a restart that waits', () => {
     ];
     let gone = 0;
     const restarter = new Restarter({ busy: () => busy, go: () => gone++, patienceMs: 60_000, intervalMs: 10 });
-    server.stop(true);
-    server = serve([canvas, second], 0, { transcriber: silent, restarter });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew([canvas, second], { restarter });
+    const { ws, messages } = openPage();
     const restarts = () => messages.filter((m): m is Extract<ServerMessage, { type: 'restart' }> => m.type === 'restart');
     await until(() => restarts().length === 1);
     expect(restarts()[0]!.restart).toBeNull();
@@ -1345,8 +1321,7 @@ describe('a restart that waits', () => {
   test('waits while the owner watches a video or dictates in an open page, and goes once that page lets go or closes', async () => {
     let gone = 0;
     const restarter = new Restarter({ busy: () => [], go: () => gone++, patienceMs: 0, intervalMs: 10 });
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: silent, restarter });
+    serveAnew([canvas], { restarter });
     const messages: ServerMessage[] = [];
     const connect = async () => {
       const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
@@ -1381,8 +1356,7 @@ describe('a restart that waits', () => {
     const restarter = new Restarter({ busy: () => [], go: () => gone++, patienceMs: 0, intervalMs: 10 });
     let written = (_: string) => {};
     const writing = new Promise<string>((resolve) => (written = resolve));
-    server.stop(true);
-    server = serve([canvas], 0, { transcriber: { transcribe: async () => ({ text: await writing, doubtful: false }) }, restarter });
+    serveAnew([canvas], { transcriber: { transcribe: async () => ({ text: await writing, doubtful: false }) }, restarter });
     const dictated = fetch(new URL(api('/voice?listen'), server.url), { method: 'POST', body: 'AUDIO' });
     await until(() => restarter['holds'].size === 1);
     restarter.request('code');
@@ -1402,11 +1376,8 @@ describe('cards that need the owner', () => {
     const second = await start({ repos: [{ path: other }] }, { store: new Store(':memory:'), home: join(dir, 'home2'), commandDelayMs: undefined });
     const waiting = second.board.create({ title: 'B', x: 0, y: 0 });
     second.board.work(waiting.id, { state: 'waiting', need: 'review' });
-    server.stop(true);
-    server = serve([canvas, second], 0, { transcriber: silent });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew([canvas, second]);
+    const { ws, messages } = openPage();
     const sent = () => messages.flatMap((m) => (m.type === 'waiting' ? [m.waiting] : []));
     const titles = (n: number) => Object.fromEntries(Object.entries(sent()[n]!).map(([id, w]) => [id, w.items.map((i) => i.title)]));
     await until(() => sent().length === 1);
@@ -1452,11 +1423,8 @@ describe('canvases that start and stop while Obeya runs', () => {
     const set = await Canvases.start([], { store: new Store(':memory:'), home: join(dir, 'home2'), runtime, forge: noForge, restartIntervalMs: 5 });
     started.push(set);
     const list = [canvas];
-    server.stop(true);
-    server = serve({ all: () => [...list, ...set.all()], onChange: (fn) => set.onChange(fn) }, 0, { transcriber: silent });
-    const messages: ServerMessage[] = [];
-    const ws = new WebSocket(new URL(api('/ws'), server.url.href.replace('http', 'ws')));
-    ws.onmessage = (e) => messages.push(JSON.parse(e.data));
+    serveAnew({ all: () => [...list, ...set.all()], onChange: (fn) => set.onChange(fn) });
+    const { ws, messages } = openPage();
     await until(() => messages.some((m) => m.type === 'snapshot'));
 
     await set.apply([{ name: 'Andere', repos: [{ path: other }] }], ['andere']);
@@ -1490,8 +1458,7 @@ describe('landing approved work', () => {
     git(repo, 'fetch', '--quiet', 'origin');
     gate.script('push', '', join(origin, 'hooks/pre-receive'));
     const pushed = await start({ repos: [{ path: repo, clones: 2, settings: { land: 'pr', direct: true, workspaces: 'clones' } }] }, { store: new Store(':memory:'), home: join(dir, 'home2'), commandDelayMs: undefined });
-    server.stop(true);
-    server = serve([canvas, pushed], 0, { transcriber: silent });
+    serveAnew([canvas, pushed]);
     const handedOver = async (title: string) => (await handedOverOn({ board: pushed.board, workers: pushed.repos[0]!.workers, runtime }, { title, commit: `${title}.ts` })).card;
     const a = await handedOver('A');
     const b = await handedOver('B');
@@ -1531,8 +1498,7 @@ describe('starting a card', () => {
     git(clone!.path, 'config', 'remote.origin.uploadpack', uploadPack);
     // a tag made since the clone was: the start has something to fetch
     git(cloned, 'tag', 'v1');
-    server.stop(true);
-    server = serve([canvas, worktrees, clones], 0, { transcriber: silent });
+    serveAnew([canvas, worktrees, clones]);
 
     const starts = [worktrees, clones].map((c) => {
       const card = c.board.create({ title: 'Langsamer Start', x: 0, y: 0 });
@@ -1588,8 +1554,7 @@ describe('the read tree and the free clones', () => {
     // a failing hook of no set version is called again with the older protocol: where the test held it again
     // in between, that second call would keep the look before going on into the card's start
     git(clone!.path, 'config', 'core.fsmonitorHookVersion', '2');
-    server.stop(true);
-    server = serve([canvas, shop], 0, { transcriber: silent });
+    serveAnew([canvas, shop]);
     const answers = async () => {
       for (const c of [shop, canvas]) {
         const before = performance.now();
@@ -1656,8 +1621,7 @@ describe('freeing and discarding workspaces', () => {
     git(clone!.path, 'config', 'filter.slow.smudge', gate.script('checkout', 'cat'));
     git(clone!.path, 'config', 'filter.slow.clean', 'cat');
     git(tools.repos[0]!.ref.path, 'config', 'core.fsmonitor', gate.script('status', 'exit 1'));
-    server.stop(true);
-    server = serve([canvas, shop, tools], 0, { transcriber: silent });
+    serveAnew([canvas, shop, tools]);
     const answers = async () => {
       for (const c of [shop, tools, canvas]) {
         const before = Date.now();

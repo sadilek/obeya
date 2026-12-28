@@ -22,6 +22,14 @@ const landDoc = async (file: string, text: string) => {
 };
 const idea = (title = 'Export für Vermieter', body = 'Vermieter wollen ihre Zählerstände.') => board().create({ idea: true, title, body, x: 0, y: 0 });
 const explorer = () => runtime.withTool('update_brief').at(-1)!;
+/** An idea under discussion: the owner wrote `text`, and the explorer's session `sess-1` started on it. */
+const discussing = (text: string) => {
+  const i = idea();
+  canvas.act(i.id, { action: 'discuss', text });
+  const s = explorer();
+  s.emit({ type: 'session', id: 'sess-1' });
+  return { i, s };
+};
 const talk = (id: string) => board().events(id).filter((e) => e.kind === 'talk').map((e) => [e.author, e.text]);
 const turn = (s: FakeSession, reply: string, extra?: () => void) => {
   s.emit({ type: 'session', id: 'sess-1' });
@@ -41,10 +49,7 @@ describe('an idea', () => {
   });
 
   test("asks whether to switch once the safeguards of its agent's model stop it, and gets the reply from the other model", () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Wie sicher ist der Login?' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Wie sicher ist der Login?');
     s.emit({ type: 'flagged', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
     s.emit({ type: 'error', message: "API Error: Opus 5.5's safeguards flagged this session." });
     s.emit({ type: 'idle' });
@@ -185,10 +190,7 @@ describe('an idea', () => {
   });
 
   test('once its agent has replied the owner is next, until they answer', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Erstens.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Erstens.');
     expect(item(i.id).idea).toMatchObject({ thinking: true, yourTurn: false });
     canvas.act(i.id, { action: 'discuss', text: 'Zweitens.' });
     s.call('reply', { text: 'Zu erstens.' });
@@ -206,10 +208,7 @@ describe('an idea', () => {
   });
 
   test('a turn that ends while its agent’s background work runs is no reply: the agent works on once that work wakes it', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Rechne das nach.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Rechne das nach.');
     s.emit({ type: 'background', tasks: [{ id: 'b1', description: 'Download market data' }] });
     s.emit({ type: 'text', text: 'Still downloading the market data.' });
     s.emit({ type: 'idle', background: 1 });
@@ -239,10 +238,7 @@ describe('an idea', () => {
   });
 
   test('a reply that it waits for its background work leaves the agent at work, and it replies again once that work wakes it', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Hol die Preise.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Hol die Preise.');
     s.call('reply', { text: 'Der Download läuft im Hintergrund; ich melde mich, sobald er fertig ist.' });
     s.emit({ type: 'idle', background: 1 });
     expect(s.closed).toBe(false);
@@ -261,10 +257,7 @@ describe('an idea', () => {
   });
 
   test('paused while it waits for its background work, the agent keeps what it has not answered', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Rechne das nach.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Rechne das nach.');
     s.emit({ type: 'idle', background: 1 });
     canvas.act(i.id, { action: 'pause' });
     expect(s.closed).toBe(true);
@@ -550,10 +543,7 @@ describe('an idea', () => {
   });
 
   test('planning waits for its agent’s reply, which changes the brief it decides on', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Nimm noch den PDF-Export auf.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Nimm noch den PDF-Export auf.');
     expect(() => canvas.act(i.id, { action: 'planDoc' })).toThrow('still working on its reply');
     expect(item(i.id)).toMatchObject({ state: 'idea', idea: { thinking: true } });
     turn(s, 'PDF ist im Stand.');
@@ -562,10 +552,7 @@ describe('an idea', () => {
   });
 
   test('built during its agent’s reply, it is built once the reply is there, with the brief it leaves', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Nimm noch den PDF-Export auf.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Nimm noch den PDF-Export auf.');
     canvas.act(i.id, { action: 'build' });
     canvas.act(i.id, { action: 'build' });
     expect(item(i.id)).toMatchObject({ state: 'idea', idea: { thinking: true, buildAfterReply: true } });
@@ -582,10 +569,7 @@ describe('an idea', () => {
   });
 
   test('built during its agent’s reply, it is not built when the reply asks questions', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Nimm noch den PDF-Export auf.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Nimm noch den PDF-Export auf.');
     canvas.act(i.id, { action: 'build' });
     s.call('reply', { text: 'Eine Frage noch.', questions: [{ question: 'Auch Excel?', options: ['Ja', 'Nein'] }] });
     s.emit({ type: 'idle' });
@@ -599,10 +583,7 @@ describe('an idea', () => {
   });
 
   test('built during its agent’s reply, it waits for what the owner says after too, and can be taken back', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Erstens.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Erstens.');
     canvas.act(i.id, { action: 'build' });
     canvas.act(i.id, { action: 'discuss', text: 'Zweitens.' });
     s.call('reply', { text: 'Zu erstens.' });
@@ -749,10 +730,7 @@ describe('an idea', () => {
   });
 
   test('a turn that ends with an error keeps what it did not answer', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Erstens.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Erstens.');
     canvas.act(i.id, { action: 'discuss', text: 'Zweitens.' });
     s.emit({ type: 'error', message: 'rate limit' });
     expect(item(i.id).idea).toMatchObject({ status: 'open', thinking: false });
@@ -765,10 +743,7 @@ describe('an idea', () => {
   });
 
   test('its agent the usage limit stops waits on the card, with what the owner says meanwhile, and replies once it lifts', async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Erstens.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Erstens.');
     const resetsAt = stillClock(() => {
       const at = Date.now() + 20;
       s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: at } });
@@ -1545,10 +1520,7 @@ describe('by voice', () => {
   });
 
   test("a turn in which Obeya's reply to what the agent passed on answered everything gives the idea back with one answer, its questions and next step as they were", async () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Los.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Los.');
     const asked = { question: 'Welches Format?', options: ['CSV', 'PDF'] };
     s.call('reply', { text: 'Eine Frage noch.', questions: [asked], next: { step: 'answer', why: 'Das Format entscheidet den Rest.' } });
     s.emit({ type: 'idle' });
@@ -1783,10 +1755,7 @@ describe('an idea its agent snoozes', () => {
   });
 
   test('a reply that asks the owner something takes the snooze back, as it does before it', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nochmal.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Schau morgen nochmal.');
     s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' });
     s.call('reply', { text: 'Oder doch jetzt?', questions: [{ question: 'Jetzt oder morgen?', options: ['Jetzt', 'Morgen'] }] });
     expect(s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' })).toContain('Not snoozed: your reply asked the owner questions');
@@ -1824,10 +1793,7 @@ describe('an idea its agent snoozes', () => {
   });
 
   test('its agent cannot snooze with something waiting for it, nor a parked idea; snoozed, its background work ends with the turn', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nach.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Schau morgen nach.');
     canvas.act(i.id, { action: 'discuss', text: 'Oder gleich?' });
     expect(s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' })).toContain('Not snoozed: something came for you meanwhile');
     s.call('reply', { text: 'Gleich.' });
@@ -1843,10 +1809,7 @@ describe('an idea its agent snoozes', () => {
   });
 
   test('woken while the turn it snoozed in still runs, its agent hears why once that turn is over, and its words in it are no reply', () => {
-    const i = idea();
-    canvas.act(i.id, { action: 'discuss', text: 'Schau morgen nach.' });
-    const s = explorer();
-    s.emit({ type: 'session', id: 'sess-1' });
+    const { i, s } = discussing('Schau morgen nach.');
     s.call('snooze', { until: later(20 * HOUR), why: 'nachsehen' });
     canvas.act(i.id, { action: 'wake' });
     s.emit({ type: 'text', text: 'Bis morgen.' });

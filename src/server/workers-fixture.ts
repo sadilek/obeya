@@ -154,6 +154,13 @@ async function tearDown() {
 
 export const manual = () => board.create({ title: 'Zählerstände exportieren', x: 0, y: 0 });
 
+/** A card whose worker is at work on it. */
+export const started = async () => {
+  const card = manual();
+  await workers.start(card.id);
+  return card;
+};
+
 /** A card started and handed over on the setup's board, as `handedOverOn` has it. */
 export const handedOver = (o: Parameters<typeof handedOverOn>[1] = {}) => handedOverOn({ board, workers, runtime, ...(base.workspaces === fake ? { fake } : {}) }, o);
 

@@ -86,6 +86,14 @@ async function scope(files: string[], conflicts: string[] = [], reason = 'Grund.
   await settle();
 }
 
+/** A card let start and judged: its estimate names `files` and the cards it conflicts with. */
+async function judged(title: string, files: string[], conflicts: string[] = []) {
+  const c = card(title);
+  k.request(c.id);
+  await scope(files, conflicts);
+  return c;
+}
+
 const schedules = () => runtime.withTool('schedule');
 
 /** Answers the latest open joint turn: one entry per card, [tag, files, builds on, conflicts with, reason]. */
@@ -96,6 +104,15 @@ async function schedule(entries: [string, string[], string[], string[], string][
   s.emit({ type: 'idle' });
   await settle();
   return r;
+}
+
+const ws = (key: string, done = false) => ({ key, label: key, title: `Titel ${key}`, body: `Text ${key}`, done, inReview: false });
+/** A project with W1 live and W2 to W4 planned. */
+function project() {
+  docs = [{ file: 'docs/plan/p.md', title: 'P', goal: 'Ziel P', workstreams: [ws('W1', true), ws('W2'), ws('W3'), ws('W4')], markdown: '' }];
+  board.docsChanged();
+  const [p, w1, w2, w3, w4] = board.snapshot().items;
+  return { p: p!, w1: w1!, w2: w2!, w3: w3!, w4: w4! };
 }
 
 describe('Coordinator', () => {
@@ -112,9 +129,7 @@ describe('Coordinator', () => {
   });
 
   test('a card likely to conflict waits and starts when the other one has landed', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const b = card('B');
     k.request(b.id);
     await settle();
@@ -131,9 +146,7 @@ describe('Coordinator', () => {
   });
 
   test('sharing a file is not enough: without a likely conflict the card starts, and says why', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/strings.ts']);
+    await judged('A', ['src/strings.ts']);
     const b = card('B');
     k.request(b.id);
     await scope(['src/strings.ts'], [], 'Beide ergänzen src/strings.ts, an verschiedenen Stellen.');
@@ -143,9 +156,7 @@ describe('Coordinator', () => {
 
   test('the estimate sees where a card in progress has changed its files, without soft paths', async () => {
     gitWorktrees();
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts', 'docs/plan.md']);
+    const a = await judged('A', ['src/a.ts', 'docs/plan.md']);
     const wa = board.row(a.id).workspace!;
     commit(wa, 'README.md', 'hello\nworld\n', 'A');
     writeFileSync(join(wa, 'x.ts'), 'x');
@@ -159,13 +170,9 @@ describe('Coordinator', () => {
   });
 
   test('work approved into a pull request still holds its files until it is merged', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     board.work(a.id, { state: 'inPr' });
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts'], [tag(a)]);
+    const b = await judged('B', ['src/a.ts'], [tag(a)]);
     expect(item(b.id).queue).toMatchObject({ behind: [a.id] });
     board.work(a.id, { state: 'live' });
     // the Coordinator starts it in a turn of its own, after what it does already: seconds under load
@@ -173,15 +180,9 @@ describe('Coordinator', () => {
   });
 
   test('a waiting card is judged again against what started while it waited', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts'], [tag(a)]);
-    const c = card('C');
-    k.request(c.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/a.ts'], [tag(a)]);
+    const c = await judged('C', ['src/a.ts']);
     expect(item(c.id).state).toBe('working');
     await workers.stop(a.id);
     await settle();
@@ -208,24 +209,16 @@ describe('Coordinator', () => {
   });
 
   test('force starts a waiting card, dequeue takes it out, stop frees the queue', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts'], [tag(a)]);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/a.ts'], [tag(a)]);
     k.dequeue(b.id);
     expect(item(b.id).queue).toBeUndefined();
 
-    const c = card('C');
-    k.request(c.id);
-    await scope(['src/a.ts'], [tag(a)]);
+    const c = await judged('C', ['src/a.ts'], [tag(a)]);
     k.force(c.id);
     expect(item(c.id).state).toBe('working');
 
-    const d = card('D');
-    k.request(d.id);
-    await scope(['src/a.ts'], [tag(a), tag(c)]);
+    const d = await judged('D', ['src/a.ts'], [tag(a), tag(c)]);
     expect(item(d.id).queue).toMatchObject({ behind: [a.id, c.id] });
     await workers.stop(a.id);
     await settle();
@@ -236,14 +229,10 @@ describe('Coordinator', () => {
   });
 
   test('cards freed at once are judged together, in their order in the queue, and keep their places', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     // the later card comes first on the board: its turn must still come second
     const later = card('Später');
-    const first = card('Zuerst');
-    k.request(first.id);
-    await scope(['src/a.ts'], [tag(a)]);
+    const first = await judged('Zuerst', ['src/a.ts'], [tag(a)]);
     k.request(later.id);
     await scope(['src/a.ts'], [tag(a)]);
     expect(item(first.id).queue).toMatchObject({ behind: [a.id] });
@@ -273,12 +262,8 @@ describe('Coordinator', () => {
   });
 
   test('a new card likely to conflict with a queued one waits behind it instead of overtaking it', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts', 'src/b.ts'], [tag(a)]);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/a.ts', 'src/b.ts'], [tag(a)]);
     const c = card('C');
     k.request(c.id);
     await settle();
@@ -300,19 +285,11 @@ describe('Coordinator', () => {
   });
 
   test('a queued card judged again does not wait for cards queued after it', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts'], [tag(a)]);
-    const d = card('D');
-    k.request(d.id);
-    await scope(['src/d.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/a.ts'], [tag(a)]);
+    const d = await judged('D', ['src/d.ts']);
     expect(item(d.id).state).toBe('working');
-    const c = card('C');
-    k.request(c.id);
-    await scope(['src/a.ts'], [tag(b)]);
+    const c = await judged('C', ['src/a.ts'], [tag(b)]);
     expect(item(c.id).queue).toMatchObject({ behind: [b.id] });
 
     await workers.stop(a.id);
@@ -327,15 +304,9 @@ describe('Coordinator', () => {
   });
 
   test('a card queued behind a waiting one starts when that one is taken out of the queue', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/a.ts', 'src/b.ts'], [tag(a)]);
-    const c = card('C');
-    k.request(c.id);
-    await scope(['src/b.ts'], [tag(b)]);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/a.ts', 'src/b.ts'], [tag(a)]);
+    const c = await judged('C', ['src/b.ts'], [tag(b)]);
     expect(item(c.id).queue).toMatchObject({ behind: [b.id] });
     k.dequeue(b.id);
     await settle();
@@ -345,9 +316,7 @@ describe('Coordinator', () => {
   });
 
   test('a card taken out of the queue while Obeya checks it does not start once the check ends', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    await judged('A', ['src/a.ts']);
     const b = card('B');
     k.request(b.id);
     await settle();
@@ -360,9 +329,7 @@ describe('Coordinator', () => {
   });
 
   test('a card deleted while Obeya checks it comes back out of the queue', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const c = card('C');
     k.request(c.id);
     await settle();
@@ -376,9 +343,7 @@ describe('Coordinator', () => {
   });
 
   test('a check taken back while it runs does not decide on the start made after it', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    await judged('A', ['src/a.ts']);
     const b = card('B');
     k.request(b.id);
     await settle();
@@ -396,9 +361,7 @@ describe('Coordinator', () => {
   });
 
   test('a card freed with others and deleted while they are judged together leaves the others judged on their own', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const b = card('B');
     const c = card('C');
     k.request(b.id);
@@ -419,15 +382,9 @@ describe('Coordinator', () => {
   });
 
   test('a card keeps its place in the queue while what it waits for changes', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
-    const c = card('C');
-    k.request(c.id);
-    await scope(['src/a.ts', 'src/b.ts'], [tag(a), tag(b)]);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
+    const c = await judged('C', ['src/a.ts', 'src/b.ts'], [tag(a), tag(b)]);
     const since = item(c.id).queue!.since;
     expect(since).toBeString();
     await workers.stop(a.id);
@@ -436,9 +393,7 @@ describe('Coordinator', () => {
   });
 
   test('the owner moves a waiting card past those it has no wait with, and its turn comes in the new order', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const [b, c, d] = [card('B'), card('C'), card('D')];
     k.request(b.id);
     await scope(['src/a.ts'], [tag(a)]);
@@ -525,15 +480,18 @@ describe('Coordinator', () => {
     expect(new Set(times).size).toBe(times.length);
   });
 
-  test('an estimate the usage limit stops waits on the card, and the card is judged once the limit lifts', async () => {
+  /** A at work, and B whose estimate, in session `s`, is under way on a Coordinator that waits out a usage limit. */
+  async function beingJudged() {
     k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const b = card('B');
     k.request(b.id);
     await settle();
-    const s = estimates().at(-1)!;
+    return { a, b, s: estimates().at(-1)! };
+  }
+
+  test('an estimate the usage limit stops waits on the card, and the card is judged once the limit lifts', async () => {
+    const { a, b, s } = await beingJudged();
     stillClock(() => s.emit({ type: 'error', message: "You've hit your session limit · resets 2:40pm (Europe/Berlin)", limit: { resetsAt: Date.now() + 20 } }));
     s.emit({ type: 'idle' });
     // it does not start without an estimate: it waits with the Coordinator, and says until when (read at once, as the limit lifts in a moment)
@@ -563,14 +521,7 @@ describe('Coordinator', () => {
   });
 
   test('a card whose check waits for the usage limit starts anyway at the owner’s word, and the check holds up no card after it', async () => {
-    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await settle();
-    const s = estimates().at(-1)!;
+    const { b, s } = await beingJudged();
     s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
     s.emit({ type: 'idle' });
     expect(item(b.id).limitedUntil).toBeDefined();
@@ -588,14 +539,7 @@ describe('Coordinator', () => {
   });
 
   test('a check taken back while the usage limit holds it holds up no decision after it', async () => {
-    k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await settle();
-    const s = estimates().at(-1)!;
+    const { b, s } = await beingJudged();
     s.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
     s.emit({ type: 'idle' });
     k.dequeue(b.id);
@@ -608,9 +552,7 @@ describe('Coordinator', () => {
 
   test('a card without a title whose naming waits for the usage limit starts anyway at once, without the wait', async () => {
     k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    await judged('A', ['src/a.ts']);
     const b = board.create({ title: '', body: 'Den Preis erhöhen\nim Winter', x: 0, y: 0 });
     k.request(b.id);
     await until(() => runtime.withTool('title').length === 1);
@@ -629,9 +571,7 @@ describe('Coordinator', () => {
 
   test('a card without a title taken out of the queue while its naming waits for the usage limit is named afresh when started again', async () => {
     k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    await judged('A', ['src/a.ts']);
     const b = board.create({ title: '', body: 'Alter Text', x: 0, y: 0 });
     k.request(b.id);
     await until(() => runtime.withTool('title').length === 1);
@@ -657,9 +597,7 @@ describe('Coordinator', () => {
   });
 
   test('without an estimate the card still starts, and says why', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    await judged('A', ['src/a.ts']);
     const b = card('B');
     k.request(b.id);
     await settle();
@@ -861,12 +799,8 @@ describe('Coordinator waits for a free workspace', () => {
 
   test('a card the Coordinator lets start waits for a workspace, and starts once one is free', async () => {
     pool(1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none' } });
     expect(board.events(b.id).at(-1)).toMatchObject({ kind: 'state', text: expect.stringContaining('sobald einer frei wird') });
     expect(board.events(b.id).some((e) => e.kind === 'error')).toBe(false);
@@ -889,9 +823,7 @@ describe('Coordinator waits for a free workspace', () => {
     // the machine has no clone
     expect(item(a.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none', on: 'gpu-box' }, machine: { host: 'gpu-box' } });
     expect(board.events(a.id).at(-1)!.text).toContain('Auf gpu-box ist kein Workspace frei');
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id).state).toBe('working');
     await settle();
     expect(item(a.id).state).toBe('planned');
@@ -911,12 +843,8 @@ describe('Coordinator waits for a free workspace', () => {
     await workers.approve(f.id);
     workerOf(f.id).emit({ type: 'idle' });
     expect(item(f.id).state).toBe('done');
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none' } });
 
     workers.message(f.id, 'Läuft die Demo?');
@@ -936,12 +864,8 @@ describe('Coordinator waits for a free workspace', () => {
 
   test('a card waits for a slot while the busy workers fill them, and starts once a turn ends', async () => {
     gitPool(3, 1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id)).toMatchObject({ state: 'planned', queue: { workspace: 'slots' } });
     expect(board.events(b.id).at(-1)!.text).toContain('Kein Slot frei');
     expect(workspaces.pool(workers.inTurn())).toEqual([expect.objectContaining({ here: true, slots: 1, total: 3, cards: [a.id], busy: [a.id] })]);
@@ -959,12 +883,8 @@ describe('Coordinator waits for a free workspace', () => {
   test('in worktrees, a card waits for a slot only once the repository has slots', async () => {
     gitWorktrees({ machines: [{ host: null, slots: 1 }], busy: () => workers.busyOn(null) });
     expect(workspaces.pooled).toBe(true);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id)).toMatchObject({ state: 'planned', queue: { workspace: 'slots' } });
     expect(board.events(b.id).at(-1)!.text).toContain('Kein Slot frei');
     expect(workspaces.pool(workers.inTurn())).toEqual([
@@ -992,21 +912,15 @@ describe('Coordinator waits for a free workspace', () => {
 
   test('the card waiting longest gets the workspace; a card behind a waiting one waits too', async () => {
     pool(1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     const c = card('C');
     k.request(c.id);
     await settle();
     // B is ahead of C in the queue, so C is judged against it
     expect(estimates().at(-1)!.inbox[0]).toContain('a free workspace');
     await scope(['src/c.ts']);
-    const d = card('D');
-    k.request(d.id);
-    await scope(['src/b.ts'], [tag(b)]);
+    const d = await judged('D', ['src/b.ts'], [tag(b)]);
     expect(item(c.id).queue).toMatchObject({ workspace: 'none' });
     expect(item(d.id).queue).toMatchObject({ behind: [b.id] });
 
@@ -1019,14 +933,10 @@ describe('Coordinator waits for a free workspace', () => {
 
   test('every free workspace with uncommitted changes: the card waits until one is clean', async () => {
     gitPool(2);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const free = clones.find((p) => p !== board.row(a.id).workspace)!;
     writeFileSync(join(free, 'stray.txt'), 'x');
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id).queue).toMatchObject({ workspace: 'dirty' });
 
     rmSync(join(free, 'stray.txt'));
@@ -1038,12 +948,8 @@ describe('Coordinator waits for a free workspace', () => {
 
   test('taken out of the queue, it no longer starts', async () => {
     pool(1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const a = await judged('A', ['src/a.ts']);
+    const b = await judged('B', ['src/b.ts']);
     k.dequeue(b.id);
     expect(item(b.id).queue).toBeUndefined();
     await workers.stop(a.id);
@@ -1059,14 +965,10 @@ describe('Coordinator waits for a free workspace', () => {
 
   test("taking a card's clone gives it to the card waiting; the card it was taken from waits behind and goes on with its work, uncommitted again", async () => {
     gitPool(1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const at = board.row(a.id).workspace!;
     writeFileSync(join(at, 'a.ts'), 'halb fertig\n');
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const b = await judged('B', ['src/b.ts']);
     expect(item(b.id)).toMatchObject({ queue: { workspace: 'none' } });
     expect(workers.evictable(a.id)).toBe(true);
 
@@ -1089,13 +991,9 @@ describe('Coordinator waits for a free workspace', () => {
 
   test("a card whose clone was taken goes on once one is free, whatever arrows the owner drew meanwhile", async () => {
     pool(1);
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     board.connect(card('Prerequisite').id, a.id);
-    const b = card('B');
-    k.request(b.id);
-    await scope(['src/b.ts']);
+    const b = await judged('B', ['src/b.ts']);
     k.evict(a.id);
     await freed(() => item(b.id).state === 'working');
     expect(item(a.id)).toMatchObject({ state: 'planned', queue: { workspace: 'none', begun: true } });
@@ -1121,15 +1019,6 @@ describe('Coordinator waits for a free workspace', () => {
 });
 
 describe('Coordinator starts all workstreams of a project', () => {
-  const ws = (key: string, done = false) => ({ key, label: key, title: `Titel ${key}`, body: `Text ${key}`, done, inReview: false });
-  /** A project with W1 live and W2 to W4 planned. */
-  function project() {
-    docs = [{ file: 'docs/plan/p.md', title: 'P', goal: 'Ziel P', workstreams: [ws('W1', true), ws('W2'), ws('W3'), ws('W4')], markdown: '' }];
-    board.docsChanged();
-    const [p, , w2, w3, w4] = board.snapshot().items;
-    return { p: p!, w2: w2!, w3: w3!, w4: w4! };
-  }
-
   test('a workstream started anyway while their joint turn waits for the usage limit waits for it no longer; the others do', async () => {
     k = new Coordinator({ board, runtime: withLimitWait(runtime, 10), home: () => dir, repoFor: () => ({ workers, workspaces, adapter: generic, path: dir }), holdMs: 0 });
     const { p, w2, w3, w4 } = project();
@@ -1149,9 +1038,7 @@ describe('Coordinator starts all workstreams of a project', () => {
   });
 
   test('one turn sees them all with the plan doc and decides which start and which wait for what', async () => {
-    const a = card('A');
-    k.request(a.id);
-    await scope(['src/a.ts']);
+    const a = await judged('A', ['src/a.ts']);
     const { p, w2, w3, w4 } = project();
     k.request(p.id);
     // in the plan's order until the Coordinator has decided
@@ -1748,15 +1635,7 @@ test('overlaps', () => {
 });
 
 describe('Coordinator arranges a project by what builds on what', () => {
-  const ws = (key: string, done = false) => ({ key, label: key, title: `Titel ${key}`, body: `Text ${key}`, done, inReview: false });
   const readings = () => runtime.withTool('dependencies');
-  /** A project with W1 live and W2 to W4 planned, just come. */
-  function project() {
-    docs = [{ file: 'docs/plan/p.md', title: 'P', goal: 'Ziel P', workstreams: [ws('W1', true), ws('W2'), ws('W3'), ws('W4')], markdown: '' }];
-    board.docsChanged();
-    const [p, w1, w2, w3, w4] = board.snapshot().items;
-    return { p: p!, w1: w1!, w2: w2!, w3: w3!, w4: w4! };
-  }
   /** Answers the latest open reading: what each tag builds on. */
   async function read(on: Record<string, string[]>) {
     await settle();

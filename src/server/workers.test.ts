@@ -10,7 +10,7 @@ import { Images } from './images';
 import { Restarter } from './self-update';
 import { artifact, commit, heard, stillClock, until } from './testing';
 import { describeTool } from './agent-lines';
-import { board, dir, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, state, store, workers } from './workers-fixture';
+import { board, dir, eachStateTest, eachTest, fake, handedOver, main, manual, newWorkers, rebuild, runtime, setConversation, setLanguage, started, state, store, workers } from './workers-fixture';
 import { git } from './git';
 import { type AgentEvent, OUTAGE_OVER } from './runtime';
 import { HarnessLimits } from './limits';
@@ -30,8 +30,7 @@ describe('workers', () => {
   test('with an English interface and a German conversation, the worker writes the owner in German until their words say otherwise, commits in English, and the log says what happens in English', async () => {
     setLanguage('en');
     setConversation('de');
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.spec.system).toContain("ready_for_review) is in the owner's language");
     expect(runtime.last.spec.system).toContain("The owner's language is the one of their most recent words to you, typed or spoken");
     expect(runtime.last.spec.system).toContain('until they have said anything, German.');
@@ -63,8 +62,7 @@ describe('workers', () => {
   });
 
   test('what the workers keep by card goes once the card is deleted', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     await workers.stop(c.id);
     const kept = workers as unknown as Record<'generation' | 'granted', Map<string, unknown>> & { apps: { tried: Map<string, unknown> } };
     expect(kept.generation.has(c.id)).toBe(true);
@@ -88,8 +86,7 @@ describe('workers', () => {
   });
 
   test('a worker is busy from a message to the end of the turn it starts', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(workers.busyCards()).toEqual([c.id]);
     runtime.last.call('ask', { question: 'CSV oder Excel?' });
     runtime.last.emit({ type: 'idle' });
@@ -108,16 +105,14 @@ describe('workers', () => {
   });
 
   test("the worker's words stand whole in the log: the last of a turn may be its answer to the owner", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const long = `Nach dem Plan bleibt wenig zu tun. ${'Ein Satz, der weitergeht. '.repeat(60)}Das ist alles.`;
     runtime.last.emit({ type: 'text', text: long });
     expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'say', author: 'worker', text: long });
   });
 
   test('a due restart is announced to busy workers, who pause for it instead of being nudged', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const busy = runtime.last;
     busy.emit({ type: 'text', text: 'Ich lasse die Tests laufen.' });
     workers.restartDue({ reason: 'code', deadline: Date.now() + 15 * 60_000 });
@@ -139,8 +134,7 @@ describe('workers', () => {
   });
 
   test('a worker that paused for the restart with its render still running hears, when the render wakes it, that Obeya still waits', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const busy = runtime.last;
     busy.emit({ type: 'text', text: 'Das Video rendert.' });
     workers.restartDue({ reason: 'code', deadline: Date.now() + 15 * 60_000 });
@@ -173,8 +167,7 @@ describe('workers', () => {
   });
 
   test('a status line the worker reports as it pauses for the restart gives way to the one from before: it goes on after the restart', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const busy = runtime.last;
     busy.call('report', { status: 'Backend steht, jetzt die UI' });
     workers.restartDue({ reason: 'code', deadline: Date.now() + 15 * 60_000 });
@@ -184,8 +177,7 @@ describe('workers', () => {
   });
 
   test('stopping Obeya is announced like a restart, and the worker pauses until Obeya runs again', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const busy = runtime.last;
     workers.restartDue({ reason: 'stop', deadline: Date.now() + 15 * 60_000 });
     expect(busy.inbox.at(-1)).toContain('Obeya is about to stop (the owner is shutting it down)');
@@ -198,8 +190,7 @@ describe('workers', () => {
   });
 
   test('a restart goes ahead once the workers it announced itself to have paused', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     let gone = 0;
     const restarter = new Restarter({ busy: () => workers.busyCards().map((card) => ({ canvas: 'c', card })), go: () => gone++, intervalMs: 5 });
     restarter.onChange(() => {
@@ -217,8 +208,7 @@ describe('workers', () => {
 
   /** The card in its pull request #7, its worker (session `sess-1`) idle. */
   const inPr = async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     board.work(c.id, { state: 'inPr', pr: JSON.stringify({ url: 'https://github.com/acme/app/pull/7', number: 7, seen: [], reported: [] }) });
     runtime.last.emit({ type: 'idle' });
@@ -260,8 +250,7 @@ describe('workers', () => {
   });
 
   test('a restart called off lets the worker that paused for it go on, and one due later is announced to it again', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.restartDue({ reason: 'config', deadline: Date.now() + 15 * 60_000, repo: true });
     s.emit({ type: 'idle' });
@@ -274,8 +263,7 @@ describe('workers', () => {
   });
 
   test('a restart called off leaves a worker that asked before it paused waiting for the answer', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.restartDue({ reason: 'config', deadline: Date.now() + 15 * 60_000, repo: true });
     s.call('ask', { question: 'CSV oder Excel?' });
@@ -288,8 +276,7 @@ describe('workers', () => {
   });
 
   test('an answer tells the worker the options picked apart from the owner’s own words', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'CSV oder Excel?', options: ['CSV', 'Excel'] });
     runtime.last.emit({ type: 'idle' });
     // an option the question does not offer is dropped
@@ -305,8 +292,7 @@ describe('workers', () => {
   });
 
   test('a turn that starts while a restart is due hears of it with its message', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'CSV oder Excel?' });
     runtime.last.emit({ type: 'idle' });
     // not in a turn: nothing to pause
@@ -329,31 +315,20 @@ describe('workers', () => {
 
   test('a worker started while a restart is due hears of it in its briefing', async () => {
     workers.restartDue({ reason: 'code', deadline: Date.now() + 10 * 60_000 });
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     expect(runtime.last.inbox[0]).toContain('Zählerstände exportieren');
     expect(runtime.last.inbox[0]).toContain('Obeya is about to restart');
   });
 
-  test('without a restart due, a turn that ends without handing over is nudged as before', async () => {
-    const c = manual();
-    await workers.start(c.id);
-    workers.restartDue(null);
-    runtime.last.emit({ type: 'idle' });
-    expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
-  });
-
   test('report shows on the card and in the log', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('report', { status: 'Tests grün' });
     expect(board.item(c.id)!.statusLine).toBe('Tests grün');
     expect(board.events(c.id).at(-1)).toMatchObject({ kind: 'report', text: 'Tests grün' });
   });
 
   test('a standalone card asks the owner, its question and options whole however long; the answer goes back to the worker', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).not.toContain('Decisions taken');
     runtime.last.call('ask', { question: 'CSV oder Excel?', options: ['CSV', 'Excel'] });
     expect(state(c.id)).toBe('waiting:question');
@@ -371,8 +346,7 @@ describe('workers', () => {
   });
 
   test('a question may let the owner choose several options', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'Welche Spalten?', options: ['Datum', 'Stand', 'Zähler'], multiple: true });
     expect(board.item(c.id)!.question).toEqual({ text: 'Welche Spalten?', options: ['Datum', 'Stand', 'Zähler'], multiple: true });
     expect(board.events(c.id).at(-1)!.text).toContain('Mehrfachauswahl');
@@ -381,8 +355,7 @@ describe('workers', () => {
   });
 
   test('a note instead of an answer takes the question back: the worker goes on or asks anew', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'CSV oder Excel?', options: ['CSV', 'Excel'] });
     runtime.last.emit({ type: 'idle' });
     workers.message(c.id, 'Exportier erst mal gar nichts, ich kläre das.');
@@ -395,8 +368,7 @@ describe('workers', () => {
   });
 
   test('reply answers a note in the conversation, and the worker works on', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     workers.message(c.id, 'Bitte auch Excel.');
     expect(runtime.last.toolStep()).toContain('Bitte auch Excel.');
     expect(runtime.last.call('reply', { text: 'Mache ich: Excel kommt als zweites Format dazu.' })).toBe('Shown to the owner.');
@@ -414,8 +386,7 @@ describe('workers', () => {
   });
 
   test('a long reply shows whole; one longer than the card shows is refused, never cut off', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     workers.message(c.id, 'Was empfiehlst du?');
     const long = `${'Ich empfehle (a) und (b) jetzt. '.repeat(100)}Und (c) erst, wenn der Export steht.`;
     expect(runtime.last.call('reply', { text: long })).toBe('Shown to the owner.');
@@ -437,8 +408,7 @@ describe('workers', () => {
   });
 
   test('a note during a turn waits, unread, for the next step, and stands where the worker read it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'tool', name: 'Read', input: { file_path: 'export.ts' } });
     workers.message(c.id, 'Bitte auch Excel.', ['/tmp/shot.png']);
@@ -461,8 +431,7 @@ describe('workers', () => {
 
   test("the owner's words that waited for a step come apart from Obeya's own news, with their screenshots", async () => {
     rebuild({ preferences: () => board.preferencesText() });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.message(c.id, '30 Tage, nicht 14.', ['/tmp/shot.png']);
     const note = board.events(c.id).at(-1)!.id;
@@ -483,8 +452,7 @@ describe('workers', () => {
   });
 
   test('a note that waited for a step that asks comes right after its result, which leaves the worker to answer it or ask anew', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'tool', name: 'Read', input: { file_path: 'export.ts' } });
     workers.message(c.id, 'Bitte vorher auf main rebasen.');
@@ -510,8 +478,7 @@ describe('workers', () => {
   });
 
   test('a note that waited for a handover comes right after its result', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.message(c.id, 'Und die Spaltennamen auf Deutsch.');
     const result = (await s.call('ready_for_review', { summary: 'Export als CSV.', demo: artifact() })) as string;
@@ -526,8 +493,7 @@ describe('workers', () => {
   });
 
   test('a note the turn ended before taking in starts the next turn', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'text', text: 'Fertig mit dem Export.' });
     workers.message(c.id, 'Und die Spaltennamen auf Deutsch.');
@@ -546,8 +512,7 @@ describe('workers', () => {
   });
 
   test('a note not read yet can be taken back: the worker never hears it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.message(c.id, 'Bitte auch Excel.');
     workers.message(c.id, 'Und PDF.');
@@ -562,8 +527,7 @@ describe('workers', () => {
   });
 
   test('notes not read when the session ends go to it when it goes on', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     workers.message(c.id, 'Bitte auch Excel.');
     workers.pause(c.id);
@@ -574,8 +538,7 @@ describe('workers', () => {
   });
 
   test('a note in reply to a message points the worker at it, and the conversation keeps which one', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('reply', { text: `Ich exportiere die Zählerstände als CSV mit Semikolon als Trenner, wie Excel es in Deutschland erwartet. ${'Mehr dazu. '.repeat(30)}` });
     const replied = board.events(c.id).at(-1)!;
     workers.message(c.id, 'Lieber Komma.', [], false, replied.id);
@@ -631,8 +594,7 @@ describe('workers', () => {
   });
 
   test("after a reply on a card at work, the worker's words before its next step are its words, its turn's last its closing words", async () => {
-    const d = manual();
-    await workers.start(d.id);
+    const d = await started();
     workers.message(d.id, 'Bitte auch Excel.');
     runtime.last.call('reply', { text: 'Mache ich.' });
     runtime.last.emit({ type: 'text', text: 'Now the Excel export.' });
@@ -679,8 +641,7 @@ describe('workers', () => {
 
   test("a proposal's task, written in the owner's language, names that language to the worker that takes it on", async () => {
     setConversation('en');
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('propose_card', { title: 'Ernte ausführen', task: 'Heute ist die Ernte geplant: bei jedem Kind verkaufen und sofort ein Stück weniger zurückkaufen.', reason: 'Termin.' });
     const p = board.snapshot().items.find((i) => i.state === 'proposal')!;
     board.accept(p.id);
@@ -703,8 +664,7 @@ describe('workers', () => {
   });
 
   test("the worker's own pick goes with its question, and the owner still decides", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'CSV oder Excel?', options: ['CSV', 'Excel'], pick: ['Excel'], pick_why: 'Die Buchhaltung arbeitet in Excel.' });
     expect(state(c.id)).toBe('waiting:question');
     expect(board.item(c.id)!.question).toEqual({ text: 'CSV oder Excel?', options: ['CSV', 'Excel'], pick: { options: ['Excel'], why: 'Die Buchhaltung arbeitet in Excel.' } });
@@ -738,20 +698,18 @@ describe('workers', () => {
   });
 
   test('a turn that ends without handing over is nudged once, then goes to the owner', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Ich komme nicht an die Datenbank.' });
     runtime.last.emit({ type: 'idle' });
     expect(state(c.id)).toBe('working');
-    expect(runtime.last.inbox.at(-1)).toContain('ready_for_review');
+    expect(runtime.last.inbox.at(-1)).toContain('Your turn ended without a handover');
     runtime.last.emit({ type: 'idle' });
     expect(state(c.id)).toBe('waiting:question');
     expect(board.item(c.id)!.question!.text).toBe('Ich komme nicht an die Datenbank.');
   });
 
   test("the nudge repeats a refusal of Obeya's tools the worker may never have read", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     fake.commit(c.id, 'src/a.ts');
     expect(await runtime.last.call('ready_for_review', { summary: 'Fertig.' })).toStartWith('Not handed over: every handover brings a demo');
     expect(await runtime.last.call('report', { status: 'Fertig' })).toBe('Shown on the card.');
@@ -764,8 +722,7 @@ describe('workers', () => {
   });
 
   test('a session that fails again after the nudge goes to the owner with the reason', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Ich fange an.' });
     runtime.last.emit({ type: 'error', message: 'Not logged in · Please run /login' });
     runtime.last.emit({ type: 'idle' });
@@ -777,8 +734,7 @@ describe('workers', () => {
   });
 
   test('a session that fails to start stops the card, its log ending with the error', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'error', message: 'the Codex app server exited with code 1' });
     // the session ends by itself, without its turn ending
@@ -795,8 +751,7 @@ describe('workers', () => {
   });
 
   test('a session that ends by itself without an error stops the card, saying the agent stopped', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Ich fange an.' });
     runtime.last.close();
     await until(() => state(c.id) === 'planned');
@@ -804,8 +759,7 @@ describe('workers', () => {
   });
 
   test('a session that ends by itself after it worked asks the owner, and "Try again" resumes it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'session', id: 'run-1' });
     s.emit({ type: 'text', text: 'Ich fange an.' });
@@ -827,8 +781,7 @@ describe('workers', () => {
   });
 
   test('an error of a session that signed in with a token says so in the conversation', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'error', message: 'OAuth token has expired', token: true });
     runtime.last.emit({ type: 'error', message: 'API Error: 500' });
     const errors = board.events(c.id).filter((e) => e.kind === 'error');
@@ -837,8 +790,7 @@ describe('workers', () => {
 
   test('a worker the usage limit stopped goes on by itself once the limit lifts', async () => {
     rebuild({ limitMargin: 30 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('report', { status: 'Exporter steht' });
     runtime.last.emit({ type: 'text', text: 'Ich schreibe die Tests.' });
     const hit = "You've hit your session limit · resets 2:40pm (Europe/Berlin)";
@@ -867,8 +819,7 @@ describe('workers', () => {
   test('a worker the usage limit stopped goes on at once when an agent on its harness works again before the reset', async () => {
     const limits = new HarnessLimits();
     rebuild({ limits });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'run-1' });
     runtime.last.emit({ type: 'text', text: 'Ich schreibe die Tests.' });
     runtime.last.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt: Date.now() + 3_600_000 } });
@@ -889,8 +840,7 @@ describe('workers', () => {
   test('a worker that tries again after a lift and meets the same limit adds no line; one that works again does', async () => {
     const limits = new HarnessLimits(0);
     rebuild({ limits });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const resetsAt = Date.now() + 3_600_000;
     const weekly = () => {
       runtime.last.emit({ type: 'error', message: "You've hit your weekly limit", limit: { resetsAt } });
@@ -918,8 +868,7 @@ describe('workers', () => {
 
   test('a worker an outage stopped says why in one line, and tries again by itself until Claude answers', async () => {
     rebuild({ limitMargin: 30 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('report', { status: 'Exporter steht' });
     const blocked = 'Failed to authenticate. API Error: 403 Attention Required! | Cloudflare';
     stillClock(() => runtime.last.emit({ type: 'error', message: blocked, limit: { resetsAt: Date.now() + 20, outage: true } }));
@@ -949,8 +898,7 @@ describe('workers', () => {
 
   test('a worker whose try after an outage fails for another reason no longer waits for the outage', async () => {
     rebuild({ limitMargin: 10 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     stillClock(() => runtime.last.emit({ type: 'error', message: 'API Error: 529 Overloaded', limit: { resetsAt: Date.now() + 10, outage: true } }));
     runtime.last.emit({ type: 'idle' });
     await until(() => runtime.last.inbox.at(-1) === OUTAGE_OVER);
@@ -990,8 +938,7 @@ describe('workers', () => {
 
   test('a worker the usage limit stopped while its background work runs says so, and goes on once it lifts', async () => {
     rebuild({ limitMargin: 30 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('report', { status: 'Rendere das Demo-Video' });
     runtime.last.emit({ type: 'background', tasks: [{ id: 'render', description: 'node demo.ts' }] });
     stillClock(() => runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
@@ -1010,8 +957,7 @@ describe('workers', () => {
 
   test('a worker the usage limit stopped is no longer busy once its background work stopped counting', async () => {
     rebuild({ backgroundLimit: 10 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'background', tasks: [{ id: 'watch', description: 'watch the deploy' }] });
     runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 60_000 } });
     runtime.last.emit({ type: 'idle', background: 1 });
@@ -1024,8 +970,7 @@ describe('workers', () => {
 
   test('a worker the usage limit stopped is not woken once stopped', async () => {
     rebuild({ limitMargin: 10 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     stillClock(() => runtime.last.emit({ type: 'error', message: "You've hit your session limit", limit: { resetsAt: Date.now() + 20 } }));
     runtime.last.emit({ type: 'idle' });
     const session = runtime.last;
@@ -1038,8 +983,7 @@ describe('workers', () => {
 
   test('a turn in which the worker did nothing does not use up its nudge', async () => {
     rebuild({ backgroundGrace: 5, backgroundLimit: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const before = runtime.last.inbox.length;
     // a resumed session first ends a turn over what the previous one left, before the worker's own
     runtime.last.emit({ type: 'idle' });
@@ -1057,8 +1001,7 @@ describe('workers', () => {
 
   test('a turn in which the worker did nothing counts as ended after a while', async () => {
     rebuild({ backgroundGrace: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'idle' });
     // after its brief
     await until(() => runtime.last.inbox.length > 1);
@@ -1067,8 +1010,7 @@ describe('workers', () => {
   });
 
   test('a turn that ends while background work runs waits for it, not for the owner', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Das Video rendert noch, ich warte darauf.' });
     const before = runtime.last.inbox.length;
     runtime.last.emit({ type: 'idle', background: 1 });
@@ -1085,8 +1027,7 @@ describe('workers', () => {
   });
 
   test('a card handed over while its app is still served waits for the owner with nobody at work, the serving shown', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'background', tasks: [{ id: 'serve', description: 'Serve the app on port 8743 for 4 min' }] });
     // at work, the serving is part of the turn
     expect(board.item(c.id)).toMatchObject({ inTurn: true, background: [{ description: 'Serve the app on port 8743 for 4 min' }] });
@@ -1115,8 +1056,7 @@ describe('workers', () => {
 
   test('background work that ends without waking the worker counts as an ended turn after a while', async () => {
     rebuild({ backgroundGrace: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Ich warte auf den Server.' });
     runtime.last.emit({ type: 'idle', background: 1 });
     await Bun.sleep(20);
@@ -1136,8 +1076,7 @@ describe('workers', () => {
 
   test('background work the session never reports as ended counts as an ended turn after a long while', async () => {
     rebuild({ backgroundGrace: 1000, backgroundLimit: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     runtime.last.emit({ type: 'text', text: 'Ich warte auf den Server.' });
     runtime.last.emit({ type: 'idle', background: 1 });
     // after its brief
@@ -1146,8 +1085,7 @@ describe('workers', () => {
 
   test('a worker that asks while its background work runs counts as busy until the work wakes it', async () => {
     rebuild({ backgroundGrace: 5, backgroundLimit: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'Soll das Video Ton haben?' });
     runtime.last.emit({ type: 'idle', background: 1 });
     // the question reaches the owner at once, but a restart now would cut the render off
@@ -1160,8 +1098,7 @@ describe('workers', () => {
 
   test('the card shows the background work that keeps its worker in a turn, each since it started, until it ends', async () => {
     rebuild({ backgroundGrace: 1000, backgroundLimit: 1000 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     const t0 = Date.now();
     s.emit({ type: 'background', tasks: [{ id: 'b1', description: 'Run the test suite' }] });
@@ -1192,8 +1129,7 @@ describe('workers', () => {
 
   test('a note to a worker waiting for its background work starts a turn of its own', async () => {
     rebuild({ backgroundGrace: 5 });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'idle', background: 1 });
     const before = runtime.last.inbox.length;
     workers.message(c.id, 'Nimm die dunkle Variante.');
@@ -1206,8 +1142,7 @@ describe('workers', () => {
   test('a preference learned while a worker runs reaches it once, with its next tool step', async () => {
     rebuild({ preferences: () => board.preferencesText() });
     board.addPreference('Antworten auf Deutsch.');
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     const s = runtime.last;
     expect(s.spec.system).toContain('- Antworten auf Deutsch.');
     expect(s.spec.system).toContain('Never wait with sleep or a polling loop in the foreground');
@@ -1223,8 +1158,7 @@ describe('workers', () => {
   });
 
   test('a worker that stopped and then works on by itself takes its question back', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'text', text: 'Ich komme nicht weiter.' });
     runtime.last.emit({ type: 'idle' });
     runtime.last.emit({ type: 'idle' });
@@ -1238,8 +1172,7 @@ describe('workers', () => {
   });
 
   test('handing over ends the turn without a nudge', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     runtime.last.call('ask', { question: 'Q?' });
     const before = runtime.last.inbox.length;
     runtime.last.emit({ type: 'idle' });
@@ -1258,8 +1191,7 @@ describe('workers', () => {
   });
 
   test("a handover after feedback says what changed; the card's report keeps the first one with the replies and handovers after it", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const clone = board.row(c.id).workspace!;
     fake.commit(clone, 'export.ts', 'export {}\n');
     expect(runtime.last.spec.tools.find((x) => x.name === 'ready_for_review')!.description).toContain('on a later one, only what your last handover and your replies since have not said yet');
@@ -1283,8 +1215,7 @@ describe('workers', () => {
   });
 
   test('stop releases the clone and plans the card again', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     await workers.stop(c.id);
     expect(state(c.id)).toBe('planned');
     expect(runtime.last.closed).toBe(true);
@@ -1305,8 +1236,7 @@ describe('workers', () => {
   });
 
   test('after a restart, a worker that never reported a session starts again with its card', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     workers.shutdown();
     const n = runtime.sessions.length;
     workers.resumeAll();
@@ -1316,8 +1246,7 @@ describe('workers', () => {
   });
 
   test('approved work held for the next handover does not hide a question of its worker from the owner', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     board.work(c.id, { approved_at: new Date().toISOString() });
     await runtime.last.call('ask', { question: 'Q?' });
     expect(state(c.id)).toBe('waiting:question');
@@ -1339,8 +1268,7 @@ describe('workers', () => {
   });
 
   test('a proposal lands below its source card', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('propose_card', {
       title: 'Falsches Label',
       task: 'Der Knopf „Export“ heißt in src/ui/strings.ts noch „Exportieren“.',
@@ -1365,8 +1293,7 @@ describe('workers', () => {
   });
 
   test('on a canvas with several repositories, a proposal goes to the one its agent names, else to its card’s', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     // with one repository there is nothing to choose
     expect(runtime.last.spec.tools.find((t) => t.name === 'propose_card')!.description).not.toContain('repo:');
     await workers.stop(c.id);
@@ -1387,8 +1314,7 @@ describe('workers', () => {
     const tools = new Board(store, { id: 'tools', name: 'Tools', repos: [{ id: 'tool', name: 'Tool', path: '/r/tool', branch: 'main' }, { id: 'docs', name: 'Docs', path: '/r/docs', branch: 'main' }] }, () => ({ docs: [], dirs: [] }));
     const shop = new Board(store, { id: 'shop', name: 'Shop', repos: [{ id: 'docs', name: 'Docs', path: '/r/shop-docs', branch: 'main' }] }, () => ({ docs: [], dirs: [] }));
     rebuild({ otherBoards: () => [board, tools, shop] });
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     // with one repository of its own the worker sees those of the other canvases, by canvas
     expect(runtime.last.spec.tools.find((t) => t.name === 'propose_card')!.description).toContain(
       `by its id: home (${main}, yours); on other canvases, where the proposal then waits for the owner: on “Tools” tool (/r/tool), docs (/r/docs); on “Shop” docs (/r/shop-docs); yours when left out.`,
@@ -1417,8 +1343,7 @@ describe('workers', () => {
   });
 
   test('a worker withdraws its open proposal: it goes at once, and not as a dismissal of the owner’s', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const since = new Date(Date.now() - 1000).toISOString();
     runtime.last.call('propose_card', { title: 'Lange Schnitte', task: 'T', reason: 'R' });
     const p = board.snapshot().items.find((i) => i.state === 'proposal')!;
@@ -1437,8 +1362,7 @@ describe('workers', () => {
   });
 
   test('a new proposal that replaces an accepted one marks it, and the owner removes or keeps it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     runtime.last.call('propose_card', { title: 'Lange Schnitte', task: 'T', reason: 'R' });
     const old = board.snapshot().items.find((i) => i.state === 'proposal')!;
     board.accept(old.id);
@@ -1455,8 +1379,7 @@ describe('workers', () => {
   });
 
   test('withdrawing a proposal names the worker’s proposals when the title matches none, and leaves finished ones', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    await started();
     runtime.last.call('propose_card', { title: 'Lange Schnitte', task: 'T', reason: 'R' });
     const p = board.snapshot().items.find((i) => i.state === 'proposal')!;
     expect(runtime.last.call('withdraw_proposal', { title: 'Kurze Schnitte', why: 'W' })).toBe('No proposal of yours is called so; nothing was withdrawn. Yours: “Lange Schnitte” (proposal).');
@@ -1469,8 +1392,7 @@ describe('workers', () => {
   });
 
   test('a delivery to a worker that never reported a session starts one with the card', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.call('ask', { question: 'Q?' });
     workers.shutdown();
     workers.answer(c.id, 'A');
@@ -1480,8 +1402,7 @@ describe('workers', () => {
   });
 
   test('the card names the harness, model and effort its session runs on, the model as the harness reported it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(board.item(c.id)!.runsOn).toBeUndefined();
     runtime.last.emit({ type: 'session', id: 'sess-1', model: 'claude-opus-5-5', effort: 'high' });
     expect(board.item(c.id)!.runsOn).toEqual({ harness: 'claude', model: 'claude-opus-5-5', effort: 'high' });
@@ -1529,8 +1450,7 @@ describe('workers', () => {
   });
 
   test('after a restart a working card resumes its session; a delivery to an ended session resumes it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     workers.shutdown();
     workers.resumeAll();
@@ -1547,8 +1467,7 @@ describe('workers on git', () => {
   eachTest();
 
   test('start leases a clean clone, branches and briefs the worker', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const row = board.row(c.id);
     expect(state(c.id)).toBe('working');
     expect(row.branch).toMatch(/^obeya\/zahlerstande-exportieren-/);
@@ -1590,8 +1509,7 @@ describe('workers on git', () => {
     expect(runtime.last.closed).toBe(false);
     runtime.last.emit({ type: 'idle' });
     expect(runtime.last.closed).toBe(true);
-    const d = manual();
-    await workers.start(d.id);
+    const d = await started();
     expect(board.row(d.id).workspace).toBe(clone);
   });
 
@@ -1632,8 +1550,7 @@ describe('workers on git', () => {
   });
 
   test('approval with uncommitted work sends the worker back', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     writeFileSync(join(board.row(c.id).workspace!, 'loose.ts'), '');
     await runtime.last.call('ready_for_review', { summary: 'Fertig.', demo: artifact() });
     await workers.approve(c.id);
@@ -1642,8 +1559,7 @@ describe('workers on git', () => {
   });
 
   test('stopping keeps committed work: the clone stays with the card, starting again goes on on the same branch', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const { workspace, branch } = board.row(c.id);
     commit(workspace!, 'work.ts', 'x', 'Work');
     await workers.stop(c.id);
@@ -1660,8 +1576,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   eachStateTest();
 
   test('a refused tool call stands in the conversation with who refused it and why', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'rm -rf build' } });
     runtime.last.emit({ type: 'denied', name: 'Bash', input: { command: 'rm -rf build' }, by: 'classifier', reason: 'Löscht Dateien außerhalb der Aufgabe' });
     runtime.last.emit({ type: 'denied', name: 'Bash', input: { command: 'psql -c "delete from t"' }, by: 'rule' });
@@ -1674,8 +1589,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('a tool call that needs confirmation becomes the question the card waits on, and runs once the owner allows it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const answer = runtime.last.permission('Bash', { command: 'bun scripts/remote-psql.ts -c "update meters set …"' }, 'Schreibzugriff');
     await heard();
     expect(state(c.id)).toBe('waiting:question');
@@ -1695,8 +1609,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('a command the settings ask before is asked about with their words, as they are at that moment', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const { askBefore, askOwner } = runtime.last.spec;
     expect(askBefore!()).toEqual([]);
     const answer = askOwner!({ name: 'Bash', input: { command: 'git push --force origin main' }, before: 'git push' }, new AbortController().signal);
@@ -1710,8 +1623,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test("refused, the call's result carries the owner's words; allowed with words, the next message does", async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const first = runtime.last.permission('Bash', { command: 'git push --force' });
     await heard();
     workers.answer(c.id, 'Ablehnen\n\nKein Force-Push, mach einen neuen Commit.');
@@ -1725,8 +1637,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('a note the worker had not read yet as it asked goes before the words of the answer, refused or allowed', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     workers.message(c.id, 'Erst A.', ['/tmp/a.png']);
     const first = s.permission('Bash', { command: 'git push' });
@@ -1746,8 +1657,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('words a step brought go to the worker again when it is paused before it took them', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'ls' } });
     workers.message(c.id, '30 Tage, nicht 14.');
@@ -1763,8 +1673,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('words without a pick refuse the call, with the words', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const answer = runtime.last.permission('Write', { file_path: '/repo/.env' });
     await heard();
     expect(board.item(c.id)!.question!.text).toContain('Schreibt repo/.env');
@@ -1773,8 +1682,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('a note instead of an answer refuses the call, and the worker reads the note with it', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const answer = runtime.last.permission('Bash', { command: 'bun run migrate' });
     await heard();
     workers.message(c.id, 'Erst nach dem Backup.');
@@ -1785,8 +1693,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('two calls that need confirmation at once are asked one after the other', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const a = runtime.last.permission('Bash', { command: 'one' });
     const b = runtime.last.permission('Bash', { command: 'two' });
     await heard();
@@ -1800,8 +1707,7 @@ describe('tool calls the settings refuse or want confirmed', () => {
   });
 
   test('allowed after a restart, the worker hears it when it goes on, and the call runs without asking again', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 's1' });
     void runtime.last.permission('Bash', { command: 'bun run migrate' });
     await heard();
@@ -1830,8 +1736,7 @@ describe("the safeguards of the worker's model stop it", () => {
   const ERROR = { type: 'error', message: "API Error: Opus 5.5's safeguards flagged this session." } as const;
   /** A card at work in session `s1`, whose turn the safeguards then stop. */
   const stopped = async (flagged: Extract<AgentEvent, { type: 'flagged' }> = FLAGGED) => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'session', id: 's1', model: 'claude-opus-5-5' });
     s.emit({ type: 'tool', name: 'Bash', input: { command: 'rg token' } });
@@ -1886,8 +1791,7 @@ describe("the safeguards of the worker's model stop it", () => {
   });
 
   test('asked while its background work runs, the question goes once that wakes it to a turn that works', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'session', id: 's1' });
     s.emit({ type: 'background', tasks: [{ id: 't1', description: 'bun test' }] });
@@ -1900,8 +1804,7 @@ describe("the safeguards of the worker's model stop it", () => {
   });
 
   test('a question of its own stands', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.call('ask', { question: 'CSV oder PDF?', options: ['CSV', 'PDF'] });
     s.emit({ type: 'idle' });
@@ -1917,8 +1820,7 @@ describe("the safeguards of the worker's model stop it", () => {
   });
 
   test('where Claude Code switches by itself, the conversation says so and the worker goes on', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 's1', model: 'claude-opus-5-5' });
     runtime.last.emit({ type: 'switched', from: 'claude-opus-5-5', to: 'claude-opus-4-8' });
     expect(state(c.id)).toBe('working');
@@ -1932,8 +1834,7 @@ describe('pausing: the owner halts a worker and lets it go on', () => {
 
   /** A card at work, its session known as `sess-1`. */
   const atWork = async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     runtime.last.emit({ type: 'session', id: 'sess-1' });
     runtime.last.emit({ type: 'tool', name: 'Bash', input: { command: 'bun test' } });
     return c;

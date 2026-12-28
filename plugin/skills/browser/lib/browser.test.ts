@@ -3,7 +3,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { program, removeDir } from '../../../../src/server/testing';
+import { program, removeDir, until } from '../../../../src/server/testing';
 import { wavBytes } from '../../demo/lib/wav.ts';
 import { connect } from './browser.ts';
 
@@ -44,14 +44,6 @@ async function browserWith(extra: Record<string, string>, pid: number | null, ..
 
 const state = (pid: number) => join(dir, 'obeya-browser', `${pid}.json`);
 const readState = (pid: number) => JSON.parse(readFileSync(state(pid), 'utf8')) as { port: number; pid: number; owner: number };
-
-async function until(check: () => boolean | Promise<boolean>, ms = 10_000) {
-  const deadline = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > deadline) throw new Error('timed out');
-    await Bun.sleep(100);
-  }
-}
 
 const answers = (port: number) =>
   fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) }).then(
@@ -145,7 +137,7 @@ describe('browser skill', () => {
 
     // the session ends: its browser goes with it
     sessions[0]!.kill();
-    await until(() => !held.runs());
+    await until(() => !held.runs(), 10_000);
     expect(await answers(port)).toBe(false);
     expect(existsSync(state(pid))).toBe(false);
     expect(existsSync(state(pid).replace('.json', '.log'))).toBe(false);

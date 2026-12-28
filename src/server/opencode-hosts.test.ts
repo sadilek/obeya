@@ -7,13 +7,13 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
 import { Harnesses, harnessesOn } from './harnesses';
+import { NO_SANDBOX, testAgent } from './harness-fixture';
 import { onHost, registerHost, type SshHost } from './hosts';
 import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, withHostModels } from './opencode';
 import { realPathsThere } from './real-path';
-import type { AgentEvent, AgentSpec } from './runtime';
+import type { AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
 import { executable, fakeSsh, gitRepo, IN_SANDBOX, removeDir, smallPlaywright, until } from './testing';
 import { git } from './git';
@@ -43,9 +43,6 @@ function install(env = '') {
   executable(join(home, '.local', 'bin', 'opencode'), `#!/bin/sh\n${env}exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`);
 }
 
-/** A host without a sandbox: what most of these tests run on. */
-const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
-
 beforeEach(() => {
   // as `pwd -P` there names it
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'obeya-opencode-hosts-')));
@@ -71,13 +68,9 @@ afterEach(async () => {
 
 /** A session on OpenCode there, in the workspace `ws` there (`cwd`: another), with what it reports. */
 function start(first: string, o: Partial<AgentSpec> & { cwd?: string; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean } = {}) {
-  const events: AgentEvent[] = [];
   const runtime = opencodeRuntime({ dir: join(dir, 'home', 'opencode'), writable: () => [join(dir, 'demos-here')], pluginWaitMs: 5000, closeMs: 50, hostSandbox: () => o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
-  const tools = [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a: Record<string, unknown>) => `shown: ${String(a.status)}` }];
-  const spec: AgentSpec = { system: 'You are a test agent.', tools, plugins: [join(dir, 'plugin')], onEvent: (e) => events.push(e), ...o, cwd: onHost(name, o.cwd ?? join(dir, 'ws')), env: { FAKE_OPENCODE_LOG: requests, ...o.env } };
+  const { spec, events, texts, idles } = testAgent({ plugins: [join(dir, 'plugin')], ...o, cwd: onHost(name, o.cwd ?? join(dir, 'ws')), env: { FAKE_OPENCODE_LOG: requests, ...o.env } }, requests);
   const session = runtime.start(spec, first);
-  const idles = () => events.filter((e) => e.type === 'idle').length;
-  const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
   let over = false;
   void session.done.then(() => (over = true));
   /** Waits for the end of its turn `n`: getting the host ready takes some twenty commands there, ten seconds and more on a loaded machine. A session that ended or hangs fails with what it reported and what OpenCode there was asked. */

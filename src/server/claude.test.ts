@@ -28,45 +28,48 @@ test('background work counts renders, test runs and watchers, not housekeeping',
   expect(backgroundWork([])).toEqual([]);
 });
 
+/** A call of `tool_name` about to run, by the main agent or subagent `agent_id`, as Claude Code hands it to a hook. */
+const beforeCall = (tool_name: string, tool_input: Record<string, unknown>, agent_id?: string) => ({ hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: 't', ...(agent_id ? { agent_id } : {}) }) as unknown as HookInput;
+/** What the hook against foreground waits says to `command`. */
+const waitHook = (command: string, agent_id?: string, inBackground = false) =>
+  refuseForegroundWait(beforeCall('Bash', { command }, agent_id), inBackground) as { hookSpecificOutput?: { permissionDecisionReason: string } };
+/** What `hooks` decide on a call, those without an objection left out. */
+async function decisions(hooks: ReturnType<typeof commandHooks>['hooks'], tool_name: string, input: Record<string, unknown>, agent_id?: string) {
+  const outs = await Promise.all(hooks.map((h) => h(beforeCall(tool_name, input, agent_id), 't', { signal: new AbortController().signal })));
+  return outs.flatMap((o) => ('hookSpecificOutput' in o && o.hookSpecificOutput?.hookEventName === 'PreToolUse' ? [o.hookSpecificOutput.permissionDecision] : []));
+}
+
 test('the refusal lets through the bounded waits it suggests and a loop under timeout 28', () => {
-  const hook = (command: string) =>
-    refuseForegroundWait({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } } as unknown as HookInput) as {
-      hookSpecificOutput?: { permissionDecisionReason: string };
-    };
-  const refused = (command: string) => hook(command).hookSpecificOutput !== undefined;
+  const refused = (command: string) => waitHook(command).hookSpecificOutput !== undefined;
   for (const command of [...BOUNDED_WAITS, "timeout 28 bash -c 'until curl -sf localhost:4417/api/state; do sleep 2; done'"])
     expect([command, refused(command)]).toEqual([command, false]);
   expect(refused('until curl -sf localhost:3000; do sleep 2; done')).toBe(true);
   expect(refused(`timeout ${FOREGROUND_SLEEP_LIMIT + 1} bash -c 'until curl -sf localhost:3000; do sleep 2; done'`)).toBe(true);
-  const reason = hook('sleep 300').hookSpecificOutput!.permissionDecisionReason;
+  const reason = waitHook('sleep 300').hookSpecificOutput!.permissionDecisionReason;
   expect(reason).toBe(WAIT_REFUSED);
   for (const command of BOUNDED_WAITS) expect(reason).toContain(command);
 });
 
 test('a foreground subagent gets bounded-wait advice without Monitor or run_in_background; a background subagent is not refused', async () => {
-  const hook = (command: string, agent_id?: string, inBackground = false) =>
-    refuseForegroundWait({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, ...(agent_id ? { agent_id } : {}) } as unknown as HookInput, inBackground) as {
-      hookSpecificOutput?: { permissionDecisionReason: string };
-    };
   const loop = 'until [ -f done.txt ]; do sleep 2; done';
   // main agent: advised to use run_in_background / Monitor and end its turn
-  const mainReason = hook(loop).hookSpecificOutput!.permissionDecisionReason;
+  const mainReason = waitHook(loop).hookSpecificOutput!.permissionDecisionReason;
   expect(mainReason).toBe(WAIT_REFUSED);
   expect(mainReason).toContain('run_in_background');
   expect(mainReason).toContain('Monitor');
   expect(mainReason).toContain('end your turn');
   // foreground subagent: advised to repeat bounded foreground waits, never Monitor / run_in_background
-  const subReason = hook(loop, 'sub-fg').hookSpecificOutput!.permissionDecisionReason;
+  const subReason = waitHook(loop, 'sub-fg').hookSpecificOutput!.permissionDecisionReason;
   expect(subReason).toBe(SUBAGENT_WAIT_REFUSED);
   expect(subReason).not.toContain('Monitor');
   expect(subReason).not.toContain('run_in_background');
   expect(subReason).not.toContain('end your turn');
   for (const command of BOUNDED_WAITS) {
     expect(subReason).toContain(command);
-    expect(hook(command, 'sub-fg').hookSpecificOutput).toBeUndefined();
+    expect(waitHook(command, 'sub-fg').hookSpecificOutput).toBeUndefined();
   }
   // background subagent: does not hold up the main agent or owner notes, so loops pass
-  expect(hook(loop, 'sub-bg', true).hookSpecificOutput).toBeUndefined();
+  expect(waitHook(loop, 'sub-bg', true).hookSpecificOutput).toBeUndefined();
 
   // tracking live background subagents from SDK system messages (including nested and later-backgrounded ones)
   const bg = new BackgroundAgents();
@@ -81,10 +84,7 @@ test('a foreground subagent gets bounded-wait advice without Monitor or run_in_b
   // commandHooks lets background subagents wait without emitting denied, refuses foreground ones, and still asks before listed commands
   const events: unknown[] = [];
   const { hooks } = commandHooks({ onEvent: (e: unknown) => events.push(e), askBefore: () => ['git push'], askOwner: async () => ({ allow: true }) } as unknown as AgentSpec, (id) => bg.has(id));
-  const call = async (command: string, agent_id?: string) => {
-    const outs = await Promise.all(hooks.map((h) => h({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: 't', ...(agent_id ? { agent_id } : {}) } as unknown as HookInput, 't', { signal: new AbortController().signal })));
-    return outs.flatMap((o) => ('hookSpecificOutput' in o && o.hookSpecificOutput?.hookEventName === 'PreToolUse' ? [o.hookSpecificOutput.permissionDecision] : []));
-  };
+  const call = (command: string, agent_id?: string) => decisions(hooks, 'Bash', { command }, agent_id);
   expect(await call(loop, 'bg1')).toEqual([]);
   expect(await call(loop, 'nested')).toEqual([]);
   expect(events).toEqual([]);
@@ -105,11 +105,10 @@ test('a watcher (Monitor) may wait in a loop; the same command in the foreground
   const events: unknown[] = [];
   const { matcher, hooks } = commandHooks({ onEvent: (e: unknown) => events.push(e), askBefore: () => ['git push'], askOwner: async () => ({ allow: true }) } as unknown as AgentSpec);
   // as Claude Code calls a hook: for a watcher also one that matches Bash alone, then under that name
-  const call = async (tool: 'Bash' | 'Monitor', input: Record<string, unknown>) => {
+  const call = (tool: 'Bash' | 'Monitor', input: Record<string, unknown>) => {
     const matches = (name: string) => new RegExp(`^(${matcher})$`).test(name);
     const tool_name = matches(tool) ? tool : 'Bash';
-    const outs = await Promise.all(hooks.map((h) => h({ hook_event_name: 'PreToolUse', tool_name, tool_input: input, tool_use_id: 't' } as unknown as HookInput, 't', { signal: new AbortController().signal })));
-    return outs.flatMap((o) => ('hookSpecificOutput' in o && o.hookSpecificOutput?.hookEventName === 'PreToolUse' ? [o.hookSpecificOutput.permissionDecision] : []));
+    return decisions(hooks, tool_name, input);
   };
   const command = 'until [ -f done.txt ]; do sleep 5; done; echo done';
   expect(await call('Monitor', { command, description: 'the file' })).toEqual([]);

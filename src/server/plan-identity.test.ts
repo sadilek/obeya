@@ -112,7 +112,7 @@ describe('a workstream card keeps its workstream', () => {
 
 describe('a sibling dropped or added changes no card’s workstream', () => {
   test('a code alone in the doc stops being a label, and the card stays', async () => {
-    const [a, b] = await read(parse(['[ ] **4A Sitzungen.** Revoke.', '[ ] **3B Auth.** One.']));
+    const [a] = await read(parse(['[ ] **4A Sitzungen.** Revoke.', '[ ] **3B Auth.** One.']));
     work(a!.id, '4A Sitzungen', { state: 'planned' });
     const after = await read(parse(['[ ] **4A Sitzungen.** Revoke.']));
     expect(after.map((k) => [k.id, k.title])).toEqual([[a!.id, '4A Sitzungen']]);
@@ -122,11 +122,10 @@ describe('a sibling dropped or added changes no card’s workstream', () => {
       ['4A', true],
       ['5C', false],
     ]);
-    expect(b).toBeDefined();
   });
 
   test('a label given twice: the one left keeps its card, and a second one added finds the card by its title', async () => {
-    const [up, down] = await read(parse(['[ ] **W1:** Upload. x', '[ ] **W1:** Download. y']));
+    const [, down] = await read(parse(['[ ] **W1:** Upload. x', '[ ] **W1:** Download. y']));
     work(down!.id, 'W1 Download', { state: 'planned' });
     expect((await read(parse(['[ ] **W1:** Download. y']))).map((k) => k.id)).toEqual([down!.id]);
     const again = await read(parse(['[ ] **W1:** Upload. x', '[ ] **W1:** Download. y']));
@@ -135,7 +134,6 @@ describe('a sibling dropped or added changes no card’s workstream', () => {
       ['Download', true],
     ]);
     expect(board.archived.all()).toEqual([]);
-    expect(up).toBeDefined();
   });
 });
 
@@ -267,7 +265,7 @@ describe('cards of a doc read by an older Obeya', () => {
 
   test('a card whose workstream moved in the doc follows it there', async () => {
     docs = [positional(parse(OLD))];
-    const [g, b] = await kids();
+    const [, b] = await kids();
     work(b!.id, '3B Auth zusammenführen', { state: 'planned' });
     // the doc changed while the older Obeya did not look: 3B is first now
     const moved = parse([OLD[1]!, OLD[0]!, OLD[2]!]);
@@ -275,7 +273,6 @@ describe('cards of a doc read by an older Obeya', () => {
     const after = await read(moved);
     expect(after.find((k) => k.label === '3B')!.id).toBe(b!.id);
     expect(after.find((k) => k.label === '1G')!.id).not.toBe(b!.id);
-    expect(g).toBeDefined();
   });
 });
 

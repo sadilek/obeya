@@ -1,52 +1,26 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { bareCommand, CodexLogins, codexRuntime, codexUsageOf, itemCalls, limitResets, modelsOf, nearestEffort, notLoggedIn, patchCalls, resolveCodexModel } from './codex';
 import type { ToolCall } from './folder';
-import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
+import type { AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
+import { sessionsAndDirs, testAgent } from './harness-fixture';
 import { WAIT_REFUSED } from './shell';
 import { alive } from './spawn';
-import { removeDir, until } from './testing';
+import { until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-codex.ts');
-const dirs: string[] = [];
-const sessions: AgentSession[] = [];
-afterEach(async () => {
-  for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) await removeDir(d);
-});
+const { sessions, dirs, scratch } = sessionsAndDirs('obeya-codex-');
 
 /** A session on the stand-in app server, with what it reports and what the server was asked. */
 function start(o: Partial<AgentSpec> = {}, first?: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'obeya-codex-'));
-  dirs.push(dir);
+  const dir = scratch();
   const log = join(dir, 'requests.jsonl');
-  const events: AgentEvent[] = [];
-  const spec: AgentSpec = {
-    cwd: dir,
-    system: 'You are a test agent.',
-    tools: [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a) => `shown: ${a.status}` }],
-    onEvent: (e) => events.push(e),
-    ...o,
-    env: { OBEYA_CODEX: FAKE, FAKE_CODEX_LOG: log, ...o.env },
-  };
+  const { spec, ...heard } = testAgent({ cwd: dir, ...o, env: { OBEYA_CODEX: FAKE, FAKE_CODEX_LOG: log, ...o.env } }, log);
   const session = codexRuntime.start(spec, first);
   sessions.push(session);
-  const requests = () => {
-    try {
-      return readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .map((l) => JSON.parse(l) as { method: string; params: Record<string, any> });
-    } catch {
-      return [];
-    }
-  };
-  const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
-  const idles = () => events.filter((e) => e.type === 'idle').length;
-  return { session, events, requests, texts, idles };
+  return { session, ...heard };
 }
 
 describe.skipIf(process.platform === 'win32')('a Codex session through the app server', () => {
@@ -160,14 +134,7 @@ describe.skipIf(process.platform === 'win32')('a Codex session through the app s
       expect(s.requests().some((r) => r.method === 'thread/start')).toBe(false);
       // the app server it started is gone, without the session being closed
       const pid = Number(readFileSync(pidFile, 'utf8'));
-      const alive = () => {
-        try {
-          return process.kill(pid, 0);
-        } catch {
-          return false;
-        }
-      };
-      await until(() => !alive());
+      await until(() => !alive(pid));
     }
   });
 

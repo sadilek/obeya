@@ -79,10 +79,7 @@ function handedOver(name: string, files: Record<string, string>, left = '') {
   const dir = join(tmp, `${name}-update`);
   mkdirSync(join(dir, 'files'), { recursive: true });
   writeFileSync(join(dir, 'vulnerabilities.txt'), left);
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(join(dir, 'files', path, '..'), { recursive: true });
-    writeFileSync(join(dir, 'files', path), text);
-  }
+  writeFiles(join(dir, 'files'), files);
   return dir;
 }
 

@@ -18,7 +18,7 @@ import { git } from './git';
 import type { Forge, PrStatus } from './forge';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitRepo, noContributions, removeDir, stateOn, testBoard } from './testing';
+import { artifact, commit, FakeRuntime, gitRepo, noForge, removeDir, stateOn, testBoard } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -44,16 +44,13 @@ const UPSTREAM = 'https://github.com/boris/bridge/pull/82';
 const OWN = 'https://github.com/owner/bridge/pull/7';
 
 const forgeFake = (): Forge => ({
-  ...noContributions,
-  open: async () => '',
+  ...noForge,
   status: async (_cwd, url, k) => {
     known.push(k);
     const s = statusOf[url];
     if (s instanceof Error) throw s;
     return s ?? status;
   },
-  body: async () => '',
-  setBody: async () => {},
   merge: async (_cwd, _url, head) => void merges.push(head),
   mayMerge: async (_cwd, url) => mayMergeIn.some((r) => url.includes(`/${r}/`)),
 });
@@ -222,6 +219,13 @@ describe('a pull request in another repository, reported after the work landed o
     expect(state(c.id)).toBe('live');
     return { id: c.id, after: after.id, session, head: git(main, 'rev-parse', 'HEAD') };
   }
+  /** The card's work landed, and its pull request in the docs repository reported. */
+  async function inDocsPr() {
+    const { id, session } = await landed();
+    await session.call('pr_opened', { url: DOCS });
+    session.emit({ type: 'idle' });
+    return { id, session };
+  }
   const waitsFor = (id: string) => drawnWaits({ ...board.item(id)!, state: 'planned' }, board.items());
 
   test('puts the card in it until it is merged, without landing again, and what waits for the card waits no longer', async () => {
@@ -285,9 +289,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('closed without a merge, kept on main alone: the card is live, and its approval can be taken back by a revert again', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id, session } = await inDocsPr();
     status.state = 'CLOSED';
     await watcher.poll();
     expect(board.item(id)).toMatchObject({ state: 'waiting', need: 'question' });
@@ -301,9 +303,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('closed and opened again, it is followed once reported again', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id, session } = await inDocsPr();
     status.state = 'CLOSED';
     await watcher.poll();
     workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
@@ -317,9 +317,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('closed, but its changes are on the base branch already: it counts as merged, and the card is live', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id } = await inDocsPr();
     status.state = 'CLOSED';
     status.onBase = true;
     await watcher.poll();
@@ -328,9 +326,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('closed, its changes looked for by the head it was last seen open with, not by one its branch was reset to', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id } = await inDocsPr();
     // seen open, and left to the people on the forge to merge
     settings = { ...settings, autoMerge: false };
     await watcher.poll();
@@ -344,9 +340,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('reopening it came to nothing: the owner is asked again, and its changes found on the base later make it live', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id, session } = await inDocsPr();
     status.state = 'CLOSED';
     await watcher.poll();
     workers.answer(id, '', [], false, undefined, [board.t.worker.reopen]);
@@ -404,9 +398,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('in its pull request after the landing, the owner may stop it: it is live with that landing', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id } = await inDocsPr();
     await workers.stop(id);
     expect(state(id)).toBe('live');
   });
@@ -431,9 +423,7 @@ describe('a pull request in another repository, reported after the work landed o
   });
 
   test('stopped while it asks about the pull request, the card is live with its landing', async () => {
-    const { id, session } = await landed();
-    await session.call('pr_opened', { url: DOCS });
-    session.emit({ type: 'idle' });
+    const { id, session } = await inDocsPr();
     status.state = 'CLOSED';
     await watcher.poll();
     await workers.stop(id);

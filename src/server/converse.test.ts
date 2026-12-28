@@ -1630,7 +1630,6 @@ describe('approving, stopping and deleting', () => {
 
   test('asks again where a yes cut in before the title said which of the cards it is', async () => {
     const c = await handed();
-    await handed('Import');
     const page = await converse();
     page.listening = true;
     await asks(page, 'Approve it', `@approve K${c.number}`);
@@ -1654,7 +1653,6 @@ describe('approving, stopping and deleting', () => {
 
   test('takes a no that cuts into the question', async () => {
     const c = await handed();
-    await handed('Import');
     const page = await converse();
     page.listening = true;
     await asks(page, 'Approve it', `@approve K${c.number}`);

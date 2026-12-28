@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { generic } from '../adapters/generic';
 import type { RepoAdapter } from '../adapters/types';
 import { awaitsContributorNext, needsYou } from '../core/card';
+import type { ChangeRoute } from '../core/types';
 import type { Board } from './board';
 import type { StoredContribution } from './row';
 import { CanvasRuntime } from './canvas';
@@ -16,7 +17,7 @@ import { Store } from './db';
 import type { ContributionInfo, Forge, PrStatus } from './forge';
 import * as folderProcesses from './folder-processes';
 import { PrWatcher } from './pr-watcher';
-import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, noContributions, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitHttpsServer, gitRepo, gitTemplate, identify, noForge, primedClones, removeDir, syncGitCalls, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 import { git, gitOrNull, gitRun, useGitLogin } from './git';
@@ -29,12 +30,8 @@ function fakeForge(head: () => string) {
   const status: PrStatus = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: '', author: 'amerlander', viewer: 'owner', checks: [{ name: 'test', state: 'success' }], comments: [] };
   const info: ContributionInfo = { title: 'Watcher polls gh in the background', author: 'amerlander', state: 'OPEN', head: '', canModify: true, headRepo: 'https://github.com/amerlander/app.git', headRef: 'bg-poll' };
   const forge: Forge = {
-    ...noContributions,
+    ...noForge,
     status: async () => ({ ...status, head: status.head || head() }),
-    body: async () => '',
-    setBody: async () => {},
-    close: async () => {},
-    open: async () => '',
     urlOf: async (_cwd, n) => `https://github.com/acme/app/pull/${n}`,
     contribution: async () => ({ ...info, head: head() }),
     comment: async (_cwd, _url, body) => {
@@ -159,6 +156,17 @@ async function handOver(demo = true) {
   const r = await runtime.last.call('ready_for_review', { summary: 'S', ...(demo ? { demo: artifact() } : {}), review: results });
   runtime.last.emit({ type: 'idle' });
   return r;
+}
+
+/** The worker's own change, waiting for the owner: after its handover they `decided`, it commits what it does itself and hands over again, with `draft` for the contributor; returns the branch's head. */
+async function ownChange(id: string, { decided = { 2: 'self' }, draft = 'I added the shortcut.', demo = artifact() }: { decided?: Record<number, ChangeRoute>; draft?: string; demo?: object } = {}) {
+  await handOver();
+  workers.message(id, '', [], false, undefined, undefined, decided);
+  runtime.last.emit({ type: 'idle' });
+  const head = commitOwn(id, 'shortcut.ts');
+  await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo, review: results, pr_draft: draft });
+  runtime.last.emit({ type: 'idle' });
+  return head;
 }
 
 const results = { checks: [{ name: 'bun test', passed: true }], mergeable: true };
@@ -362,12 +370,7 @@ describe('a review card', () => {
     async function approvedOverHttps(login?: (id: string) => void) {
       const id = await reviewCard(true, `${server!.url}/acme/app`);
       login?.(id);
-      await handOver();
-      workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-      runtime.last.emit({ type: 'idle' });
-      const head = commitOwn(id, 'shortcut.ts');
-      await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-      runtime.last.emit({ type: 'idle' });
+      const head = await ownChange(id);
       await workers.approve(id);
       return head;
     }
@@ -404,12 +407,7 @@ describe('a review card', () => {
 
   test('"Push and comment only" pushes and comments, and the card waits for "Merge" again', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    const head = commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    const head = await ownChange(id);
     await workers.pushContribution(id);
     expect(git(origin, 'rev-parse', 'contrib').trim()).toBe(head);
     expect(fake.said.comments).toEqual(['I added the shortcut.']);
@@ -427,12 +425,7 @@ describe('a review card', () => {
 
   test('the owner edits the held text: it goes out with the approval, and the worker hears it before a new pr_draft', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    const head = commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    const head = await ownChange(id);
     workers.editHeld(id, 'Thanks! I added a keyboard shortcut on top of your branch.');
     workers.editHeld(id, 'Thanks a lot! I added a keyboard shortcut on top of your branch.');
     expect(board.item(id)!.contribution!.held).toEqual({ body: 'Thanks a lot! I added a keyboard shortcut on top of your branch.', commits: 1, asks: [] });
@@ -471,12 +464,7 @@ describe('a review card', () => {
 
   test('the owner empties the held text: the commits go without a comment, and a handover keeps it empty', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    const head = commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    const head = await ownChange(id);
     workers.editHeld(id, '  ');
     expect(board.item(id)!.contribution!.held!.body).toBe('');
     expect(board.events(id).some((e) => e.text === board.t.worker.heldRemoved(5))).toBe(true);
@@ -494,24 +482,14 @@ describe('a review card', () => {
 
   test('a held text that asks the contributor for changes cannot be emptied', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 1: 'contributor', 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I pushed a shortcut. Please keep the file in its folder (#1).' });
-    runtime.last.emit({ type: 'idle' });
+    await ownChange(id, { decided: { 1: 'contributor', 2: 'self' }, draft: 'I pushed a shortcut. Please keep the file in its folder (#1).' });
     expect(() => workers.editHeld(id, '')).toThrow(expect.objectContaining({ code: 'emptyText' }));
     expect(board.item(id)!.contribution!.held!.body).toBe('I pushed a shortcut. Please keep the file in its folder (#1).');
   });
 
   test('an edit the worker hears mid-turn comes with its next tool step', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    await ownChange(id);
     workers.message(id, 'Look at the menu too.', [], false);
     workers.editHeld(id, 'Thanks! I added the shortcut.');
     expect(runtime.last.toolStep()).toContain('Thanks! I added the shortcut.');
@@ -624,12 +602,7 @@ describe('a review card', () => {
 
   test('a request decided while its own change waits for the owner goes into the same text', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    await ownChange(id);
     workers.message(id, '', [], false, undefined, undefined, { 1: 'contributor' });
     expect(runtime.last.inbox.at(-1)).toContain('Your own changes wait for the owner’s approval, and these go with them');
     expect(await runtime.last.call('request_changes', { body: 'Please keep the file in its folder.', findings: [1] })).toContain('Not sent');
@@ -849,12 +822,7 @@ describe('approving a review card where work lands on the local main', () => {
 
   test('"Push and comment only" with an answer picked for the demo report’s question pushes after the worker’s reply', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    const head = commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: { ...artifact(), question: { text: 'Also a menu entry?', options: ['Yes', 'No'] } }, review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    const head = await ownChange(id, { demo: { ...artifact(), question: { text: 'Also a menu entry?', options: ['Yes', 'No'] } } });
     expect(await workers.pushContribution(id, ['No'])).toEqual({ afterReply: true });
     expect(git(origin, 'rev-parse', 'contrib').trim()).toBe(prHead);
     expect(runtime.last.inbox.at(-1)).toContain('With it, they had Obeya push your changes to the pull request');
@@ -1110,12 +1078,7 @@ describe('approving a review card where work lands on the local main', () => {
 
   test('a push of the contributor’s after the handover: Obeya pushes, posts and merges nothing, and the worker puts its commits on top', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    await ownChange(id);
     push('later.ts');
     await expect(workers.approve(id)).rejects.toMatchObject({ code: 'prMoved' });
     expect(git(origin, 'rev-parse', 'contrib').trim()).toBe(prHead);
@@ -1153,12 +1116,7 @@ describe('approving a review card where work lands on the local main', () => {
 
   test('a push the contributor’s repository rejects is a push of theirs: nothing is posted or merged', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'Fixed 2.', demo: artifact(), review: results, pr_draft: 'I added the shortcut.' });
-    runtime.last.emit({ type: 'idle' });
+    await ownChange(id);
     // the forge has not seen the contributor's push yet when Obeya reads the PR
     const before = prHead;
     push('later.ts');
@@ -1171,12 +1129,7 @@ describe('approving a review card where work lands on the local main', () => {
 
   test('a text the forge refuses after the push stops there: nothing merged, the requests open again', async () => {
     const id = await reviewCard();
-    await handOver();
-    workers.message(id, '', [], false, undefined, undefined, { 1: 'contributor', 2: 'self' });
-    runtime.last.emit({ type: 'idle' });
-    const head = commitOwn(id, 'shortcut.ts');
-    await runtime.last.call('ready_for_review', { summary: 'S', demo: artifact(), review: results, pr_draft: 'I added a shortcut. Please keep the file in its folder.' });
-    runtime.last.emit({ type: 'idle' });
+    const head = await ownChange(id, { decided: { 1: 'contributor', 2: 'self' }, draft: 'I added a shortcut. Please keep the file in its folder.' });
     fake.said.refusePost = 'HTTP 502';
     await expect(workers.approve(id)).rejects.toMatchObject({ code: 'mergeRefused' });
     expect(git(origin, 'rev-parse', 'contrib').trim()).toBe(head);

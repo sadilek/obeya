@@ -8,7 +8,7 @@ import { git } from './git';
 import { fromJson } from './row';
 import { commit, heard, identify, removeDir } from './testing';
 import { PLANNED_AGAIN } from './workers';
-import { board, defaultAdapter, eachTest, main, handedOver, manual, origin, rebuild, runtime, spaces, workers } from './workers-fixture';
+import { board, defaultAdapter, eachTest, main, handedOver, manual, origin, rebuild, runtime, spaces, started, workers } from './workers-fixture';
 
 const unread = (id: string) => board.events(id).filter((e) => e.unread);
 
@@ -17,8 +17,7 @@ describe('a card in its pull request restored after another card took its clone'
 
   /** A card in its pull request with a commit, deleted, its clone taken by another card, and restored. */
   async function restoredWithoutClone() {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     const s = runtime.last;
     s.emit({ type: 'session', id: 'sess-1' });
     const clone = board.row(c.id).workspace!;

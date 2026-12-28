@@ -221,33 +221,24 @@ test('light or dark: as the system until chosen, beside the other settings, and 
   expect(themeView(home).chosen).toBeNull();
 });
 
-test('the usage limits in the bar: shown until turned off, which alone stands in the file', () => {
-  const home = scratchHome();
-  expect(switchView(home, 'usageMeter').on).toBe(true);
-  saveLanguage(home, { language: 'en' });
-  expect(saveSwitch(home, 'usageMeter', { on: false }).on).toBe(false);
-  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en', usageMeter: false });
-  expect(saveSwitch(home, 'usageMeter', { on: true }).on).toBe(true);
-  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en' });
-  for (const bad of [{ on: 'no' }, {}, null]) expect(() => saveSwitch(home, 'usageMeter', bad)).toThrow();
-  // anything else in the file shows them
-  writeFileSync(join(home, SETTINGS_FILE), JSON.stringify({ usageMeter: 'off' }));
-  expect(switchView(home, 'usageMeter').on).toBe(true);
-});
-
-test('costs: not shown until turned on, which alone stands in the file', () => {
-  const home = scratchHome();
-  expect(switchView(home, 'costs').on).toBe(false);
-  saveLanguage(home, { language: 'en' });
-  expect(saveSwitch(home, 'costs', { on: true }).on).toBe(true);
-  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en', costs: true });
-  expect(saveSwitch(home, 'costs', { on: false }).on).toBe(false);
-  expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en' });
-  for (const bad of [{ on: 'yes' }, {}, null]) expect(() => saveSwitch(home, 'costs', bad)).toThrow();
-  // anything else in the file shows none
-  writeFileSync(join(home, SETTINGS_FILE), JSON.stringify({ costs: 'on' }));
-  expect(switchView(home, 'costs').on).toBe(false);
-});
+for (const [what, key, byDefault] of [
+  ['the usage limits in the bar: shown until turned off', 'usageMeter', true],
+  ['costs: not shown until turned on', 'costs', false],
+] as const) {
+  test(`${what}, which alone stands in the file`, () => {
+    const home = scratchHome();
+    expect(switchView(home, key).on).toBe(byDefault);
+    saveLanguage(home, { language: 'en' });
+    expect(saveSwitch(home, key, { on: !byDefault }).on).toBe(!byDefault);
+    expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en', [key]: !byDefault });
+    expect(saveSwitch(home, key, { on: byDefault }).on).toBe(byDefault);
+    expect(JSON.parse(readFileSync(join(home, SETTINGS_FILE), 'utf8'))).toEqual({ language: 'en' });
+    for (const bad of [{ on: 'yes' }, {}, null]) expect(() => saveSwitch(home, key, bad)).toThrow();
+    // anything else in the file leaves it as it is by default
+    writeFileSync(join(home, SETTINGS_FILE), JSON.stringify({ [key]: byDefault ? 'off' : 'on' }));
+    expect(switchView(home, key).on).toBe(byDefault);
+  });
+}
 
 test('agents on OpenCode run without a sandbox only on the machines the owner allows it for, each taken back on its own, beside the other settings', () => {
   const home = scratchHome();

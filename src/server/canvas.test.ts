@@ -2034,13 +2034,20 @@ describe('plan docs that are not projects, and projects whose work is done', () 
   });
 });
 
+/** A card on canvas `c` whose worker, in `session`, is in the middle of its turn. */
+async function midTurn(c: CanvasRuntime, title: string, session: string, repo?: string) {
+  const card = c.board.create({ title, x: 0, y: 0, repo });
+  await c.repoOf(card.id).workers.start(card.id);
+  const worker = runtime.sessions.at(-1)!;
+  worker.emit({ type: 'session', id: session });
+  worker.emit({ type: 'text', text: 'Arbeite.' });
+  return card;
+}
+
 test("pausing a canvas's agents pauses each at work, holds the cards let start meanwhile, and resuming lets all go on", async () => {
   const c = await start({ name: 'Pause', repos: [{ path: repo('solo', 'Solo'), clones: 2 }] }, { store: new Store(':memory:'), home: dir, runtime, forge: noForge });
-  const a = c.board.create({ title: 'A', x: 0, y: 0 });
-  await c.repos[0]!.workers.start(a.id);
+  const a = await midTurn(c, 'A', 's-a');
   const worker = runtime.sessions.at(-1)!;
-  worker.emit({ type: 'session', id: 's-a' });
-  worker.emit({ type: 'text', text: 'Arbeite.' });
   await heard();
   expect(c.board.canvas.agents).toEqual({ running: 1, paused: 0 });
   c.pauseAgents();
@@ -2077,11 +2084,7 @@ test("a canvas's pause ends once none of its agents is paused any more, and last
   const store = new Store(':memory:');
   const config = { name: 'Pause', repos: [{ path: repo('solo', 'Solo'), clones: 2 }] };
   let c = await start(config, { store, home: dir, runtime, forge: noForge });
-  const a = c.board.create({ title: 'A', x: 0, y: 0 });
-  await c.repos[0]!.workers.start(a.id);
-  const worker = runtime.sessions.at(-1)!;
-  worker.emit({ type: 'session', id: 's-a' });
-  worker.emit({ type: 'text', text: 'Arbeite.' });
+  const a = await midTurn(c, 'A', 's-a');
   // Obeya stops while the agent is about to pause: it is paused when Obeya runs again
   c.pauseAgents();
   await stop(c);
@@ -2095,16 +2098,8 @@ test("a canvas's pause ends once none of its agents is paused any more, and last
 
 test("a card the owner snoozed counts as no paused agent: resuming the canvas leaves it asleep, and it does not hold the queue", async () => {
   const c = await start({ name: 'Pause', repos: [{ path: repo('solo', 'Solo'), clones: 2 }] }, { store: new Store(':memory:'), home: dir, runtime, forge: noForge });
-  const atWork = async (title: string, session: string) => {
-    const card = c.board.create({ title, x: 0, y: 0 });
-    await c.repos[0]!.workers.start(card.id);
-    const worker = runtime.sessions.at(-1)!;
-    worker.emit({ type: 'session', id: session });
-    worker.emit({ type: 'text', text: 'Arbeite.' });
-    return card;
-  };
-  const later = await atWork('Later', 's-later');
-  const now = await atWork('Now', 's-now');
+  const later = await midTurn(c, 'Later', 's-later');
+  const now = await midTurn(c, 'Now', 's-now');
   // "Later …": its worker stops until then, holding what comes for it as a paused one does
   c.act(later.id, { action: 'snooze', until: new Date(Date.now() + 3_600_000).toISOString() });
   await heard();
@@ -2129,16 +2124,8 @@ test("a canvas's pause lasts while one of its paused agents cannot go on, its re
   ];
   const c = await start({ name: 'Pause', repos: both }, { store: new Store(':memory:'), home: dir, runtime, forge: noForge });
   const [front, back] = c.repos.map((r) => r.ref.id);
-  const atWork = async (repo: string, session: string) => {
-    const card = c.board.create({ title: repo, x: 0, y: 0, repo });
-    await c.repoOf(card.id).workers.start(card.id);
-    const worker = runtime.sessions.at(-1)!;
-    worker.emit({ type: 'session', id: session });
-    worker.emit({ type: 'text', text: 'Arbeite.' });
-    return card;
-  };
-  await atWork(front!, 's-front');
-  const gone = await atWork(back!, 's-back');
+  await midTurn(c, front!, 's-front', front);
+  const gone = await midTurn(c, back!, 's-back', back);
   c.pauseAgents();
   // both end their turn at a safe point
   for (const s of runtime.sessions.filter((s) => s.spec.resume === undefined && s.spec.role === 'worker').slice(-2)) s.emit({ type: 'idle' });

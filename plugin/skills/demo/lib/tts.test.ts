@@ -473,15 +473,20 @@ describe('qwen3.py --serve', () => {
   /** Where Python looks for modules: the fakes of a test, then numpy. */
   const modules = (...fakes: string[]) => ({ PYTHONPATH: [...fakes, numpy].join(delimiter) });
 
-  test('loads once, answers line by line, keeps library output off the protocol, and survives a bad request', async () => {
-    // A fake mlx-audio that prints on stdout from Python and from C level, as the real one does.
+  /** A fake mlx-audio with the model of `utils` (its `utils.py`), and the reference voice qwen3.py is given. */
+  const fakeMlx = (utils: string) => {
     const pkg = join(dir, 'fake', 'mlx_audio', 'tts');
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(dir, 'fake', 'mlx_audio', '__init__.py'), '');
     writeFileSync(join(pkg, '__init__.py'), '');
-    writeFileSync(
-      join(pkg, 'utils.py'),
-      String.raw`
+    writeFileSync(join(pkg, 'utils.py'), utils);
+    writeFileSync(join(dir, 'ref.wav'), '');
+    writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
+  };
+
+  test('loads once, answers line by line, keeps library output off the protocol, and survives a bad request', async () => {
+    // A fake mlx-audio that prints on stdout from Python and from C level, as the real one does.
+    fakeMlx(String.raw`
 import os, numpy
 class Segment:
     def __init__(self, n): self.audio = numpy.zeros(n, dtype=numpy.float32)
@@ -496,10 +501,7 @@ def load_model(repo):
     print("loading", repo)
     open(os.environ["FAKE_LOG"], "a").write("load\n")
     return Model()
-`,
-    );
-    writeFileSync(join(dir, 'ref.wav'), '');
-    writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
+`);
     const requests = [
       { text: 'Erster Satz. Zweiter Satz.', out: join(dir, 'a.wav'), id: 1 },
       { text: '   ', out: join(dir, 'b.wav'), id: 2 },
@@ -528,13 +530,7 @@ def load_model(repo):
   });
   test('makes a sentence again that ran on to its last frame, and fails the clip when it keeps doing so', () => {
     // A fake mlx-audio that, for its first FAKE_RUNON calls, never ends the sentence: it fills every frame it may.
-    const pkg = join(dir, 'fake', 'mlx_audio', 'tts');
-    mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(dir, 'fake', 'mlx_audio', '__init__.py'), '');
-    writeFileSync(join(pkg, '__init__.py'), '');
-    writeFileSync(
-      join(pkg, 'utils.py'),
-      String.raw`
+    fakeMlx(String.raw`
 import os, numpy
 class Segment:
     def __init__(self, n): self.audio = numpy.zeros(n, dtype=numpy.float32)
@@ -547,10 +543,7 @@ class Model:
         yield Segment(kwargs["max_tokens"] * 1920 if Model.calls <= int(os.environ["FAKE_RUNON"]) else 2400)
 def load_model(repo):
     return Model()
-`,
-    );
-    writeFileSync(join(dir, 'ref.wav'), '');
-    writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
+`);
     const serve = (runOn: number) =>
       run(
         [python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'en', '--reference', join(dir, 'ref.wav'), '--serve'],
@@ -574,13 +567,7 @@ def load_model(repo):
   test('hears each sentence back and makes one it stumbled over again; the take that differs least is kept', () => {
     // A fake mlx-audio that runs on for its first FAKE_RUNON calls, and a fake Parakeet that hears
     // what FAKE_HEARD lists, one transcript per take: the transcripts are Parakeet's of real takes.
-    const pkg = join(dir, 'fake', 'mlx_audio', 'tts');
-    mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(dir, 'fake', 'mlx_audio', '__init__.py'), '');
-    writeFileSync(join(pkg, '__init__.py'), '');
-    writeFileSync(
-      join(pkg, 'utils.py'),
-      String.raw`
+    fakeMlx(String.raw`
 import os, numpy
 class Segment:
     def __init__(self, n): self.audio = numpy.zeros(n, dtype=numpy.float32)
@@ -593,8 +580,7 @@ class Model:
         yield Segment(kwargs["max_tokens"] * 1920 if Model.calls <= int(os.environ.get("FAKE_RUNON", "0")) else 2400)
 def load_model(repo):
     return Model()
-`,
-    );
+`);
     writeFileSync(join(dir, 'fake', 'onnxruntime.py'), 'class SessionOptions:\n    intra_op_num_threads = 0\n');
     writeFileSync(
       join(dir, 'fake', 'onnx_asr.py'),
@@ -632,8 +618,6 @@ def load_model(name, path, quantization, sess_options, providers):
     const snapshot = join(dir, 'hub', `models--${repo.replace('/', '--')}`, 'snapshots', revision);
     mkdirSync(snapshot, { recursive: true });
     for (const file of files) writeFileSync(join(snapshot, file.path), '');
-    writeFileSync(join(dir, 'ref.wav'), '');
-    writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
     const script = 'Before the fix, the error showed in the Last failed box with a Reauthenticate button.';
     const serve = (heard: (string | null)[], env: Record<string, string> = {}, fake = join(dir, 'fake')) => {
       rmSync(join(dir, 'log'), { force: true });
@@ -729,13 +713,7 @@ print(json.dumps([[qwen3.differing(s, h, l), qwen3.misheard(s, h, l)] for l, s, 
   });
 
   test('ends quietly when whoever asked is gone before the clip is done', async () => {
-    const pkg = join(dir, 'fake', 'mlx_audio', 'tts');
-    mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(dir, 'fake', 'mlx_audio', '__init__.py'), '');
-    writeFileSync(join(pkg, '__init__.py'), '');
-    writeFileSync(
-      join(pkg, 'utils.py'),
-      String.raw`
+    fakeMlx(String.raw`
 import os, time, numpy
 class Segment:
     def __init__(self, n): self.audio = numpy.zeros(n, dtype=numpy.float32)
@@ -747,10 +725,7 @@ class Model:
         yield Segment(2400)
 def load_model(repo):
     return Model()
-`,
-    );
-    writeFileSync(join(dir, 'ref.wav'), '');
-    writeFileSync(join(dir, 'ref.txt'), 'Das ist meine Stimme.');
+`);
     const p = Bun.spawn([python, join(LIB, 'qwen3.py'), '--model', 'm', '--language', 'de', '--reference', join(dir, 'ref.wav'), '--serve'], {
       stdin: 'pipe',
       stdout: 'pipe',

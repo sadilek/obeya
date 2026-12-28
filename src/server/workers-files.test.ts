@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pagePolicy } from '../core/frame';
 import { serveCardFile } from './serve-files';
 import { artifact, commit, until } from './testing';
-import { board, eachTest, main, manual, runtime, spaces, workers } from './workers-fixture';
+import { board, eachTest, main, runtime, spaces, started, workers } from './workers-fixture';
 
 eachTest();
 
@@ -13,8 +13,7 @@ async function reportCard() {
   mkdirSync(join(main, 'docs'), { recursive: true });
   writeFileSync(join(main, 'docs', 'chart.png'), 'png');
   commit(main, 'notes.md', 'private\n', 'chart');
-  const c = manual();
-  await workers.start(c.id);
+  const c = await started();
   const ws = board.row(c.id).workspace!;
   writeFileSync(join(ws, 'docs', 'report.md'), '# Report\n\n![Chart](chart.png)\n');
   commit(ws, 'README.md', 'hello again\n', 'report');
@@ -114,8 +113,7 @@ describe('the files a card names as its result', () => {
 
 describe('a change to documents alone', () => {
   test('hands over without a demo and shows its change beside the conversation; code anywhere on the branch needs one', async () => {
-    const c = manual();
-    await workers.start(c.id);
+    const c = await started();
     expect(runtime.last.inbox[0]).toContain('A change to documents alone (Markdown, reStructuredText, AsciiDoc, nothing else on the branch) needs no demo');
     const ws = board.row(c.id).workspace!;
     commit(ws, 'CLAUDE.md', '# Rules\n\nKeep it short.\n', 'rules');

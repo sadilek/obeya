@@ -7,7 +7,7 @@ import type { DemoSettingsView, LanguageView } from '../core/types';
 import { blocksSaving, type CanvasConfig, type ConfigView, type RepoConfig, repoShape } from '../core/config';
 import { Board } from './board';
 import { CanvasRuntime, type StartFailure } from './canvas';
-import { Config, readConfigFile } from './config';
+import { Config, type ConfigOptions, readConfigFile } from './config';
 import { DemoSettingsDialog } from './demo-settings';
 import { Store } from './db';
 import { serve } from './server';
@@ -28,7 +28,7 @@ function repo(name: string) {
   return gitRepo(join(dir, name));
 }
 
-const config = (source: 'file' | 'args', started: CanvasConfig[], running: string[] = []) =>
+const config = (source: 'file' | 'args', started: CanvasConfig[], running: string[] = [], more: Partial<ConfigOptions> = {}) =>
   new Config({
     file,
     source,
@@ -39,7 +39,16 @@ const config = (source: 'file' | 'args', started: CanvasConfig[], running: strin
     restart: () => void restarts++,
     apply: (_, ids) => void taken.push(ids),
     onSettings: () => void applied++,
+    ...more,
   });
+/** Gives `web` a remote `origin`, a bare clone of it as it is; its path. */
+const addOrigin = () => {
+  const origin = join(dir, 'origin.git');
+  gitClone(web, origin, { bare: true });
+  git(web, 'remote', 'add', 'origin', origin);
+  git(web, 'fetch', '--quiet', 'origin');
+  return origin;
+};
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'obeya-config-'));
@@ -361,7 +370,7 @@ describe("Obeya's configuration", () => {
       { canvas: 'api', repo: 'web', detail: 'no clone', before: true },
       { canvas: 'gone', detail: 'no longer configured' },
     ];
-    const c = new Config({ file, source: 'file', started: saved, store, running: () => ['api'], server: { port: 4417, home: dir, permissionMode: 'auto' }, apply: (_, ids) => void taken.push(ids), failures: () => failures });
+    const c = config('file', saved, ['api'], { failures: () => failures });
     const { problems } = await c.checkSaved();
     expect(problems).toEqual([
       { code: 'canvasDown', canvas: 0, detail: 'git broke' },
@@ -521,23 +530,11 @@ describe("Obeya's configuration", () => {
 
   test(`"Take over into the repository for everyone" where work goes out as pull requests: one is opened, this machine keeps its values until it is merged`, async () => {
     mkdirSync(join(dir, 'home'));
-    const origin = join(dir, 'origin.git');
-    gitClone(web, origin, { bare: true });
-    git(web, 'remote', 'add', 'origin', origin);
-    git(web, 'fetch', '--quiet', 'origin');
+    const origin = addOrigin();
     const settings = { land: 'pr' as const, checks: ['bun test'] };
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web, settings }] }]));
     const opened: { base: string; head: string; title: string }[] = [];
-    const c = new Config({
-      file,
-      source: 'file',
-      started: [{ repos: [{ path: web, settings }] }],
-      store,
-      running: () => [],
-      server: { port: 4417, home: dir, permissionMode: 'auto' },
-      forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/7') },
-      onSettings: () => void applied++,
-    });
+    const c = config('file', [{ repos: [{ path: web, settings }] }], [], { forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/7') } });
     const before = git(web, 'rev-parse', 'main').trim();
     expect((await c.shareSettings({ path: web }))).toEqual({ pr: 'https://github.com/acme/web/pull/7' });
     expect(opened).toEqual([expect.objectContaining({ base: 'main', head: expect.stringMatching(/^obeya-settings-\d{8}-\d{6}$/), title: 'Obeya settings for everyone: land, checks' })]);
@@ -553,14 +550,11 @@ describe("Obeya's configuration", () => {
   test(`"Take over into the repository for everyone" of what origin's main holds already: no pull request; this machine's values go only where the main branch Obeya reads has them too`, async () => {
     mkdirSync(join(dir, 'home'));
     commit(web, '.obeya/settings.json', JSON.stringify({ land: 'pr', checks: ['bun test'] }), 'settings');
-    const origin = join(dir, 'origin.git');
-    gitClone(web, origin, { bare: true });
-    git(web, 'remote', 'add', 'origin', origin);
-    git(web, 'fetch', '--quiet', 'origin');
+    addOrigin();
     const opened: unknown[] = [];
     const settings = { checks: ['bun test'] };
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web, settings }] }]));
-    const c = new Config({ file, source: 'file', started: [], store, running: () => [], server: { port: 4417, home: dir, permissionMode: 'auto' }, forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/7') } });
+    const c = config('file', [], [], { forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/7') } });
     // the local main is ahead of origin's with other checks: they are what Obeya reads, so this machine's stay
     writeFileSync(join(web, '.obeya/settings.json'), JSON.stringify({ land: 'pr', checks: ['bun test --local'] }));
     git(web, 'commit', '--quiet', '-am', 'local checks');
@@ -575,10 +569,7 @@ describe("Obeya's configuration", () => {
 
   test(`"Take over into the repository for everyone" straight onto origin's main, where work may go there beside pull requests`, async () => {
     mkdirSync(join(dir, 'home'));
-    const origin = join(dir, 'origin.git');
-    gitClone(web, origin, { bare: true });
-    git(web, 'remote', 'add', 'origin', origin);
-    git(web, 'fetch', '--quiet', 'origin');
+    const origin = addOrigin();
     const without = { land: 'pr' as const, checks: ['bun test'] };
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web, settings: without }] }]));
     const c = config('file', [{ repos: [{ path: web, settings: without }] }]);
@@ -626,23 +617,11 @@ describe("Obeya's configuration", () => {
 
   test('a setting the work retrospective proposed, taken for everyone where work goes out as pull requests: one is opened, and the value applies here meanwhile', async () => {
     mkdirSync(join(dir, 'home'));
-    const origin = join(dir, 'origin.git');
-    gitClone(web, origin, { bare: true });
-    git(web, 'remote', 'add', 'origin', origin);
-    git(web, 'fetch', '--quiet', 'origin');
+    const origin = addOrigin();
     const settings = { land: 'pr' as const };
     writeFileSync(file, JSON.stringify([{ repos: [{ path: web, settings }] }]));
     const opened: { title: string; head: string }[] = [];
-    const c = new Config({
-      file,
-      source: 'file',
-      started: [],
-      store,
-      running: () => [],
-      server: { port: 4417, home: dir, permissionMode: 'auto' },
-      forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/8') },
-      apply: () => {},
-    });
+    const c = config('file', [], [], { forge: { ...noForge, open: async (_cwd, pr) => (opened.push(pr), 'https://github.com/acme/web/pull/8') } });
     expect((await c.takeSetting(web, 'setup', 'bun install', 'repository'))).toEqual({ pr: 'https://github.com/acme/web/pull/8' });
     expect(opened).toMatchObject([{ title: 'Obeya settings for everyone: setup' }]);
     expect(JSON.parse(git(origin, 'show', `${opened[0]!.head}:.obeya/settings.json`))).toEqual({ setup: 'bun install' });

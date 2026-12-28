@@ -122,35 +122,37 @@ describe('what git can tell of commits', () => {
   });
 });
 
+/** A repository with `files`, a board on it and its workspaces: one clone, or worktrees. */
+async function withSpaces(mode: 'clones' | 'worktrees', options: Partial<ConstructorParameters<typeof Workspaces>[2]> = {}, files?: Record<string, string>) {
+  const repo = gitRepo(join(dir, 'repo'), files);
+  const store = new Store(':memory:');
+  const board = testBoard({ store, path: repo });
+  const spaces = new Workspaces(store, 'c', { mode, repoPath: repo, dir: join(dir, 'ws'), ...options });
+  const [clone] = mode === 'clones' ? await spaces.ensureClones(repo, 1) : [];
+  return { repo, board, spaces, clone: clone!, card: (title: string) => board.create({ title, x: 0, y: 0 }).id };
+}
+
 describe('a leased clone', () => {
   test('git fails to make ready is given back, and not taken again at once', async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws') });
-    const [clone] = await spaces.ensureClones(repo, 1);
+    const { board, spaces, clone } = await withSpaces('clones');
     // its origin is gone: the fetch fails
-    git(clone!, 'remote', 'set-url', 'origin', join(dir, 'gone'));
+    git(clone, 'remote', 'set-url', 'origin', join(dir, 'gone'));
     const [a, b] = [board.create({ title: 'A', x: 0, y: 0 }).id, board.create({ title: 'B', x: 0, y: 0 }).id];
     const lease = spaces.lease(a, 'obeya/a');
     // taken at once, while git fetches
-    expect(spaces.leasedBy(a)).toBe(clone!);
+    expect(spaces.leasedBy(a)).toBe(clone);
     expect(spaces.leasable()).toBe(false);
     expect(await rejection(lease.ready!)).toMatchObject({ message: expect.stringContaining('fetch') });
     expect(spaces.leasedBy(a)).toBeNull();
     expect(spaces.leasable()).toBe(false);
     expect(() => spaces.lease(b, 'obeya/b')).toThrow(expect.objectContaining({ code: 'noWorkspace' }));
     // the pool says why the free clone goes to no card
-    expect(spaces.pool([])[0]!.blocked).toEqual([{ path: clone!, why: 'failed', error: expect.stringContaining('fetch'), made: true }]);
+    expect(spaces.pool([])[0]!.blocked).toEqual([{ path: clone, why: 'failed', error: expect.stringContaining('fetch'), made: true }]);
   });
 
   test('is looked at while free without git writing its index, which a card taking it meanwhile needs to write', async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    testBoard({ store, path: repo });
     let looked = 0;
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws'), changed: () => looked++ });
-    const [clone] = (await spaces.ensureClones(repo, 1)) as [string];
+    const { spaces, clone } = await withSpaces('clones', { changed: () => looked++ });
     // a file touched since git last looked: `git status` would note that in the index, under git's index lock
     const index = join(clone, '.git', 'index');
     const before = readFileSync(index);
@@ -174,11 +176,7 @@ function touch(repo: string, ...files: string[]) {
 
 describe("a card's workspace looked at while its agent works there", () => {
   test('is read without git writing its index, and a file whose timestamps alone changed is no change', async () => {
-    const repo = gitRepo(join(dir, 'repo'), { 'README.md': 'hello\n', 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' });
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws') });
-    await spaces.ensureClones(repo, 1);
+    const { board, spaces } = await withSpaces('clones', {}, { 'README.md': 'hello\n', 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' });
     const card = board.create({ title: 'A', x: 0, y: 0 }).id;
     const { path: ws, ready } = spaces.lease(card, 'obeya/a');
     await ready;
@@ -204,11 +202,7 @@ describe("a card's workspace looked at while its agent works there", () => {
 
 describe('a clone made ready for a card', () => {
   test('starts from main as its origin has it now, fetching only where the origin has branches or tags it lacks', async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws') });
-    const [clone] = (await spaces.ensureClones(repo, 1)) as [string];
+    const { repo, board, spaces, clone } = await withSpaces('clones');
     const fetchHead = join(clone, '.git', 'FETCH_HEAD');
     let card: string | undefined;
     const start = async (title: string) => {
@@ -235,11 +229,7 @@ describe('a clone made ready for a card', () => {
   }, 30_000);
 
   test('a fetch rule that also writes branches of its own, and pruning, count as git has them', async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: repo, dir: join(dir, 'ws') });
-    const [clone] = (await spaces.ensureClones(repo, 1)) as [string];
+    const { repo, board, spaces, clone } = await withSpaces('clones');
     // a branch deleted in the origin goes from the clone where its fetch prunes
     git(repo, 'branch', 'old');
     const a = board.create({ title: 'a', x: 0, y: 0 }).id;
@@ -472,17 +462,8 @@ describe('free clones', () => {
 });
 
 describe('a workspace git frees', () => {
-  const setup = async (mode: 'clones' | 'worktrees') => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode, repoPath: repo, dir: join(dir, 'ws') });
-    if (mode === 'clones') await spaces.ensureClones(repo, 1);
-    return { repo, spaces, card: (title: string) => board.create({ title, x: 0, y: 0 }).id };
-  };
-
   test('a discarded clone is no other card’s until git has cleaned it; freeing it meanwhile waits for git', async () => {
-    const { spaces, card } = await setup('clones');
+    const { spaces, card } = await withSpaces('clones');
     const a = card('A');
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -499,7 +480,7 @@ describe('a workspace git frees', () => {
   });
 
   test("a card's worktree made again while git removes the one it had is added once git is done", async () => {
-    const { repo, spaces, card } = await setup('worktrees');
+    const { repo, spaces, card } = await withSpaces('worktrees');
     const a = card('A');
     const first = spaces.lease(a, 'obeya/a');
     await first.ready;
@@ -514,11 +495,8 @@ describe('a workspace git frees', () => {
   });
 
   test("a landed card's worktree goes with what still runs from it, which its stop command did not know of", async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
     const log = join(dir, 'stopped.log');
-    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws'), stop: `echo stopped>> ${log}` });
+    const { board, spaces } = await withSpaces('worktrees', { stop: `echo stopped>> ${log}` });
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -534,10 +512,7 @@ describe('a workspace git frees', () => {
   }, 30_000);
 
   test("a landed card's worktree goes whole, also with paths longer than Windows allows by default", async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
+    const { repo, board, spaces } = await withSpaces('worktrees');
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -551,10 +526,7 @@ describe('a workspace git frees', () => {
   }, 30_000);
 
   test("a worktree git has taken off its list but failed to remove goes without git", async () => {
-    const repo = gitRepo(join(dir, 'repo'));
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
+    const { repo, board, spaces } = await withSpaces('worktrees');
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -567,12 +539,9 @@ describe('a workspace git frees', () => {
   }, 30_000);
 
   test.each([false, true])('a worktree git refuses to remove (locked) stays, and the removal fails (relative paths: %p)', async (relative) => {
-    const repo = gitRepo(join(dir, 'repo'));
+    const { repo, board, spaces } = await withSpaces('worktrees');
     // git writes a relative pointer from the folder as it really is (the temporary directory lies behind a link on macOS)
     if (relative) git(repo, 'config', 'worktree.useRelativePaths', 'true');
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: repo });
-    const spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws') });
     const a = board.create({ title: 'A', x: 0, y: 0 }).id;
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -620,7 +589,7 @@ describe('a workspace git frees', () => {
   });
 
   test('a worktree given back and taken again by its card while git removes it (the card deleted and brought back) is made again once git is done', async () => {
-    const { spaces, card } = await setup('worktrees');
+    const { spaces, card } = await withSpaces('worktrees');
     const a = card('A');
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -634,7 +603,7 @@ describe('a workspace git frees', () => {
   });
 
   test('a workspace handed over is not, where the card it comes from gave it up while git renamed the branch', async () => {
-    const { repo, spaces, card } = await setup('worktrees');
+    const { repo, spaces, card } = await withSpaces('worktrees');
     const [a, b] = [card('A'), card('B')];
     const { path, ready } = spaces.lease(a, 'obeya/a');
     await ready;
@@ -842,14 +811,19 @@ describe('pushing main', () => {
 
 describe('the base of the first pull request', () => {
   ownGlobalGitConfig();
-
-  test('goes to an origin that has no main branch yet, and nowhere where it has one', async () => {
+  /** A checkout of an origin that has no branch yet, with its `first` commit. */
+  const ofEmptyOrigin = () => {
     const origin = join(dir, 'origin.git');
     git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
     git(dir, 'clone', '--quiet', origin, 'checkout');
     const checkout = join(dir, 'checkout');
     identify(checkout);
-    edit(checkout, 'README.md', 'hello\n');
+    const first = edit(checkout, 'README.md', 'hello\n');
+    return { origin, checkout, first };
+  };
+
+  test('goes to an origin that has no main branch yet, and nowhere where it has one', async () => {
+    const { origin, checkout } = ofEmptyOrigin();
     const spaces = new Workspaces(new Store(':memory:'), 'c', { mode: 'worktrees', repoPath: checkout, dir: join(dir, 'ws') });
     expect(await spaces.baseOnOrigin()).toEqual({ pushed: 'main' });
     expect(git(origin, 'rev-parse', 'main')).toBe(git(checkout, 'rev-parse', 'main'));
@@ -860,12 +834,7 @@ describe('the base of the first pull request', () => {
   });
 
   test("a clone of the empty remote starts from the checkout's first commit until origin has it", async () => {
-    const origin = join(dir, 'origin.git');
-    git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
-    git(dir, 'clone', '--quiet', origin, 'checkout');
-    const checkout = join(dir, 'checkout');
-    identify(checkout);
-    const first = edit(checkout, 'README.md', 'hello\n');
+    const { origin, checkout, first } = ofEmptyOrigin();
     const store = new Store(':memory:');
     const board = testBoard({ store, path: checkout });
     const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: checkout, dir: join(dir, 'ws') });
@@ -878,13 +847,8 @@ describe('the base of the first pull request', () => {
   });
 
   test('says why where origin refuses it, and does nothing without an origin', async () => {
-    const origin = join(dir, 'origin.git');
-    git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', origin);
+    const { origin, checkout } = ofEmptyOrigin();
     writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\necho "no pushes here" >&2\nexit 1\n', { mode: 0o755 });
-    git(dir, 'clone', '--quiet', origin, 'checkout');
-    const checkout = join(dir, 'checkout');
-    identify(checkout);
-    edit(checkout, 'README.md', 'hello\n');
     const spaces = new Workspaces(new Store(':memory:'), 'c', { mode: 'worktrees', repoPath: checkout, dir: join(dir, 'ws') });
     expect(await spaces.baseOnOrigin()).toEqual({ branch: 'main', problem: expect.stringContaining('no pushes here') });
     const alone = gitRepo(join(dir, 'alone'));

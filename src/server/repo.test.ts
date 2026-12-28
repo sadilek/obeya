@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generic } from '../adapters/generic';
 import { ghAccounts, ghHosts, oldLinuxBun, onGitHub, outsidePlanDir, readPlanDocs, parseRemote, remoteHost, repoInfo, sameRemote, watchPlanDocs } from './repo';
-import { gitRepo, removeDir } from './testing';
+import { gitRepo, removeDir, until } from './testing';
 import { git } from './git';
 
 const DOC = '# P\n\n## Workstreams\n\n- [ ] **W1:** One.\n';
@@ -72,8 +72,7 @@ describe('a plan folder outside the repository', () => {
       try {
         mkdirSync(plans, { recursive: true });
         writeFileSync(join(plans, 'mine.md'), DOC);
-        for (let t = 0; !calls && t < 100; t++) await new Promise((r) => setTimeout(r, 20));
-        expect(calls).toBeGreaterThan(0);
+        await until(() => calls);
       } finally {
         stop();
       }
@@ -256,8 +255,7 @@ describe('watchPlanDocs', () => {
     cleanup.push(stop, () => rmSync(parent, { recursive: true, force: true }));
     mkdirSync(join(repo, 'docs/plan'), { recursive: true });
     writeFileSync(join(repo, 'docs/plan/a.md'), DOC);
-    for (const end = Date.now() + 10_000; !calls && Date.now() < end; ) await Bun.sleep(50);
-    expect(calls).toBeGreaterThan(0);
+    await until(() => calls, 10_000);
   });
 
   test('the repository going while it is watched stops nothing, and its coming back is seen', async () => {
@@ -270,13 +268,11 @@ describe('watchPlanDocs', () => {
     cleanup.push(stop, () => rmSync(parent, { recursive: true, force: true }));
     await live();
     rmSync(repo, { recursive: true });
-    for (const end = Date.now() + 10_000; !calls && Date.now() < end; ) await Bun.sleep(50);
-    expect(calls).toBeGreaterThan(0);
+    await until(() => calls, 10_000);
     const gone = calls;
     mkdirSync(join(repo, 'docs/plan'), { recursive: true });
     writeFileSync(join(repo, 'docs/plan/a.md'), DOC);
-    for (const end = Date.now() + 10_000; calls === gone && Date.now() < end; ) await Bun.sleep(50);
-    expect(calls).toBeGreaterThan(gone);
+    await until(() => calls > gone, 10_000);
   }, budget);
 });
 

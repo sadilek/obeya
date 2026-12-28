@@ -16,7 +16,7 @@ import type { Forge, PrStatus } from './forge';
 import { git } from './git';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitRepo, gitTemplate, identify, noContributions, removeDir, stateOn, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitRepo, gitTemplate, identify, noForge, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -68,11 +68,8 @@ beforeEach(() => {
   status = { state: 'OPEN', mergeable: 'MERGEABLE', mergeState: 'CLEAN', head: '', author: 'owner', checks: [], comments: [] };
   merges = [];
   const forge: Forge = {
-    ...noContributions,
-    open: async () => '',
+    ...noForge,
     status: async () => status,
-    body: async () => '',
-    setBody: async () => {},
     merge: async (_cwd, _url, head) => void merges.push(head),
   };
   watcher = new PrWatcher(board, workers, forge, () => main, () => settings);

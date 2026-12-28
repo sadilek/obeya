@@ -8,7 +8,7 @@ import { Config, readConfigFile } from './config';
 import { configSummary } from './config-changes';
 import { Store } from './db';
 import { git } from './git';
-import { gitRepo, removeDir } from './testing';
+import { commit, gitRepo, removeDir } from './testing';
 
 let dir: string;
 let web: string;
@@ -113,10 +113,7 @@ describe('what git read of a repository stands until it changes', () => {
   test('a commit, a remote and another branch checked out are seen; what a caller does with its own is not', async () => {
     (await read()).info.branch = 'changed by a caller';
     expect((await read()).info).toMatchObject({ branch: 'main', remote: null });
-    mkdirSync(join(web, '.obeya'));
-    writeFileSync(join(web, '.obeya/settings.json'), '{"checks":["bun test"]}');
-    git(web, 'add', '.');
-    git(web, 'commit', '--quiet', '-m', 'settings');
+    commit(web, '.obeya/settings.json', '{"checks":["bun test"]}', 'settings');
     expect((await read()).shared.settings).toEqual({ checks: ['bun test'] });
     git(web, 'remote', 'add', 'origin', 'https://github.com/example/web.git');
     expect((await read()).info.remote).toBe('https://github.com/example/web.git');

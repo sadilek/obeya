@@ -1,33 +1,22 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
 import type { ToolCall } from './folder';
 import { git } from './git';
+import { NO_SANDBOX, sessionsAndDirs, testAgent } from './harness-fixture';
 import { Harnesses } from './harnesses';
 import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, PLUGIN, providersOf, smallModelOf } from './opencode';
-import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
+import type { AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { WAIT_REFUSED } from './shell';
 import { osSandbox, type Sandbox } from './sandbox';
-import { gitRepo, IN_SANDBOX, PATIENCE, removeDir, until } from './testing';
+import { gitRepo, IN_SANDBOX, PATIENCE, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-opencode.ts');
 /** Whether this machine's sandbox starts here: not within another (an agent's, running these tests). */
 const sandboxWorks = osSandbox.available().then(async (has) => has && (await osSandbox.start({ argv: ['true'], write: [], cwd: tmpdir(), env: process.env }).then(({ ended }) => (ended(), true), () => false)));
-const dirs: string[] = [];
-const sessions: AgentSession[] = [];
-afterEach(async () => {
-  for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) await removeDir(d);
-});
-
-const scratch = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'obeya-opencode-'));
-  dirs.push(dir);
-  return dir;
-};
+const { sessions, dirs, scratch } = sessionsAndDirs('obeya-opencode-');
 
 /** A directory outside the temporary ones, which agents write to as they do to the workspace. */
 const elsewhere = () => {
@@ -48,39 +37,16 @@ beforeAll(() => {
   process.env.OBEYA_OPENCODE = FAKE;
 });
 
-/** A machine without a sandbox: what most of these tests run on. */
-const NO_SANDBOX: Sandbox = { available: async () => false, start: () => Promise.reject(new Error('there is none')) };
-
 /** A session on the stand-in `opencode acp`, with what it reports and what OpenCode was asked. */
 function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; context?: number; sandbox?: Sandbox; withoutSandbox?: (host: string | null) => boolean; pluginWaitMs?: number } = {}, first?: string) {
   const home = o.home ?? scratch();
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
   const log = join(home, `requests-${Math.random().toString(36).slice(2)}.jsonl`);
-  const events: AgentEvent[] = [];
-  const spec: AgentSpec = {
-    cwd,
-    system: 'You are a test agent.',
-    tools: [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a) => `shown: ${a.status}` }],
-    onEvent: (e) => events.push(e),
-    ...o,
-    env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env },
-  };
+  const { spec, events, requests, texts, idles } = testAgent({ ...o, cwd, env: { OBEYA_OPENCODE: FAKE, FAKE_OPENCODE_LOG: log, ...o.env } }, log);
   const runtime = opencodeRuntime({ dir: join(home, 'opencode'), writable: () => [join(home, 'demos')], localContext: async (model) => (model.startsWith('ollama/') ? o.context : undefined), pluginWaitMs: o.pluginWaitMs ?? 10_000 * PATIENCE, closeMs: 100, sandbox: o.sandbox ?? NO_SANDBOX, withoutSandbox: o.withoutSandbox ?? (() => true) });
   const session = runtime.start(spec, first);
   sessions.push(session);
-  const requests = () => {
-    try {
-      return readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .map((l) => JSON.parse(l) as { method: string; params: Record<string, any> });
-    } catch {
-      return [];
-    }
-  };
-  const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
-  const idles = () => events.filter((e) => e.type === 'idle').length;
   /**
    * Waits for the session to have gone idle `times` times; where it does not, fails with how far it
    * came. On a busy machine longer than the 15 s a start gives OpenCode to say its version, after

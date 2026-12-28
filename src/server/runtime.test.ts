@@ -331,17 +331,19 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
   const v1 = [tool('ask', 'Ask the owner.', { question: z.string() }), tool('report', 'A status line.', { status: z.string() }), tool('old', 'Gone soon.', {})];
   // `ask` takes a new parameter, `report` stays, `old` went and `show_demo` came
   const v2 = [tool('ask', 'Ask the owner.', { question: z.string(), demo: z.object({ result: z.boolean().optional() }).optional() }), tool('report', 'A status line.', { status: z.string() }), tool('show_demo', 'Show a demo.', { dir: z.string() })];
-  const setUp = () => {
+  /** A runtime on which session `id` ran a turn with the tools of `v1`. */
+  const ranOnV1 = (id: string) => {
     const fake = new FakeRuntime();
-    return { fake, runtime: withToolNews(fake, new Store(':memory:')) };
+    const runtime = withToolNews(fake, new Store(':memory:'));
+    runtime.start(spec(v1), 'Los.');
+    fake.last.emit({ type: 'session', id });
+    fake.last.emit({ type: 'idle' });
+    return { fake, runtime };
   };
   const spec = (tools: AgentTool[], resume?: string) => ({ cwd: '/r', system: '', tools, ...(resume ? { resume } : {}), onEvent: () => {} });
 
   test('on Claude Code: each changed tool with its definition now, and those gone; the new one Claude Code adds by itself', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'sess-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('sess-1');
     runtime.start(spec(v1, 'sess-1'), 'Obeya was restarted.');
     // nothing changed: the message as it was
     expect(fake.last.inbox).toEqual(['Obeya was restarted.']);
@@ -362,10 +364,7 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
   });
 
   test('on Codex: by their names in its namespace, and the tool it cannot reach', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'codex:t-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('codex:t-1');
     runtime.start(spec(v2, 'codex:t-1'), 'Weiter.');
     const told = fake.last.inbox[0]!;
     expect(told).toContain('\n\nask: Ask the owner.');
@@ -374,10 +373,7 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
   });
 
   test('a session started without a message hears it with the first one sent; one never seen start hears nothing', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'sess-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('sess-1');
     const session = runtime.start(spec(v2, 'sess-1'));
     fake.last.emit({ type: 'session', id: 'sess-1' });
     fake.last.emit({ type: 'idle' });
@@ -391,10 +387,7 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
   });
 
   test('a session that ends before it was told hears of the change when it resumes next', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'sess-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('sess-1');
     const waiting = runtime.start(spec(v2, 'sess-1'));
     fake.last.emit({ type: 'session', id: 'sess-1' });
     fake.last.emit({ type: 'idle' });
@@ -403,10 +396,7 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
     expect(fake.last.inbox[0]).toContain('mcp__obeya__ask: Ask the owner.');
   });
   test('a turn that fails before the session took its message tells the news again at the next resume', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'sess-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('sess-1');
     runtime.start(spec(v2, 'sess-1'), 'Weiter.');
     fake.last.emit({ type: 'session', id: 'sess-1' });
     fake.last.emit({ type: 'error', message: 'the turn could not start' });
@@ -415,10 +405,7 @@ describe('a resumed session hears which of Obeya\'s tools changed since it last 
   });
 
   test('on Codex, a tool new since the thread started is named once, and never described as callable when it changes later', () => {
-    const { fake, runtime } = setUp();
-    runtime.start(spec(v1), 'Los.');
-    fake.last.emit({ type: 'session', id: 'codex:t-1' });
-    fake.last.emit({ type: 'idle' });
+    const { fake, runtime } = ranOnV1('codex:t-1');
     runtime.start(spec(v2, 'codex:t-1'), 'Weiter.');
     fake.last.emit({ type: 'session', id: 'codex:t-1' });
     fake.last.emit({ type: 'idle' });

@@ -1,32 +1,21 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { z } from 'zod';
 import { geminiLoginLost } from '../core/login';
 import type { ToolCall } from './folder';
 import { GeminiDir, geminiCall, geminiLogin, geminiModels, geminiModelsOf, geminiRuntime, geminiUsageOf, hooksFile, quotaResets, resolveGeminiModel } from './gemini';
+import { sessionsAndDirs, testAgent } from './harness-fixture';
 import { findGemini, Harnesses } from './harnesses';
 import { geminiCost } from './prices';
-import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
+import type { AgentEvent, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
 import { WAIT_REFUSED } from './shell';
 import { git } from './git';
 import type { Sandbox, Sandboxed } from './sandbox';
-import { gitRepo, IN_SANDBOX, removeDir, until } from './testing';
+import { gitRepo, IN_SANDBOX, until } from './testing';
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-agy.ts');
-const dirs: string[] = [];
-const sessions: AgentSession[] = [];
-afterEach(async () => {
-  for (const s of sessions.splice(0)) s.close();
-  for (const d of dirs.splice(0)) await removeDir(d);
-});
-
-const scratch = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'obeya-gemini-'));
-  dirs.push(dir);
-  return dir;
-};
+const { sessions, dirs, scratch } = sessionsAndDirs('obeya-gemini-');
 
 /** A session on the stand-in `agy acp`, with what it reports and what agy was asked. */
 function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; gemini?: string; sandbox?: Sandbox; demos?: string[] } = {}, first?: string) {
@@ -34,30 +23,10 @@ function start(o: Partial<AgentSpec> & { home?: string; cwd?: string; gemini?: s
   const cwd = o.cwd ?? join(home, 'work');
   mkdirSync(cwd, { recursive: true });
   const log = join(home, `requests-${Math.random().toString(36).slice(2)}.jsonl`);
-  const events: AgentEvent[] = [];
-  const spec: AgentSpec = {
-    cwd,
-    system: 'You are a test agent.',
-    tools: [{ name: 'report', description: 'A status line.', schema: { status: z.string() }, run: (a) => `shown: ${a.status}` }],
-    onEvent: (e) => events.push(e),
-    ...o,
-    env: { OBEYA_AGY: FAKE, FAKE_AGY_LOG: log, ...o.env },
-  };
+  const { spec, events, requests, texts, idles } = testAgent({ ...o, cwd, env: { OBEYA_AGY: FAKE, FAKE_AGY_LOG: log, ...o.env } }, log);
   const runtime = geminiRuntime({ dir: o.gemini ?? join(home, 'gemini'), own: join(home, 'own-gemini'), closeMs: 100, ...(o.sandbox ? { sandbox: o.sandbox } : {}), ...(o.demos ? { writable: () => o.demos! } : {}) });
   const session = runtime.start(spec, first);
   sessions.push(session);
-  const requests = () => {
-    try {
-      return readFileSync(log, 'utf8')
-        .trim()
-        .split('\n')
-        .map((l) => JSON.parse(l) as { method: string; params: Record<string, any> });
-    } catch {
-      return [];
-    }
-  };
-  const texts = () => events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
-  const idles = () => events.filter((e) => e.type === 'idle').length;
   /** The Gemini directory agy runs this session on. */
   const own = () => requests().find((r) => r.method === 'start')!.params.geminiDir as string;
   return { session, events, requests, texts, idles, home, cwd, own };

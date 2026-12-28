@@ -36,6 +36,12 @@ const reopen = async () => {
 
 const workstream = () => board().snapshot().items.find((i) => i.label === 'W4')!;
 const answerer = () => runtime.withTool('answer_owner').at(-1)!;
+/** The answer comes: its agent hands `text` over and ends its turn. */
+const answered = async (a: FakeSession, text: string) => {
+  a.call('answer_owner', { text });
+  a.emit({ type: 'idle' });
+  await settle();
+};
 
 describe('a question the Coordinator looks up', () => {
   test('looked up for an action: the answer brings what the step needs, and the Coordinator takes the step with it', async () => {
@@ -88,9 +94,7 @@ describe('a question the Coordinator looks up', () => {
 
     a.emit({ type: 'session', id: 'project-1' });
     a.emit({ type: 'tool', name: 'Read', input: { file_path: `${main}/docs/plan/pr-loop.md` } });
-    a.call('answer_owner', { text: '1. Liest das Plan-Doc.\n2. Fragt nach dem Go.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, '1. Liest das Plan-Doc.\n2. Fragt nach dem Go.');
 
     expect(board().events(w4.id).map((e) => [e.kind, e.author, e.text])).toEqual([
       ['say', 'owner', 'Was würde der Agent hier machen, wenn ich starte?'],
@@ -126,9 +130,7 @@ describe('a question the Coordinator looks up', () => {
     expect(board().snapshot().talk.at(-1)).toMatchObject({ said: 'was würde der agent bei login machen?', reply: 'Moment, ich lese nach.', question: 'What would the worker do on Login?' });
     expect(board().snapshot().talk.at(-1)!.answer).toBeUndefined();
 
-    a.call('answer_owner', { text: 'Er sucht den Hänger.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Er sucht den Hänger.');
     expect(board().snapshot().talk.at(-1)).toMatchObject({ answer: 'Er sucht den Hänger.', answerBy: 'coordinator', unread: true });
     // the sheet shows it in full: a page with the sheet open needs no line above the microphone for it
     expect(notices).toEqual([{ text: 'Er sucht den Hänger.', talk: board().snapshot().talk.at(-1)!.id }]);
@@ -147,12 +149,8 @@ describe('a question the Coordinator looks up', () => {
     const cardAnswerer = answerer();
     expect(cardAnswerer).not.toBe(sheetAnswerer);
     // the sheet's answer comes first, the card's after it: the newer one is not the one the sheet shows
-    sheetAnswerer.call('answer_owner', { text: 'Main ist leer.\n\nSoll ich main im Frontend-Klon vorspulen?' });
-    sheetAnswerer.emit({ type: 'idle' });
-    await settle();
-    cardAnswerer.call('answer_owner', { text: 'Ja, redundant. Du könntest die Aufgabe verwerfen.' });
-    cardAnswerer.emit({ type: 'idle' });
-    await settle();
+    await answered(sheetAnswerer, 'Main ist leer.\n\nSoll ich main im Frontend-Klon vorspulen?');
+    await answered(cardAnswerer, 'Ja, redundant. Du könntest die Aufgabe verwerfen.');
     const [asked, onCard] = board().sheet.latest().slice(-2);
 
     const { brief } = await say('ja', {}, 'reply', { confirm: 'Ich spule vor.' });
@@ -181,9 +179,7 @@ describe('a question the Coordinator looks up', () => {
     const answer = `${'Die Datenbankregel gilt für jeden Zugriff. '.repeat(80)}Soll ich eine Karte für Tool-Verwendungen anlegen?`;
     await say('wie ist die datenbankregel?', {}, 'look_up', { question: 'What is the database rule?', confirm: 'Ich lese nach.' });
     const a = answerer();
-    a.call('answer_owner', { text: answer });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, answer);
     const running = await say('ja, leg eine an', {}, 'reply', { confirm: 'Mache ich.' });
     expect(running.brief).toContain(answer);
 
@@ -304,9 +300,7 @@ describe('a look-up the usage limit stops', () => {
     expect(talk().limitedUntil).toBeDefined();
     await until(() => a.inbox.at(-1)!.includes('The usage limit that stopped your last turn has reset'));
     expect(talk().limitedUntil).toBeUndefined();
-    a.call('answer_owner', { text: 'Der Plan sagt nichts dazu.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Plan sagt nichts dazu.');
     expect(talk().answer).toBe('Der Plan sagt nichts dazu.');
     expect(notices).toEqual([{ text: 'Der Plan sagt nichts dazu.', talk: talk().id }]);
   });
@@ -322,9 +316,7 @@ describe('a look-up the usage limit stops', () => {
     expect(board().events(w4.id).at(-1)!.text).toStartWith('Das Nutzungslimit ist erreicht. Obeya schlägt das um ');
     expect(board().events(w4.id).some((e) => e.text.includes('hit your'))).toBe(false);
     await until(() => a.inbox.at(-1)!.includes('The usage limit that stopped your last turn has reset'));
-    a.call('answer_owner', { text: 'Er fragt nach dem Go.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Er fragt nach dem Go.');
     expect(board().events(w4.id).at(-1)).toMatchObject({ author: 'project', text: 'Er fragt nach dem Go.' });
   });
 });
@@ -334,9 +326,7 @@ async function lookedUp(said: string, question: string, answer: string, session:
   await say(said, {}, 'look_up', { question, confirm: 'Moment.', ...extra });
   const a = answerer();
   a.emit({ type: 'session', id: session });
-  a.call('answer_owner', { text: answer });
-  a.emit({ type: 'idle' });
-  await settle();
+  await answered(a, answer);
   return board().sheet.latest().at(-1)!.id;
 }
 
@@ -354,9 +344,7 @@ describe('a looked-up answer goes on', () => {
     expect(a.inbox[0]).toContain(answersDir(dir, canvas.id, first));
     expect(a.spec.dirs).toEqual([answersDir(dir, canvas.id, first)]);
     expect(board().sheet.latest().at(-1)).toMatchObject({ thread: first, follows: first, continues: 'Are the September credits right?' });
-    a.call('answer_owner', { text: 'Oktober bisher auch.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober bisher auch.');
     expect(board().sheet.latest().at(-1)).toMatchObject({ answer: 'Oktober bisher auch.', unread: true });
   });
 
@@ -387,9 +375,7 @@ describe('a looked-up answer goes on', () => {
     expect(board().sheet.latest().at(-1)).toMatchObject({ id: second, thread: first, follows: first, continues: 'Which open issues could we fix?', addsTo: true });
     // the agent writes its answer once it has them
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
-    a.call('answer_owner', { text: '1. #42 Dark mode …' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, '1. #42 Dark mode …');
     expect(board().sheet.latest().at(-1)).toMatchObject({ id: second, answer: '1. #42 Dark mode …', unread: true });
     expect(board().sheet.exchange(first)!.answer).toBeUndefined();
     expect(board().sheet.lookingUp()).toEqual([]);
@@ -500,9 +486,7 @@ describe('a looked-up answer goes on', () => {
     expect(b.inbox[0]).toContain('The owner stopped you while you looked this up and has now let you go on');
     expect(b.inbox[0]).toContain('Which open issues could we fix?');
     expect(board().sheet.exchange(first)!.stopped).toBeUndefined();
-    b.call('answer_owner', { text: '1. #42 Dark mode' });
-    b.emit({ type: 'idle' });
-    await settle();
+    await answered(b, '1. #42 Dark mode');
     expect(board().sheet.exchange(first)).toMatchObject({ answer: '1. #42 Dark mode', unread: true });
     expect(() => canvas.answers.goOnWith(first)).toThrow(BadRequest);
     expect(() => canvas.answers.stop(first)).toThrow(BadRequest);
@@ -523,9 +507,7 @@ describe('a looked-up answer goes on', () => {
     expect(b.inbox[0]).toContain('mach weiter, aber nur 2024');
     expect(board().sheet.exchange(first)).toMatchObject({ joinedInto: second });
     expect(board().sheet.latest().at(-1)).toMatchObject({ id: second, addsTo: true });
-    b.call('answer_owner', { text: '2024: 3.' });
-    b.emit({ type: 'idle' });
-    await settle();
+    await answered(b, '2024: 3.');
     expect(board().sheet.exchange(second)!.answer).toBe('2024: 3.');
     expect(board().sheet.exchange(first)!.answer).toBeUndefined();
   });
@@ -578,9 +560,7 @@ describe('a looked-up answer goes on', () => {
     // the Coordinator read it, but its agent waits for the turn before
     expect(runtime.sessions.length).toBe(before);
     second.emit({ type: 'session', id: 'look-2' });
-    second.call('answer_owner', { text: 'Zwei.' });
-    second.emit({ type: 'idle' });
-    await settle();
+    await answered(second, 'Zwei.');
     const third = answerer();
     expect(third).not.toBe(second);
     expect(third.spec.resume).toBe('look-1');
@@ -597,9 +577,7 @@ describe('a looked-up answer goes on', () => {
     expect(fresh.inbox[0]).toContain('The question, as you understood it then: Are the credits right?');
     expect(fresh.inbox[0]).toContain('You: Ja, 16,6 ct.');
     expect(fresh.inbox[0]).toContain('They said: "und im oktober?"');
-    fresh.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    fresh.emit({ type: 'idle' });
-    await settle();
+    await answered(fresh, 'Oktober: 12 ct.');
     expect(board().sheet.latest().at(-1)!.answer).toBe('Oktober: 12 ct.');
   });
 
@@ -652,16 +630,12 @@ describe('a looked-up answer goes on', () => {
     const thread = board().sheet.latest().at(-1)!.id;
     let a = answerer();
     a.emit({ type: 'session', id: 'login-1' });
-    a.call('answer_owner', { text: 'Ein Timeout.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Ein Timeout.');
     expect(board().events(login.id).at(-1)).toMatchObject({ kind: 'say', author: 'coordinator', text: 'Ein Timeout.', answer: { thread } });
     await say('welcher?', { card: login.id }, 'look_up', { question: 'Which timeout?', follows: `A${thread}`, confirm: 'Moment.' });
     a = answerer();
     expect(a.spec.resume).toBe('login-1');
-    a.call('answer_owner', { text: 'Der der Session.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der der Session.');
     expect(board().events(login.id).at(-1)).toMatchObject({ text: 'Der der Session.', answer: { thread, continues: 'Why does login hang?' } });
   });
 });
@@ -721,9 +695,7 @@ describe('a thread on a Question card', () => {
     expect(() => canvas.press(card.id, { action: 'unsay', id: november!.id })).toThrow('read these words already');
     // one answer answers both, in the same turn
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
-    a.call('answer_owner', { text: 'Oktober: 12 ct. November: noch nichts.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober: 12 ct. November: noch nichts.');
     expect(runtime.sessions.length).toBe(sessions);
     expect(board().item(card.id)!.thread).toEqual({ talk: first, answers: 3, files: 1 });
     expect(board().thread(card.id).pending).toEqual([]);
@@ -778,9 +750,7 @@ describe('a thread on a Question card', () => {
     // the answer comes once, and no turn follows for words it already answered
     const sessions = runtime.sessions.length;
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
-    a.call('answer_owner', { text: 'Oktober als Tabelle: 12 ct.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober als Tabelle: 12 ct.');
     expect(runtime.sessions.length).toBe(sessions);
     expect(board().item(card.id)!.thread!.thinking).toBeFalsy();
     expect(board().thread(card.id).pending).toEqual([]);
@@ -798,9 +768,7 @@ describe('a thread on a Question card', () => {
     expect(String(a.call('answer_owner', { text: 'Oktober: 12 ct.' }))).toContain('Nothing was shown yet');
     // written after it had them, the answer counts
     a.emit({ type: 'tool', name: 'mcp__obeya__answer_owner', input: {} });
-    a.call('answer_owner', { text: 'Oktober: 12 ct. November: noch nichts.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober: 12 ct. November: noch nichts.');
     expect(board().events(card.id).filter((e) => e.kind === 'talk').at(-1)!.text).toBe('Oktober: 12 ct. November: noch nichts.');
     expect(board().thread(card.id).pending).toEqual([]);
   });
@@ -837,9 +805,7 @@ describe('a thread on a Question card', () => {
     expect(a.inbox[0]).toContain('The question: stimmen die septembergutschriften?');
     expect(a.inbox[0]).toContain('<answer>\nJa.\n</answer>');
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Die Gutschriften', language: 'de', narration: 'So.' } });
-    a.call('answer_owner', { text: 'Der Walkthrough zeigt die Gutschriften.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Walkthrough zeigt die Gutschriften.');
     const told = board().events(card.id).filter((e) => e.answer && e.id > words.id);
     expect(told.map((e) => [e.text, e.answer!.live, e.answer!.files])).toEqual([['Der Walkthrough zeigt die Gutschriften.', undefined, [{ name: asked.file, caption: 'Die Gutschriften' }]]]);
     expect(canvas.answers.walkthrough(first, asked.file)).toMatchObject({ title: 'Die Gutschriften', done: true });
@@ -852,9 +818,7 @@ describe('a thread on a Question card', () => {
     expect(talk.movedTo).toBe(card.id);
     const a = answerer();
     expect(a.spec.resume).toBe('look-1');
-    a.call('answer_owner', { text: 'Dezember: offen.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Dezember: offen.');
     expect(board().events(card.id).filter((e) => e.kind === 'talk').map((e) => e.text).slice(-2)).toEqual(['und dezember?', 'Dezember: offen.']);
     // the Coordinator hears it, and the sheet does not wait with it
     expect(board().sheet.latest().at(-1)).toMatchObject({ answer: 'Dezember: offen.' });
@@ -868,9 +832,7 @@ describe('a thread on a Question card', () => {
     canvas.act(card.id, { action: 'pause', safePoint: true });
     expect(a.closed).toBe(false);
     expect(board().item(card.id)).toMatchObject({ pausing: true, thread: { thinking: true } });
-    a.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober: 12 ct.');
     expect(board().events(card.id).filter((e) => e.kind === 'talk').at(-1)!.text).toBe('Oktober: 12 ct.');
     expect(board().item(card.id)).toMatchObject({ paused: true, thread: { answers: 3 } });
     expect(board().item(card.id)!.pausing).toBeUndefined();
@@ -894,9 +856,7 @@ describe('a thread on a Question card', () => {
     const b = answerer();
     expect(b).not.toBe(a);
     expect(board().item(card.id)!.turnTime!.since).toBeDefined();
-    b.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    b.emit({ type: 'idle' });
-    await settle();
+    await answered(b, 'Oktober: 12 ct.');
     expect(board().item(card.id)!.turnTime).toBeUndefined();
   });
 
@@ -925,9 +885,7 @@ describe('a thread on a Question card', () => {
     expect(b.inbox[0]).toContain('und im Oktober?');
     expect(board().item(card.id)).toMatchObject({ thread: { thinking: true } });
     expect(board().item(card.id)!.paused).toBeUndefined();
-    b.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    b.emit({ type: 'idle' });
-    await settle();
+    await answered(b, 'Oktober: 12 ct.');
     expect(board().item(card.id)!.thread).toEqual({ talk: board().item(card.id)!.thread!.talk, answers: 3, files: 1 });
   });
 
@@ -1065,9 +1023,7 @@ describe('a thread on a Question card', () => {
     await until(() => a.inbox.length > 1);
     expect(board().item(card.id)!.limitedUntil).toBeUndefined();
     expect(a.inbox.at(-1)).toContain('usage limit');
-    a.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober: 12 ct.');
     expect(board().events(card.id).filter((e) => e.kind === 'talk').at(-1)!.text).toBe('Oktober: 12 ct.');
 
     canvas.tell(card.id, 'und November?', [], false);
@@ -1087,9 +1043,7 @@ describe('a thread on a Question card', () => {
     await settle();
     const a = answerer();
     expect(a.inbox[0]).toContain('und im Oktober?');
-    a.call('answer_owner', { text: 'Oktober: 12 ct.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Oktober: 12 ct.');
     expect(board().item(card.id)!.thread!.thinking).toBeUndefined();
   });
 
@@ -1177,9 +1131,7 @@ describe('a thread on a Question card', () => {
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Die Tabelle', language: 'de', narration: 'So entsteht sie.' } });
     const live = board().events(card.id).at(-1)!;
     expect(live).toMatchObject({ kind: 'talk', author: 'coordinator', text: '', answer: { thread: first, live: true, files: [{ name: 'die-tabelle.walkthrough.json' }] } });
-    a.call('answer_owner', { text: 'Der Walkthrough zeigt, wie die Tabelle entsteht.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Walkthrough zeigt, wie die Tabelle entsteht.');
     const talk = board().events(card.id).filter((e) => e.kind === 'talk');
     expect(talk.filter((e) => e.answer?.files?.some((f) => f.name === 'die-tabelle.walkthrough.json'))).toHaveLength(1);
     expect(talk.at(-1)).toMatchObject({ text: 'Der Walkthrough zeigt, wie die Tabelle entsteht.', answer: { thread: first, files: [{ name: 'die-tabelle.walkthrough.json', caption: 'Die Tabelle' }] } });
@@ -1204,9 +1156,7 @@ describe("a question asked in a project's sheet", () => {
     await settle();
     const a = answerer();
     a.emit({ type: 'session', id: session });
-    a.call('answer_owner', { text: answer });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, answer);
     return { a, talk: board().sheet.latest().at(-1)! };
   }
 
@@ -1279,9 +1229,7 @@ describe("a question asked in a project's sheet", () => {
     expect(talk.reply).toBeUndefined();
     const a = answerer();
     expect(a.inbox[0]).toContain('Was fehlt noch?');
-    a.call('answer_owner', { text: 'Nur W4.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Nur W4.');
     const card = canvas.answers.toCard(talk.id);
     expect(card).toMatchObject({ kind: 'question', title: 'Was fehlt noch?' });
     const p = project();
@@ -1330,9 +1278,7 @@ describe('an answer told as a walkthrough', () => {
     const a = answerer();
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Der Login', language: 'de', narration: 'Er geht so.' } });
     expect(board().events(login.id).at(-1)).toMatchObject({ kind: 'say', author: 'coordinator', text: '', answer: { thread, live: true } });
-    a.call('answer_owner', { text: 'So läuft er ab.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'So läuft er ab.');
     const said = board().events(login.id).filter((e) => e.answer);
     expect(said.map((e) => [e.text, e.answer!.live, e.answer!.files?.map((f) => f.name)])).toEqual([['So läuft er ab.', undefined, ['der-login.walkthrough.json']]]);
   });
@@ -1356,9 +1302,7 @@ describe('an answer told as a walkthrough', () => {
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Ideenkarte oder Fragekarte', language: 'de', narration: 'So.' } });
     expect(board().sheet.exchange(asked)!.files).toEqual([{ name: pending, caption: 'Ideenkarte oder Fragekarte' }]);
     expect(canvas.answers.walkthrough(first, pending)).toMatchObject({ title: 'Ideenkarte oder Fragekarte', slides: [{ type: 'title' }] });
-    a.call('answer_owner', { text: 'Der Walkthrough zeigt den Unterschied.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Walkthrough zeigt den Unterschied.');
     expect(board().sheet.exchange(asked)).toMatchObject({ answer: 'Der Walkthrough zeigt den Unterschied.', files: [{ name: pending, caption: 'Ideenkarte oder Fragekarte' }] });
     // a confirmation of actions is no answer to tell
     await say('mach eine karte "Login"', {}, 'act', { actions: [{ do: 'new_card', title: 'Login', body: 'Login hängt.', start: false }], confirm: 'Neue Aufgabe „Login“.' });
@@ -1382,9 +1326,7 @@ describe('an answer told as a walkthrough', () => {
     expect(a.inbox[0]).toContain('The owner said to Obeya: "was ist eine fragekarte?". Obeya answered straight away, without looking anything up:');
     expect(a.inbox[0]).toContain('<answer>\nEine Fragekarte hält einen nachgeschlagenen Faden mit seinen Antworten und Dateien.\n</answer>');
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Die Fragekarte', language: 'de', narration: 'So.' } });
-    a.call('answer_owner', { text: 'Der Walkthrough zeigt die Fragekarte.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Walkthrough zeigt die Fragekarte.');
     expect(board().sheet.exchange(x.id)).toMatchObject({ answer: 'Der Walkthrough zeigt die Fragekarte.', files: [{ name: asked.file, caption: 'Die Fragekarte' }] });
   });
 
@@ -1407,9 +1349,7 @@ describe('an answer told as a walkthrough', () => {
     const a = answerer();
     expect(a.inbox[0]).toContain('It is about the task "Login"');
     a.call('walkthrough_slide', { slide: { type: 'title', title: 'Der Login', language: 'de', narration: 'So.' } });
-    a.call('answer_owner', { text: 'Der Walkthrough zeigt die Karte.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Der Walkthrough zeigt die Karte.');
     const answer = log().at(-1)!;
     expect(log().filter((e) => e.answer)).toHaveLength(1);
     expect(answer).toMatchObject({ kind: 'say', text: 'Der Walkthrough zeigt die Karte.', answer: { thread: asked.thread, files: [{ name: asked.file, caption: 'Der Login' }] } });
@@ -1439,9 +1379,7 @@ describe('an answer told as a walkthrough', () => {
     canvas.answers.showAsWalkthrough(first);
     const asked = board().sheet.latest().at(-1)!.id;
     const a = answerer();
-    a.call('answer_owner', { text: 'Das lässt sich nicht gut zeigen.' });
-    a.emit({ type: 'idle' });
-    await settle();
+    await answered(a, 'Das lässt sich nicht gut zeigen.');
     expect(board().sheet.exchange(asked)!.files).toBeUndefined();
   });
 

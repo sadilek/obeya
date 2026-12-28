@@ -20,8 +20,9 @@ import { z } from 'zod';
 import { claudeModels } from './harnesses';
 import { sdkRuntime } from './claude';
 import type { AgentEvent } from './runtime';
-import { executable, FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, smallPlaywright, syncGitCalls, testBoard, until } from './testing';
-import { Workers } from './workers';
+import { alive } from './spawn';
+import { commit, executable, FakeRuntime, fakeSsh, gitClone, gitRepo, identify, removeDir, smallPlaywright, syncGitCalls, testBoard, until } from './testing';
+import { type WorkerOptions, Workers } from './workers';
 import { HERE, RECHECK_MS, Workspaces } from './workspaces';
 import { git, gitAsync, githubToken } from './git';
 
@@ -56,6 +57,21 @@ afterEach(() => removeDir(dir));
 async function hostClones(spaces: Workspaces, origin: string, n: number) {
   for (let i = 1; i <= n; i++) gitClone(origin, join(dir, 'far', String(i)));
   expect(await spaces.ensureHostClones(host, join(dir, 'far'), origin, n, () => undefined)).toBeNull();
+}
+
+/** The workers of a repository whose only clone is on the host. */
+async function workersOnHost(options: Partial<WorkerOptions>) {
+  const main = join(dir, 'main');
+  gitRepo(main);
+  const origin = join(dir, 'origin.git');
+  gitClone(main, origin, { bare: true });
+  const store = new Store(':memory:');
+  const board = testBoard({ store, path: main });
+  const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: main, dir: join(dir, 'ws') });
+  await hostClones(spaces, origin, 1);
+  const runtime = new FakeRuntime();
+  const workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' }, ...options });
+  return { board, runtime, spaces, workers };
 }
 
 /** A stand-in for an agent's CLI among `fixtures`, as a program's text; `env`: what it runs with. */
@@ -220,14 +236,7 @@ describe('a workspace on a host', () => {
     expect(r.stdout).toBe('ran\n');
     expect(Date.now() - started).toBeLessThan(8000);
     const pid = Number(readFileSync(child, 'utf8'));
-    await until(() => {
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch {
-        return true;
-      }
-    });
+    await until(() => !alive(pid));
   });
 
   overSsh('leaves nothing running there that waited for its login shell', async () => {
@@ -679,13 +688,9 @@ describe('clones on a host, beside worktrees here', () => {
     const [a, b] = cards('A', 'B') as [string, string];
     await leased(a, 'obeya/a');
     // something lands here meanwhile: the landing goes on top of it
-    writeFileSync(join(repo, 'here.txt'), 'x\n');
-    git(repo, 'add', '.');
-    git(repo, 'commit', '--quiet', '-m', 'here');
+    commit(repo, 'here.txt', 'x\n', 'here');
     identify(there);
-    writeFileSync(join(there, 'far.txt'), 'x\n');
-    git(there, 'add', '.');
-    git(there, 'commit', '--quiet', '-m', 'far work');
+    commit(there, 'far.txt', 'x\n', 'far work');
     expect(await spaces.landOnMain(a, 'obeya/a')).toMatchObject({ to: expect.any(String) });
     expect(git(repo, 'log', '--format=%s', '-2')).toBe('far work\nhere');
     // the next card there starts from it
@@ -693,10 +698,8 @@ describe('clones on a host, beside worktrees here', () => {
     expect(existsSync(join(dir, 'far', '2', 'far.txt'))).toBe(true);
     // a conflict: what it conflicts with can be fetched there
     identify(join(dir, 'far', '2'));
-    writeFileSync(join(dir, 'far', '2', 'here.txt'), 'far\n');
-    git(join(dir, 'far', '2'), 'commit', '--quiet', '-am', 'clash');
-    writeFileSync(join(repo, 'here.txt'), 'y\n');
-    git(repo, 'commit', '--quiet', '-am', 'here again');
+    commit(join(dir, 'far', '2'), 'here.txt', 'far\n', 'clash');
+    commit(repo, 'here.txt', 'y\n', 'here again');
     expect(await spaces.landOnMain(b, 'obeya/b')).toMatchObject({ code: 'landConflict', worker: true });
     git(join(dir, 'far', '2'), 'fetch', '--quiet', 'origin');
     expect(git(join(dir, 'far', '2'), 'log', '-1', '--format=%s', 'origin/main')).toBe('here again');
@@ -743,18 +746,14 @@ describe('clones on a host, beside worktrees here', () => {
   overSsh('start from the local main as it is now, also before a start of Obeya has looked at them; nothing is pushed to the stand-in for it', async () => {
     setUp();
     expect(await ensure(null)).toBeNull();
-    writeFileSync(join(repo, 'offline.txt'), 'x\n');
-    git(repo, 'add', '.');
-    git(repo, 'commit', '--quiet', '-m', 'while Obeya was off');
+    commit(repo, 'offline.txt', 'x\n', 'while Obeya was off');
     spaces = new Workspaces(store, 'c', { mode: 'worktrees', repoPath: repo, dir: join(dir, 'ws'), machines: [{ host: null }, { host: name }] });
     const [a] = cards('A') as [string];
     await leased(a, 'obeya/a');
     expect(existsSync(join(dir, 'far', '1', 'offline.txt'))).toBe(true);
     // its work is to go to the remote since a moment ago
     identify(join(dir, 'far', '1'));
-    writeFileSync(join(dir, 'far', '1', 'far.txt'), 'x\n');
-    git(join(dir, 'far', '1'), 'add', '.');
-    git(join(dir, 'far', '1'), 'commit', '--quiet', '-m', 'far work');
+    commit(join(dir, 'far', '1'), 'far.txt', 'x\n', 'far work');
     expect(await spaces.pushToMain(a)).toMatchObject({ code: 'landPush', worker: false });
     expect(git(join(dir, 'far', 'origin.git'), 'log', '-1', '--format=%s', 'main')).toBe('while Obeya was off');
   }, 60_000);
@@ -769,9 +768,7 @@ describe('clones on a host, beside worktrees here', () => {
     expect(board.row(a).session_host).toBe(name);
     const there = join(dir, 'far', '1');
     identify(there);
-    writeFileSync(join(there, 'far.txt'), 'x\n');
-    git(there, 'add', '.');
-    git(there, 'commit', '--quiet', '-m', 'far work');
+    commit(there, 'far.txt', 'x\n', 'far work');
     const demo = join(dir, 'far', 'demo');
     mkdirSync(demo);
     writeFileSync(join(demo, 'demo.mp4'), 'video');
@@ -1082,15 +1079,7 @@ describe('Codex on a host', () => {
 
 describe('a worker on a host', () => {
   overSsh('whose connection drops resumes its session once the host answers, with the message it had not taken', async () => {
-    gitRepo(join(dir, 'main'));
-    const origin = join(dir, 'origin.git');
-    gitClone(join(dir, 'main'), origin, { bare: true });
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: join(dir, 'main') });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    await hostClones(spaces, origin, 1);
-    const runtime = new FakeRuntime();
-    const workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' }, reconnectMs: 20 });
+    const { board, runtime, workers } = await workersOnHost({ reconnectMs: 20 });
     const card = board.create({ title: 'Weit weg', x: 0, y: 0 });
     await workers.start(card.id);
     const first = runtime.last;
@@ -1143,15 +1132,7 @@ describe('a worker on a host', () => {
   }, 20_000);
 
   overSsh('that could not start there, as the host did not answer, starts once it does, with its task', async () => {
-    gitRepo(join(dir, 'main'));
-    const origin = join(dir, 'origin.git');
-    gitClone(join(dir, 'main'), origin, { bare: true });
-    const store = new Store(':memory:');
-    const board = testBoard({ store, path: join(dir, 'main') });
-    const spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    await hostClones(spaces, origin, 1);
-    const runtime = new FakeRuntime();
-    const workers = new Workers({ board, runtime, workspaces: spaces, adapter: { ...generic, workspaces: 'clones', land: 'pr' }, reconnectMs: 20 });
+    const { board, runtime, workers } = await workersOnHost({ reconnectMs: 20 });
     const card = board.create({ title: 'Weit weg', body: 'Eine Wochenansicht.', x: 0, y: 0 });
     await workers.start(card.id);
     // the host goes before the session reports an id: getting it ready failed
@@ -1188,15 +1169,7 @@ describe('the app of a card on a host', () => {
 
   beforeEach(async () => {
     apps = [];
-    gitRepo(join(dir, 'main'));
-    const origin = join(dir, 'origin.git');
-    gitClone(join(dir, 'main'), origin, { bare: true });
-    const store = new Store(':memory:');
-    board = testBoard({ store, path: join(dir, 'main') });
-    spaces = new Workspaces(store, 'c', { mode: 'clones', repoPath: join(dir, 'main'), dir: join(dir, 'ws') });
-    await hostClones(spaces, origin, 1);
-    runtime = new FakeRuntime();
-    workers = new Workers({ board, runtime, workspaces: spaces, listener: async () => ({ state: 'own' }), adapter: { ...generic, workspaces: 'clones', land: 'pr' } });
+    ({ board, runtime, spaces, workers } = await workersOnHost({ listener: async () => ({ state: 'own' }) }));
   });
   afterEach(async () => {
     workers.shutdown();

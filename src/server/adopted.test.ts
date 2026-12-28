@@ -16,7 +16,7 @@ import type { Forge, PrStatus } from './forge';
 import { git } from './git';
 import { PrWatcher } from './pr-watcher';
 import { fromJson } from './row';
-import { artifact, commit, FakeRuntime, gitClone, gitRepo, gitTemplate, identify, noContributions, primedClones, removeDir, stateOn, testBoard, until } from './testing';
+import { artifact, commit, FakeRuntime, gitClone, gitRepo, gitTemplate, identify, noForge, primedClones, removeDir, stateOn, testBoard, until } from './testing';
 import { Workers } from './workers';
 import { Workspaces } from './workspaces';
 
@@ -49,11 +49,8 @@ function workersOn(workspaces: Workspaces) {
 }
 
 const forgeFake = (): Forge => ({
-  ...noContributions,
-  open: async () => '',
+  ...noForge,
   status: async () => status,
-  body: async () => '',
-  setBody: async () => {},
   merge: async (_cwd, _url, head) => void merges.push(head),
   branchPr: async (_cwd, branch) => (branch === BRANCH ? found : null),
 });

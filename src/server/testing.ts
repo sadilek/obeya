@@ -728,30 +728,33 @@ function write(path: string, files: Map<string, string>) {
 const notFaked = (name: string) => (): Promise<never> => Promise.reject(new Error(`FakeWorkspaces has no ${name}: a test of it runs on the real Workspaces`));
 
 /**
- * A card started by `workers` and handed over as a worker hands over: with `commit` (a file name) a
- * commit of that file in its workspace (through `fake`, where the workspaces are), `ready_for_review`
- * with `summary` and `demo`, and with `idle` the end of the worker's turn. The card is a new one on
- * `board` titled `title`, or `card`.
+ * A card started by `workers` and handed over as a worker hands over: with `sessionId` the id its
+ * session reports, with `commit` (a file name) a commit of that file in its workspace (through `fake`,
+ * where the workspaces are, else with `message` as its subject), `ready_for_review` with `summary` and `demo`, and with `idle` the end of
+ * the worker's turn. The card is a new one on `board` titled `title`, or `card`.
  */
 export async function handedOverOn(
   { board, workers, runtime, fake }: { board: Board; workers: Workers; runtime: FakeRuntime; fake?: FakeWorkspaces },
   {
     card,
     title = 'Zählerstände exportieren',
+    sessionId,
     commit: file,
+    message,
     summary = 'S',
     demo = artifact(),
     idle = true,
-  }: { card?: Item; title?: string; commit?: string; summary?: string; demo?: object; idle?: boolean } = {},
+  }: { card?: Item; title?: string; sessionId?: string; commit?: string; message?: string; summary?: string; demo?: object; idle?: boolean } = {},
 ) {
   card ??= board.create({ title, x: 0, y: 0 });
   await workers.start(card.id);
   const session = runtime.last;
+  if (sessionId) session.emit({ type: 'session', id: sessionId });
   const workspace = board.row(card.id).workspace!;
   if (file && fake) fake.commit(workspace, file);
   else if (file) {
     identify(workspace);
-    commit(workspace, file);
+    commit(workspace, file, undefined, message);
   }
   await session.call('ready_for_review', { summary, demo });
   if (idle) session.emit({ type: 'idle' });

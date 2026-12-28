@@ -1,23 +1,17 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeFiles } from './common';
 import { collect, gather, latest, notes, sums } from './release';
 import { TARGETS } from './targets';
 
 const tmp = mkdtempSync(join(tmpdir(), 'obeya-release-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-function files(dir: string, names: Record<string, string>) {
-  for (const [name, content] of Object.entries(names)) {
-    mkdirSync(join(dir, name, '..'), { recursive: true });
-    writeFileSync(join(dir, name), content);
-  }
-}
-
 test('collects the installers under the names the site links', () => {
   const bundle = join(tmp, 'bundle-linux');
-  files(bundle, {
+  writeFiles(bundle, {
     'appimage/Obeya_0.4.0_amd64.AppImage': 'image',
     'appimage/Obeya.AppDir/AppRun': 'run',
     'deb/Obeya_0.4.0_amd64.deb': 'deb',
@@ -37,9 +31,9 @@ test("the Mac's update is named after its DMG, as scripts/sign-mac.ts names it",
 test('a release takes from each upload only the files that are its own, and all of them', () => {
   const from = join(tmp, 'uploads');
   for (const [target, { installers, update }] of Object.entries(TARGETS))
-    for (const { name } of target.startsWith('darwin') ? [...installers, update] : installers) files(from, { [`${target.startsWith('darwin') ? 'signed' : 'obeya'}-${target}/${name}`]: target });
+    for (const { name } of target.startsWith('darwin') ? [...installers, update] : installers) writeFiles(from, { [`${target.startsWith('darwin') ? 'signed' : 'obeya'}-${target}/${name}`]: target });
   // a build that leaves another's file, or one nobody asked for, gets neither in
-  files(from, { 'obeya-linux-x64/Obeya-Windows-x64-setup.exe': 'linux-x64', 'obeya-linux-x64/extra.sh': 'x' });
+  writeFiles(from, { 'obeya-linux-x64/Obeya-Windows-x64-setup.exe': 'linux-x64', 'obeya-linux-x64/extra.sh': 'x' });
   const dir = join(tmp, 'gathered');
   expect(gather(from, dir, false).sort()).toEqual(readdirSync(dir).sort());
   expect(readdirSync(dir)).toHaveLength(9);
@@ -57,7 +51,7 @@ test('a missing installer stops the collection', () => {
 
 test('latest.json names each platform with a signed update, at its URL in the release', () => {
   const dir = join(tmp, 'release');
-  files(dir, {
+  writeFiles(dir, {
     'Obeya-macOS-arm64.app.tar.gz': 'a',
     'Obeya-macOS-arm64.app.tar.gz.sig': 'SIG-MAC\n',
     'Obeya-macOS-arm64.dmg': 'd',
@@ -78,7 +72,7 @@ test('latest.json names each platform with a signed update, at its URL in the re
 
 test('the checksums read as sha256sum writes them', () => {
   const dir = join(tmp, 'sums');
-  files(dir, { 'b.deb': 'b', 'a.dmg': 'a', SHA256SUMS: 'old' });
+  writeFiles(dir, { 'b.deb': 'b', 'a.dmg': 'a', SHA256SUMS: 'old' });
   expect(sums(dir)).toBe(
     'ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb  a.dmg\n' +
       '3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d  b.deb\n',
@@ -90,7 +84,7 @@ test('the notes list the commits since the version tag before that change what r
   mkdirSync(repo);
   const git = (...a: string[]) => Bun.spawnSync(['git', '-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { stderr: 'pipe' });
   const commit = (file: string, subject: string) => {
-    files(repo, { [file]: subject });
+    writeFiles(repo, { [file]: subject });
     git('add', '.');
     git('commit', '-qm', subject);
   };

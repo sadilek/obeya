@@ -32,7 +32,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const args = process.argv.slice(2);
 const MODELS = (
@@ -130,10 +130,6 @@ function hook(event: 'PreToolUse' | 'PostToolUse', name: string, toolArgs: Recor
     }
   }
   return { decision: 'run' };
-}
-
-function dirname(f: string) {
-  return f.slice(0, f.lastIndexOf('/'));
 }
 
 async function turn(id: number, sessionId: string, text: string) {
