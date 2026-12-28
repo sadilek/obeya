@@ -106,7 +106,7 @@ const AT_WORK = ['index.lock', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CH
  * no finished state of its branch, but half the one commit and half the other (a rebase's files are
  * the upstream's until the local commits are put back on top).
  */
-export function gitAtWork(path: string): boolean {
+function gitAtWork(path: string): boolean {
   const dirs = gitDirs(path);
   return !!dirs && AT_WORK.some((f) => existsSync(join(dirs.own, f)));
 }

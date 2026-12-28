@@ -299,7 +299,7 @@ Make few, good proposals: at most one per input, and only one you expect the own
 `.trim();
 
 /** After how many of the owner's inputs the retrospective runs, at most how many rules it proposes, and how much history it reads. */
-export const REVIEW_EVERY = 20;
+const REVIEW_EVERY = 20;
 const REVIEW_PROPOSALS = 3;
 const REVIEW_HISTORY = 300;
 /** The settings that keep the retrospective's count across restarts, and when its history begins. */

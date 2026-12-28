@@ -8,7 +8,7 @@ import { ANSWERER_MODEL } from './answerer';
 import type { AgentRuntime, AgentSession } from './runtime';
 
 /** How long a description may take; after that the screenshot's content stays unknown. */
-export const DESCRIBE_MS = 30_000;
+const DESCRIBE_MS = 30_000;
 
 const SYSTEM = `You describe a screenshot for a voice assistant that cannot see it and has to tell what the user's spoken words refer to. In two or three short sentences (at most 60 words), in English: what it shows (which app, page or dialog, which part of it, what stands out: an error, a highlighted or marked spot, an odd layout), and the visible text that matters (an error message, a title, a label, a value), quoted exactly; the rest only as much as tells what it is. Plain sentences: no preamble, no lists, no markdown.`;
 

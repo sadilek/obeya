@@ -85,7 +85,7 @@ const ENDED = 'the Codex app server ended';
 const NOT_INSTALLED = 'Codex is not installed on this machine';
 
 /** A `codex app-server` process and the connection to it (`RpcConnection`), started here or given (on another machine, say). */
-export class AppServer extends RpcConnection {
+class AppServer extends RpcConnection {
   // Codex leaves the field that names JSON-RPC's version out
   protected override readonly envelope = {};
 
@@ -241,7 +241,7 @@ function ended(code: number | null, stderr: string): string {
 }
 
 /** Whether a turn's error says Codex is not logged in. */
-export function codexLoginFailed(info: unknown, message: string): boolean {
+function codexLoginFailed(info: unknown, message: string): boolean {
   return info === 'unauthorized' || /\bcodex login\b|\bnot logged in\b|\b401 Unauthorized\b/i.test(message);
 }
 
@@ -249,7 +249,7 @@ export function codexLoginFailed(info: unknown, message: string): boolean {
 export const notLoggedIn = (host: string | null, message: string) => `Codex is not logged in on ${host ?? 'this machine'}. (${message})`;
 
 /** An app server's answer to a request it does not know (`model/list` before Codex had it): it lists every method it does know. */
-export const tooOld = (e: RpcError) => /unknown variant `model\/list`/.test(e.message);
+const tooOld = (e: RpcError) => /unknown variant `model\/list`/.test(e.message);
 
 /** How long a session waits for Codex's list of models before it gives up starting. */
 const MODELS_WAIT_MS = 30_000;

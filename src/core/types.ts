@@ -889,7 +889,7 @@ export interface Finding {
 export type FindingStatus = 'open' | 'sent' | 'fixed' | 'resolved' | 'dropped' | 'later';
 
 /** What the worker of a review card reports with its handover. */
-export interface ReviewResults {
+interface ReviewResults {
   checks: { name: string; passed: boolean }[];
   /** It merges into the current main without conflicts. */
   mergeable: boolean;
@@ -1307,7 +1307,7 @@ export interface PoolHost {
 }
 
 /** A clone or worktree in the pool: its path on its machine, the card holding it (`card`, `title`). */
-export interface PoolWorkspace {
+interface PoolWorkspace {
   path: string;
   card?: string;
   /** The holding card's title, also for a card not on the canvas (in the archive, say). */
@@ -1666,7 +1666,7 @@ export interface NewRepo {
 }
 
 /** A card on another canvas, as a card that refers to it shows it. */
-export interface Elsewhere {
+interface Elsewhere {
   canvas: string;
   canvasName: string;
   title: string;
@@ -2396,7 +2396,7 @@ export type VoiceSetupItem = Omit<SetupItem, 'id'> & {
 } & VoiceRecognitionParts;
 
 /** What the recognition's line carries besides its state: how fast it is here, and the cloud service. */
-export interface VoiceRecognitionParts {
+interface VoiceRecognitionParts {
   /** Measured on this machine; `measuring` while it is. */
   speed?: VoiceSpeed | 'measuring';
   cloud?: CloudVoiceView;

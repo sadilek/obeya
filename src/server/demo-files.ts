@@ -122,7 +122,7 @@ export async function videoSize(file: string): Promise<[number, number] | null> 
 }
 
 /** The files of a video demo the UI loads, beside a caption file per language (`captions.<language>.vtt`); nothing else in the directory is served. */
-export const DEMO_FILES = ['demo.mp4', 'poster.jpg', 'captions.vtt'] as const;
+const DEMO_FILES = ['demo.mp4', 'poster.jpg', 'captions.vtt'] as const;
 
 /** Whether a file of a video demo's directory is one the UI loads (`DEMO_FILES`, a caption track). */
 export const isDemoFile = (name: string) => (DEMO_FILES as readonly string[]).includes(name) || /^captions\.[A-Za-z0-9-]+\.vtt$/.test(name);

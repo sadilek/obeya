@@ -154,7 +154,7 @@ export const serviceName = (c: Pick<CloudVoice, 'preset' | 'baseUrl'>) => cloudN
 const TYPES: Record<string, string> = { '.webm': 'audio/webm', '.mp4': 'audio/mp4', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
 
 /** How long a request may take before it counts as failed: the owner waits under the mic meanwhile. */
-export const CLOUD_TIMEOUT_MS = 30_000;
+const CLOUD_TIMEOUT_MS = 30_000;
 
 /**
  * Sends a recording to the service. Groq and OpenAI take the card titles as a prompt (Whisper's

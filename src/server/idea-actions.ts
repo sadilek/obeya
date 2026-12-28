@@ -737,7 +737,7 @@ export class IdeaActions {
 }
 
 /** A prototype's approach, for its title: the first sentence of what it is to show, kept short. */
-export function approachOf(what: string, max = 40): string {
+function approachOf(what: string, max = 40): string {
   const text = plainText(what);
   const first = (text.match(/^.+?[.!?;:](?=\s|$)/)?.[0] ?? text).replace(/[.;:]$/, '');
   if (first.length <= max) return first;

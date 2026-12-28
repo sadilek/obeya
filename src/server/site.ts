@@ -163,7 +163,7 @@ export interface ShareTarget {
 export const SHARE_CWD = 'share';
 
 /** A site's deploy that has not finished by then is stopped (an upload of a few files takes seconds). */
-export const COMMAND_TIMEOUT = 15 * 60_000;
+const COMMAND_TIMEOUT = 15 * 60_000;
 
 /** The site's directory name: its URL's host and path. */
 export function siteKey(url: string): string {
@@ -214,7 +214,7 @@ export function siteMissing(home: string, site: DemoSite): string | null {
  * Argv whose program, given as a path, is found in the repository (`~` is the home directory), and
  * a script (`.ts`, `.js`) runs with Obeya's own Bun, on every platform.
  */
-export function scriptArgv(words: string[], repoPath: string): string[] {
+function scriptArgv(words: string[], repoPath: string): string[] {
   if (!words.length) return [];
   let [program, ...rest] = words as [string, ...string[]];
   // bunx is Obeya's own Bun too: an installation of Obeya may have no bunx on the PATH
@@ -256,7 +256,7 @@ export function siteProblem(site: DemoSite, repoPath: string): string | null {
 }
 
 /** The last lines of a command's output, for the card's log. */
-export function tail(s: string, lines = 20): string {
+function tail(s: string, lines = 20): string {
   const all = s.trim().split('\n');
   return (all.length > lines ? ['…', ...all.slice(-lines)] : all).join('\n').slice(-3000);
 }

@@ -6,22 +6,22 @@
 
 import { type RefObject, useLayoutEffect } from 'react';
 
-export const STEPS = 7;
+const STEPS = 7;
 
 /** The phone's bar: the usage limits without the plans' names, then a column per plan. */
 export const PHONE_STEPS = 2;
 
 /** The first step at which the contents fit, the last when none does. */
-export function firstFit(fits: (step: number) => boolean, steps = STEPS): number {
+function firstFit(fits: (step: number) => boolean, steps = STEPS): number {
   for (let s = 0; s < steps; s++) if (fits(s)) return s;
   return steps;
 }
 
 /** As an attribute the stylesheet can test for each step reached: "1 2" at step 2. */
-export const stepsUpTo = (step: number) => Array.from({ length: step }, (_, i) => i + 1).join(' ');
+const stepsUpTo = (step: number) => Array.from({ length: step }, (_, i) => i + 1).join(' ');
 
 /** Sets the bar's step: its right end (`end`, pushed out once the bar overflows) within its padding. */
-export function fitBar(bar: HTMLElement, end = ':scope > .right', steps = STEPS) {
+function fitBar(bar: HTMLElement, end = ':scope > .right', steps = STEPS) {
   const last = bar.querySelector<HTMLElement>(end);
   if (!last) return void delete bar.dataset.fit;
   const step = firstFit((s) => {

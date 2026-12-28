@@ -25,7 +25,7 @@ export interface Kept {
 }
 
 /** Where the open things are: the panel of the open card, the sheets, the pinned navigation, the archive's list and the configuration's dialog. */
-export const ROOTS = ['panel', 'sheet', 'ksheet', 'nav', 'amenu', 'config'];
+const ROOTS = ['panel', 'sheet', 'ksheet', 'nav', 'amenu', 'config'];
 
 /** How old what was kept may be to come back: a restart takes seconds, a page reloaded much later starts afresh. */
 const FRESH_MS = 5 * 60_000;
@@ -46,14 +46,14 @@ const kindOf = (el: Element) =>
  * A name for `el` that finds it again in the page that loads: its root, what it is, and which of
  * its kind there it is. Text fields go by their placeholder, other boxes by their class.
  */
-export function place(root: Element, el: Element): string {
+function place(root: Element, el: Element): string {
   if (el === root) return JSON.stringify([root.id]);
   const kind = kindOf(el);
   return JSON.stringify([root.id, kind, [...root.querySelectorAll('*')].filter((x) => kindOf(x) === kind).indexOf(el)]);
 }
 
 /** The element `place` named, if the page has it. */
-export function find(name: string): Element | undefined {
+function find(name: string): Element | undefined {
   const [rootId, kind, i] = JSON.parse(name) as [string, string?, number?];
   const root = document.getElementById(rootId) ?? undefined;
   if (!root || kind === undefined) return root;

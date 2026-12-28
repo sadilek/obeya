@@ -122,7 +122,7 @@ export function newRepoSource(from: string, t: Words): Source {
 }
 
 /** A source as the owner reads it: `owner/name` on github.com, else as written. */
-export const sourceName = (s: Source): string => ('github' in s ? `${s.github.host === 'github.com' ? '' : `${s.github.host}/`}${s.github.owner}/${s.github.repo}` : s.url);
+const sourceName = (s: Source): string => ('github' in s ? `${s.github.host === 'github.com' ? '' : `${s.github.host}/`}${s.github.owner}/${s.github.repo}` : s.url);
 
 /** What Obeya asks of GitHub to start a new repository from a repository there, as `account` (gh's active account where none is named). */
 export interface GithubForNewRepo {

@@ -63,7 +63,7 @@ function firstLine(text: string): string {
 const DESCRIPTION_MAX = 200;
 
 /** Asks Claude Code on this machine, with the machine's login and the user's settings. */
-export const sdkSkills: SkillLister = async (place) => {
+const sdkSkills: SkillLister = async (place) => {
   const { q, close } = idleClaude(place.cwd, {
     ...(place.plugins.length ? { plugins: place.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
     ...(place.untrusted ? { settingSources: ['user' as const] } : {}),

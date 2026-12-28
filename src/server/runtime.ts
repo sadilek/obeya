@@ -375,7 +375,7 @@ export function appendSystem<S extends Pick<AgentSpec, 'system' | 'systemFor'>>(
 }
 
 /** The harness an agent's spec runs on, once `withAgentSetting` has placed it: the one it names, else its session's, else Claude Code. */
-export const specHarness = (spec: Pick<AgentSpec, 'harness' | 'resume'>): Harness => spec.harness ?? (spec.resume ? sessionHarness(spec.resume) : 'claude');
+const specHarness = (spec: Pick<AgentSpec, 'harness' | 'resume'>): Harness => spec.harness ?? (spec.resume ? sessionHarness(spec.resume) : 'claude');
 
 /**
  * A runtime whose agents tell `limits` what they find out about their harness: a turn the usage
@@ -542,12 +542,12 @@ export function toolSchema(t: AgentTool): unknown {
 }
 
 /** A tool's print: changes with its description and its schema, which the agent reads of it. */
-export const toolPrint = (t: AgentTool) => createHash('sha256').update(JSON.stringify([t.description, toolSchema(t)])).digest('hex').slice(0, 16);
+const toolPrint = (t: AgentTool) => createHash('sha256').update(JSON.stringify([t.description, toolSchema(t)])).digest('hex').slice(0, 16);
 
 export const toolPrints = (tools: AgentTool[]): Record<string, string> => Object.fromEntries(tools.map((t) => [t.name, toolPrint(t)]));
 
 /** A Codex thread's tool that came after it started, in place of a print: the thread cannot call it, whatever it becomes. */
-export const UNREACHABLE = 'unreachable';
+const UNREACHABLE = 'unreachable';
 
 /** What a session remembers of Obeya's tools (`Store`): what it last heard of them, by its id. */
 export interface ToolsHeard {
@@ -565,7 +565,7 @@ export interface ToolsHeard {
  * reaches a Codex thread in no way: it hears once that it cannot call it. Gemini needs none of it:
  * its session lists Obeya's tools anew from their server at every resume.
  */
-export function toolNews(heard: Record<string, string>, tools: AgentTool[], harness: Harness): string | undefined {
+function toolNews(heard: Record<string, string>, tools: AgentTool[], harness: Harness): string | undefined {
   if (harness === 'gemini' || harness === 'opencode') return undefined;
   const named = (name: string) => (harness === 'claude' ? `mcp__obeya__${name}` : name);
   const changed = tools.filter((t) => heard[t.name] !== undefined && heard[t.name] !== UNREACHABLE && heard[t.name] !== toolPrint(t));
@@ -589,7 +589,7 @@ export function toolNews(heard: Record<string, string>, tools: AgentTool[], harn
  * What a session has heard of `tools` once it was told `toolNews` (after `heard`, on `harness`):
  * each one's print, but on Codex a tool that came after the thread started stays out of its reach.
  */
-export function heardNow(heard: Record<string, string> | undefined, tools: AgentTool[], harness: Harness): Record<string, string> {
+function heardNow(heard: Record<string, string> | undefined, tools: AgentTool[], harness: Harness): Record<string, string> {
   const prints = toolPrints(tools);
   if (!heard || harness !== 'codex') return prints;
   return Object.fromEntries(Object.entries(prints).map(([name, print]) => [name, heard[name] === undefined || heard[name] === UNREACHABLE ? UNREACHABLE : print]));
@@ -769,7 +769,7 @@ export const LIMIT_LIFTED = 'The usage limit that stopped your last turn has res
 /** What an agent whose turn an outage stopped is told when Obeya tries again. */
 export const OUTAGE_OVER = 'Your last turn stopped because the API could not be reached (an outage). Go on where you stopped.';
 /** What an agent the `limit` stopped is told when it goes on. */
-export const goOn = (limit: TurnLimit) => (limit.outage ? OUTAGE_OVER : LIMIT_LIFTED);
+const goOn = (limit: TurnLimit) => (limit.outage ? OUTAGE_OVER : LIMIT_LIFTED);
 
 /** For an agent that waits for the usage limit with nowhere to show it (`AgentSpec.onLimit`): nobody waits for its result. */
 export const waitQuietly = () => {};
@@ -865,7 +865,7 @@ export function withLimitWait(runtime: AgentRuntime, margin = LIMIT_MARGIN, lift
  * after four hours and misses after two, measured 2026-11-09), and a resumed Codex session reads it
  * as well as the process kept would have.
  */
-export const REST_AFTER_MS = 65 * 60_000;
+const REST_AFTER_MS = 65 * 60_000;
 
 /**
  * A runtime whose sessions give up their process once they have waited `after` with nothing running
@@ -1162,7 +1162,7 @@ export async function carryTo(host: SshHost, dir: string | Promise<string>, text
   }
 }
 /** What a read-only session settles with when its `signal` dropped it. */
-export const READ_DROPPED = 'dropped';
+const READ_DROPPED = 'dropped';
 
 /**
  * A read-only session that reads `brief` (and `images`) and answers through its tools: it ends with

@@ -29,7 +29,7 @@ export function elapsed(l: UsageLimit, now: number): number | undefined {
 }
 
 /** A limit as the list names it. */
-export function limitName(l: UsageLimit): string {
+function limitName(l: UsageLimit): string {
   if (l.kind === 'budget') return t.usage.budget(l.scope);
   if (l.scope) return t.usage.scoped(l.scope);
   return t.usage.kinds[l.kind] ?? t.usage.groups[l.group] ?? l.kind;

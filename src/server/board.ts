@@ -41,7 +41,7 @@ const waitOf = (r: Pick<CardRow, 'queue'>) => {
 };
 
 /** The workstreams of a plan doc as what builds on what is read from them: a reading holds while this is the same. */
-export const depsSig = (doc: PlanDoc) =>
+const depsSig = (doc: PlanDoc) =>
   createHash('sha256')
     .update(JSON.stringify(doc.workstreams.map((w) => [w.key, w.title, w.body])))
     .digest('hex')
@@ -2784,7 +2784,7 @@ const below = (b: Bounds, n = 0) => ({ x: b.x + 35 + n * (CARD_SIZE.task[0] + GA
  * A proposal's text with its questions, once the owner took it: those they picked options for as
  * decided, the others as still open, for the agent that takes the card on.
  */
-export function withQuestions(text: string, questions: Question[], picks: string[][], t: Messages): string {
+function withQuestions(text: string, questions: Question[], picks: string[][], t: Messages): string {
   const chosen = (i: number) => picks[i] ?? [];
   const decided = questions.flatMap((q, i) => (chosen(i).length ? [`- ${q.text} → ${chosen(i).join(', ')}`] : []));
   const open = questions.flatMap((q, i) => (chosen(i).length ? [] : [`- ${q.text}${q.options.length ? ` (${q.options.join(' / ')})` : ''}`]));
@@ -2844,7 +2844,7 @@ const toGroup = (g: GroupRow): Group => ({ id: g.id, name: g.name, hue: g.hue })
 
 /** Group colours, apart from each other and from the states' colours on the cards; then the golden angle. */
 const HUES = [200, 28, 150, 280, 345, 55, 175, 100];
-export function nextHue(used: number[]): number {
+function nextHue(used: number[]): number {
   const free = HUES.find((h) => !used.includes(h));
   return free ?? Math.round((used.length * 137.508) % 360);
 }

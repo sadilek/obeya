@@ -10,7 +10,7 @@ import { gitDirs } from './read-tree';
 import { symbolicTarget } from './self-update';
 
 /** How long a scratch Obeya nothing uses runs on (`OBEYA_SCRATCH_IDLE`, in seconds, sets another). */
-export const SCRATCH_IDLE_MS = 30 * 60_000;
+const SCRATCH_IDLE_MS = 30 * 60_000;
 
 /** The branch `checkout` has checked out, or null where it cannot be told (a detached HEAD, no git directory). */
 export function branchOf(checkout: string): string | null {

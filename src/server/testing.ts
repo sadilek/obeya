@@ -1343,7 +1343,7 @@ export function videoDemo(dir: string): string {
 }
 
 /** What the stand-in for a demo site's host does besides serving the files (`fakeSiteHost`): all off unless a test turns them on. */
-export interface SiteHostSwitches {
+interface SiteHostSwitches {
   /** It answers 503. */
   down?: boolean;
   /** It sends a request without this `X-Token` header to a login. */

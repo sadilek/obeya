@@ -14,7 +14,7 @@ import { spawnOutput } from './spawn';
 export type Listener = { state: 'own' } | { state: 'other'; by?: string } | { state: 'none' };
 
 /** The label of a container that names the card it runs for. */
-export const CARD_LABEL = 'obeya.card';
+const CARD_LABEL = 'obeya.card';
 
 const TIMEOUT_MS = 20_000;
 /** How long a listener found to be a card's counts as it while the same processes listen, without listing them all again. */

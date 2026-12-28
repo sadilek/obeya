@@ -251,7 +251,7 @@ const routes = (c: Contribution): { route: ChangeRoute; label: string; hint?: st
 ];
 
 /** A decision on a finding that holds the merge up until it is sent: it goes to the contributor, or the owner changes it themselves. */
-export const holdsUp = (route: ChangeRoute) => route === 'contributor' || route === 'self';
+const holdsUp = (route: ChangeRoute) => route === 'contributor' || route === 'self';
 
 /** A finding whose bundle still means something: open, or made a follow-up task. */
 const bundled = (f: Finding) => f.status === 'open' || f.status === 'later';

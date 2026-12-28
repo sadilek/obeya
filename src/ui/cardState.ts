@@ -84,7 +84,7 @@ type Laid = Pick<Item, 'state' | 'branch' | 'prototypeEnd' | 'demo' | 'files' | 
  * result (or, in a folder, the files it changed there), a pull request, what landed, what remains
  * after the landing, a decided idea's brief, a workstream's text in its plan doc.
  */
-export const result = (i: Laid) =>
+const result = (i: Laid) =>
   !!i.demo ||
   !!i.files ||
   i.state === 'inPr' ||

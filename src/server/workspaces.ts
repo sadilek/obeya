@@ -159,7 +159,7 @@ export async function worktreeNames(ws: string, base: string, args: string[] = [
 }
 
 /** The whole diff from `base` to `to` (a commit; the working tree when left out), as `git diff` has it. */
-export function gitDiff(cwd: string, base: string, to?: string): Promise<string> {
+function gitDiff(cwd: string, base: string, to?: string): Promise<string> {
   return gitAsync(cwd, ...DIFF, base, ...(to ? [to] : []));
 }
 
@@ -509,7 +509,7 @@ export interface Rewritten {
  * between those of its neighbours found so. One the rebase dropped (its change was on `upstream`
  * already) or split while resolving is not.
  */
-export async function rewrites(repo: string, old: string, upstream: string, tip: string): Promise<Rewritten> {
+async function rewrites(repo: string, old: string, upstream: string, tip: string): Promise<Rewritten> {
   const under = await gitAsync(repo, 'merge-base', old, upstream);
   const list = async (range: string) => {
     const [log, patches] = await Promise.all([
@@ -3139,7 +3139,7 @@ async function landedOn(path: string, main: string, ref: string): Promise<boolea
 const LANDED_LOOKBACK = 50;
 
 /** What would be lost with a clone's folder, in words for the log. */
-export function lostText(lost: LostWork[]): string {
+function lostText(lost: LostWork[]): string {
   return lost
     .map((l) => {
       switch (l.what) {

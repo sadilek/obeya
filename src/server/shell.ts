@@ -1,14 +1,14 @@
 // Reading a shell command line without running it: what Obeya tells from an agent's command alone.
 
 /** A command word that runs what it reads as shell code: a shell, or `ssh` running it elsewhere. */
-export const SHELL = /^(?:\S*\/)?(?:(?:ba|z|da|k|mk)?sh|ssh)$/;
+const SHELL = /^(?:\S*\/)?(?:(?:ba|z|da|k|mk)?sh|ssh)$/;
 
 /**
  * The command line without the text of its heredocs (`cat > f <<'EOF' … EOF`, a commit message in
  * `"$(cat <<'EOF' … EOF)"`): only data, unless the command it is fed to, or one the heredoc's
  * command pipes into, is a shell. Single quotes hide `<<`, double quotes too, except within `$(…)`.
  */
-export function withoutHeredocs(command: string): string {
+function withoutHeredocs(command: string): string {
   // what the scanner is in: code (the line itself or a `$(…)`/`(…)`, closed by `)`) or a double-quoted string
   const modes: ('line' | 'paren' | 'dq')[] = ['line'];
   const pending: { delimiter: string; tabs: boolean; keep: boolean }[] = [];
@@ -535,7 +535,7 @@ const programName = (word: string) => word.replace(/^.*[/\\]/, '').replace(/\.(?
  * What a command line runs: each of its commands as its words, from the program on, and beside one
  * that only starts another (`sudo`, `timeout 30`, `bash -c '…'`, `ssh host …`, `eval`) that other.
  */
-export function commandsIn(line: string, depth = 0): string[][] {
+function commandsIn(line: string, depth = 0): string[][] {
   return simpleCommands(withoutHeredocs(line)).flatMap((words) => {
     const out: string[][] = [];
     let i = 0;

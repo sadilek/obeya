@@ -47,7 +47,7 @@ export interface Draft {
   dictated?: true;
 }
 
-export interface Picks {
+interface Picks {
   of: string;
   picks: string[][];
 }

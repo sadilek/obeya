@@ -25,7 +25,7 @@ export const imageFiles = (files: FileList | null | undefined) => [...(files ?? 
 const isImage = (f: File) => f.type.startsWith('image/');
 
 /** A screenshot as the agent reads it: at most MAX_SIDE on its long side, PNG, or JPEG when that is too large. */
-export async function prepareImage(file: Blob): Promise<Blob> {
+async function prepareImage(file: Blob): Promise<Blob> {
   const bmp = await createImageBitmap(file).catch(() => null);
   // not an image the browser can read: the server says so
   if (!bmp) return file;

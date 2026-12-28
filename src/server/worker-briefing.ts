@@ -321,12 +321,12 @@ function mocksText(mocks: Mock[] | undefined): string {
 }
 
 /** Where a task on a branch of the owner's (`Item.adopted`) starts, for its first briefing. */
-export const adoptedNote = (branch: string, at?: AdoptStart) =>
+const adoptedNote = (branch: string, at?: AdoptStart) =>
   `You are on branch ${branch}, a branch of the owner's that existed before this card${at ? ` (at ${at.start.slice(0, 7)})` : ''}: it holds earlier work, theirs or another agent's, so look at its log and its diff against the main branch first and go on from there.` +
   (at?.diverged ? ` Its copy on origin has commits this one lacks (the owner's local copy went its own way): merge origin's ${branch} in before you push.` : '');
 
 /** How a task on a branch of the owner's treats it, at every start: what is published stays, and where the work goes once approved. */
-export const adoptedRules = (a: AdoptedBranch) =>
+const adoptedRules = (a: AdoptedBranch) =>
   [
     a.remote
       ? `${a.branch} is on origin, so its commits there are published: never rewrite them (no rebase, amend or force push); to bring the main branch in, merge it. A push goes onto origin's ${a.branch} fast-forward only.`
@@ -342,6 +342,6 @@ export const adoptedRules = (a: AdoptedBranch) =>
  * What the worker of a fork's card that goes to the original repository as a pull request too hears
  * of its branch: where it starts, and that it stays fit for that pull request.
  */
-export const upstreamStartNote = (branch: string, up: UpstreamRef, start: string) =>
+const upstreamStartNote = (branch: string, up: UpstreamRef, start: string) =>
   `You are on branch ${branch}, fresh from ${start.slice(0, 7)}: the newest commit of ${up.ref}, the main branch of ${up.name}, the original repository this one is a fork of; ${up.into}, this fork's own main branch, is not under it. ` +
   `The owner chose to build this task on the original: it goes to ${up.name} as a pull request once they approve it, and onto ${up.into} as well. So keep the branch carrying nothing of ${up.into}'s own work: do not merge ${up.into} into it, and leave out what only this fork has; where the task needs that, ask the owner.`;

@@ -217,7 +217,7 @@ export interface Input {
 }
 
 /** The step the Coordinator takes up once the answer it looked up is in: the exchange that asked, its answer, and the step. */
-export interface AfterAnswer {
+interface AfterAnswer {
   from: number;
   question: string;
   answer: string;
@@ -231,7 +231,7 @@ export interface AfterAnswer {
 }
 
 /** The step the Coordinator takes up once the card it waited on got there: what it was, and the exchange it said so in. */
-export interface AfterWait extends TalkAfter {
+interface AfterWait extends TalkAfter {
   card: string;
   then: string;
   /** The owner's words and the Coordinator's reply that said it would wait, and when. */
@@ -2245,7 +2245,7 @@ const STEP: Partial<Record<Moment['kind'], string>> = {
  * What the Coordinator reads above the owner's words that reply to a message of its sheet: which
  * one, whole, since it reads each command afresh; a looked-up answer by its tag, to follow up on it.
  */
-export function talkReplyNote(quoted: TalkQuote | undefined): string {
+function talkReplyNote(quoted: TalkQuote | undefined): string {
   if (!quoted) return '';
   const whose =
     quoted.part === 'said'
@@ -2266,7 +2266,7 @@ const ending = (s: string, n: number) => {
  * The last message of Obeya's sheet as the Coordinator reads it with the owner's words there: what
  * a bare „ja“ answers, which a question it asked in a card's conversation meanwhile does not change.
  */
-export function lastInSheet(t: Talk | undefined, items: Item[]): string {
+function lastInSheet(t: Talk | undefined, items: Item[]): string {
   if (!t) return '';
   const said = t.said ? ` to their words “${clip(oneLine(t.said), 120)}”` : '';
   const last = t.movedTo

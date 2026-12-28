@@ -864,7 +864,7 @@ export function Questions(p: { questions: Question[]; picks: string[][]; choose:
 }
 
 /** How many of a conversation's messages show as it opens, and how many more come each time the owner scrolls back to the earliest shown. */
-export const SHOWN = 40;
+const SHOWN = 40;
 
 /**
  * Where a long conversation starts to show: at its latest `SHOWN` messages as it opens (`atLeast`

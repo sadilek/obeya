@@ -57,7 +57,7 @@ export interface Meta {
 }
 
 /** A later demo version on a page: what its section shows, and when it was handed over (`handed`, its heading). */
-export interface MoreMeta {
+interface MoreMeta {
   kind?: 'html';
   title: string;
   text: string;

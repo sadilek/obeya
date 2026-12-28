@@ -309,7 +309,7 @@ export function readTreeOf(home: string, canvas: string, x: Resolved['repos'][nu
  * machine's `settings` in front, each read when it is asked for; its workers here work in clones
  * where the configuration names some.
  */
-export function repoAdapter(r: RepoConfig, info: RepoInfo, settings: () => RepoSettings | undefined, shared: () => SharedSettings | undefined): RepoAdapter {
+function repoAdapter(r: RepoConfig, info: RepoInfo, settings: () => RepoSettings | undefined, shared: () => SharedSettings | undefined): RepoAdapter {
   const layered = () => layerSettings<RepoSettings>(shared(), settings());
   return withSettings(defaultsFor(info), layered, namesClones(r, info, layered()));
 }

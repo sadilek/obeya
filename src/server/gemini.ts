@@ -82,12 +82,12 @@ export async function geminiVersion(bin: string, env: Env): Promise<string | nul
 }
 
 /** Whether a message says agy is not logged in, as agy words it ("Authentication required", "authentication required", "Authentication expired"). */
-export function geminiLoginFailed(message: string): boolean {
+function geminiLoginFailed(message: string): boolean {
   return /\bauthentication (?:required|expired)\b|\bnot (?:logged|signed) in\b|\bagy acp --login\b/i.test(message);
 }
 
 /** A failure for agy's missing login on `host` (null: this machine), as `geminiLoginLost` reads it on the card. */
-export const notLoggedIn = (host: string | null, message: string) => `Gemini is not logged in on ${host ?? 'this machine'}. (${message})`;
+const notLoggedIn = (host: string | null, message: string) => `Gemini is not logged in on ${host ?? 'this machine'}. (${message})`;
 
 /** What `agy -p /quota --output-format json` reports; only what Obeya reads of it. */
 interface QuotaReport {
@@ -218,7 +218,7 @@ export function geminiUsage(): UsageSource {
 }
 
 /** `/quota` asked of agy on a host, over its connection, from a directory of its own there (as here). Fails where the host does not answer. */
-export async function geminiQuotaOn(host: SshHost): Promise<Quota> {
+async function geminiQuotaOn(host: SshHost): Promise<Quota> {
   const r = await host.run('cd "${TMPDIR:-/tmp}" && exec agy -p /quota --output-format json 2>&1', { timeout: 30_000 });
   if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
   return quotaOf({ code: r.code, out: `${r.stdout}${r.stderr}`.trim() });
@@ -674,7 +674,7 @@ const hookServer = (on: (h: HookCall) => Promise<unknown>) => new HookServer({ n
 const thoughtLevel = (e: AgentEffort) => (e === 'max' ? 'xhigh' : e);
 
 /** Whether a turn's error says the login's quota is used up (the weekly one, the five-hour one, a spend cap), as agy and Google's API word it. */
-export function quotaExhausted(message: string): boolean {
+function quotaExhausted(message: string): boolean {
   return /RESOURCE_EXHAUSTED|\bquota\b|\b429\b|exhausted your capacity|rate.?limit|spend.?cap|prepaid balance/i.test(message);
 }
 

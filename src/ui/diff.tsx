@@ -132,7 +132,7 @@ function AppLink({ item }: { item: Item }) {
 }
 
 /** A path's button that copies it, and says so for a moment. */
-export function CopyPath({ path }: { path: string }) {
+function CopyPath({ path }: { path: string }) {
   const [copied, copy] = useCopy(3000);
   return (
     <button className={copied ? 'link copied' : 'link'} title={path} onClick={() => copy(path)}>
@@ -330,7 +330,7 @@ interface Line {
 }
 
 /** A file's hunks with the line numbers before and after; its header lines (names, modes, index) are left out. */
-export function numbered(lines: string[]): Line[] {
+function numbered(lines: string[]): Line[] {
   const out: Line[] = [];
   let old = 0;
   let now = 0;

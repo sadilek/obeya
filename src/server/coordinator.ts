@@ -39,7 +39,7 @@ export interface Scope {
 }
 
 /** What the Coordinator needs of the repository a card belongs to. */
-export interface RepoHands {
+interface RepoHands {
   workers: Workers;
   workspaces: CardWorkspaces;
   adapter: RepoAdapter;

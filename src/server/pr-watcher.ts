@@ -566,7 +566,7 @@ export class PrWatcher {
 const theirs = (pr: PrState, s: PrStatus) => !!pr.upstream || !!pr.maintainers || s.mayMerge === false;
 
 /** A pull request as the card's log names it: its number, after its repository where that is another than the card's. */
-export const prLabel = (pr: Pick<PrState, 'number' | 'repo'>) => `${pr.repo ? `${pr.repo.split('/').pop()} ` : ''}#${pr.number}`;
+const prLabel = (pr: Pick<PrState, 'number' | 'repo'>) => `${pr.repo ? `${pr.repo.split('/').pop()} ` : ''}#${pr.number}`;
 
 /** A review comment as the worker is told it: who, where, and the text; `verdict` adds a request for changes after the author. */
 const commentLine = (c: PrStatus['comments'][number], verdict: boolean) =>

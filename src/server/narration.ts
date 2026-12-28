@@ -46,7 +46,7 @@ export interface ClipRequest {
  * What the voice heard of its clip (`qwen3.py`), passed on as it says it: a line per sentence and
  * the clip in timed pieces, or why it heard none.
  */
-export type Hearing = { heard?: unknown[]; timed?: unknown[]; unheard?: string };
+type Hearing = { heard?: unknown[]; timed?: unknown[]; unheard?: string };
 
 export type ClipReply = ({ ok: true; seconds: number; wav?: string } & Hearing) | { error: string };
 
@@ -54,19 +54,19 @@ export type ClipReply = ({ ok: true; seconds: number; wav?: string } & Hearing) 
 export type HeardBack = { timed: [string, number][] } | { unheard: string };
 
 /** How long hearing a clip back may take: a cold start of the recognition loads its model, about 1 GB. */
-export const HEAR_CLIP_MS = 120_000;
+const HEAR_CLIP_MS = 120_000;
 
 /** How long the voice stays loaded after the last clip: the next render within it skips loading the model. */
-export const NARRATION_IDLE_MS = 5 * 60_000;
+const NARRATION_IDLE_MS = 5 * 60_000;
 
 /** How long the voice may take to load its model before it counts as stuck: a cold load took 17 s. */
-export const NARRATION_LOAD_MS = 10 * 60_000;
+const NARRATION_LOAD_MS = 10 * 60_000;
 
 /**
  * How long the voice may take for one sentence of a clip (it reports each, `qwen3.py`) before it
  * counts as stuck: a few seconds on a GPU, a minute or two on a slow CPU.
  */
-export const NARRATION_SENTENCE_MS = 5 * 60_000;
+const NARRATION_SENTENCE_MS = 5 * 60_000;
 
 interface Job {
   argv: string[];

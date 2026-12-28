@@ -27,14 +27,14 @@ import type { listenerOf } from './listeners';
 import { messageOf } from '../core/text';
 
 /** What an agent was given of a tool: what the fingerprint of a recording covers. */
-export interface ToolPrint {
+interface ToolPrint {
   name: string;
   description: string;
   schema: unknown;
 }
 
 /** The first line of a session's file. */
-export interface SessionStart {
+interface SessionStart {
   type: 'start';
   at: number;
   role?: string;
@@ -46,7 +46,7 @@ export interface SessionStart {
 }
 
 /** What happened in a session, numbered (`seq`) in the order it happened: a call when it was made. */
-export type Entry = { seq: number; at: number } & (
+type Entry = { seq: number; at: number } & (
   | { type: 'event'; event: AgentEvent }
   | { type: 'call'; end: number; name: string; args: Record<string, unknown>; result: string; head?: Head; demo?: { dir: string; copy: string } }
   | { type: 'send'; text: string; images: number }
@@ -423,7 +423,7 @@ export class Swap {
  * take before): each entry replaces the one of its name, a link included, which points where its
  * target is now (a demo's link into the workspace of then goes to today's).
  */
-export async function placeDemo(from: string, to: string, swap: Swap): Promise<void> {
+async function placeDemo(from: string, to: string, swap: Swap): Promise<void> {
   const there = await lstat(to).catch(() => undefined);
   if (there && !there.isDirectory()) await rm(to, { force: true });
   await mkdir(to, { recursive: true });
@@ -443,7 +443,7 @@ export async function placeDemo(from: string, to: string, swap: Swap): Promise<v
 }
 
 /** Where two texts first differ, a line of each, for a reason to show. */
-export function firstDifference(then: string, now: string): string {
+function firstDifference(then: string, now: string): string {
   const a = then.split('\n');
   const b = now.split('\n');
   const i = a.findIndex((l, k) => l !== b[k]);
@@ -453,7 +453,7 @@ export function firstDifference(then: string, now: string): string {
 }
 
 /** Why the session `spec` does not fit the recorded `start` (its instructions or tools changed), or nothing. */
-export function mismatch(start: SessionStart, spec: AgentSpec, swap: Swap): string | undefined {
+function mismatch(start: SessionStart, spec: AgentSpec, swap: Swap): string | undefined {
   const who = start.role ?? 'agent';
   const system = swap.text(start.system);
   if (system !== spec.system) return `the instructions of the ${who} changed since the recording (${firstDifference(system, spec.system)})`;

@@ -8,7 +8,7 @@ import { know, known, local, read, write } from './stored';
 import { signal } from '../core/signal';
 
 /** Set once the owner pasted a screenshot or confirmed the hint: it never shows again. */
-export const PASTE_KNOWN = 'obeya-paste-known';
+const PASTE_KNOWN = 'obeya-paste-known';
 /** The field (its draft key) the hint is due in, kept across reloads until it is confirmed. */
 const PASTE_DUE = 'obeya-paste-hint';
 
@@ -48,7 +48,7 @@ export function pastedShots() {
 }
 
 /** Set once the owner pasted text outside a text field: the line under the microphone no longer names the key. */
-export const PASTE_TEXT_KNOWN = 'obeya-paste-text-known';
+const PASTE_TEXT_KNOWN = 'obeya-paste-text-known';
 let textKnown = known(PASTE_TEXT_KNOWN);
 
 /** The owner pasted text outside a text field: they know, and the hint goes. */

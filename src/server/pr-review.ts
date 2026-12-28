@@ -101,7 +101,7 @@ export function reviewStale(s: PrStatus, skip: string[] = []): boolean {
  * reviewer's word in a thread on the code is the thread's business, not the conversation's.
  * Comments by `skip` are no reviewer's word.
  */
-export function requestOf(s: PrStatus, skip: string[] = []): { at: string; awaits: string[] } | null {
+function requestOf(s: PrStatus, skip: string[] = []): { at: string; awaits: string[] } | null {
   const said = reviewers(s, skip).filter((c) => !c.id.startsWith('i'));
   const when = (c: PrStatus['comments'][number]) => c.edited ?? c.at ?? '';
   let found: { at: string; awaits: string[] } | null = null;
@@ -138,7 +138,7 @@ const confidenceIn = (body: string): { score: number; of: number } | null => {
  * The reviewers whose request for changes (GitHub's "Request changes") stands: their latest review
  * with a verdict asks for changes, not approved or dismissed since.
  */
-export function changesRequested(s: PrStatus, skip: string[] = []): string[] {
+function changesRequested(s: PrStatus, skip: string[] = []): string[] {
   const last = new Map<string, { at: string; verdict: string }>();
   for (const c of reviewers(s, skip)) {
     if (!c.verdict) continue;

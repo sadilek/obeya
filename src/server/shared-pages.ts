@@ -32,7 +32,7 @@ export const sharedDemos = (s: StoredShare): SharedDemo[] => s.demos ?? [];
 const demoFile = (d: { dir: string; kind: DemoKind }) => join(d.dir, d.kind === 'html' ? 'index.html' : 'demo.mp4');
 
 /** The file that shows a demo is there. */
-export const demoThere = (d: { dir: string; kind: DemoKind }) => existsSync(demoFile(d));
+const demoThere = (d: { dir: string; kind: DemoKind }) => existsSync(demoFile(d));
 
 /** How often Obeya looks again whether the demos of outdated pages are still on disk (`PageNotice.lookAtDemos`): the owner deletes them outside it. */
 export const DEMO_LOOK_MS = 60_000;
@@ -69,7 +69,7 @@ export type ThemeNow = (r: CardRow) => string | null | undefined;
 const themeChanged = (s: StoredShare, now: string | null | undefined) => !!s.url && !s.state && now !== undefined && (s.theme ?? null) !== now;
 
 /** The changes since a stored page was published that show on its kinds of page (a video, an artifact, or both on one page); none while it is not at rest. */
-export function missedBy(s: StoredShare): KnownChange[] {
+function missedBy(s: StoredShare): KnownChange[] {
   if (!s.url || s.state) return [];
   const kinds = new Set(sharedDemos(s).map((d) => d.shown.kind));
   if (!kinds.size) kinds.add('video');

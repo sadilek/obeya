@@ -231,7 +231,7 @@ export function paint(canvas: HTMLCanvasElement, matches: Match[], current: numb
 
 /** The boxes of the match's letters, line by line: those of a range over several text nodes would
  *  also hold the boxes of the elements between them (a bold word), which would mark it twice. */
-export function textRects(range: Range): DOMRect[] {
+function textRects(range: Range): DOMRect[] {
   if (range.startContainer === range.endContainer) return partRects(range.startContainer as Text, range.startOffset, range.endOffset);
   const rects: DOMRect[] = [];
   const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);

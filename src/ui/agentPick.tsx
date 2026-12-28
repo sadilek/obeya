@@ -21,7 +21,7 @@ let last: AgentsView | null = null;
 const agentsView = () => api.agents().then((v) => (last = v));
 
 /** A model as a picker names it, without its version: Claude's by Obeya's names for them, Codex's and Gemini's by their family's name, OpenCode's by the name OpenCode gives it, else its id. */
-export const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'name'>) =>
+const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'name'>) =>
   harness === 'claude'
     ? (t.config.agents.models[m.value as AgentModel] ?? modelName(m.value))
     : harness === 'opencode'
@@ -35,10 +35,10 @@ export const modelLabel = (harness: Harness, m: Pick<ModelChoice, 'value' | 'nam
 const named = (h: Harness) => byFamily(h) || h === 'opencode';
 
 /** The efforts a model of `choices` takes; every effort for one that does not say. */
-export const effortsOf = (choices: ModelChoice[], model: string) => choices.find((m) => m.value === model)?.efforts ?? AGENT_EFFORTS;
+const effortsOf = (choices: ModelChoice[], model: string) => choices.find((m) => m.value === model)?.efforts ?? AGENT_EFFORTS;
 
 /** A harness and model as the owner knows them: "Claude Code · Opus", "Codex · Sol", "Gemini · Neon" (a family by its name, without a version). */
-export function agentLabel(view: AgentsView | null, harness: Harness, model: string): string {
+function agentLabel(view: AgentsView | null, harness: Harness, model: string): string {
   if (harness === 'claude' && model === 'default') return t.config.agents.models.default;
   const choice = named(harness) ? modelChoices(view?.harnesses.find((h) => h.id === harness), model).find((c) => c.value === model) : undefined;
   return `${t.harnesses[harness]} · ${modelLabel(harness, choice ?? { value: model })}`;
@@ -178,14 +178,14 @@ const Loading = ({ text }: { text: string }) => (
 const PENDING_MS = 1000;
 
 /** Whether the harnesses are to be asked again soon: none heard yet, or one is being asked for its models. */
-export const viewPending = (view: AgentsView | null) => !view || view.harnesses.some((h) => h.pending);
+const viewPending = (view: AgentsView | null) => !view || view.harnesses.some((h) => h.pending);
 
 /** Follows the harnesses of `view` while some are being asked for their models. The groups' settings stay as `view` has them, which the owner may be changing. */
 export const usePendingModels = (view: AgentsView | null, onView: (update: (v: AgentsView | null) => AgentsView | null) => void) =>
   usePoll(!!view && viewPending(view), () => agentsView().then(({ harnesses }) => onView((v) => v && { ...v, harnesses }), () => {}), PENDING_MS);
 
 /** The harnesses and the groups' settings, as last heard until asked again: until there are any, and while one is being asked for its models. */
-export function useAgentsView(): [AgentsView | null, (v: AgentsView) => void] {
+function useAgentsView(): [AgentsView | null, (v: AgentsView) => void] {
   const [view, setView] = useState<AgentsView | null>(last);
   useEffect(() => {
     let live = true;

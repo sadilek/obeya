@@ -29,7 +29,7 @@ async function must(repoPath: string, args: string[], o: { env?: Record<string, 
  * fields in the dialog's order, what else it holds after them, as it was. `same` where that holds
  * nothing the file does not (however it orders its fields): then there is nothing to commit.
  */
-export async function sharedText(repoPath: string, commit: string, mine: SharedSettings): Promise<{ text: string; same: boolean; before?: SharedSettings; after: SharedSettings }> {
+async function sharedText(repoPath: string, commit: string, mine: SharedSettings): Promise<{ text: string; same: boolean; before?: SharedSettings; after: SharedSettings }> {
   const file = await gitTry(repoPath, 'cat-file', 'blob', `${commit}:${REPO_SETTINGS_FILE}`);
   const read = file !== null ? parseShared(file) : { problems: [] };
   const raw = read.raw ?? {};

@@ -389,7 +389,7 @@ export class Territories {
 // ------------------------------------------------------------------ the name
 
 /** Beside which edge of its territory's largest piece a group's name stands, or inside it over the cards. */
-export type NameSide = 'top' | 'bottom' | 'left' | 'right' | 'inside';
+type NameSide = 'top' | 'bottom' | 'left' | 'right' | 'inside';
 export interface NameSpot {
   side: NameSide;
   /** The box of the name's capitals, in world coordinates. */

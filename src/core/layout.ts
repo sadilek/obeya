@@ -258,10 +258,10 @@ export function parsePlace(s: string | null | undefined): Place | undefined {
 }
 
 /** How wide the note on a plan directory is (`PlanDir`). */
-export const PLAN_DIR_NOTE_W = 380;
+const PLAN_DIR_NOTE_W = 380;
 
 /** How tall the note on a plan directory is, about: it has a row for each doc it lists. */
-export function planDirNoteHeight(d: PlanDir): number {
+function planDirNoteHeight(d: PlanDir): number {
   const mixed = new Set(d.others.map((o) => o.reason)).size > 1;
   return d.empty ? 92 : 64 + d.others.length * (mixed ? 48 : 34);
 }

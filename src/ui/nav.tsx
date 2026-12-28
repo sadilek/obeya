@@ -189,7 +189,7 @@ function CanvasIcon() {
  * pointer is on the row; with none at work but some paused, a play that resumes them, on the same
  * hover. Where nothing hovers (touch), the button shows throughout.
  */
-export function CanvasAgents({ canvas }: { canvas: CanvasInfo }) {
+function CanvasAgents({ canvas }: { canvas: CanvasInfo }) {
   const [asked, setAsked] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number } | null>(null);
   // a scroll moves the button from under the tip

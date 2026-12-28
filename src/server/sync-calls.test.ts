@@ -173,7 +173,7 @@ function serverFiles(dir: string): string[] {
  * are): what is left is code. Template literals keep the code of their `${…}`; a regular
  * expression literal is skipped as a whole, so the quotes in it start no string.
  */
-export function codeOf(source: string): string {
+function codeOf(source: string): string {
   const out = source.split('');
   const blank = (from: number, to: number) => {
     for (let i = from; i < to; i++) if (out[i] !== '\n') out[i] = ' ';
@@ -261,7 +261,7 @@ export function codeOf(source: string): string {
  * also with type arguments, `?.` or a line break between them, with its line; a function or method
  * of that name being declared is no call.
  */
-export function syncCalls(source: string): { name: string; line: number }[] {
+function syncCalls(source: string): { name: string; line: number }[] {
   const code = codeOf(source);
   const found: { name: string; line: number }[] = [];
   for (const m of code.matchAll(/\b(\w+Sync)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*(?:\?\.)?\s*\(/g)) {

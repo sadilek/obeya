@@ -28,7 +28,7 @@ import type { Found } from './duplicates';
 import { expandHome } from '../../plugin/skills/demo/lib/settings.ts';
 
 /** The inbox's folder in Obeya's home. */
-export const INBOX_DIR = 'inbox';
+const INBOX_DIR = 'inbox';
 /** Its folders for files being checked, taken and refused. */
 const CHECKING = 'checking';
 const DONE = 'done';
@@ -36,14 +36,14 @@ const FAILED = 'failed';
 /** Beside a refused file Obeya could not read as a card: that file as it was written. */
 const ORIGINAL = '.original';
 /** How often Obeya looks into the inbox. */
-export const INBOX_POLL_MS = 3000;
+const INBOX_POLL_MS = 3000;
 /** How long a file that is no JSON yet counts as still being written. */
 const WRITING_MS = 10_000;
 /** The largest file Obeya reads: a card's text is far smaller. */
 const FILE_MAX = 1_000_000;
 
 /** A file in the inbox (design: Cards from outside); fields it does not know stay in it untouched. */
-export const INBOX_FILE = z
+const INBOX_FILE = z
   .object({
     title: z.string().trim().min(1),
     // models write a field they leave out as null as well

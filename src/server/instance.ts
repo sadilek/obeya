@@ -49,7 +49,7 @@ export function takenOver(home: string, pid: number) {
 }
 
 /** How long a start waits for an Obeya that is starting again. */
-export const RESTART_GRACE_MS = 90_000;
+const RESTART_GRACE_MS = 90_000;
 
 /** Removes the entry, if it is still the one process `pid` wrote. */
 export function release(home: string, pid: number) {

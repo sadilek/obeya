@@ -15,7 +15,7 @@ import { geminiCall, geminiTranscripts } from './gemini';
 import { CODEX_SESSION, GEMINI_SESSION } from './runtime';
 
 /** One tool call of the run, with what came of it and the agent's words around it. */
-export interface Call {
+interface Call {
   /** Its place among the run's tool calls, from 1. */
   step: number;
   tool: string;
@@ -29,7 +29,7 @@ export interface Call {
   after?: string;
 }
 
-export type Finding =
+type Finding =
   /** A call that failed, and was not retried right away. */
   | { kind: 'failure'; call: Call }
   /** Similar calls in a row: a failed one followed by its correction, or the same command again and again. */
@@ -46,7 +46,7 @@ export interface Excerpt {
 }
 
 /** The directory holding the SDK's transcripts, one subdirectory per working directory. */
-export function transcriptsDir(): string {
+function transcriptsDir(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects');
 }
 
@@ -73,7 +73,7 @@ export function findTranscript(sessionId: string, cwd?: string | null, dir = tra
 }
 
 /** The directories holding Codex's threads: those of the last days by date, then those archived. */
-export function threadsDirs(): string[] {
+function threadsDirs(): string[] {
   const home = process.env.CODEX_HOME ?? join(homedir(), '.codex');
   return [join(home, 'sessions'), join(home, 'archived_sessions')];
 }

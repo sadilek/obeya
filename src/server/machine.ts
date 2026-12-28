@@ -40,7 +40,7 @@ import { ownerLanguage } from './settings';
 import type { VoiceSetup } from './voice-setup';
 
 /** The Claude Code the Agent SDK brings, which Obeya was checked with. */
-export const CHECKED_CLAUDE: string = sdk.claudeCodeVersion;
+const CHECKED_CLAUDE: string = sdk.claudeCodeVersion;
 
 /** The official installers, which need no admin rights: in a shell, or in PowerShell on Windows. */
 const INSTALLERS = {
@@ -160,7 +160,7 @@ export async function findClaude(env: Env, compiled: boolean, platform: string, 
 }
 
 /** Runs a program, its output's last line told as it goes (`log`); fails with that line where it exits with another code than 0. */
-export function runLogged(argv: string[], env: Env, log: (line: string) => void): Promise<void> {
+function runLogged(argv: string[], env: Env, log: (line: string) => void): Promise<void> {
   return new Promise((done, fail) => {
     const p = spawn(argv[0]!, argv.slice(1), { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...spawnOptions(argv) });
     let last = '';
@@ -260,7 +260,7 @@ export function openWithSystem(path: string, file = false, show = false): Promis
 }
 
 /** Opens a terminal that runs `argv`; false where Obeya finds none to open (Linux without one it knows). */
-export async function openTerminal(argv: string[], platform: string = process.platform, env: Env = process.env): Promise<boolean> {
+async function openTerminal(argv: string[], platform: string = process.platform, env: Env = process.env): Promise<boolean> {
   const line = shown(argv, platform);
   if (platform === 'darwin') {
     const script = line.replace(/\\/g, '\\\\').replace(/"/g, '\\"');

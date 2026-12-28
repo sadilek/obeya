@@ -67,7 +67,7 @@ type Changes = { repo?: CanvasSetup['repo']; deps?: Partial<CanvasDeps> };
  * Starts the canvas on the setup's store, runtime and checkout as `eachTest` was told, with `repo`
  * and `deps` changed; it becomes `canvas` and is shut down after the test.
  */
-export async function open({ repo, deps }: Changes = {}): Promise<CanvasRuntime> {
+async function open({ repo, deps }: Changes = {}): Promise<CanvasRuntime> {
   const config: CanvasConfig = { repos: [{ path: main, ...(setup.repo?.git === false ? {} : { clones: 1 }), ...setup.repo, ...repo }] };
   return (canvas = await start(config, { ...setup.deps?.(), ...deps }));
 }
@@ -92,7 +92,7 @@ async function stop(c: CanvasRuntime) {
   await Promise.all(c.repos.map((r) => r.workers.freed()));
 }
 
-export const stopAll = () => Promise.all([...started].map(stop));
+const stopAll = () => Promise.all([...started].map(stop));
 
 export const board = () => canvas.board;
 export const item = (id: string) => board().item(id)!;

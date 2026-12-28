@@ -18,7 +18,7 @@ import { idleClaude } from './claude';
 import { messageOf } from '../core/text';
 
 /** How often the limits are fetched while the bar shows them: just over the minute Claude Code keeps an answer. */
-export const USAGE_EVERY_MS = 65_000;
+const USAGE_EVERY_MS = 65_000;
 /** A fetch that has not answered after this long is given up, its session with it. */
 const FETCH_TIMEOUT_MS = 30_000;
 /** The most rounds left out after failures one after the other: a try every quarter of an hour or so. */
@@ -26,7 +26,7 @@ const MAX_SKIPPED = 14;
 /** Limits not fetched again for this long (Claude Code failing meanwhile) are no longer shown. */
 const STALE_MS = 5 * 60_000;
 /** How long the session and its numbers outlast the last page: a reload or a switch to another canvas opens the next one sooner. */
-export const USAGE_LINGER_MS = 30_000;
+const USAGE_LINGER_MS = 30_000;
 
 /** One plan's limits as fetched. */
 export interface PlanLimits {

@@ -29,7 +29,7 @@ import { cookies, Owner, ownerCookie } from './owner';
 import { remoteOf, remoteSetting, saveRemote } from './settings';
 import { type NamedEntry, Tailscale } from './tailscale';
 
-export const DEVICE_COOKIE = 'obeya-device';
+const DEVICE_COOKIE = 'obeya-device';
 /** How long a pairing code holds. */
 export const PAIRING_MS = 5 * 60_000;
 /** Wrong codes after which a pairing code no longer pairs anything. */
@@ -44,7 +44,7 @@ const COOKIE_MAX_AGE = 400 * 24 * 3600;
 const SERVE_FILE = 'tailscale-serve.json';
 
 /** The icons of the web app's manifest and its service worker: the same for everyone, and nothing in them the owner's. */
-export const PUBLIC = new Set(['/sw.js', '/icons/180.png', '/icons/512.png']);
+const PUBLIC = new Set(['/sw.js', '/icons/180.png', '/icons/512.png']);
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const FORWARDED = ['x-forwarded-for', 'x-forwarded-host', 'forwarded'];

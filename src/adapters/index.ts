@@ -20,7 +20,7 @@ export const defaultsFor = (repo: RepoInfo): RepoAdapter => ({ ...generic, land:
  * How work lands where the settings do not say: through pull requests where `origin` is on GitHub
  * (`onGitHub`), else on the main branch of the checkout, since a pull request needs somewhere to go.
  */
-export const detectedLand = (repo: RepoInfo): RepoAdapter['land'] => (repo.remote && onGitHub(repo.remote) ? 'pr' : 'main');
+const detectedLand = (repo: RepoInfo): RepoAdapter['land'] => (repo.remote && onGitHub(repo.remote) ? 'pr' : 'main');
 
 /** The fields of the settings read each time they are asked for: all but `workspaces`. */
 const LIVE = SHARED_FIELDS.filter((f) => f !== 'workspaces');
@@ -105,7 +105,7 @@ export interface SharedRead {
  * and subagents; `.mcp.json`) and Antigravity's, which Gemini's sessions read (the hooks, MCP servers
  * and plugins of `.agents/` and the other names agy takes for it).
  */
-export const CLAUDE_PATHS = ['.claude', '.mcp.json', '.agents', '.agent', '_agents', '_agent'];
+const CLAUDE_PATHS = ['.claude', '.mcp.json', '.agents', '.agent', '_agents', '_agent'];
 
 /** Reads the text of a `.obeya/settings.json`: a field that is unknown or of the wrong type does not count, the rest does. */
 export function parseShared(text: string): SharedRead {

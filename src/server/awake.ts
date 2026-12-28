@@ -61,7 +61,7 @@ export function platformHold(platform: string = process.platform): Hold | null {
 }
 
 /** How long the machine stays awake after it was last wanted (the last worker's turn ended): the next turn often follows soon. */
-export const LINGER_MS = 2 * 60_000;
+const LINGER_MS = 2 * 60_000;
 /** How often whether it should stay awake is looked at. */
 const EVERY_MS = 5_000;
 /** After an assertion that would not hold, how long until it is tried again. */

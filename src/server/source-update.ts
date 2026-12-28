@@ -14,7 +14,7 @@ import { gitRun, NO_PROMPT } from './git';
 import { changesCode } from './self-update';
 
 /** How often the upstream is fetched. */
-export const FETCH_EVERY_MS = 60 * 60_000;
+const FETCH_EVERY_MS = 60 * 60_000;
 /** A fetch that hangs (a network that answers nothing) is given up after this long. */
 const FETCH_TIMEOUT_MS = 60_000;
 /** How many of the new commits the bar names. */

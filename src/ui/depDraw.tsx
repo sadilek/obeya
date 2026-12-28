@@ -30,7 +30,7 @@ type Connection = { from: string; side: Side; x: number; y: number; target?: str
 type Loop = { cards: string[]; edges: [string, string][] };
 
 /** Whether the owner draws waits from and to the card: neither a project nor a workstream of a plan doc. */
-export const connectable = (item: Item) => item.source !== 'plan' && item.kind !== 'project';
+const connectable = (item: Item) => item.source !== 'plan' && item.kind !== 'project';
 
 /**
  * Drawing and removing waits: `placed` are the cards on the canvas, `byId` finds one, `cam` is the

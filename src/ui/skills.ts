@@ -10,7 +10,7 @@ import { know, known } from './stored';
 import { signal } from '../core/signal';
 
 /** Set once the owner has used the menu (moved through it with the arrow keys, or picked a skill): its hint under the field goes. */
-export const SKILLS_KNOWN = 'obeya-skills-known';
+const SKILLS_KNOWN = 'obeya-skills-known';
 
 /** How long a card's list serves before it is asked again. */
 const FRESH_MS = 60_000;

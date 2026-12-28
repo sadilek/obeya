@@ -9,7 +9,7 @@ import type { Talker, Unanswered } from './answerer';
 import { type CloudConverse, CloudError, converseServiceName } from './voice-cloud';
 
 /** How long a fast cloud answerer request may wait before falling back to Haiku. */
-export const CLOUD_CONVERSE_TIMEOUT_MS = 12_000;
+const CLOUD_CONVERSE_TIMEOUT_MS = 12_000;
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -44,7 +44,7 @@ function duration(s: string): number | undefined {
 }
 
 /** How long `retry-after` says to wait (seconds, or an HTTP date), in ms. */
-export function retryAfter(headers: Headers): number | undefined {
+function retryAfter(headers: Headers): number | undefined {
   const v = headers.get('retry-after')?.trim();
   if (!v) return undefined;
   if (/^\d+(\.\d+)?$/.test(v)) return Number(v) * 1000;

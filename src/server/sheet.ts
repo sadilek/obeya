@@ -9,7 +9,7 @@ import type { Wish } from '../core/wish';
 const IN_SHEET = '(card_id IS NULL OR (model_offer IS NOT NULL AND question IS NOT NULL))';
 
 /** The question the Coordinator looks up for an exchange, and the project it is about (null: none). */
-export type TalkLookUp = { question: string; about: string | null };
+type TalkLookUp = { question: string; about: string | null };
 
 /**
  * What an exchange with the Coordinator holds beside its words and reply (`Talk`): the card the

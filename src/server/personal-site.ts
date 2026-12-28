@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { GITHUB_PAGES, GITHUB_PAGES_MAX, parseEnv, SITES_DIR } from './site-hosts';
 import { siteKey } from './site';
 
-export const PERSONAL_FILE = 'personal-site.json';
+const PERSONAL_FILE = 'personal-site.json';
 
 /** Where the personal site is hosted. */
 export type SiteHost = 'cloudflare' | 'github';

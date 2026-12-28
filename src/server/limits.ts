@@ -27,7 +27,7 @@ export interface LiftNews {
  * one model only (a weekly one, say) holds for the agents on it while those on another model work
  * on: each turn of theirs would otherwise send the waiting ones into the limit again and again.
  */
-export const LIFT_GAP_MS = 5 * 60_000;
+const LIFT_GAP_MS = 5 * 60_000;
 
 export class HarnessLimits extends Listeners implements LiftNews {
   /** By harness on this machine, or on a host (`<host> <harness>`), whose logins are its own. */

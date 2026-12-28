@@ -331,7 +331,7 @@ export class WorkRetro {
 }
 
 /** The sessions of a card's earlier runs, from its log. */
-export function earlierRuns(events: CardEvent[]): string[] {
+function earlierRuns(events: CardEvent[]): string[] {
   return events.flatMap((e) => {
     if (e.author !== 'obeya' || e.kind !== 'state') return [];
     // the line that keeps an earlier run (`earlierRun` in either language)
@@ -341,8 +341,8 @@ export function earlierRuns(events: CardEvent[]): string[] {
 }
 
 /** After how many finished cards of a repository the retrospective runs, the first few sooner, and at most how much it proposes. */
-export const WORK_RETRO_EVERY = 10;
-export const WORK_RETRO_RAMP = [1, 2, 4];
+const WORK_RETRO_EVERY = 10;
+const WORK_RETRO_RAMP = [1, 2, 4];
 const WORK_RETRO_PROPOSALS = 3;
 const MAX_NOTES = 3;
 /** The settings that keep a repository's count across restarts, and when its last retrospective was. */

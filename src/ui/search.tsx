@@ -54,7 +54,7 @@ export function recentCards(cards: Item[], lines: ReadonlyMap<string, string> = 
 }
 
 /** A short excerpt of the card's text around the first searched word in it, the words marked. */
-export function excerpt(i: Item, words: string[], width = 110): ReactNode {
+function excerpt(i: Item, words: string[], width = 110): ReactNode {
   for (const line of [i.body, i.summary, i.statusLine, i.question?.text, i.proposal?.reason, i.plan?.goal].filter(Boolean).flatMap((s) => plain(s!).split('\n'))) {
     const folded = fold(line);
     const at = Math.min(...words.map((w) => folded.indexOf(w)).filter((k) => k >= 0));

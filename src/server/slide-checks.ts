@@ -49,7 +49,7 @@ const EM = Object.fromEntries(
 const widthOf = (text: string, face: Face, size: number) => [...text].reduce((w, c) => w + (EM[face].get(c) ?? 0.75), 0) * size;
 
 /** About how many characters of `face` at `size` px a line `width` px wide holds, by the mean width of its lower-case letters. */
-export function charsIn(width: number, face: Face, size: number) {
+function charsIn(width: number, face: Face, size: number) {
   const letters = [...'abcdefghijklmnopqrstuvwxyz'];
   return Math.floor(width / ((letters.reduce((w, c) => w + EM[face].get(c)!, 0) / letters.length) * size));
 }
@@ -59,7 +59,7 @@ export function charsIn(width: number, face: Face, size: number) {
  * and dashes: how many lines it takes, and the first piece wider than a line by more than `spill`
  * (it would spill out).
  */
-export function lay(text: string, face: Face, size: number, width: number, spill = 0): { lines: number; tooWide?: string } {
+function lay(text: string, face: Face, size: number, width: number, spill = 0): { lines: number; tooWide?: string } {
   const space = widthOf(' ', face, size);
   let lines = 0;
   let line = 0;
@@ -130,7 +130,7 @@ const sameWord = (a: string, b: string) => {
 };
 
 /** The share of a narration's words a slide does not show, below which it only reads the slide out. */
-export const READ_OUT = 0.35;
+const READ_OUT = 0.35;
 
 /**
  * Whether a slide's narration only reads it out, said for the agent: too few of its words are not

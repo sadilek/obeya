@@ -50,7 +50,7 @@ export type { WorkerOptions } from './worker-options';
 export type Comments = { text: string; images: string[] };
 
 /** The owner's answer as the log holds it: the options picked, then their own words. */
-export const pickedAnswer = (picks: string[], words: string) => [picks.join(', '), words.trim()].filter(Boolean).join('\n\n');
+const pickedAnswer = (picks: string[], words: string) => [picks.join(', '), words.trim()].filter(Boolean).join('\n\n');
 
 /** Landed work's state once what it waited for (the restart) has happened. */
 const settled = ({ restarts: _, waits: __, ...l }: LandedState): LandedState => l;

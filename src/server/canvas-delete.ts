@@ -9,7 +9,7 @@ import { usableId } from './canvas-config';
 import { gitRunsIn, gitTry } from './git';
 
 /** Obeya's own directories that hold something per canvas, each in a directory named by the canvas's id. */
-export const CANVAS_DIRS = ['workspaces', 'read', 'images', 'files', 'answers', 'undo'] as const;
+const CANVAS_DIRS = ['workspaces', 'read', 'images', 'files', 'answers', 'undo'] as const;
 
 /** What deleting a stopped canvas removes from disk: per repository, what git has of its cards. */
 export interface CanvasRemains {

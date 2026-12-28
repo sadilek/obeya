@@ -25,10 +25,10 @@ export interface SkillPlaces {
 }
 
 /** This machine's: Claude Code reads its skills from `CLAUDE_CONFIG_DIR` where that is set. */
-export const skillPlaces = (): SkillPlaces => ({ home: skillHome(), ...(process.env.CLAUDE_CONFIG_DIR && !process.env.OBEYA_SKILL_HOME ? { claude: process.env.CLAUDE_CONFIG_DIR } : {}) });
+const skillPlaces = (): SkillPlaces => ({ home: skillHome(), ...(process.env.CLAUDE_CONFIG_DIR && !process.env.OBEYA_SKILL_HOME ? { claude: process.env.CLAUDE_CONFIG_DIR } : {}) });
 
 /** The skill's name, and its folder's in each skill folder. */
-export const OUTSIDE_SKILL = 'obeya-card';
+const OUTSIDE_SKILL = 'obeya-card';
 
 /**
  * The skill folder each harness reads, under the user's home. OpenCode has none of its own here: it

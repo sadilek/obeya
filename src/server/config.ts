@@ -103,7 +103,7 @@ function tidySite(s: DemoSite | undefined): DemoSite | undefined {
 }
 
 /** `value` as this machine's settings for the repository hold it (`RepoSettings`). */
-export function settingPatch(field: ProposedSetting, value: string | string[] | undefined): RepoSettings {
+function settingPatch(field: ProposedSetting, value: string | string[] | undefined): RepoSettings {
   if (field === 'run') return { app: { ...(value !== undefined ? { run: value as string } : {}) } };
   return { [field]: value };
 }

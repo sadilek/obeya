@@ -11,7 +11,7 @@ const all = () => readJson<Record<string, number>>(local, SEEN) ?? {};
 /** The last event of the card's conversation the owner had in view; -1 before they ever had it. */
 export const seenOf = (card: string): number => all()[card] ?? -1;
 
-export function markSeen(card: string, id: number) {
+function markSeen(card: string, id: number) {
   const kept = Object.entries(all()).filter(([c]) => c !== card);
   writeJson(local, SEEN, Object.fromEntries([...kept.slice(-299), [card, id]]));
 }

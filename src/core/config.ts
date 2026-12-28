@@ -42,7 +42,7 @@ export interface RepoConfig {
 }
 
 /** How the repository's app runs (`app` of its settings): the recipe the workers read, and the two commands Obeya runs itself. */
-export interface AppSettings {
+interface AppSettings {
   /**
    * How to run the app, in prose for a new colleague: how to start it, what to do after which kind
    * of change, where it gives its address, the login and test data for a demo. Every worker's brief
@@ -248,7 +248,7 @@ export function layerSettings<T extends RepoSettings>(under: T | undefined, over
  * repository's `.obeya/settings.json`, the clones the configuration names (`workspaces` only),
  * detection (main branch, landing), Obeya's default.
  */
-export type SettingSource = 'repository' | 'clones' | 'detected' | 'default';
+type SettingSource = 'repository' | 'clones' | 'detected' | 'default';
 
 /** A setting's value without this machine's, and where it comes from. */
 export interface SettingValue<T> {

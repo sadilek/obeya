@@ -59,7 +59,7 @@ type Queued = Message & { at: number };
 const NOT_INSTALLED = 'OpenCode is not installed on this machine';
 
 /** The OpenCode the agents run on: `OBEYA_OPENCODE`, else `opencode` on the PATH. */
-export function opencodeExecutable(env: Env = process.env): string | null {
+function opencodeExecutable(env: Env = process.env): string | null {
   return env.OBEYA_OPENCODE || which('opencode', env);
 }
 
@@ -548,7 +548,7 @@ const PROVIDER_KEYS = ['provider', 'providers', 'enabled_providers', 'disabled_p
  * in OpenCode 2's own format, `provider` in OpenCode 1's, which OpenCode 2 still reads), with the
  * lists of providers it turns on or off; none where it has none.
  */
-export async function ownProviders(): Promise<Record<string, unknown>> {
+async function ownProviders(): Promise<Record<string, unknown>> {
   return providersOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(), name), 'utf8').catch(() => null))));
 }
 
@@ -780,7 +780,7 @@ export type LocalContext = (model: string) => Promise<number | undefined>;
  * the model takes and OpenCode counts with: beyond it Ollama cuts the start of the conversation off,
  * Obeya's instructions with it, without an error. `model`: OpenCode's id (`ollama/qwen3-coder:30b`).
  */
-export function ollamaContext(env: Env = process.env): LocalContext {
+function ollamaContext(env: Env = process.env): LocalContext {
   return async (model) => {
     if (!model.startsWith('ollama/')) return undefined;
     const host = env.OLLAMA_HOST ? (/^https?:\/\//.test(env.OLLAMA_HOST) ? env.OLLAMA_HOST : `http://${env.OLLAMA_HOST}`) : 'http://127.0.0.1:11434';
@@ -991,7 +991,7 @@ const TALKER_AGENT = 'obeya-talker';
  * OpenCode's configuration for a talker (`AgentSpec.talker`): an agent of its own whose prompt is the
  * talker's system prompt alone, in place of OpenCode's, which takes no tool.
  */
-export function talkerConfig(instructions: string): string {
+function talkerConfig(instructions: string): string {
   return JSON.stringify({
     default_agent: TALKER_AGENT,
     agent: { [TALKER_AGENT]: { mode: 'primary', prompt: `{file:${instructions}}`, tools: { '*': false }, permission: { '*': 'deny' } } },

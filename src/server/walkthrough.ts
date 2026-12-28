@@ -25,13 +25,13 @@ import { sentencesOf } from '../../plugin/skills/demo/lib/subtitles.ts';
 import { wavSeconds } from '../../plugin/skills/demo/lib/wav.ts';
 
 /** Slides a walkthrough has at most. */
-export const MAX_SLIDES = 8;
+const MAX_SLIDES = 8;
 /** How long a player's word on the slide it plays counts: it says so again while it plays. */
 const PLAYING_MS = 3000;
 /** How long hearing a sentence back may take before its words get starts by their length: a cold start of the recognition loads its model, about 1 GB. */
-export const HEAR_MS = 60_000;
+const HEAR_MS = 60_000;
 /** Lines a code slide shows at most. */
-export const MAX_CODE_LINES = 30;
+const MAX_CODE_LINES = 30;
 /** The largest file a code slide is read from, and the longest line it shows. */
 const MAX_CODE_FILE = 2_000_000;
 const MAX_LINE = 400;
@@ -437,7 +437,7 @@ export class AnswerWalkthrough {
 /**
  * A file of its own in the thread's directory, named after its title: earlier answers keep theirs.
  */
-export function walkthroughFile(dir: string, title: string): string {
+function walkthroughFile(dir: string, title: string): string {
   mkdirSync(dir, { recursive: true });
   const base =
     title

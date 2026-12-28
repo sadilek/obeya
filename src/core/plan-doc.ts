@@ -210,7 +210,7 @@ export const withoutReference = (title: string): string => title.replace(REFEREN
  * An unlabelled workstream's key: its title in lower-case words joined by `-`, without a pull
  * request's number a worker may put before it when ticking it off.
  */
-export function titleKey(title: string): string {
+function titleKey(title: string): string {
   return withoutReference(title)
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')

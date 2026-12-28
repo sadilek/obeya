@@ -9,7 +9,7 @@ import type { AgentSession, BackgroundWait, PermissionAnswer } from './runtime';
  * A background task of the worker as Obeya follows it: whether it runs since an earlier turn, and
  * whether it serves the app the worker said runs, which wakes nobody: the worker waits for no app.
  */
-export interface RunningTask extends BackgroundTask {
+interface RunningTask extends BackgroundTask {
   earlier?: true;
   app?: true;
 }
@@ -48,7 +48,7 @@ export const newLive = ({ acted, ...o }: Pick<Live, 'host' | 'busy' | 'work' | '
 });
 
 /** What the worker did in the turn under way, as its end reads it: the next turn starts afresh. */
-export interface Turn {
+interface Turn {
   /** Whether the worker called `ask` or `ready_for_review` (or another tool that leaves the card to the owner). */
   handedOver: boolean;
   /** Whether the owner's words are answered: the worker replied, or Obeya's reply to what it passed on (`to_obeya`) answered them. */

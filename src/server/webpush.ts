@@ -78,7 +78,7 @@ const concat = (...parts: Uint8Array[]): Bytes => {
 /** The record size the header announces: one record holds the whole message. */
 const RECORD = 4096;
 /** The most a push may carry: every push service takes a body of 4096 bytes, its 86 bytes of header, the delimiter and the tag included. */
-export const PAYLOAD_MAX = 4096 - 86 - 1 - 16;
+const PAYLOAD_MAX = 4096 - 86 - 1 - 16;
 
 /**
  * `payload` encrypted for the subscription's device (RFC 8291): one `aes128gcm` record behind its

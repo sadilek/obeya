@@ -164,14 +164,14 @@ export interface PrState {
 }
 
 /** `PrState.onMain`: what of the landing the worker still waits for, as `LandedState` had it. */
-export interface OnMain {
+interface OnMain {
   page?: true;
   restarts?: true;
   waits?: true;
 }
 
 /** `PrState.upstream`. */
-export interface UpstreamPr {
+interface UpstreamPr {
   ref: string;
   name: string;
   into: string;

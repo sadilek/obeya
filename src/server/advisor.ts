@@ -256,7 +256,7 @@ const MAX_FILES = 20;
  * The files an answer names, as paths in its thread's output directory (absolute, or relative to
  * it); what is wrong with them instead, for the agent to fix: a path outside the directory, or no file.
  */
-export function answerFiles(dir: string, list: unknown): AnswerFile[] | string {
+function answerFiles(dir: string, list: unknown): AnswerFile[] | string {
   const root = resolve(dir);
   const files: AnswerFile[] = [];
   const wrong: string[] = [];

@@ -67,7 +67,7 @@ void sameSettings;
  * What a repository's `.obeya/settings.json` may hold (`SharedSettings`): the settings for this
  * machine but the main branch, which says where the file is read from.
  */
-export const sharedShape = settingsShape.omit({ branch: true });
+const sharedShape = settingsShape.omit({ branch: true });
 
 // the fields each object knows, for a guess at what a misspelt one meant
 const KNOWN: Record<string, string[]> = {

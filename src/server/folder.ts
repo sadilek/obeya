@@ -202,7 +202,7 @@ const TEXT_MAX = 1024 * 1024;
 const HASH_MAX = 256 * 1024 * 1024;
 
 /** Whether the file is text: not larger than `TEXT_MAX`, and no NUL byte in its first bytes. */
-export async function isText(path: string): Promise<boolean> {
+async function isText(path: string): Promise<boolean> {
   try {
     const s = await stat(path);
     if (!s.isFile() || s.size > TEXT_MAX || dataless(s)) return false;
@@ -296,7 +296,7 @@ const at = (c: RawChange, path: string) => path === c.path || path === c.from;
  * Folds a change that may not be the card's into its list of those: unless it is at something the
  * card changed itself, which stays as the card left it (undo then finds it changed since).
  */
-export function mergeUncertain(rec: FolderCard, c: RawChange) {
+function mergeUncertain(rec: FolderCard, c: RawChange) {
   if (rec.changes.some((t) => !!t.dir === !!c.dir && (at(c, t.path) || (t.from !== undefined && at(c, t.from))))) return;
   mergeOne((rec.uncertain ??= []), c);
 }
@@ -306,7 +306,7 @@ export function mergeUncertain(rec: FolderCard, c: RawChange) {
  * have left it, which is no longer listed apart; what such a program changed in a directory the
  * card moves goes along with it.
  */
-export function mergeOwn(rec: FolderCard, c: RawChange, shared = false) {
+function mergeOwn(rec: FolderCard, c: RawChange, shared = false) {
   if (rec.uncertain) {
     rec.uncertain = rec.uncertain.filter((t) => !(!!t.dir === !!c.dir && at(c, t.path)));
     if (c.kind === 'moved' && c.dir) for (const t of rec.uncertain) if (under(t.path, c.from!)) t.path = c.path + t.path.slice(c.from!.length);

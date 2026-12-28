@@ -196,7 +196,7 @@ interface PageParts {
  * opened from disk may not load a file beside it (Chrome treats `file:` as another origin), so
  * those come in a script.
  */
-export type PageTrack = { language: string } & ({ src: string } | { vtt: string });
+type PageTrack = { language: string } & ({ src: string } | { vtt: string });
 
 export interface DemoPageParts extends PageParts {
   chapters: [number, string][];
@@ -231,7 +231,7 @@ function dayFormat(language: PageLanguage): Intl.DateTimeFormat {
   return f;
 }
 
-export const PAGE_STYLE = `
+const PAGE_STYLE = `
   :root { --bg: #e8e2d4; --card: #fdfbf5; --ink: #1f1b14; --muted: #776e5e; --line: #e2dccd; --chip: #f0ebdf; --accent: #08888e; }
   @media (prefers-color-scheme: dark) { :root { --bg: #121110; --card: #23211d; --ink: #efe9dc; --muted: #a69e8e; --line: #36322b; --chip: #2c2925; --accent: #27b9b6; } }
   * { box-sizing: border-box; }
@@ -284,7 +284,7 @@ const VIDEO_STYLE = `
 ${PLAYER_STYLE.replaceAll('\r\n', '\n')}`;
 
 /** A repository's theme (theme.ts) in a page's head, after Obeya's own style, so it wins; nothing in it may close its element. */
-export const themeStyle = (css?: string) => (css ? `<style>${inStyle(css)}</style>` : '');
+const themeStyle = (css?: string) => (css ? `<style>${inStyle(css)}</style>` : '');
 
 /** Obeya's site, which every page and the overview link at their end. */
 export const OBEYA_URL = 'https://obeya.si';

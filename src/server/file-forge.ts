@@ -10,7 +10,7 @@ import { botName, type ContributionInfo, type Forge, type ForgeEntry, type PrSta
 import { gitAsync } from './git';
 
 /** One pull request in the file. */
-export interface FilePr {
+interface FilePr {
   url: string;
   number: number;
   title: string;
@@ -35,7 +35,7 @@ export interface FilePr {
   updated?: string;
 }
 
-export interface FileIssue {
+interface FileIssue {
   url: string;
   number: number;
   title: string;

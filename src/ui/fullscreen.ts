@@ -34,7 +34,7 @@ export function held(beta: number | null, gamma: number | null, naturalPortrait 
 }
 
 /** How long the phone is held against the video before full screen ends: a turn passing through does not end it. */
-export const TURNED_BACK_MS = 300;
+const TURNED_BACK_MS = 300;
 
 type Shape = 'portrait' | 'landscape';
 // lock() is in the browsers but no longer in TypeScript's DOM types

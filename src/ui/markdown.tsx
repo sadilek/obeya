@@ -114,7 +114,7 @@ export type Block =
   | { t: 'blank' }
   | { t: 'table'; head: string[]; rows: string[][] }
   | { t: 'list'; list: List };
-export type List = { ordered: boolean; items: ListItem[] };
+type List = { ordered: boolean; items: ListItem[] };
 type ListItem = { text: string; mark: '' | 'open' | 'done'; children: List[] };
 
 
@@ -230,7 +230,7 @@ function parseList(lines: string[]): List {
  * A list with its sub-lists, ordered or not, open and done items marked. `mark` picks the top-level
  * item to highlight, `markRef` receives its element.
  */
-export function ListTree({ list, className, mark, markRef }: { list: List; className?: string; mark?: (text: string) => boolean; markRef?: (el: HTMLElement | null) => void }) {
+function ListTree({ list, className, mark, markRef }: { list: List; className?: string; mark?: (text: string) => boolean; markRef?: (el: HTMLElement | null) => void }) {
   const tree = (l: List, top: boolean): ReactNode => {
     const Tag = l.ordered ? 'ol' : 'ul';
     return (
@@ -253,7 +253,7 @@ export function ListTree({ list, className, mark, markRef }: { list: List; class
 }
 
 /** A table, with its header row when it has one. */
-export function Table({ head, rows }: { head: string[]; rows: string[][] }) {
+function Table({ head, rows }: { head: string[]; rows: string[][] }) {
   return (
     <table>
       {head.length > 0 && (

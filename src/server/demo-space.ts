@@ -35,7 +35,7 @@ export function keepDays(s: Pick<DemoSettings, 'keepFrames'>, home: string): num
   return defaultDays(home);
 }
 
-export const defaultDays = (home: string): number | null => (resolve(home) === resolve(homedir(), '.obeya') ? DEFAULT_KEEP_DAYS : null);
+const defaultDays = (home: string): number | null => (resolve(home) === resolve(homedir(), '.obeya') ? DEFAULT_KEEP_DAYS : null);
 
 /**
  * The work directories of the renders in the demo directory: `<demo>/.work`, and `<demo>/<voice>/.work`
@@ -69,7 +69,7 @@ export async function workDirs(dir: string): Promise<string[]> {
 const realDir = (p: string): Promise<boolean> => lstat(p).then((s) => s.isDirectory(), () => false);
 
 /** When a render last wrote into its work directory: the newest of it and what lies directly in it. */
-export async function lastRender(work: string): Promise<number> {
+async function lastRender(work: string): Promise<number> {
   const names = await readdir(work);
   // what is gone meanwhile counts for nothing
   const times = await Promise.all([work, ...names.map((n) => join(work, n))].map((p) => lstat(p).then((s) => s.mtimeMs, () => 0)));

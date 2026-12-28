@@ -32,7 +32,7 @@ export const defaultAdapter: RepoAdapter = {
 export let dir: string;
 export let main: string;
 export let board: Board;
-export let docs: PlanDoc[];
+let docs: PlanDoc[];
 export let runtime: FakeRuntime;
 export let workers: Workers;
 /** The cards' workspaces, where the tests run on git (`eachTest`). */
@@ -48,15 +48,15 @@ export let merged: string[];
 let base: WorkerOptions;
 
 /** The language of Obeya's interface in these tests. */
-export let language: 'de' | 'en';
+let language: 'de' | 'en';
 /** The owner's conversation language in these tests; the interface's where none is set. */
-export let conversation: 'de' | 'en' | undefined;
+let conversation: 'de' | 'en' | undefined;
 
 /** Every `Workers` a test made here, the ones it replaced too: each is shut down after the test (`eachTest`). */
 const made = new Set<Workers>();
 export const setWorkers = (w: Workers) => void made.add((workers = w));
 /** Workers a test makes beside the ones it works through (another canvas's, an Obeya started anew): shut down with them after the test. */
-export const tracked = (w: Workers) => (made.add(w), w);
+const tracked = (w: Workers) => (made.add(w), w);
 export const setDocs = (d: PlanDoc[]) => void (docs = d);
 export const setLanguage = (l: 'de' | 'en') => void (language = l);
 export const setConversation = (l: 'de' | 'en') => void (conversation = l);

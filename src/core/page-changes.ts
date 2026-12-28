@@ -42,7 +42,7 @@ export const PAGE_CHANGES = [
 ] as const satisfies readonly PageChange[];
 
 export type KnownChange = (typeof PAGE_CHANGES)[number];
-export type PageChangeId = KnownChange['id'];
+type PageChangeId = KnownChange['id'];
 
 /**
  * A page is outdated by its repository's theme too (`.obeya/theme.css`, src/server/theme.ts): once the

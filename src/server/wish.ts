@@ -108,7 +108,7 @@ export function writeWish(runtime: AgentRuntime, w: WishInput, footer: string, i
 }
 
 /** The system Obeya runs on, as the issue names it. */
-export const osName = (platform: string = process.platform) =>
+const osName = (platform: string = process.platform) =>
   platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : platform;
 
 /** The footer of an issue from this Obeya: in the app, from a checkout (its commit), or the binary on its own. */

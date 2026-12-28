@@ -24,7 +24,7 @@ export const DESK_MS = 3 * 60_000;
 /** How long a page on a paired device counts as in view after it last said so (every 30 s). */
 export const DEVICE_MS = 45_000;
 /** What starts waiting within this after a push goes out together at its end. */
-export const WINDOW_MS = 60_000;
+const WINDOW_MS = 60_000;
 /** Obeya's VAPID key, in its home: subscriptions hold its public half, so it stays. */
 const KEY_FILE = 'vapid.json';
 

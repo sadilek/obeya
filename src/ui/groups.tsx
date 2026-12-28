@@ -233,7 +233,7 @@ function titleStrip(item: Item, b: Bounds): Bounds {
 export const titleStrips = (placed: Placed) => placed.map((p) => titleStrip(p.item, p.b));
 
 /** Where a name stands (`box`, the box it was placed in, in world px) and its size drawn now. */
-export type NameAt = NameSpot & { font: number };
+type NameAt = NameSpot & { font: number };
 export interface Named {
   g: Group;
   far?: NameAt;

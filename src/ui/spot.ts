@@ -61,10 +61,10 @@ export function watch(cardId: string, video: HTMLVideoElement, chapters: [number
 export const videoOf = (cardId: string): HTMLVideoElement | null => (watched?.cardId === cardId ? watched.video : null);
 
 /** Whether the video stands somewhere in the middle: neither before it started nor at its end. */
-export const midway = (v: HTMLVideoElement) => v.currentTime > 0 && !v.ended && !(v.duration && v.currentTime >= v.duration - 0.05);
+const midway = (v: HTMLVideoElement) => v.currentTime > 0 && !v.ended && !(v.duration && v.currentTime >= v.duration - 0.05);
 
 /** The place the owner's words on the card are about: the video stands there, and they did not take it out. */
-export function placeOn(cardId: string): Place | null {
+function placeOn(cardId: string): Place | null {
   const v = videoOf(cardId);
   if (!v || !v.paused || !midway(v) || dismissed === v.currentTime) return null;
   const at = v.currentTime;
@@ -89,7 +89,7 @@ export function dismissPlace() {
  * The frame the video shows now, drawn at once; it is uploaded when `upload` is called (once the
  * words go out), as a screenshot is. Undefined when the frame cannot be drawn.
  */
-export function grab(video: HTMLVideoElement): (() => Promise<string | undefined>) | undefined {
+function grab(video: HTMLVideoElement): (() => Promise<string | undefined>) | undefined {
   if (!video.videoWidth) return;
   const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
   const canvas = document.createElement('canvas');

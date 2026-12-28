@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import type { RemoteProblem, TailscaleState } from '../core/types';
 
 /** The HTTPS ports Obeya tries in turn (those the tailnet also lets Funnel use, which every client knows). */
-export const SERVE_PORTS = [443, 8443, 10000] as const;
+const SERVE_PORTS = [443, 8443, 10000] as const;
 
 /** The entry Obeya serves: HTTPS on `https` of the tailnet name, proxied to `target`. */
 export interface ServeEntry {

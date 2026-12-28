@@ -12,9 +12,9 @@ import { type Board, titleKey } from './board';
 import { type AgentRuntime, type AgentTool, readSession } from './runtime';
 
 /** How long a proposal waits at most for its check, the checks before it included: then its card appears unchecked. */
-export const CHECK_WAIT_MS = 90_000;
+const CHECK_WAIT_MS = 90_000;
 /** How long a card stays among those compared once it was finished or dismissed. */
-export const COMPARED_MS = 3 * 24 * 60 * 60_000;
+const COMPARED_MS = 3 * 24 * 60 * 60_000;
 
 /** How much of a card's text the list gives: an open card's, and that of one finished or dismissed. */
 const OPEN_CUT = 1200;
@@ -26,7 +26,7 @@ const ADDENDUM_MAX = 3000;
  * come or under way, and it takes what the proposal adds; `covers`: its work is handed over or
  * finished; `dismissed`: the owner did not want it.
  */
-export type Fate = 'takes' | 'covers' | 'dismissed';
+type Fate = 'takes' | 'covers' | 'dismissed';
 
 /** A card the check compares a proposal with. */
 export interface Compared {
@@ -54,7 +54,7 @@ export const unaccepted = (i: Item): true | undefined => (i.outside && i.state =
 export const cardFor = (c: Pick<Compared, 'number' | 'title' | 'unaccepted'>) => (c.unaccepted ? `${cardTag(c.number)}, a proposal from outside Obeya` : `${cardTag(c.number)} “${c.title}”`);
 
 /** A proposal as the check reads it. */
-export interface ProposedCard {
+interface ProposedCard {
   title: string;
   task: string;
   reason?: string;
@@ -69,13 +69,13 @@ export interface ProposedCard {
 }
 
 /** What the check found: nothing of the kind, a card it overlaps with, or the card that is the same. */
-export type Verdict = { result: 'new' } | { result: 'overlaps' | 'duplicate'; card: string; why: string; addendum: string };
+type Verdict = { result: 'new' } | { result: 'overlaps' | 'duplicate'; card: string; why: string; addendum: string };
 
 /** A time as the agent reads it, to the minute. */
 const day = (iso: string) => `${iso.slice(0, 16)}Z`;
 
 /** What an item of the canvas means for a proposal that says the same, and how its state reads to the agent. */
-export function standing(i: Item, over?: { at: string; dismissed: boolean }): Pick<Compared, 'fate' | 'state'> {
+function standing(i: Item, over?: { at: string; dismissed: boolean }): Pick<Compared, 'fate' | 'state'> {
   if (over?.dismissed) return { fate: 'dismissed', state: `dismissed by the owner on ${day(over.at)}` };
   if (finished(i.state)) return { fate: 'covers', state: `finished${over ? ` on ${day(over.at)}` : ''}` };
   if (handedOver(i)) return { fate: 'covers', state: "handed over, waits for the owner's approval" };
@@ -91,7 +91,7 @@ export function standing(i: Item, over?: { at: string; dismissed: boolean }): Pi
  * One read-only session that compares `p` with `cards`. Undefined where it ended without a verdict
  * (an error, the usage limit, `signal`).
  */
-export async function judge(
+async function judge(
   runtime: AgentRuntime,
   p: ProposedCard,
   cards: Compared[],

@@ -83,7 +83,7 @@ function needsSetup(path: string): { init: true } | { init: false; branch: strin
 }
 
 /** The branch a new repository starts on: git's `init.defaultBranch`, else `main`. */
-export function initialBranch(): string {
+function initialBranch(): string {
   return run(['config', '--get', 'init.defaultBranch']).out.trim() || 'main';
 }
 

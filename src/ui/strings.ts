@@ -5484,7 +5484,7 @@ export const kindLabel = (i: Pick<Item, 'kind' | 'idea' | 'proposal' | 'becomesP
               : '';
 
 /** A task on a branch of the owner's says so above its title: the branch, and its pull request (`#82`, from the original of a fork marked as upstream). */
-export const adoptedLabel = (a: NonNullable<Item['adopted']>) => [t.adopted.face(a.branch), a.pr && t.adopted.prShort(`#${a.pr.number}`, !!a.pr.repo)].filter(Boolean).join(' · ');
+const adoptedLabel = (a: NonNullable<Item['adopted']>) => [t.adopted.face(a.branch), a.pr && t.adopted.prShort(`#${a.pr.number}`, !!a.pr.repo)].filter(Boolean).join(' · ');
 
 /** The owner's text for a refused request or a logged error code; the generic one for anything unknown. */
 export const errorText = (code: string | undefined) => (code && Object.hasOwn(t.error, code) ? t.error[code as ErrorCode] : t.error.invalid);

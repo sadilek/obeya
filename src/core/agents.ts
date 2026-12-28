@@ -44,7 +44,7 @@ export interface CardAgent {
   effort?: AgentEffort;
 }
 /** A Codex model as a setting may name it: a family (`gpt-#-sol`, one `#` where the version was), or a model id Codex lists (`gpt-6.1-sol`), read as its family. */
-export const CODEX_MODEL = /^(?=[^#]*#?[^#]*$)(?!#$)[A-Za-z0-9#][\w.:#-]{0,79}$/;
+const CODEX_MODEL = /^(?=[^#]*#?[^#]*$)(?!#$)[A-Za-z0-9#][\w.:#-]{0,79}$/;
 /** The Codex family a group runs on until the owner chooses another: Sol. */
 export const CODEX_PRESET = 'gpt-#-sol';
 /**
@@ -62,7 +62,7 @@ export const byFamily = (h: Harness): boolean => h !== 'claude' && h !== 'openco
  * (`ollama/qwen3-coder:30b`, `openrouter/deepseek/deepseek-v4.1-flash`), each a model of its own:
  * OpenCode's models are not chosen by family.
  */
-export const OPENCODE_MODEL = /^[\w.-]+\/\S{1,160}$/;
+const OPENCODE_MODEL = /^[\w.-]+\/\S{1,160}$/;
 /** The OpenCode model a group runs on until the owner chooses another: OpenCode's own default (`default`), whatever it picks on the machine. */
 export const OPENCODE_PRESET = 'default';
 /** A Codex model id's family and version: `gpt-6.1-sol` is `gpt-#-sol` 6.1; none for an id without a number. */
@@ -145,7 +145,7 @@ export function agentName(s: { harness: Harness; model: string }): string {
 }
 
 /** The family a harness's agents run on until the owner chooses another: Codex's Sol, Gemini's Neon; none for Claude Code, whose presets name an alias. */
-export const PRESET_FAMILY: Partial<Record<Harness, string>> = { codex: CODEX_PRESET, gemini: GEMINI_PRESET, opencode: OPENCODE_PRESET };
+const PRESET_FAMILY: Partial<Record<Harness, string>> = { codex: CODEX_PRESET, gemini: GEMINI_PRESET, opencode: OPENCODE_PRESET };
 
 /** The default of a group on a harness: the preset's effort, with the harness's preset model (Codex's Sol family, Gemini's Neon). */
 export function agentDefault(role: AgentRole, harness: Harness): AgentSetting {
