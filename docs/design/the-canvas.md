@@ -565,6 +565,13 @@ The server words no UI text for refusals: it answers with a stable error code an
 for developers (a failed start's log entry carries the code too). The UI shows its own text per
 code, a generic one otherwise.
 
+No button of the owner's fails without a word: a refusal, or a server out of reach, shows where the
+button has a place for it (its row, the card), else as the line above the microphone, on the canvas
+and on the phone alike. Mostly the page was a moment behind: the agent finished meanwhile, or
+another device was faster. Where the owner asks for what is so already (pausing an agent that is
+paused, waking a card that is awake, taking back words already taken back, deleting a rule already
+deleted), the server does nothing and answers as if it had: that is no refusal, and nothing shows.
+
 ### Decisions
 
 - **New issues and pull requests are proposals under a note** (owner, 2026-12-16), off until turned

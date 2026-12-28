@@ -1334,6 +1334,10 @@ describe('"Review PR #5" on a canvas', () => {
     expect(card.snoozed).toMatchObject({ by: 'owner', waiting: true, contributor: { author: 'amerlander' } });
     expect(needsYou(card)).toBe(false);
     expect(awaitsContributorNext(card)).toBe(false);
+    // chosen on a second device too: it waits already, no refusal
+    const lines = canvas.board.events(id).length;
+    canvas.act(id, { action: 'awaitContributor' });
+    expect(canvas.board.events(id)).toHaveLength(lines);
     expect(canvas.board.events(id).at(-1)!.text).toBe(canvas.board.t.worker.snoozed(canvas.board.t.worker.contributorNext('amerlander')));
     const n = worker().inbox.length;
     await prs().poll();

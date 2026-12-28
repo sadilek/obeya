@@ -1072,6 +1072,9 @@ describe('„Merk dir“', () => {
     run({ do: 'remember', text: 'Demos mit Ton.', replaces: rule!.id });
     expect(board.preferences('active').map((p) => p.text)).toEqual(['Demos mit Ton.']);
     board.setPreference(rule!.id, null);
+    // deleted already, from another device: no refusal
+    board.setPreference(rule!.id, null);
+    expect(() => board.setPreference(rule!.id, 'Reworded.')).toThrow('unknown preference');
     run({ do: 'remember', text: 'Demos leise.', replaces: rule!.id });
     expect(board.preferences('active').map((p) => p.text)).toEqual(['Demos leise.']);
   });
