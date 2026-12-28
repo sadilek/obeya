@@ -2,6 +2,7 @@
 // (`ssh://<host>/…`, see `hosts.ts`), and how a failure reads.
 
 import { existsSync } from 'node:fs';
+import { constants } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { messageOf } from '../core/text';
 import { type GithubLogin, remote, TOKEN_HELPER, TOKEN_HELPER_ARGS } from './hosts';
@@ -375,7 +376,10 @@ export async function gitNames(cwd: string, args: string[]): Promise<string[]> {
 export function git(cwd: string, ...args: string[]): string {
   const run = (): GitResult => {
     const r = Bun.spawnSync([GIT, ...HERE, '-C', cwd, ...args], { env: process.env, stderr: 'pipe' });
-    return { code: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+    // a git that a signal ended has no exit code here: the one `gitRun` gets for it, 128 and the signal's number
+    const { signalCode: signal = 0 } = r;
+    const code = r.exitCode ?? 128 + (typeof signal === 'number' ? signal : constants.signals[signal]);
+    return { code, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
   };
   let r = run();
   if (process.platform === 'win32')
@@ -384,7 +388,7 @@ export function git(cwd: string, ...args: string[]): string {
       Bun.sleepSync(pause);
       r = run();
     }
-  if (r.code !== 0) throw new WorkspaceError(`git ${args.join(' ')} in ${cwd}: ${r.stderr.trim()}`);
+  if (r.code !== 0) throw failed(cwd, args, r);
   return r.stdout.trim();
 }
 

@@ -275,7 +275,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   still.className = 'dp-still';
   still.hidden = true;
   video.after(still);
-  const drawStill = () => {
+  on(video, 'seeked', () => {
     if (!video.paused || video.readyState < 2 || !video.videoWidth) return void (still.hidden = true);
     const scale = Math.min(1, 1920 / video.videoWidth);
     const width = Math.round(video.videoWidth * scale);
@@ -287,8 +287,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
     } catch {
       still.hidden = true;
     }
-  };
-  on(video, 'seeked', drawStill);
+  });
   // playing again, it goes once the video shows a frame of its own: until then the frozen picture would show
   const unstill = () => (still.hidden = true);
   on(video, 'play', () => {

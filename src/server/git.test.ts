@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { git, gitCommonDir, type GitResult, gitTry, gitUnanswered, isAncestor, pastConfigRace, pastWorktreeRace } from './git';
+import { git, gitAsync, gitCommonDir, type GitResult, gitTry, gitUnanswered, isAncestor, pastConfigRace, pastWorktreeRace } from './git';
 import { gitRepo } from './testing';
 
 describe('pastWorktreeRace', () => {
@@ -38,6 +38,14 @@ test('a question git did not answer counts, whether it lists or says yes or no; 
   expect(gitUnanswered()).toBe(before + 1);
   await expect(isAncestor('ssh://nowhere/repo', 'main', 'origin/main', false)).rejects.toThrow('no host nowhere');
   expect(gitUnanswered()).toBe(before + 2);
+});
+
+// Windows has no signals
+test.skipIf(process.platform === 'win32')('a git that a signal ended fails, and says how, whether the caller waits for it or not', async () => {
+  const killed = ['-c', 'alias.killed=!kill -KILL $PPID', 'killed'];
+  const why = 'exit code 137';
+  expect(() => git(import.meta.dir, ...killed)).toThrow(why);
+  await expect(gitAsync(import.meta.dir, ...killed)).rejects.toThrow(why);
 });
 
 test("a worktree's shared git directory, also where the checkout's name begins with the worktree's; none for a clone", async () => {

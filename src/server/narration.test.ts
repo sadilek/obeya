@@ -19,12 +19,14 @@ import { asOwner, removeDir, until, silent } from './testing';
 const FAKE_VOICE = `
 import { appendFileSync, writeFileSync } from 'node:fs';
 const [log, who] = process.argv.slice(2);
+// says nothing more, but runs until it is ended: a program with nothing left to wait for exits (Bun 1.5)
+const silence = () => new Promise(() => setInterval(() => {}, 1000));
 // a process start slowed down by a busy machine
 if (who === 'slow') await Bun.sleep(50);
 appendFileSync(log, 'start ' + who + '\\n');
 console.log('loading weights ...');
 // it logs that it stalls once its diagnostic is out
-if (who === 'stalls') { console.error('waiting for the GPU'); appendFileSync(log, 'stalled\\n'); await new Promise(() => {}); }
+if (who === 'stalls') { console.error('waiting for the GPU'); appendFileSync(log, 'stalled\\n'); await silence(); }
 if (who === 'mute') { console.error('cannot load the model'); process.exit(2); }
 console.log(JSON.stringify({ ready: true }));
 let asked = 0;
@@ -32,7 +34,7 @@ for await (const line of console) {
   if (!line.trim()) continue;
   const request = JSON.parse(line);
   if (who === 'dies' && ++asked === 2) { console.error('out of memory'); process.exit(3); }
-  if (request.text.includes('hangs')) { console.error('generating ' + request.text); appendFileSync(log, 'hangs\\n'); await new Promise(() => {}); }
+  if (request.text.includes('hangs')) { console.error('generating ' + request.text); appendFileSync(log, 'hangs\\n'); await silence(); }
   const sentences = request.text.split('. ');
   if (sentences.length > 1) for (const n of sentences.keys()) { await Bun.sleep(10); console.log(JSON.stringify({ sentence: n + 1, of: sentences.length })); }
   writeFileSync(request.out, 'RIFF');
