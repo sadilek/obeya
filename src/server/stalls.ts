@@ -262,7 +262,7 @@ interface StallOptions {
 
 /** The profiler's samples since the last look, which it hands out once each; null for a Bun whose `bun:jsc` lacks the call (its types leave it out). */
 function drain(): { traces: Trace[]; intervalMs: number } | null {
-  const take = (jsc as unknown as { samplingProfilerStackTraces?: () => { traces: Trace[]; interval: number } }).samplingProfilerStackTraces;
+  const take = (jsc as { samplingProfilerStackTraces?: () => { traces: Trace[]; interval: number } }).samplingProfilerStackTraces;
   if (!take) return null;
   const { traces, interval } = take();
   return { traces, intervalMs: interval * 1000 };

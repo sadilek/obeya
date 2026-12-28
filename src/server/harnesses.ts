@@ -16,7 +16,7 @@
 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AGENT_MODELS, type AgentModel, HARNESSES, type Harness, type HarnessHost, type HarnessUpdate, type HarnessModel, type HarnessView, modelName, modelVersion, newestOfFamilies } from '../core/agents';
+import { AGENT_MODELS, type AgentModel, HARNESS_NAMES, HARNESSES, type Harness, type HarnessHost, type HarnessUpdate, type HarnessModel, type HarnessView, modelName, modelVersion, newestOfFamilies } from '../core/agents';
 import { Kept } from '../core/kept';
 import { Listeners } from '../core/watched';
 import { codexExecutable, codexLogin, codexModels, codexVersion } from './codex';
@@ -53,7 +53,7 @@ export interface ClaudeListed {
 /** The channel Claude Code updates from (`autoUpdatesChannel` in its settings). */
 export type ClaudeChannel = 'latest' | 'stable';
 
-/** A harness on another machine (a host, `hostClaude`, `hostCodex`, `hostGemini`, `hostOpencode`), as Obeya asks it over the connection. */
+/** A harness on another machine (a host, `harnessesOn`), as Obeya asks it over the connection. */
 export interface HostHarness {
   /** The host's name. */
   name: string;
@@ -73,8 +73,6 @@ export interface HostHarness {
   /** Brings it up to date there; none for Gemini, which updates itself. */
   update?(): Promise<void>;
 }
-
-const NAMES: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode' };
 
 /**
  * A harness installed on one machine, this one or a host: its version as last looked at, the
@@ -116,7 +114,7 @@ class Install {
     if (newest)
       this.newest = new Kept(() => newest(this.channel), {
         forMs: NEWEST_FOR_MS,
-        failed: (e) => console.warn(`Obeya: npm did not say which ${NAMES[o.harness]} is the newest: ${messageOf(e)}`),
+        failed: (e) => console.warn(`Obeya: npm did not say which ${HARNESS_NAMES[o.harness]} is the newest: ${messageOf(e)}`),
       });
   }
 
@@ -144,7 +142,7 @@ class Install {
 
   /** The harness here, or on the host it is on, in the log. */
   private get named() {
-    return this.o.host ? `${NAMES[this.o.harness]} on ${this.o.host}` : NAMES[this.o.harness];
+    return this.o.host ? `${HARNESS_NAMES[this.o.harness]} on ${this.o.host}` : HARNESS_NAMES[this.o.harness];
   }
 
   /**
@@ -283,58 +281,39 @@ export class Harnesses extends Listeners {
     },
   ) {
     super();
-    const changed = () => this.emit();
+    const here = (harness: Harness, more: Partial<ConstructorParameters<typeof Install>[0]>) =>
+      new Install({
+        harness,
+        look: async () => {
+          const found = await this.look(harness);
+          this.lookedAt[harness] = Date.now();
+          if (found !== undefined) this.set({ [harness]: found });
+        },
+        ready: () => this.ready(harness),
+        changed: () => this.emit(),
+        ...more,
+      });
     this.here = {
-      claude: new Install({
-        harness: 'claude',
+      claude: here('claude', {
         ...(o.claudeModels ? { models: () => o.claudeModels!(o.cwd) } : {}),
         ...(o.claudeNewest ? { newest: o.claudeNewest } : {}),
         ...(o.updateClaude ? { update: o.updateClaude } : {}),
-        look: async () => {
-          const claude = await this.o.claude?.();
-          this.lookedAt.claude = Date.now();
-          if (claude !== undefined) this.set({ claude });
-        },
-        ready: () => this.ready('claude'),
-        changed,
       }),
-      codex: new Install({
-        harness: 'codex',
+      codex: here('codex', {
         catalog: () => (o.codexModels ?? codexModels)(o.cwd),
         ...(o.codexNewest ? { newest: () => o.codexNewest!() } : {}),
         ...(o.updateCodex ? { update: o.updateCodex } : {}),
-        look: async () => {
-          const codex = await (this.o.codex ?? findCodex)();
-          this.lookedAt.codex = Date.now();
-          this.set({ codex });
-        },
-        ready: () => this.ready('codex'),
-        changed,
       }),
       // agy updates itself: no newest version to offer, nor an update to run
-      gemini: new Install({
-        harness: 'gemini',
-        catalog: () => (o.geminiModels ?? geminiModels)(),
-        look: async () => {
-          const gemini = await (this.o.gemini ?? findGemini)();
-          this.lookedAt.gemini = Date.now();
-          this.set({ gemini });
-        },
-        ready: () => this.ready('gemini'),
-        changed,
-      }),
-      opencode: new Install({
-        harness: 'opencode',
-        catalog: () => (o.opencodeModels ?? (() => opencodeModels(o.opencodeDir ?? join(tmpdir(), 'obeya-opencode'))))(),
-        look: async () => {
-          const opencode = await (this.o.opencode ?? findOpencode)();
-          this.lookedAt.opencode = Date.now();
-          this.set({ opencode });
-        },
-        ready: () => this.ready('opencode'),
-        changed,
-      }),
+      gemini: here('gemini', { catalog: () => (o.geminiModels ?? geminiModels)() }),
+      opencode: here('opencode', { catalog: () => (o.opencodeModels ?? (() => opencodeModels(o.opencodeDir ?? join(tmpdir(), 'obeya-opencode'))))() }),
     };
+  }
+
+  /** A look at a harness here; undefined where it stays as found by `set` (Claude Code without a look of its own). */
+  private look(h: Harness): Promise<HarnessFound | null> | undefined {
+    const { claude, codex = findCodex, gemini = findGemini, opencode = findOpencode } = this.o;
+    return { claude, codex, gemini, opencode }[h]?.();
   }
 
   /** Looks at the harnesses again. */
@@ -348,8 +327,8 @@ export class Harnesses extends Listeners {
     this.lookedAt = { claude: Date.now(), codex: Date.now(), gemini: Date.now(), opencode: Date.now() };
     this.looking = true;
     try {
-      const [claude, codex, gemini, opencode] = await Promise.all([this.o.claude?.(), (this.o.codex ?? findCodex)(), (this.o.gemini ?? findGemini)(), (this.o.opencode ?? findOpencode)()]);
-      this.set({ ...(claude !== undefined ? { claude } : {}), codex, gemini, opencode });
+      const found = await Promise.all(HARNESSES.map(async (h) => [h, await this.look(h)] as const));
+      this.set(Object.fromEntries(found.filter(([, f]) => f !== undefined)));
     } finally {
       this.looking = false;
     }
@@ -360,10 +339,7 @@ export class Harnesses extends Listeners {
     const before = this.found;
     this.found = { ...this.found, ...found };
     if (JSON.stringify(this.found) === JSON.stringify(before)) return;
-    this.here.claude.found(this.found.claude?.version);
-    this.here.codex.found(this.found.codex?.version);
-    this.here.gemini.found(this.found.gemini?.version);
-    this.here.opencode.found(this.found.opencode?.version);
+    for (const h of HARNESSES) this.here[h].found(this.found[h]?.version);
     this.emit();
   }
 
@@ -462,22 +438,16 @@ export class Harnesses extends Listeners {
     this.lookAtHosts();
     // the harness's default is no entry of its own: it is one of the models, which the owner picks by name
     const resolved = aliasesOf(this.here.claude.models());
-    const claude: HarnessView = {
-      id: 'claude',
-      ready: this.ready('claude'),
-      ...this.version('claude'),
-      models: AGENT_MODELS.filter((id) => id !== 'default').map((id) => ({ id, ...(resolved[id] ? { resolved: resolved[id] } : {}) })),
-      ...this.asks('claude'),
-      ...this.updates('claude'),
-    };
-    const [codexListed, geminiListed, opencodeListed] = (['codex', 'gemini', 'opencode'] as const).map((h) => this.here[h].catalog());
-    const codex: HarnessView = { id: 'codex', ready: this.ready('codex'), ...this.version('codex'), models: newestOfFamilies(codexListed!), ...this.asks('codex'), ...this.updates('codex') };
-    const gemini: HarnessView = { id: 'gemini', ready: this.ready('gemini'), ...this.version('gemini'), models: newestOfFamilies(geminiListed!), ...this.asks('gemini'), ...this.updates('gemini') };
+    const view = (id: Harness, models: HarnessModel[]): HarnessView => ({ id, ready: this.ready(id), ...this.version(id), models, ...this.asks(id), ...this.updates(id) });
     // every model OpenCode lists, not the newest of each family: its models are chosen one by one; and
     // those it lists on each host, where a card may run (a local server there, its own providers)
     const onHosts = [...this.there.values()].filter((on) => on.host.harness === 'opencode').map((on) => on.install.catalog());
-    const opencode: HarnessView = { id: 'opencode', ready: this.ready('opencode'), ...this.version('opencode'), models: withHostModels(opencodeListed!, onHosts), ...this.asks('opencode'), ...this.updates('opencode'), sandboxed: await (this.o.sandbox ?? osSandbox.available)() };
-    return [claude, codex, gemini, opencode];
+    return [
+      view('claude', AGENT_MODELS.filter((id) => id !== 'default').map((id) => ({ id, ...(resolved[id] ? { resolved: resolved[id] } : {}) }))),
+      view('codex', newestOfFamilies(this.here.codex.catalog())),
+      view('gemini', newestOfFamilies(this.here.gemini.catalog())),
+      { ...view('opencode', withHostModels(this.here.opencode.catalog(), onHosts)), sandboxed: await (this.o.sandbox ?? osSandbox.available)() },
+    ];
   }
 
   /** How the asks for a harness's models stand, here and on the hosts, or the first look at it. */
@@ -619,7 +589,7 @@ async function npmNewest(pkg: string, tag: string): Promise<string | undefined> 
 const onHosts = new WeakMap<SshHost, Record<Harness, HostHarness>>();
 
 /** A host's harnesses, asked over its connection: the same ones for each host, which `Harnesses` knows them by. */
-function onHost(host: SshHost): Record<Harness, HostHarness> {
+export function harnessesOn(host: SshHost): Record<Harness, HostHarness> {
   let them = onHosts.get(host);
   if (!them) {
     const reachable = () => !host.unreachable;
@@ -639,15 +609,3 @@ async function opencodeThere(host: SshHost) {
   const found = await opencodeOn(host);
   return found && { ...found, sandboxed: await hostSandbox(host).available() };
 }
-
-/** Claude Code on a host, asked over its connection. */
-export const hostClaude = (host: SshHost): HostHarness => onHost(host).claude;
-
-/** Codex on a host, asked over its connection. */
-export const hostCodex = (host: SshHost): HostHarness => onHost(host).codex;
-
-/** Gemini on a host, asked over its connection. */
-export const hostGemini = (host: SshHost): HostHarness => onHost(host).gemini;
-
-/** OpenCode on a host, asked over its connection. */
-export const hostOpencode = (host: SshHost): HostHarness => onHost(host).opencode;

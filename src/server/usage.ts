@@ -35,6 +35,9 @@ export interface PlanLimits {
   at: string;
 }
 
+/** The grade of a limit where the harness gives none: used up (or holding turns back, `limited`), close to it, or normal. */
+export const severityOf = (percent: number, limited = false) => (limited || percent >= 100 ? 'critical' : percent >= 80 ? 'warning' : 'normal');
+
 /** Where the limits come from: asked again each round, closed once the bar no longer shows them. */
 export interface UsageSource {
   /** The limits now; `null` where the login has none. Throws when it could not ask. */

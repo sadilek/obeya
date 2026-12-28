@@ -2364,6 +2364,16 @@ export const CLOUD_VOICES = {
 export type CloudPreset = keyof typeof CLOUD_VOICES;
 export const CLOUD_PRESETS = Object.keys(CLOUD_VOICES) as CloudPreset[];
 
+/** A cloud service's name for the owner: the preset's (`fixed`), or the host of an endpoint of their own. */
+export function cloudName(fixed: { name: string; baseUrl: string }, baseUrl: string): string {
+  if (baseUrl === fixed.baseUrl) return fixed.name;
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
 /** A cloud service as the owner set it up (its key stays on the server; the page only learns there is one). */
 export interface CloudVoiceView {
   preset: CloudPreset;

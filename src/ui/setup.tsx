@@ -5,7 +5,7 @@
 // later the settings open it over the canvas.
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { CLOUD_PRESETS, CLOUD_VOICES, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type ConverseCloudPreset, type GitSetupPreview, LARGE_FILE, type Language, type MachineItem, type MachineSection, type MachineView, type SetupItem, type VoiceSetupItem } from '../core/types';
+import { CLOUD_PRESETS, CLOUD_VOICES, cloudName, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type ConverseCloudPreset, type GitSetupPreview, LARGE_FILE, type Language, type MachineItem, type MachineSection, type MachineView, type SetupItem, type VoiceSetupItem } from '../core/types';
 import { LANGUAGES } from '../core/locale';
 import { HARNESSES } from '../core/agents';
 import { api, reload } from './api';
@@ -222,15 +222,7 @@ export function ConverseCloudDetail({ converse, groqKey, changed }: { converse?:
     setTesting(false);
   };
   if (converse?.used) {
-    const fixed = CONVERSE_MODELS[converse.preset];
-    let name: string = fixed.name;
-    if (converse.baseUrl !== fixed.baseUrl) {
-      try {
-        name = new URL(converse.baseUrl).host;
-      } catch {
-        name = converse.baseUrl;
-      }
-    }
+    const name = cloudName(CONVERSE_MODELS[converse.preset], converse.baseUrl);
     return (
       <div className="c-voice">
         <span className="hint">{cv.used(name, converse.model, converse.tested ? v.seconds(converse.tested.seconds) : undefined)}</span>

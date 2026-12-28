@@ -6,6 +6,7 @@
 
 import type { Harness } from '../core/agents';
 import { Listeners } from '../core/watched';
+import { atTime } from './runtime';
 
 /** A harness's limit as last heard of: until when it holds (milliseconds), and whether it is an outage rather than the usage limit. */
 export interface HarnessLimit {
@@ -50,8 +51,7 @@ export class HarnessLimits extends Listeners implements LiftNews {
     clearTimeout(this.later.get(key));
     this.later.delete(key);
     clearTimeout(this.timers.get(key));
-    // a timer runs at most about 24 days
-    const timer = setTimeout(() => this.drop(key), Math.min(Math.max(0, until - Date.now()), 2 ** 31 - 1));
+    const timer = atTime(until, () => this.drop(key));
     timer.unref?.();
     this.timers.set(key, timer);
     if (!before || before.until !== until || !!before.outage !== outage) this.emit();

@@ -15,23 +15,25 @@
 // watch reads the folder before a change, as Claude Code's hooks have it. On another machine the
 // session runs there over SSH, its hooks reaching Obeya through a forwarded port.
 
-import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { messageOf } from '../core/text';
 import { within, withTimeout } from '../core/late';
 import type { UsageLimit } from '../core/types';
 import { type AgentEffort, type HarnessModel, AGENT_EFFORTS, modelFamily, familyName, newestOfFamilies } from '../core/agents';
 import type { ToolCall } from './folder';
-import { HostError, LOST, portThere, remote, sessionFiles, type SshHost } from './hosts';
+import { gitCommonDir } from './git';
+import { HarnessSession, type Message } from './harness-session';
+import { HookServer } from './hook-server';
+import { LOST, portThere, sessionFiles, type SshHost } from './hosts';
+import { RpcConnection, RpcError, type RpcProcess } from './json-rpc';
 import { which } from './path';
-import { carryTo, CODEX_SESSION, endSignal, HOOK_WAIT_S, ownersWord, refusalSaid, stepWords, type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, cleanEnv, lostEvent, startHere, stderrTail, withStderr } from './runtime';
-import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, refuseLongWait, waitRefusal } from './shell';
+import { CODEX_SESSION, endSignal, HOOK_WAIT_S, inputSchema, ownersWord, refusalSaid, stepWords, type AgentRuntime, type AgentSpec, cleanEnv, lostEvent, stderrTail, withStderr } from './runtime';
+import { refuseLongWait, WAIT_REFUSED } from './shell';
 import { codexCost, type CodexTokens } from './prices';
-import { OWN_GROUP, spawnOutput, startProcess } from './spawn';
-import type { PlanLimits, UsageSource } from './usage';
-import { z } from 'zod';
+import { spawnOptions, spawnOutput, startArgv, startProcess } from './spawn';
+import { type PlanLimits, severityOf, type UsageSource } from './usage';
 
 type Env = Record<string, string | undefined>;
 
@@ -39,32 +41,6 @@ type Env = Record<string, string | undefined>;
 export function codexExecutable(env: Env = process.env): string | null {
   return env.OBEYA_CODEX || which('codex', env) || null;
 }
-
-/**
- * How to start a program with `args`: npm's `codex.cmd` on Windows is no program to start but a
- * script for cmd, which takes the whole command line as one quoted string (`/s /c "…"`), passed on
- * verbatim (`spawnOptions`), so a path with spaces survives.
- */
-export function startArgv(bin: string, args: string[]): string[] {
-  if (!/\.(cmd|bat)$/i.test(bin)) return [bin, ...args];
-  const quoted = [bin, ...args].map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ');
-  return ['cmd.exe', '/d', '/s', '/c', `"${quoted}"`];
-}
-
-/** What `spawn` needs besides for an argv of `startArgv`: cmd's command line as given. */
-export const spawnOptions = (argv: string[]) => (argv[0] === 'cmd.exe' ? { windowsVerbatimArguments: true } : {});
-
-/** Ends a process and what it started: on Windows its whole tree, which a kill of cmd alone would leave running. */
-export function endTree(p: ChildProcess) {
-  try {
-    if (process.platform === 'win32' && p.pid) spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    else if (OWN_GROUP && p.pid) process.kill(-p.pid, 'SIGTERM');
-    else p.kill();
-  } catch {
-    p.kill();
-  }
-}
-
 
 /** What the CLI says on stdout and stderr; null where it could not start, took too long or did not end well. */
 export async function runCodex(bin: string, args: string[], env: Env, ms = 15_000): Promise<string | null> {
@@ -104,130 +80,25 @@ export function nearestEffort(effort: AgentEffort, takes: AgentEffort[] | undefi
   return takes.reduce((best, e) => (distance(e) < distance(best) || (distance(e) === distance(best) && AGENT_EFFORTS.indexOf(e) > AGENT_EFFORTS.indexOf(best)) ? e : best));
 }
 
-/** A process that runs an app server: one started here, or one over `ssh` (`SshHost.session`). */
-type Spawned = Pick<ChildProcess, 'stdin' | 'stdout' | 'kill'> & { stderr?: ChildProcess['stderr']; once(event: string, listener: (...a: any[]) => void): unknown };
-
-/** A failure the app server reported for a request. */
-export class CodexError extends Error {
-  constructor(
-    message: string,
-    readonly code?: number,
-  ) {
-    super(message);
-  }
-}
-
 /** What a request to an app server that has ended fails with. */
 const ENDED = 'the Codex app server ended';
 
 /** What a start fails with where Codex is not on this machine. */
 const NOT_INSTALLED = 'Codex is not installed on this machine';
 
-/**
- * A `codex app-server` process and the JSON-RPC connection over its stdio: requests out and their
- * answers, notifications in, and the server's own requests (a tool call, an approval), answered by
- * `onRequest`.
- */
-export class AppServer {
-  private proc: Spawned;
-  private next = 0;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  private buffer = '';
-  /** The process has ended: a request gets no answer any more. */
-  private dead = false;
-  /** Started here, rather than given (one over `ssh`, say). */
-  private here: boolean;
-  stderr = '';
-  onNotification: (method: string, params: Record<string, unknown>) => void = () => {};
-  onRequest: (method: string, params: Record<string, unknown>) => Promise<unknown> = async (method) => {
-    throw new CodexError(`${method} is not handled`);
-  };
-  /** Settles with the exit code once the process has ended. */
-  readonly exited: Promise<number | null>;
+/** A `codex app-server` process and the connection to it (`RpcConnection`), started here or given (on another machine, say). */
+export class AppServer extends RpcConnection {
+  // Codex leaves the field that names JSON-RPC's version out
+  protected override readonly envelope = {};
 
-  /** Starts `codex app-server` here, or speaks to one a process given runs (on another machine, say). */
-  constructor(o: { bin: string; cwd: string; env: Env; args?: string[] } | { process: Spawned }) {
-    this.here = !('process' in o);
-    if ('process' in o) this.proc = o.process;
-    else {
-      const argv = startArgv(o.bin, ['app-server', ...(o.args ?? [])]);
-      this.proc = startHere(argv, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
-    }
-    this.exited = new Promise((resolve) => {
-      this.proc.once('error', (e: Error) => ((this.stderr += e.message), resolve(null)));
-      // a process here has closed its pipes too once it is done; one given may have none of its own
-      this.proc.once(this.here ? 'close' : 'exit', (code: number | null) => resolve(code));
-    });
-    void this.exited.then(() => {
-      this.dead = true;
-      for (const p of this.pending.values()) p.reject(new CodexError(withStderr(ENDED, this.stderr)));
-      this.pending.clear();
-    });
-    this.proc.stdout!.setEncoding('utf8').on('data', (d: string) => this.take(d));
-    this.proc.stderr?.setEncoding('utf8').on('data', (d: string) => (this.stderr = stderrTail(this.stderr, d)));
-    // a closed pipe as the process ends is no error of Obeya's
-    this.proc.stdin!.on('error', () => {});
+  constructor(o: { bin: string; cwd: string; env: Env; args?: string[] } | { process: RpcProcess }) {
+    super('process' in o ? o : { ...o, args: ['app-server', ...(o.args ?? [])] }, ENDED);
   }
 
   /** Initializes the connection, with the experimental API that dynamic tools need. */
   async init(): Promise<void> {
     await this.request('initialize', { clientInfo: { name: 'obeya', title: 'Obeya', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } });
     this.notify('initialized');
-  }
-
-  request<T = Record<string, unknown>>(method: string, params: unknown = {}): Promise<T> {
-    if (this.dead) return Promise.reject(new CodexError(withStderr(ENDED, this.stderr)));
-    const id = ++this.next;
-    return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      this.write({ id, method, params });
-    });
-  }
-
-  notify(method: string, params?: unknown) {
-    this.write(params === undefined ? { method } : { method, params });
-  }
-
-  /** Ends the process, and what it runs. */
-  close() {
-    if (this.here) endTree(this.proc as ChildProcess);
-    else this.proc.kill();
-  }
-
-  private write(m: unknown) {
-    if (this.proc.stdin!.writable) this.proc.stdin!.write(`${JSON.stringify(m)}\n`);
-  }
-
-  private take(data: string) {
-    this.buffer += data;
-    let n: number;
-    while ((n = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, n).trim();
-      this.buffer = this.buffer.slice(n + 1);
-      if (!line) continue;
-      let m: { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message?: string; code?: number } };
-      try {
-        m = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (m.method && m.id !== undefined) void this.answer(m.id, m.method, m.params ?? {});
-      else if (m.method) this.onNotification(m.method, m.params ?? {});
-      else if (typeof m.id === 'number') {
-        const p = this.pending.get(m.id);
-        this.pending.delete(m.id);
-        if (m.error) p?.reject(new CodexError(m.error.message ?? 'error', m.error.code));
-        else p?.resolve(m.result);
-      }
-    }
-  }
-
-  private async answer(id: number | string, method: string, params: Record<string, unknown>) {
-    try {
-      this.write({ id, result: await this.onRequest(method, params) });
-    } catch (e) {
-      this.write({ id, error: { code: -32000, message: messageOf(e) } });
-    }
   }
 }
 
@@ -297,7 +168,6 @@ interface RateSnapshot {
   limitName: string | null;
   primary: RateWindow | null;
   secondary: RateWindow | null;
-  rateLimitReachedType?: string | null;
 }
 
 /** When the limit a turn ran into lifts (milliseconds): the earliest reset of a window used up, else of any. */
@@ -311,32 +181,6 @@ export function limitResets(snapshot: RateSnapshot | undefined): number | undefi
 /** The text of a message and its images (files on this machine), as Codex takes a user's input. */
 function input(text: string, images: string[] = []) {
   return [{ type: 'text', text, text_elements: [] }, ...images.map((path) => ({ type: 'localImage', path }))];
-}
-
-/** The git directory a worktree commits into, outside the worktree itself; nothing for a clone. `host`: the machine `cwd` is on, if not this one. */
-async function gitCommonDir(cwd: string, host?: SshHost): Promise<string | undefined> {
-  const argv = ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'];
-  try {
-    let out: string;
-    if (host) {
-      const r = await host.run(argv, { cwd });
-      if (r.code !== 0) return undefined;
-      out = r.stdout.trim();
-    } else {
-      const p = Bun.spawn(argv, { cwd, stdout: 'pipe', stderr: 'ignore' });
-      out = (await new Response(p.stdout).text()).trim();
-      if ((await p.exited) !== 0) return undefined;
-    }
-    return out && !out.startsWith(cwd) ? out : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** A tool's input schema as JSON Schema, for a dynamic tool. */
-function jsonSchema(shape: z.ZodRawShape): unknown {
-  const { $schema: _, ...schema } = z.toJSONSchema(z.object(shape)) as Record<string, unknown>;
-  return schema;
 }
 
 /** The files an `apply_patch` input touches, each as the tool call Claude Code's would be: a file added as `Write`, one changed, moved or deleted as `Edit`. */
@@ -365,55 +209,17 @@ function hookCalls(h: HookCall): ToolCall[] {
   return [];
 }
 
-/** Why a command that waits too long in the foreground is not run, in Codex's terms: it has no background task that wakes the session. */
-export const WAIT_REFUSED = waitRefusal(
-  `Wait in commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\`, and run one again until what you wait for is there. For anything longer, snooze (snooze) and end your turn: Obeya wakes you then.`,
-);
-
 /**
- * Where Codex's hooks reach the session: a server on the loopback that only this session's token
- * opens, which hears of each command and patch before it runs (and, for a folder's watch, after)
- * and answers as a `PreToolUse` hook does. The hook itself is curl (past any proxy the environment names), which sends what Codex gives
- * it and prints the answer; a hook that fails (no curl) lets the call run.
+ * The `-c` overrides that make Codex call its hooks at `url` (a `HookServer`, as the session's Codex
+ * reaches it): before every command and patch, and after them where `after`. The hook is curl (past
+ * any proxy the environment names), which sends what Codex gives it and prints the answer; a hook
+ * that fails (no curl) lets the call run.
  */
-class Hooks {
-  private server: ReturnType<typeof Bun.serve>;
-  private token = randomBytes(18).toString('base64url');
-
-  constructor(private on: (h: HookCall) => Promise<unknown>) {
-    this.server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      // an answer may be the owner's, hours later
-      idleTimeout: 0,
-      fetch: async (req) => {
-        if (new URL(req.url).pathname !== `/${this.token}` || req.method !== 'POST') return new Response('', { status: 404 });
-        let h: HookCall;
-        try {
-          h = (await req.json()) as HookCall;
-        } catch {
-          return new Response('', { status: 400 });
-        }
-        return Response.json((await this.on(h).catch((e) => console.error(`Obeya: a Codex hook failed: ${messageOf(e)}`))) ?? {});
-      },
-    });
-  }
-
-  get port(): number {
-    return this.server.port!;
-  }
-
-  /** The `-c` overrides that make Codex call the hooks at `port` (where the session's Codex reaches this server): before every command and patch, and after them where `after`. */
-  args(port: number, after: boolean, windows: boolean): string[] {
-    const command = `${windows ? 'curl.exe' : 'curl'} -q -sf --noproxy 127.0.0.1 --data-binary @- http://127.0.0.1:${port}/${this.token}`;
-    const hook = (matcher: string) => `[{matcher=${JSON.stringify(matcher)},hooks=[{type="command",command=${JSON.stringify(command)},timeout=${HOOK_WAIT_S}}]}]`;
-    const tools = after ? '^(Bash|apply_patch)$' : '^Bash$';
-    return ['-c', `hooks.PreToolUse=${hook(tools)}`, ...(after ? ['-c', `hooks.PostToolUse=${hook(tools)}`] : [])];
-  }
-
-  close() {
-    void this.server.stop(true);
-  }
+function hookArgs(url: string, after: boolean, windows: boolean): string[] {
+  const command = `${windows ? 'curl.exe' : 'curl'} -q -sf --noproxy 127.0.0.1 --data-binary @- ${url}`;
+  const hook = (matcher: string) => `[{matcher=${JSON.stringify(matcher)},hooks=[{type="command",command=${JSON.stringify(command)},timeout=${HOOK_WAIT_S}}]}]`;
+  const tools = after ? '^(Bash|apply_patch)$' : '^Bash$';
+  return ['-c', `hooks.PreToolUse=${hook(tools)}`, ...(after ? ['-c', `hooks.PostToolUse=${hook(tools)}`] : [])];
 }
 
 /**
@@ -445,7 +251,7 @@ export function codexLoginFailed(info: unknown, message: string): boolean {
 export const notLoggedIn = (host: string | null, message: string) => `Codex is not logged in on ${host ?? 'this machine'}. (${message})`;
 
 /** An app server's answer to a request it does not know (`model/list` before Codex had it): it lists every method it does know. */
-export const tooOld = (e: CodexError) => /unknown variant `model\/list`/.test(e.message);
+export const tooOld = (e: RpcError) => /unknown variant `model\/list`/.test(e.message);
 
 /** How long a session waits for Codex's list of models before it gives up starting. */
 const MODELS_WAIT_MS = 30_000;
@@ -478,11 +284,10 @@ const TALKER_CONFIG: Record<string, unknown> = {
   ),
 };
 
-class CodexSession implements AgentSession {
+class CodexSession extends HarnessSession {
   readonly done: Promise<void>;
-  private server: AppServer | undefined;
-  private hooks: Hooks | undefined;
-  private closed = false;
+  // Codex takes an image as a file on its machine
+  protected override readonly imagesInline = false;
   private thread: string | undefined;
   /** The turn under way, once known; `starting` while its start is asked for. */
   private turn: string | undefined;
@@ -493,22 +298,10 @@ class CodexSession implements AgentSession {
   private steering: Promise<void> | undefined;
   private finishing = false;
   /** Messages no turn has taken yet. */
-  private queue: { text: string; images?: string[] }[] = [];
-  /** For a session on another machine: the images and files a message names, copied there, in the order the messages came. */
-  private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
-  private carrying: Promise<void>;
-  /** Messages still being copied to the session's machine: a turn that ends meanwhile has more to come. */
-  private copying = 0;
-  /** Lets messages to a host be carried, once the host is ready (or the session failed). */
-  private carryable: () => void = () => {};
+  private queue: Message[] = [];
   private limits: RateSnapshot | undefined;
   /** The error a failed turn reports, as the server said it while it went (`error`, `willRetry: false`). */
   private failure: { message: string; info?: unknown } | undefined;
-  /** A folder's watch hears of calls one after the other. */
-  private watching: Promise<void> = Promise.resolve();
-  /** The host the session runs on, if not here; and whether its connection failed. */
-  private there: ReturnType<typeof remote> = null;
-  private lost = false;
   /** The calls a hook told of before they ran, by Codex's item id: their items need no watch of their own. */
   private hooked = new Set<string>();
   /** The commands the owner allowed as the settings asked (`ownersWord`), until Codex asks about them too. */
@@ -520,56 +313,21 @@ class CodexSession implements AgentSession {
   /** The thread's tokens so far as Codex last reported them, until the turn's end reports their cost. */
   private tokens: CodexTokens | undefined;
 
-  constructor(
-    private spec: AgentSpec,
-    firstMessage: string | undefined,
-    images: string[] | undefined,
-  ) {
+  constructor(spec: AgentSpec, firstMessage: string | undefined, images: string[] | undefined) {
+    super(spec);
     this.effort = spec.effort;
-    this.carrying = new Promise((r) => (this.carryable = r));
-    let unknownHost: unknown;
-    try {
-      this.there = remote(spec.cwd);
-    } catch (e) {
-      unknownHost = e;
-    }
-    if (firstMessage !== undefined) this.send(firstMessage, images);
-    this.done = (unknownHost ? Promise.reject(unknownHost) : this.run())
-      .catch((e) => {
-        if (this.closed) return;
-        if (this.there && (this.lost || e instanceof HostError)) this.emit(lostEvent(this.there!.host.name));
-        else this.emit({ type: 'error', message: withStderr(messageOf(e), this.server?.stderr ?? '') });
-        // a start that failed leaves no app server behind (nor a host's session with it)
-        this.server?.close();
-      })
-      .finally(() => (this.carryable(), this.hooks?.close()));
+    this.done = this.begin(firstMessage, images);
   }
 
-  send(text: string, images?: string[]) {
-    if (this.closed) return;
-    if (!this.carry && !this.there) {
-      this.queue.push({ text, images });
-      this.pump();
-      return;
-    }
-    // copied there first, keeping the order: the session takes a message once its files are there
-    this.copying++;
-    this.carrying = this.carrying.then(async () => {
-      try {
-        const c = this.carry ? await this.carry(text, images ?? []) : { text, images: images ?? [] };
-        if (this.closed) return;
-        this.queue.push(c);
-        this.pump();
-      } finally {
-        this.copying--;
-      }
-    });
+  protected take(message: Message) {
+    this.queue.push(message);
+    this.pump();
   }
 
   close() {
     this.closed = true;
     this.queue = [];
-    this.server?.close();
+    this.rpc?.close();
   }
 
   /**
@@ -586,8 +344,8 @@ class CodexSession implements AgentSession {
     try {
       catalog = await withTimeout(listModels(server), MODELS_WAIT_MS, `no answer in ${MODELS_WAIT_MS / 1000} seconds`);
     } catch (e) {
-      if (e instanceof CodexError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(this.there?.host.name ?? null, e.message));
-      if (e instanceof CodexError && tooOld(e)) throw new Error(`Codex on ${where} is too old to list its models, so the agent did not start. Update Codex there.`);
+      if (e instanceof RpcError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(this.there?.host.name ?? null, e.message));
+      if (e instanceof RpcError && tooOld(e)) throw new Error(`Codex on ${where} is too old to list its models, so the agent did not start. Update Codex there.`);
       throw new Error(`Codex on ${where} did not list its models, so the agent did not start. (${messageOf(e)})`);
     }
     const model = resolveCodexModel(catalog, family);
@@ -596,20 +354,16 @@ class CodexSession implements AgentSession {
     return model.id;
   }
 
-  private emit(e: AgentEvent) {
-    this.spec.onEvent(e);
-  }
-
-  private async run() {
+  protected async run() {
     if (this.spec.talker) return this.talk();
     const spec = this.spec;
     const there = this.there;
     const cwd = there ? there.path : spec.cwd;
     const bin = there ? 'codex' : codexExecutable({ ...process.env, ...spec.env });
     if (!bin) throw new Error(`${NOT_INSTALLED}: no \`codex\` on the PATH`);
-    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    const hooks = (this.hooks = new HookServer({ named: 'a Codex hook', on: (h: HookCall) => this.hook(h) }));
     const writable = [...(spec.dirs ?? []), ...(there ? [] : [tmpdir()])];
-    const common = spec.readOnly ? undefined : await gitCommonDir(cwd, there?.host);
+    const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
     if (common) writable.push(common);
     if (this.closed) return;
     let server: AppServer;
@@ -621,8 +375,7 @@ class CodexSession implements AgentSession {
       const dir = await host.prepare(files);
       if (this.closed) return;
       roots = roots.map((p) => `${dir}/${basename(p)}`);
-      this.carry = (text, images) => carryTo(host, dir, text, images, join(host.o.home, 'files'));
-      this.carryable();
+      this.carryInto(host, dir);
       const port = portThere();
       const start = host.session({
         cwd,
@@ -630,13 +383,13 @@ class CodexSession implements AgentSession {
         login: false,
         forwards: [`127.0.0.1:${port}:127.0.0.1:${hooks.port}`],
         onExit: (code) => (this.lost = code === LOST && !this.closed),
-        onStderr: (text) => this.server && (this.server.stderr = stderrTail(this.server.stderr, text)),
+        onStderr: (text) => this.rpc && (this.rpc.stderr = stderrTail(this.rpc.stderr, text)),
       });
-      server = new AppServer({ process: start({ command: bin, args: ['app-server', ...hooks.args(port, !!spec.watch, false)], cwd, env: { ...spec.env }, signal: new AbortController().signal }) });
+      server = new AppServer({ process: start({ command: bin, args: ['app-server', ...hookArgs(hooks.url(port), !!spec.watch, false)], cwd, env: { ...spec.env }, signal: new AbortController().signal }) });
     } else {
-      server = new AppServer({ bin, cwd, env: { ...cleanEnv(), ...spec.env }, args: hooks.args(hooks.port, !!spec.watch, process.platform === 'win32') });
+      server = new AppServer({ bin, cwd, env: { ...cleanEnv(), ...spec.env }, args: hookArgs(hooks.url(), !!spec.watch, process.platform === 'win32') });
     }
-    this.server = server;
+    this.rpc = server;
     server.onNotification = (method, params) => this.heard(method, params);
     server.onRequest = (method, params) => this.asked(method, params);
     const exited = server.exited;
@@ -676,11 +429,11 @@ class CodexSession implements AgentSession {
         : await server.request<{ thread: { id: string }; model?: string }>('thread/start', {
             ...settings,
             dynamicTools: spec.tools.length
-              ? [{ type: 'namespace', name: 'obeya', description: "Obeya's tools: how this agent talks to the owner and to Obeya.", tools: spec.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, inputSchema: jsonSchema(t.schema) })) }]
+              ? [{ type: 'namespace', name: 'obeya', description: "Obeya's tools: how this agent talks to the owner and to Obeya.", tools: spec.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, inputSchema: inputSchema(t) })) }]
               : [],
           });
     } catch (e) {
-      if (e instanceof CodexError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(there?.host.name ?? null, e.message));
+      if (e instanceof RpcError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(there?.host.name ?? null, e.message));
       throw e;
     }
     this.thread = opened.thread.id;
@@ -703,7 +456,7 @@ class CodexSession implements AgentSession {
     const spec = this.spec;
     const bin = codexExecutable({ ...process.env, ...spec.env });
     if (!bin) throw new Error(`${NOT_INSTALLED}: no \`codex\` on the PATH`);
-    const server = (this.server = new AppServer({ bin, cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env } }));
+    const server = (this.rpc = new AppServer({ bin, cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env } }));
     server.onNotification = (method, params) => this.heard(method, params);
     server.onRequest = async () => ({ decision: 'decline' });
     const exited = server.exited;
@@ -723,12 +476,12 @@ class CodexSession implements AgentSession {
         ephemeral: true,
       })
       .catch((e) => {
-        if (e instanceof CodexError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(null, e.message));
+        if (e instanceof RpcError && codexLoginFailed(undefined, e.message)) throw new Error(notLoggedIn(null, e.message));
         throw e;
       });
     this.thread = opened.thread.id;
     this.modelId = opened.model ?? model;
-    this.emit({ type: 'session', id: `${CODEX_SESSION}${this.thread}`, model: this.modelId, ...(this.effort ? { effort: this.effort } : {}) });
+    this.emit({ type: 'session', id: `${CODEX_SESSION}${this.thread}`, model: this.modelId, effort: this.effort });
     this.pump();
     const code = await exited;
     if (!this.closed) this.emit({ type: 'error', message: ended(code, server.stderr) });
@@ -736,12 +489,12 @@ class CodexSession implements AgentSession {
 
   /** Cuts off the turn a talker is writing, which then ends (`idle`). */
   interrupt() {
-    if (!this.spec.talker || !this.server || !this.thread || !this.turn) return;
-    this.server.request('turn/interrupt', { threadId: this.thread, turnId: this.turn }).catch(() => {});
+    if (!this.spec.talker || !this.rpc || !this.thread || !this.turn) return;
+    this.rpc.request('turn/interrupt', { threadId: this.thread, turnId: this.turn }).catch(() => {});
   }
 
   /**
-   * A hook's call (`Hooks`): a command that would wait too long in the foreground is refused
+   * A hook's call (`HookServer`): a command that would wait too long in the foreground is refused
    * before it runs, one the settings ask before waits for the owner's word, and a folder's watch hears of a command or patch before it runs and after.
    */
   private async hook(h: HookCall): Promise<unknown> {
@@ -768,7 +521,7 @@ class CodexSession implements AgentSession {
 
   /** Starts a turn with what waits, or steers the one under way with it. */
   private pump() {
-    const server = this.server;
+    const server = this.rpc;
     // one steer at a time: what comes meanwhile follows it, in the order it came
     if (!server || !this.thread || this.closed || this.starting || this.finishing || this.steering || !this.queue.length) return;
     const waiting = this.queue.splice(0);
@@ -864,7 +617,7 @@ class CodexSession implements AgentSession {
         this.allowed.clear();
         const turn = p.turn as { id: string; status: string; error?: { message: string; codexErrorInfo?: unknown } | null };
         this.ended.add(turn.id);
-        if (this.turn === turn.id || !this.turn) this.turn = undefined;
+        if (this.turn === turn.id) this.turn = undefined;
         const failed = turn.status === 'failed' ? (turn.error ? { message: turn.error.message, info: turn.error.codexErrorInfo } : (this.failure ?? { message: 'the turn failed' })) : undefined;
         this.failure = undefined;
         // a steer still under way either went into this turn or waits for the next: the end says which
@@ -880,19 +633,12 @@ class CodexSession implements AgentSession {
             const message = codexLoginFailed(failed.info, failed.message) ? notLoggedIn(this.there?.host.name ?? null, failed.message) : failed.message;
             this.emit({ type: 'error', message, ...(limited ? { limit: resetsAt ? { resetsAt } : {} } : {}) });
           }
-          this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.copying ? { more: true } : {}) });
+          this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.underway ? { more: true } : {}) });
           this.pump();
         });
         return;
       }
     }
-  }
-
-  /** Tells the folder's watch of a step, after those before it; settles once it is done. */
-  private watch(step: (w: NonNullable<AgentSpec['watch']>) => Promise<void>): Promise<void> {
-    const w = this.spec.watch!;
-    this.watching = this.watching.then(() => step(w)).catch((e) => console.error(`Obeya: a folder's watch failed: ${messageOf(e)}`));
-    return this.watching;
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {
@@ -921,19 +667,13 @@ class CodexSession implements AgentSession {
         return { decision: (await this.ask('Edit', typeof p.grantRoot === 'string' ? { file_path: p.grantRoot } : {}, p.reason)) ? 'accept' : 'decline' };
       case 'item/permissions/requestApproval':
         return (await this.ask('Permissions', (p.permissions ?? {}) as Record<string, unknown>, p.reason)) ? { permissions: p.permissions ?? {}, scope: 'turn' } : { permissions: {}, scope: 'turn' };
-      case 'execCommandApproval': {
-        const command = Array.isArray(p.command) ? (p.command as string[]).join(' ') : String(p.command ?? '');
-        return { decision: (await this.ask('Bash', { command: bareCommand(command) }, p.reason)) ? 'approved' : { denied: { rejection: 'The owner refused it.' } } };
-      }
-      case 'applyPatchApproval':
-        return { decision: (await this.ask('Edit', {}, p.reason)) ? 'approved' : { denied: { rejection: 'The owner refused it.' } } };
       case 'item/tool/requestUserInput':
         // Codex's own question tool has nobody to answer it in Obeya; the agent's tools of Obeya do
         return { answers: {} };
       case 'mcpServer/elicitation/request':
         return { action: 'decline', content: null, _meta: null };
       default:
-        throw new CodexError(`${method} is not handled`);
+        throw new RpcError(`${method} is not handled`);
     }
   }
 
@@ -972,10 +712,10 @@ export function modelsOf(listed: ListedModel[]): HarnessModel[] {
 }
 
 /** Asks a short-lived app server `ask` and closes it. */
-async function once<T>(cwd: string, ask: (s: AppServer) => Promise<T>, env: Env = process.env): Promise<T> {
-  const bin = codexExecutable(env);
+async function once<T>(cwd: string, ask: (s: AppServer) => Promise<T>): Promise<T> {
+  const bin = codexExecutable();
   if (!bin) throw new Error(NOT_INSTALLED);
-  const server = new AppServer({ bin, cwd, env: cleanEnv(env) });
+  const server = new AppServer({ bin, cwd, env: cleanEnv() });
   const timer = setTimeout(() => server.close(), 30_000);
   try {
     await server.init();
@@ -1003,14 +743,8 @@ export const codexModels = (cwd: string): Promise<HarnessModel[]> => once(cwd, l
 
 /** The kind and group a window takes by its length: five hours is the session's, a week the week's. */
 function windowKind(minutes: number | null): { kind: string; group: string } {
-  if (minutes === 300) return { kind: 'session', group: 'session' };
-  if (minutes === 10_080) return { kind: 'weekly_all', group: 'weekly' };
-  if (minutes !== null && minutes < 1440) return { kind: 'session', group: 'session' };
-  return { kind: 'weekly_all', group: 'weekly' };
+  return minutes !== null && minutes < 1440 ? { kind: 'session', group: 'session' } : { kind: 'weekly_all', group: 'weekly' };
 }
-
-/** The grade of a window, which Codex does not give: used up, close to it, or normal. */
-const severity = (percent: number) => (percent >= 100 ? 'critical' : percent >= 80 ? 'warning' : 'normal');
 
 /**
  * The limits of a `account/rateLimits/read` answer: the five-hour and the weekly window of each
@@ -1025,7 +759,7 @@ export function codexUsageOf(r: { rateLimits?: RateSnapshot | null; rateLimitsBy
     return [b.primary, b.secondary].flatMap((w) => {
       if (!w) return [];
       const { kind, group } = windowKind(w.windowDurationMins);
-      return [{ kind: scope ? 'weekly_scoped' : kind, group, ...(scope ? { scope } : {}), percent: w.usedPercent, ...(w.resetsAt ? { resetsAt: new Date(w.resetsAt * 1000).toISOString() } : {}), ...(w.windowDurationMins ? { windowMinutes: w.windowDurationMins } : {}), severity: severity(w.usedPercent) }];
+      return [{ kind: scope ? 'weekly_scoped' : kind, group, ...(scope ? { scope } : {}), percent: w.usedPercent, ...(w.resetsAt ? { resetsAt: new Date(w.resetsAt * 1000).toISOString() } : {}), ...(w.windowDurationMins ? { windowMinutes: w.windowDurationMins } : {}), severity: severityOf(w.usedPercent) }];
     });
   });
   return limits.length ? { limits, at: now.toISOString() } : null;

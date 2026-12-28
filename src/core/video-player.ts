@@ -505,7 +505,7 @@ export function videoPlayer(root: HTMLElement, video: HTMLVideoElement, o: Playe
   // the keys of a shared page, for the player playing, else the one used last, else the first
   type Keyed = { root: HTMLElement; video: HTMLVideoElement; used: number };
   const me: Keyed = { root, video, used: 0 };
-  const players = ((window as unknown as { obeyaPlayers?: Keyed[] }).obeyaPlayers ??= []);
+  const players = ((window as { obeyaPlayers?: Keyed[] }).obeyaPlayers ??= []);
   if (o.keys) {
     players.push(me);
     if (o.keys === 'within') root.tabIndex = -1;

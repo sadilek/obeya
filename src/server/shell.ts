@@ -233,7 +233,7 @@ export function writesNothing(command: string): boolean {
     for (;;) {
       const w = words[i];
       if (w === undefined) return true;
-      if (KEYWORDS.has(w) || /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) i++;
+      if (KEYWORDS.has(w) || ASSIGNMENT.test(w)) i++;
       else if (w === 'for' || w === 'select') return true;
       else if (w === 'command' || w === 'builtin' || w === 'nice' || w === 'env') {
         i++;
@@ -486,6 +486,18 @@ function simpleCommands(line: string): string[][] {
   return out;
 }
 
+/** A variable set before a command (`X=1`, `a[0]+=2`). */
+const ASSIGNMENT = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/;
+
+/** Where `words` go on after the options from `i` on, of which those in `options` take a value of their own; `--` ends them. */
+function pastOptions(words: string[], i: number, options: Set<string>): number {
+  for (; words[i]?.startsWith('-'); i++) {
+    if (words[i] === '--') return i + 1;
+    if (options.has(words[i]!)) i++;
+  }
+  return i;
+}
+
 /** Programs that run the command that follows them, with their options that take a value of their own. */
 const WRAPPERS = new Map(
   Object.entries({
@@ -530,10 +542,10 @@ export function commandsIn(line: string, depth = 0): string[][] {
     for (; words[i] !== undefined; ) {
       const w = words[i]!;
       const options = WRAPPERS.get(programName(w));
-      if (KEYWORDS.has(w) || /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) i++;
+      if (KEYWORDS.has(w) || ASSIGNMENT.test(w)) i++;
       else if (options) {
         out.push(words.slice(i));
-        for (i++; words[i]?.startsWith('-'); i++) if (options.has(words[i]!)) i++;
+        i = pastOptions(words, i + 1, options);
         if (/timeout$/.test(w)) i++;
       } else break;
     }
@@ -613,6 +625,11 @@ export const BOUNDED_WAITS = [
 /** Why a command that sleeps too long in the foreground is not run, as both runtimes tell their agents, then `advice` on how to wait instead in that runtime's terms. */
 export const waitRefusal = (advice: string) =>
   `Not run: this command sleeps in the foreground for more than ${FOREGROUND_SLEEP_LIMIT} seconds (or in a loop with no bound), and a note from the owner reaches you only once a command is done. ${advice}`;
+
+/** `waitRefusal` for the agents of a harness without background tasks that wake the session (Codex, Gemini, OpenCode). */
+export const WAIT_REFUSED = waitRefusal(
+  `Wait in commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\`, and run one again until what you wait for is there. For anything longer, snooze (snooze) and end your turn: Obeya wakes you then.`,
+);
 
 /** A `PreToolUse` hook's answer that refuses `command` for `reason` when it sleeps in the foreground longer than the limit; nothing when it may run. */
 export function refuseLongWait(command: string, reason: string) {
@@ -734,13 +751,8 @@ export function foregroundSleep(command: string, depth = 0): number {
   flushCommand();
 
   // loops left open (a command line cut off) count as they stand
-  let total = 0;
-  for (let k = stack.length - 1; k >= 0; k--) {
-    const f = stack[k]!;
-    const body = f.done + f.current + total;
-    total = body > 0 ? body * f.iterations : 0;
-  }
-  return total;
+  while (stack.length > 1) closeFrame();
+  return top().done + top().current || 0;
 }
 
 /** How many seconds one simple command sleeps in the foreground, unwrapping wrappers (`timeout`, `sudo`, `env`, …) and shells (`bash -c`, `ssh`, `eval`). */
@@ -748,20 +760,14 @@ function commandSleep(words: string[], depth: number): number {
   let i = 0;
   while (i < words.length) {
     const w = words[i]!;
-    if (KEYWORDS.has(w) || /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(w)) {
+    if (KEYWORDS.has(w) || ASSIGNMENT.test(w)) {
       i++;
       continue;
     }
     const program = programName(w);
     if (program === 'timeout' || program === 'gtimeout') {
       const options = WRAPPERS.get(program)!;
-      for (i++; i < words.length && words[i]!.startsWith('-'); i++) {
-        if (words[i] === '--') {
-          i++;
-          break;
-        }
-        if (options.has(words[i]!)) i++;
-      }
+      i = pastOptions(words, i + 1, options);
       const dur = words[i];
       if (dur === undefined) return 0;
       const bound = DURATION.test(dur) ? seconds(dur) || Infinity : Infinity;
@@ -769,13 +775,7 @@ function commandSleep(words: string[], depth: number): number {
     }
     const options = WRAPPERS.get(program);
     if (options) {
-      for (i++; i < words.length && words[i]!.startsWith('-'); i++) {
-        if (words[i] === '--') {
-          i++;
-          break;
-        }
-        if (options.has(words[i]!)) i++;
-      }
+      i = pastOptions(words, i + 1, options);
       continue;
     }
     break;

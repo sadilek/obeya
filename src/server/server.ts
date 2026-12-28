@@ -745,7 +745,7 @@ function canvasRoutes(x: Routing) {
       }),
       POST: on((c) => ({ ids: c.board.archiveDone() })),
     },
-    '/api/c/:canvas/cards/:id/act': { POST: on(async (c, req) => c.press(req.params.id!, (await fields(req)) as unknown as CardAction)) },
+    '/api/c/:canvas/cards/:id/act': { POST: on(async (c, req) => c.press(req.params.id!, (await fields(req)) as CardAction)) },
     // a script acting as the card's agent, in a scratch Obeya whose workers are idle (scripts/scratch-obeya.ts --say)
     '/api/c/:canvas/cards/:id/stand-in': { POST: on(async (c, req) => ({ result: await c.standIn(req.params.id!, (await fields(req)) as Parameters<typeof c.standIn>[1]) })) },
     // a card's log, its latest page; `?before=<id>` the page before that line
@@ -1112,7 +1112,7 @@ function voiceRoutes(x: Routing) {
     },
     // the owner went to this canvas: whether the conversation goes on here (else the page begins one here)
     '/api/c/:canvas/converse/:id/move': { POST: on((c, req) => ({ moved: conversation(req.params.id!).moveTo(c) })) },
-    '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversation(req.params.id!).signal((await fields(req)) as unknown as ConverseSignal)) },
+    '/api/c/:canvas/converse/:id/signal': { POST: on(async (_c, req) => void conversation(req.params.id!).signal((await fields(req)) as ConverseSignal)) },
     '/api/c/:canvas/command': {
       POST: on(async (c, req) => {
         // `field`: typed into that field of the open card rather than into the Coordinator's sheet

@@ -7,8 +7,9 @@ import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/ag
 import type { ToolCall } from './folder';
 import { git } from './git';
 import { Harnesses } from './harnesses';
-import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, parseJsonc, PLUGIN, WAIT_REFUSED, smallModelOf } from './opencode';
+import { localAddress, opencodeCall, opencodeModels, opencodeModelsOf, opencodeRuntime, opencodeUsage, opencodeUsageOf, PLUGIN, providersOf, smallModelOf } from './opencode';
 import type { AgentEvent, AgentSession, AgentSpec, PermissionAnswer, PermissionRequest } from './runtime';
+import { WAIT_REFUSED } from './shell';
 import { osSandbox, type Sandbox } from './sandbox';
 import { gitRepo, IN_SANDBOX, PATIENCE, removeDir, until } from './testing';
 
@@ -482,7 +483,8 @@ test('a provider serving from this machine is told by its address', () => {
 });
 
 test("OpenCode's configuration is read with its comments and trailing commas", () => {
-  expect(parseJsonc('{ // a\n "a": "//not", /* b */ "b": [1,], }')).toEqual({ a: '//not', b: [1] });
+  const config = '{ // a\n "provider": { "x": { "name": "//not [a, ]", /* b */ "models": [1,], }, }, }';
+  expect(providersOf([null, config])).toEqual({ provider: { x: { name: '//not [a, ]', models: [1] } } });
 });
 
 test("OpenCode's tool calls read as Claude Code's", () => {

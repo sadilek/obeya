@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { modelChoices, opencodeSandboxMissing, providerGroups } from '../core/agents';
-import { Harnesses, hostOpencode } from './harnesses';
+import { Harnesses, harnessesOn } from './harnesses';
 import { onHost, registerHost, type SshHost } from './hosts';
-import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, realPathsThere, withHostModels } from './opencode';
+import { ollamaContextOn, opencodeModelsOn, opencodeOn, opencodeRuntime, PLUGIN, withHostModels } from './opencode';
+import { realPathsThere } from './real-path';
 import type { AgentEvent, AgentSpec } from './runtime';
 import type { Sandbox } from './sandbox';
 import { executable, fakeSsh, gitRepo, IN_SANDBOX, removeDir, smallPlaywright, until } from './testing';
@@ -322,7 +323,7 @@ describe('OpenCode on a host for the menus', () => {
       gemini: async () => null,
       opencode: async () => ({ version: '2.4.4', loggedIn: true }),
       opencodeModels: async () => [{ id: 'ollama/qwen3:8b', efforts: [], provider: { id: 'ollama', name: 'Ollama', local: 'localhost:11434' } }],
-      hosts: () => [hostOpencode(host)],
+      hosts: () => [harnessesOn(host).opencode],
     });
     await harnesses.refresh();
     harnesses.lookAtHosts();

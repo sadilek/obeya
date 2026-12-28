@@ -174,7 +174,7 @@ export class AppReach {
   restore(appOf: (card: string) => App) {
     for (const { card, port, names } of this.notedHere()) {
       const app = appOf(card);
-      const e = { here: true, ask: app.at, offered: app.offered, target: null, asked: 0, names: new Set(names), origin: '', misses: 0 } as unknown as Exposure;
+      const e = { here: true, ask: app.at, offered: app.offered, target: null, asked: 0, names: new Set(names), origin: '', misses: 0 } as Exposure;
       try {
         e.server = Bun.serve<Socket>({ ...this.handler(e), hostname: '127.0.0.1', port });
       } catch {
@@ -193,7 +193,7 @@ export class AppReach {
     const url = new URL(at);
     let made = this.exposures.get(key);
     if (!made) {
-      const e = { here: key.startsWith('here '), ask, target: url.origin, asked: Date.now(), names: new Set<string>(), origin: '', misses: 0 } as unknown as Exposure;
+      const e = { here: key.startsWith('here '), ask, target: url.origin, asked: Date.now(), names: new Set<string>(), origin: '', misses: 0 } as Exposure;
       made = Promise.resolve(make(e, url)).then(() => e);
       this.exposures.set(key, made);
       made.catch(() => this.exposures.delete(key));

@@ -106,6 +106,31 @@ export function lowerAutogroup(
   return done;
 }
 
+/**
+ * How to start a program with `args`: npm's `codex.cmd` on Windows is no program to start but a
+ * script for cmd, which takes the whole command line as one quoted string (`/s /c "…"`), passed on
+ * verbatim (`spawnOptions`), so a path with spaces survives.
+ */
+export function startArgv(bin: string, args: string[]): string[] {
+  if (!/\.(cmd|bat)$/i.test(bin)) return [bin, ...args];
+  const quoted = [bin, ...args].map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)).join(' ');
+  return ['cmd.exe', '/d', '/s', '/c', `"${quoted}"`];
+}
+
+/** What `spawn` needs besides for an argv of `startArgv`: cmd's command line as given. */
+export const spawnOptions = (argv: string[]) => (argv[0] === 'cmd.exe' ? { windowsVerbatimArguments: true } : {});
+
+/** Ends a process and what it started: on Windows its whole tree, which a kill of cmd alone would leave running. */
+export function endTree(p: ChildProcess) {
+  try {
+    if (process.platform === 'win32' && p.pid) spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    else if (OWN_GROUP && p.pid) process.kill(-p.pid, 'SIGTERM');
+    else p.kill();
+  } catch {
+    p.kill();
+  }
+}
+
 /** Whether the process `pid` runs (one of another user's, which this process may not signal, runs too). */
 export { alive } from '../../plugin/lib/process.ts';
 
@@ -463,7 +488,7 @@ function refusedStart(argv: string[], e: unknown): Output | null {
  * `spawn` of node:child_process as Node has it: a start the system refuses comes as the process's
  * `error` event (then `close`, with the error's number), in a turn of its own, as for a program
  * that is not there. Bun throws it from `spawn` instead, for every error but `ENOENT`: callers that
- * listen for `error` (the agent SDK, `AcpConnection`) never heard of it, and the throw from a start
+ * listen for `error` (the agent SDK, `RpcConnection`) never heard of it, and the throw from a start
  * nothing waited on ended the whole server. Programming errors (`ERR_…`) still throw.
  */
 export function startProcess(command: string, args: string[], o: SpawnOptions): ChildProcess {

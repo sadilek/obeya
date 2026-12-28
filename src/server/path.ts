@@ -5,7 +5,7 @@
 // as the file system resolves it.
 
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { shared } from '../core/one-at-a-time';
@@ -21,6 +21,9 @@ export function realPath(path: string): string {
     return path;
   }
 }
+
+/** Whether a file or directory is there, links followed. */
+export const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false);
 
 /** Where the official installers of Claude Code and uv put their programs. */
 export const localBin = () => join(homedir(), '.local', 'bin');

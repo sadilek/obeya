@@ -18,6 +18,9 @@ import { expandHome, readDemoSettings } from '../../plugin/skills/demo/lib/setti
 import { messageOf } from '../core/text';
 import { SHELL_PATIENCE_MS } from './path';
 
+/** The last line a command said, on stdout or stderr. */
+const lastLine = (r: { stdout: string; stderr: string }) => `${r.stdout}\n${r.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+
 /** Where a workspace on another machine says which machine it is on. */
 const PREFIX = 'ssh://';
 
@@ -76,6 +79,23 @@ export const HOST_DIR = '.obeya/remote';
 
 /** A string as one word for a POSIX shell. */
 export const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** Marks the start of a section in what a command there says of several things. */
+const SECTION = '@@obeya-section:';
+
+/** A shell line that starts the section `name` of a command's output. */
+export const section = (name: string) => `printf '%s\\n' ${sh(`${SECTION}${name}`)}`;
+
+/** The lines of each section (`section`) of a command's output, by name. */
+export function sectionsOf(out: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  let at: string[] | undefined;
+  for (const line of out.split('\n')) {
+    if (line.startsWith(SECTION)) sections.set(line.slice(SECTION.length), (at = []));
+    else at?.push(line);
+  }
+  return sections;
+}
 
 /** Environment for a command there, as one line of `export`s; values with line breaks are left out. */
 function exports(env: Record<string, string | undefined>): string {
@@ -410,17 +430,22 @@ export class SshHost {
   async updateClaude(): Promise<void> {
     const r = await this.run(['claude', 'update'], { timeout: 10 * 60_000 });
     if (r.code === 0) return;
-    const last = `${r.stdout}\n${r.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+    const last = lastLine(r);
     throw new HostError(r.code === LOST ? `${this.name} does not answer` : `claude update exited with ${r.code}${last ? `: ${last}` : ''}`);
+  }
+
+  /** The version `program --version` says there, one installed since the last look included; null where it is not installed. */
+  async versionOf(program: 'codex' | 'agy' | 'opencode'): Promise<string | null> {
+    await this.readPath();
+    const r = await this.run(`v=$(${program} --version 2>/dev/null) || exit 3; printf '%s\\n' "$v"`, { timeout: 30_000 });
+    if (r.code === 3) return null;
+    if (r.code !== 0) throw new HostError(`${this.name}: ${failureText(r)}`);
+    return r.stdout.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? null;
   }
 
   /** The version of Codex there; null where it is not installed. */
   async codex(): Promise<{ version: string } | null> {
-    await this.readPath();
-    const r = await this.run('v=$(codex --version 2>/dev/null) || exit 3; printf \'%s\\n\' "$v"', { timeout: 30_000 });
-    if (r.code === 3) return null;
-    if (r.code !== 0) throw new HostError(`${this.name}: ${failureText(r)}`);
-    const version = r.stdout.match(/(\d+\.\d+\.\d+\S*)/)?.[1];
+    const version = await this.versionOf('codex');
     return version ? { version } : null;
   }
 
@@ -443,7 +468,7 @@ export class SshHost {
     ].join('\n');
     const r = await this.run(script, { timeout: 10 * 60_000 });
     if (r.code === 0) return;
-    const last = `${r.stdout}\n${r.stderr}`.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+    const last = lastLine(r);
     throw new HostError(r.code === LOST ? `${this.name} does not answer` : r.code === 4 && last ? last : `codex update exited with ${r.code}${last ? `: ${last}` : ''}`);
   }
 

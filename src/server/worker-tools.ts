@@ -1270,7 +1270,7 @@ export class WorkerTools {
     if (!outside.length) return { named: out };
     const list = changed.length ? `(${changed.slice(0, 30).join(', ')}${changed.length > 30 ? ', …' : ''})` : '(none)';
     const left = `${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} not among the files your card made or changed ${list}, so the card does not show ${outside.length === 1 ? 'it' : 'them'}.`;
-    return { named: out.length ? out : files.length ? undefined : out, left };
+    return { named: out.length ? out : undefined, left };
   }
 
   /**

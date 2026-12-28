@@ -185,7 +185,7 @@ function commandOf(cwd: string, args: string[]): { command: string | undefined; 
 }
 
 /** Whether `path` is `root` or inside it. */
-function inside(path: string, root: string): boolean {
+export function inside(path: string, root: string): boolean {
   const r = relative(root, path);
   return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
 }
@@ -304,6 +304,13 @@ async function gitAsked(cwd: string, args: string[]): Promise<GitResult> {
     unanswered++;
     throw e;
   }
+}
+
+/** The git directory the worktree `cwd` commits into, outside the worktree itself; undefined for a clone. */
+export async function gitCommonDir(cwd: string): Promise<string | undefined> {
+  const r = await gitRun(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 30_000 }).catch(() => null);
+  const common = r?.code === 0 ? r.stdout.trim() : '';
+  return common && !inside(common, remoteWorkspace(cwd)?.path ?? resolve(cwd)) ? common : undefined;
 }
 
 let unanswered = 0;

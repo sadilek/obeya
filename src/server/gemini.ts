@@ -30,7 +30,7 @@
 // Gemini directory there (written over the connection), its hook and Obeya's tools reaching their
 // servers here through forwarded ports.
 
-import { copyFile, lstat, mkdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -38,24 +38,26 @@ import { messageOf } from '../core/text';
 import { within } from '../core/late';
 import type { UsageLimit } from '../core/types';
 import { AGENT_EFFORTS, type AgentEffort, GEMINI_MODEL, GEMINI_PRESET, type HarnessModel, familyName, modelFamily, newestOfFamilies } from '../core/agents';
-import { AcpConnection, AcpError, type AcpModel, type AcpProcess, type AcpPermissionOption, type AcpSessionOpened, type AcpToolCall, type AcpUsage, McpToolServer, pickPermission, promptOf } from './acp';
-import { nearestEffort, startArgv, spawnOptions } from './codex';
+import { AcpConnection, type AcpModel, type AcpPermissionOption, type AcpSessionOpened, type AcpToolCall, type AcpUsage, McpToolServer, pickPermission, promptOf } from './acp';
+import { nearestEffort } from './codex';
 import { codexConfiguration, confinedCodex } from './codex-confined';
 import type { ToolCall } from './folder';
-import { HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { gitCommonDir, inside } from './git';
+import { HarnessSession, type Message } from './harness-session';
+import { HookServer } from './hook-server';
+import { HostError, LOST, portThere, remote, section, sectionsOf, sessionFiles, sh, type SshHost } from './hosts';
 import { localRun } from './local-runs';
-import { which } from './path';
+import { RpcError } from './json-rpc';
+import { exists, which } from './path';
+import { realPath, realPathsThere } from './real-path';
 import { geminiCost, type GeminiTokens } from './prices';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalSaid, stepWords, lostEvent, stderrTail, withStderr } from './runtime';
+import { type AgentRuntime, type AgentSpec, cleanEnv, endSignal, GEMINI_SESSION, HOOK_WAIT_S, ownersWord, type PermissionAnswer, refusalSaid, stepWords, lostEvent, stderrTail, withStderr } from './runtime';
 import { hostSandbox, osSandbox, type Sandbox } from './sandbox';
-import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
-import { failureText, spawnOutput } from './spawn';
-import type { PlanLimits, UsageSource } from './usage';
+import { FOREGROUND_SLEEP_LIMIT, foregroundSleep, WAIT_REFUSED } from './shell';
+import { failureText, spawnOptions, spawnOutput, startArgv } from './spawn';
+import { type PlanLimits, severityOf, type UsageSource } from './usage';
 
 type Env = Record<string, string | undefined>;
-
-/** Whether a file or directory is there. */
-const exists = (path: string) => stat(path).then(() => true, () => false);
 
 /** The Antigravity CLI the agents run on: the one `OBEYA_AGY` names, else `agy` on the PATH or where its installer puts it; null where there is none. */
 export async function geminiExecutable(env: Env = process.env): Promise<string | null> {
@@ -156,9 +158,6 @@ export async function geminiLogin(bin: string, env: Env): Promise<{ loggedIn: bo
 /** The share of a window used up, as a meter shows it (agy reports what remains). */
 const usedPercent = (remaining: number | undefined) => Math.round((1 - Math.min(1, Math.max(0, remaining ?? 1))) * 1000) / 10;
 
-/** The grade of a window, which agy does not give: used up, close to it, or normal. */
-const severity = (percent: number) => (percent >= 100 ? 'critical' : percent >= 80 ? 'warning' : 'normal');
-
 /** The group of Gemini's own models in agy's quota report, which every model of the menus but Argon counts against. */
 const GEMINI_GROUP = /^gemini models$/i;
 
@@ -182,7 +181,7 @@ export function geminiUsageOf(report: QuotaReport, now = new Date()): PlanLimits
         percent,
         ...(resets ? { resetsAt: new Date(resets).toISOString() } : {}),
         windowMinutes: session ? 300 : 10_080,
-        severity: severity(percent),
+        severity: severityOf(percent),
       };
     });
   });
@@ -234,12 +233,7 @@ export async function geminiQuotaOn(host: SshHost): Promise<Quota> {
  * the host does not answer.
  */
 export async function geminiOn(host: SshHost): Promise<{ version: string; loggedIn: boolean; how?: string } | null> {
-  // what was installed there since the last look is found, as for Claude Code and Codex there
-  await host.readPath();
-  const r = await host.run('v=$(agy --version 2>/dev/null) || exit 3; printf \'%s\\n\' "$v"', { timeout: 30_000 });
-  if (r.code === 3) return null;
-  if (r.code !== 0) throw new HostError(`${host.name}: ${failureText(r)}`);
-  const version = r.stdout.match(/(\d+\.\d+\.\d+\S*)/)?.[1];
+  const version = await host.versionOf('agy');
   if (!version) return null;
   const q = await geminiQuotaOn(host);
   return { version, loggedIn: !('failed' in q), ...('apiKey' in q ? { how: 'API key' } : 'report' in q ? { how: 'Google' } : {}) };
@@ -292,11 +286,6 @@ export function resolveGeminiModel(models: HarnessModel[], family: string): Harn
   const key = modelFamily(family);
   return newestOfFamilies(models).find((m) => modelFamily(m.id) === key);
 }
-
-/** Why a command that waits too long in the foreground is not run, in agy's terms: the agent waits in short commands or snoozes. */
-export const WAIT_REFUSED = waitRefusal(
-  `Wait in commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\`, and run one again until what you wait for is there. For anything longer, snooze (snooze) and end your turn: Obeya wakes you then.`,
-);
 
 /** agy's tools that only read, the ones a read-only agent may call. */
 const READS = /^(?:view_[a-z_]+|read_file|grep_search|list_dir|find_by_name|codebase_search)$/;
@@ -416,18 +405,6 @@ async function gitConfigFiles(cwd: string): Promise<string[]> {
   return [...files];
 }
 
-/** The git directory a worktree commits into, outside the worktree itself; nothing for a clone. */
-async function gitCommonDir(cwd: string): Promise<string | undefined> {
-  try {
-    const p = Bun.spawn(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, stdout: 'pipe', stderr: 'ignore' });
-    const out = (await new Response(p.stdout).text()).trim();
-    if ((await p.exited) !== 0) return undefined;
-    return out && !out.startsWith(resolve(cwd)) ? out : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** What one session needs the sandbox to grant: files to read, directories to write. */
 interface Grants {
   read: string[];
@@ -435,39 +412,14 @@ interface Grants {
 }
 
 /**
- * The path with the links in it resolved, as far as it exists (the rest as given): agy matches a
- * grant against the real path of what a tool touches, so a grant of `/tmp/x` lets nothing into
- * `/private/tmp/x`, which is what `/tmp/x` is on macOS (measured 2026-11-21).
+ * `grants` with each path also as where `lead` says it really leads: agy matches a grant against the
+ * real path of what a tool touches, so a grant of `/tmp/x` lets nothing into `/private/tmp/x`, which
+ * is what `/tmp/x` is on macOS (measured 2026-11-21).
  */
-async function realPath(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    const parent = dirname(path);
-    return parent === path ? path : join(await realPath(parent), basename(path));
-  }
-}
-
-/** `grants` with each path also as its real path (`realPath`), where that differs. */
-async function withRealPaths(grants: Grants): Promise<Grants> {
-  const both = async (paths: string[]) => [...new Set((await Promise.all(paths.map(async (p) => [p, await realPath(p)]))).flat())];
-  return { read: await both(grants.read), write: await both(grants.write) };
-}
-
-/**
- * `withRealPaths` for paths on a host, resolved there (a path that does not exist there stays as
- * given): with `realpath` or GNU's `readlink -f`, else (an older macOS) by the shell, a directory
- * whole and a file by its directory.
- */
-async function realPathsThere(host: SshHost, grants: Grants): Promise<Grants> {
-  const all = [...new Set([...grants.read, ...grants.write])];
-  const r = await host.run(`for p in ${all.map(sh).join(' ')}; do r=$(realpath "$p" 2>/dev/null || readlink -f "$p" 2>/dev/null || { [ -d "$p" ] && cd "$p" 2>/dev/null && pwd -P; } || { [ -e "$p" ] && cd "$(dirname "$p")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$p")"; }) || r=; printf '%s\\t%s\\n' "$p" "$r"; done`);
-  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
-  const real = new Map(r.stdout.split('\n').flatMap((l) => {
-    const [p, to] = l.split('\t');
-    return p && to ? [[p, to] as const] : [];
-  }));
-  const both = (paths: string[]) => [...new Set(paths.flatMap((p) => [p, real.get(p) ?? p]))];
+async function withRealPaths(grants: Grants, lead: (paths: string[]) => Promise<string[]>): Promise<Grants> {
+  const all = [...grants.read, ...grants.write];
+  const real = await lead(all);
+  const both = (paths: string[]) => [...new Set(paths.flatMap((p) => [p, real[all.indexOf(p)] || p]))];
   return { read: both(grants.read), write: both(grants.write) };
 }
 
@@ -557,59 +509,36 @@ function grantsFile(grants: Grants): string {
 const skillsFile = (dirs: string[]) => `${JSON.stringify({ entries: dirs.map((path) => ({ path })) }, null, 2)}\n`;
 
 /**
- * Obeya's Gemini directory on a host (`gemini` in Obeya's directory there), as `GeminiDir` is here:
- * agy's application data shared by the sessions there, and a directory of each session's own in it,
- * written over the connection as it starts: Obeya's hook, the sandbox's grants of that session alone,
- * the skills of its plugins (as copied there) and the host's own, and the global rules and MCP servers
- * of agy's own configuration there (`~/.gemini`); removed as the session ends.
+ * Writes `session`, a directory of one session's own in Obeya's Gemini directory `dir` on a host
+ * (`gemini` in Obeya's directory there), over the connection, as `GeminiDir` does here: Obeya's
+ * hook, the sandbox's `grants` of that session alone, the `skills` of its plugins (as copied there)
+ * and the host's own, and the global rules and MCP servers of agy's own configuration there
+ * (`~/.gemini`); agy's application data in `dir` is shared by the sessions there.
  */
-class HostGeminiDir {
-  private sessions = new Map<object, string>();
-
-  constructor(
-    private host: SshHost,
-    readonly dir: string,
-  ) {}
-
-  /** A directory of the session's own there, with its `grants` and `skills` (directories there); it stays until `release`. */
-  async prepare(key: object, grants: Grants, skills: string[]): Promise<string> {
-    const session = `${this.dir}/${SESSIONS}/${randomBytes(9).toString('hex')}`;
-    this.sessions.set(key, session);
-    const config = `${session}/config`;
-    const put = (file: string, text: string) => `printf %s ${sh(text)} > ${sh(file)}`;
-    // as agy reads them there without Obeya
-    const carry = (from: string, to: string) => `if [ -f "$HOME/.gemini/${from}" ]; then cp "$HOME/.gemini/${from}" ${sh(to)}; fi`;
-    const script = [
-      // for the owner alone: the MCP servers' configuration may hold their keys
-      'umask 077',
-      `mkdir -p ${sh(`${config}/projects`)}`,
-      put(`${config}/hooks.json`, `${JSON.stringify(hooksFile(false), null, 2)}\n`),
-      put(`${config}/projects/default-cli-project.json`, grantsFile(grants)),
-      put(`${config}/skills.json`, skillsFile(skills)),
-      carry('GEMINI.md', `${session}/GEMINI.md`),
-      carry('config/mcp_config.json', `${config}/mcp_config.json`),
-      // the host's own login, where agy keeps it as a file (no keyring over SSH), read through a link (see `linkLogin`)
-      `if [ -f "$HOME/.gemini/${LOGIN_THERE}" ] && [ "$(readlink ${sh(`${this.dir}/${LOGIN_THERE}`)})" != "$HOME/.gemini/${LOGIN_THERE}" ]; then mkdir -p ${sh(`${this.dir}/antigravity-cli`)} && ln -sfn "$HOME/.gemini/${LOGIN_THERE}" ${sh(`${this.dir}/${LOGIN_THERE}`)}; fi`,
-    ].join(' && ');
-    const r = await this.host.run(script);
-    if (r.code === LOST) throw new HostError(`${this.host.name} does not answer`);
-    if (r.code !== 0) throw new Error(`Obeya's Gemini directory on ${this.host.name} could not be written: ${failureText(r)}`);
-    return session;
-  }
-
-  /** The session no longer runs: its directory there goes, and the grants in it (where the host answers). */
-  release(key: object): void {
-    const session = this.sessions.get(key);
-    this.sessions.delete(key);
-    if (session) void this.host.run(`rm -rf ${sh(session)}`).catch(() => {});
-  }
+async function writeSessionThere(host: SshHost, dir: string, session: string, grants: Grants, skills: string[]): Promise<void> {
+  const config = `${session}/config`;
+  const put = (file: string, text: string) => `printf %s ${sh(text)} > ${sh(file)}`;
+  // as agy reads them there without Obeya
+  const carry = (from: string, to: string) => `if [ -f "$HOME/.gemini/${from}" ]; then cp "$HOME/.gemini/${from}" ${sh(to)}; fi`;
+  const script = [
+    // for the owner alone: the MCP servers' configuration may hold their keys
+    'umask 077',
+    `mkdir -p ${sh(`${config}/projects`)}`,
+    put(`${config}/hooks.json`, `${JSON.stringify(hooksFile(false), null, 2)}\n`),
+    put(`${config}/projects/default-cli-project.json`, grantsFile(grants)),
+    put(`${config}/skills.json`, skillsFile(skills)),
+    carry('GEMINI.md', `${session}/GEMINI.md`),
+    carry('config/mcp_config.json', `${config}/mcp_config.json`),
+    // the host's own login, where agy keeps it as a file (no keyring over SSH), read through a link (see `linkLogin`)
+    `if [ -f "$HOME/.gemini/${LOGIN_THERE}" ] && [ "$(readlink ${sh(`${dir}/${LOGIN_THERE}`)})" != "$HOME/.gemini/${LOGIN_THERE}" ]; then mkdir -p ${sh(`${dir}/antigravity-cli`)} && ln -sfn "$HOME/.gemini/${LOGIN_THERE}" ${sh(`${dir}/${LOGIN_THERE}`)}; fi`,
+  ].join(' && ');
+  const r = await host.run(script);
+  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
+  if (r.code !== 0) throw new Error(`Obeya's Gemini directory on ${host.name} could not be written: ${failureText(r)}`);
 }
 
 /** `LOGIN_FILE` on a host, which is no Windows machine. */
 const LOGIN_THERE = 'antigravity-cli/antigravity-oauth-token';
-
-/** Obeya's Gemini directory on each host, once a session there needed it. */
-const hostDirs = new WeakMap<SshHost, HostGeminiDir>();
 
 /** What a session on a host needs to know of the machine and its workspace before it starts, asked in one command (`survey`). */
 interface HostSurvey {
@@ -628,12 +557,8 @@ interface HostSurvey {
   notes?: string;
 }
 
-/** Marks the start of a section of `survey`'s answer. */
-const SECTION = '@@obeya-survey:';
-
 /** Asks the host in one command what `HostSurvey` holds, for a session in `cwd` there that lists `skills` (directories there). */
 async function survey(host: SshHost, cwd: string, o: { skills: string[]; untrusted: boolean }): Promise<HostSurvey> {
-  const section = (name: string) => `printf '%s\\n' ${sh(`${SECTION}${name}`)}`;
   const script = [
     // where demos go there, which the sandbox grants by its real path, so it has to be there
     'mkdir -p "$HOME/demos"',
@@ -662,12 +587,7 @@ async function survey(host: SshHost, cwd: string, o: { skills: string[]; untrust
   const r = await host.run(script, { cwd, timeout: 60_000 });
   if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
   if (r.code !== 0) throw new Error(`${host.name}: ${failureText(r)}`);
-  const sections = new Map<string, string[]>();
-  let at: string[] | undefined;
-  for (const line of r.stdout.split('\n')) {
-    if (line.startsWith(SECTION)) sections.set(line.slice(SECTION.length), (at = []));
-    else at?.push(line);
-  }
+  const sections = sectionsOf(r.stdout);
   const lines = (name: string) => (sections.get(name) ?? []).map((l) => l.trim()).filter(Boolean);
   const home = lines('home')[0] ?? '';
   const common = lines('common')[0];
@@ -676,7 +596,7 @@ async function survey(host: SshHost, cwd: string, o: { skills: string[]; untrust
     tmp: lines('tmp')[0] || '/tmp',
     home,
     git: [...new Set(lines('git'))],
-    ...(common && !common.startsWith(cwd) ? { common } : {}),
+    ...(common && !inside(common, cwd) ? { common } : {}),
     ...(lines('own')[0] ? { own: lines('own')[0] } : {}),
     skills: lines('skills'),
     ...(notes ? { notes } : {}),
@@ -749,46 +669,8 @@ async function sharedDirs(home: string): Promise<string[]> {
   return [...new Set(dirs.flatMap((d, i) => (real[i] ? [d, real[i]!] : [])))];
 }
 
-/**
- * Where a session's hook posts (`hooksFile`): a server on the loopback that only this session's token
- * opens, answering as agy reads a hook's output. An empty answer leaves the call to agy.
- */
-class Hooks {
-  private server: ReturnType<typeof Bun.serve>;
-  private token = randomBytes(18).toString('base64url');
-
-  constructor(private on: (h: HookCall) => Promise<unknown>) {
-    this.server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      idleTimeout: 0,
-      fetch: async (req) => {
-        if (new URL(req.url).pathname !== `/${this.token}` || req.method !== 'POST') return new Response('', { status: 404 });
-        let h: HookCall;
-        try {
-          h = (await req.json()) as HookCall;
-        } catch {
-          return new Response('');
-        }
-        const answer = await this.on(h).catch((e) => console.error(`Obeya: a Gemini hook failed: ${messageOf(e)}`));
-        return answer ? Response.json(answer) : new Response('');
-      },
-    });
-  }
-
-  get port(): number {
-    return this.server.port!;
-  }
-
-  /** Where the hook posts to reach this server: here, or at the port forwarded to it from a host (`port`). */
-  url(port = this.port): string {
-    return `http://127.0.0.1:${port}/${this.token}`;
-  }
-
-  close() {
-    void this.server.stop(true);
-  }
-}
+/** The server a session's hook posts to (`hooksFile`), answering as agy reads a hook's output: an empty answer leaves the call to agy. */
+const hookServer = (on: (h: HookCall) => Promise<unknown>) => new HookServer({ named: 'a Gemini hook', on, respond: (answer) => (answer ? Response.json(answer) : new Response('')) });
 
 /** How agy names an effort (`thought_level`): its highest is `xhigh`, which `max` goes to. */
 const thoughtLevel = (e: AgentEffort) => (e === 'max' ? 'xhigh' : e);
@@ -847,17 +729,14 @@ const notInstalledOn = (host: string, stderr: string) => withStderr(`Gemini (the
 const ownConfig = (own: string) =>
   new Error(`This repository's own Antigravity configuration (${own}) waits for your confirmation, and Gemini would run it unchecked, so the agent did not start. Confirm the repository's commands, or run the card on another harness.`);
 
-class GeminiSession implements AgentSession {
+class GeminiSession extends HarnessSession {
   readonly done: Promise<void>;
-  private acp: AcpConnection | undefined;
-  private hooks: Hooks | undefined;
   private tools: { url: string; close: () => void } | undefined;
-  private closed = false;
   private id: string | undefined;
   /** The session is open, its model, effort and mode set: prompts may go. */
   private open = false;
   /** Messages no turn has taken yet. */
-  private queue: { text: string; images?: string[] }[] = [];
+  private queue: Message[] = [];
   /** The prompts of the turn under way not answered yet: the first started it, the others steer it. */
   private prompts = 0;
   /** The agent's words since its last tool call. */
@@ -890,100 +769,54 @@ class GeminiSession implements AgentSession {
   private launched: (() => void) | undefined;
   /** The session has ended, closed or not. */
   private over = false;
-  /** A folder's watch hears of calls one after the other. */
-  private watching: Promise<void> = Promise.resolve();
   /** The prompts sent, one after the other. */
   private sending: Promise<unknown> = Promise.resolve();
-  /** The host the session runs on, if not here; and whether its connection failed. */
-  private there: ReturnType<typeof remote> = null;
-  private lost = false;
   /** agy was not found there (the shell's exit code 127). */
   private missing = false;
-  /** Obeya's Gemini directory on that host, which holds the session's grants while it runs. */
-  private hostDir: HostGeminiDir | undefined;
-  /** For a session on a host: the files a message names, copied there, in the order the messages came. */
-  private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
-  private carrying: Promise<void>;
-  /** Messages still being copied to the session's machine: a turn that ends meanwhile has more to come. */
-  private copying = 0;
-  /** Lets messages to a host be carried, once the host is ready (or the session failed). */
-  private carryable: () => void = () => {};
 
   constructor(
-    private spec: AgentSpec,
+    spec: AgentSpec,
     private dir: GeminiDir,
     firstMessage: string | undefined,
     images: string[] | undefined,
     private o: Omit<GeminiOptions, 'dir' | 'own'> = {},
   ) {
+    super(spec);
     this.effort = spec.effort;
-    this.carrying = new Promise((r) => (this.carryable = r));
-    let unknownHost: unknown;
-    try {
-      this.there = remote(spec.cwd);
-    } catch (e) {
-      unknownHost = e;
-    }
-    if (firstMessage !== undefined) this.send(firstMessage, images);
-    this.done = (unknownHost ? Promise.reject(unknownHost) : this.run())
-      .catch((e) => {
-        if (this.closed) return;
-        if (this.there && (this.lost || e instanceof HostError)) this.emit(lostEvent(this.there.host.name));
-        else if (this.there && this.missing) this.emit({ type: 'error', message: notInstalledOn(this.there.host.name, this.acp?.stderr ?? '') });
-        else this.emit({ type: 'error', message: withStderr(messageOf(e), this.acp?.stderr ?? '') });
-        this.acp?.close();
-      })
-      .finally(async () => {
-        this.carryable();
-        this.hooks?.close();
-        this.tools?.close();
-        this.over = true;
-        this.launched?.();
-        this.hostDir?.release(this);
-        // its grants go with it: the session is over once they are
-        await this.dir.release(this);
-      });
+    this.done = this.begin(firstMessage, images);
   }
 
-  send(text: string, images?: string[]) {
-    if (this.closed) return;
-    const message = { text, ...(images?.length ? { images } : {}) };
-    if (!this.there) {
-      this.queue.push(message);
-      this.pump();
-      return;
-    }
-    // the files it names copied there first, keeping the order; its images go inline, read here
-    this.copying++;
-    this.carrying = this.carrying.then(async () => {
-      try {
-        const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
-        if (this.closed) return;
-        this.queue.push({ ...message, text: carried });
-        this.pump();
-      } finally {
-        this.copying--;
-      }
-    });
+  protected override failedWith(e: unknown): string {
+    return this.there && this.missing ? notInstalledOn(this.there.host.name, this.rpc?.stderr ?? '') : super.failedWith(e);
+  }
+
+  protected override async cleanUp() {
+    this.tools?.close();
+    this.over = true;
+    this.launched?.();
+    // its grants go with it, there (where the host answers) and here: the session is over once they are
+    if (this.there && this.own) void this.there.host.run(`rm -rf ${sh(this.own)}`).catch(() => {});
+    await this.dir.release(this);
+  }
+
+  protected take(message: Message) {
+    this.queue.push(message);
+    this.pump();
   }
 
   close() {
     if (this.closed) return;
     this.closed = true;
     this.queue = [];
-    const acp = this.acp;
+    const acp = this.rpc;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
     setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref?.();
   }
 
-  private emit(e: AgentEvent) {
-    this.spec.onEvent(e);
-  }
-
   /** Cuts off the turn a talker is writing, which then ends (`idle`). */
   interrupt() {
-    if (this.spec.talker && this.acp && this.id && this.prompts > 0) this.acp.notify('session/cancel', { sessionId: this.id });
+    if (this.spec.talker && this.rpc && this.id && this.prompts > 0) this.rpc.notify('session/cancel', { sessionId: this.id });
   }
 
   /** The name of the machine the session runs on, for what it says: the host's, else none. */
@@ -1004,15 +837,15 @@ class GeminiSession implements AgentSession {
     if (own) throw ownConfig(own);
     const common = spec.readOnly ? undefined : await gitCommonDir(spec.cwd);
     const demos = this.o.writable?.() ?? [];
-    const grants: Grants = await withRealPaths({
+    const grants = await withRealPaths({
       read: await gitConfigFiles(spec.cwd),
       write: spec.readOnly ? [] : [...(spec.dirs ?? []), tmpdir(), ...(common ? [common] : []), ...demos],
-    });
+    }, (paths) => Promise.all(paths.map(realPath)));
     if (this.closed) return undefined;
     this.place = { cwd: spec.cwd, writable: grants.write, demos, shared: await sharedDirs(homedir()), here: true, windows: process.platform === 'win32' };
     const session = (this.own = await this.dir.prepare(this, grants, spec.plugins ?? []));
     if (this.closed) return undefined;
-    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    const hooks = (this.hooks = hookServer((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     const acp = new AcpConnection({ bin, args: acpArgs(session, sep), cwd: spec.cwd, env: { ...cleanEnv(), ...spec.env, OBEYA_GEMINI_HOOK: hooks.url() } });
     const notes = spec.untrusted ? undefined : await claudeNotes(spec.cwd);
@@ -1032,21 +865,19 @@ class GeminiSession implements AgentSession {
     // a host that cannot be made ready loses the connection rather than failing the session
     const dir = await host.prepare(files);
     if (this.closed) return undefined;
-    this.carry = (text, images) => carryTo(host, dir, text, images, join(host.o.home, 'files'));
-    this.carryable();
+    this.carryInto(host, dir);
     const found = await survey(host, cwd, { skills: (spec.plugins ?? []).map((p) => `${dir}/${basename(p)}/skills`), untrusted: !!spec.untrusted });
     if (found.own) throw ownConfig(found.own);
-    const grants: Grants = await realPathsThere(host, {
+    const grants = await withRealPaths({
       read: found.git,
       write: spec.readOnly ? [] : [...(spec.dirs ?? []), found.tmp, ...(found.common ? [found.common] : []), `${found.home}/demos`],
-    });
-    let gemini = hostDirs.get(host);
-    if (!gemini) hostDirs.set(host, (gemini = new HostGeminiDir(host, `${dir}/gemini`)));
-    this.hostDir = gemini;
+    }, (paths) => realPathsThere(host, paths));
     this.place = { cwd, writable: grants.write, demos: [`${found.home}/demos`], shared: SHARED.map((d) => d.replace(/^~/, found.home)), here: false, windows: false };
-    const session = (this.own = await gemini.prepare(this, grants, found.skills));
+    // known before it is written, so that a session that ends meanwhile still takes it away
+    const session = (this.own = `${dir}/gemini/${SESSIONS}/${randomBytes(9).toString('hex')}`);
+    await writeSessionThere(host, `${dir}/gemini`, session, grants, found.skills);
     if (this.closed) return undefined;
-    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    const hooks = (this.hooks = hookServer((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     const hookPort = portThere();
     // two forwards of one session on one port would end it as a lost connection
@@ -1061,20 +892,20 @@ class GeminiSession implements AgentSession {
         this.lost = code === LOST && !this.closed;
         this.missing = code === 127;
       },
-      onStderr: (text) => this.acp && (this.acp.stderr = stderrTail(this.acp.stderr, text)),
+      onStderr: (text) => this.rpc && (this.rpc.stderr = stderrTail(this.rpc.stderr, text)),
     });
     const proc = start({ command: 'agy', args: acpArgs(session), cwd, env: { ...spec.env, OBEYA_GEMINI_HOOK: hooks.url(hookPort) }, signal: new AbortController().signal });
-    const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
+    const acp = new AcpConnection({ process: proc });
     if (tools) tools.port = String(toolPort);
     return { acp, cwd, ...(found.notes ? { notes: found.notes } : {}), ...(tools ? { tools: tools.href } : {}) };
   }
 
-  private async run() {
+  protected async run() {
     const spec = this.spec;
     const there = this.there;
     const started = there ? await this.startThere(there) : await this.startHere();
     if (!started) return;
-    const acp = (this.acp = started.acp);
+    const acp = (this.rpc = started.acp);
     // closed while it started: what it started goes with it
     if (this.closed) return acp.close();
     acp.onNotification = (method, params) => this.heard(method, params);
@@ -1138,7 +969,7 @@ class GeminiSession implements AgentSession {
 
   /** Starts a turn with what waits, or steers the one under way with it. */
   private pump() {
-    const acp = this.acp;
+    const acp = this.rpc;
     if (!acp || !this.open || this.closed || !this.queue.length) return;
     const waiting = this.queue.splice(0);
     const said = this.refusals.splice(0);
@@ -1150,7 +981,7 @@ class GeminiSession implements AgentSession {
       if (this.closed) return;
       const prompt = [...(said.length ? [{ type: 'text', text: said.join('\n\n') }] : []), ...(await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat()];
       if (this.closed) return;
-      acp.request<{ stopReason?: string; usage?: AcpUsage }>('session/prompt', { sessionId: id, prompt }).then(
+      acp.request<{ usage?: AcpUsage }>('session/prompt', { sessionId: id, prompt }).then(
         (r) => this.answered(r.usage),
         (e) => void this.failed(messageOf(e)),
       );
@@ -1197,7 +1028,7 @@ class GeminiSession implements AgentSession {
     const failure = this.failure;
     this.failure = undefined;
     if (failure) this.emit({ type: 'error', ...failure });
-    this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.refusals.length || this.copying ? { more: true } : {}) });
+    this.emit({ type: 'idle', background: 0, ...(this.queue.length || this.refusals.length || this.underway ? { more: true } : {}) });
     if (!this.queue.length && this.refusals.length) this.queue.push({ text: 'Go on with your work.' });
     this.pump();
   }
@@ -1340,13 +1171,6 @@ class GeminiSession implements AgentSession {
     return roots.some((r) => d === r || d.startsWith(r === '/' ? r : `${r}/`)) ? undefined : d;
   }
 
-  /** Tells the folder's watch of a step, after those before it; settles once it is done. */
-  private watch(step: (w: NonNullable<AgentSpec['watch']>) => Promise<void>): Promise<void> {
-    const w = this.spec.watch!;
-    this.watching = this.watching.then(() => step(w)).catch((e) => console.error(`Obeya: a folder's watch failed: ${messageOf(e)}`));
-    return this.watching;
-  }
-
   /** Whether a command runs nothing but a Codex confined by its own sandbox (`confinedCodex`), as the session's workspace and grants place it. */
   private async codexConfined(command: string): Promise<boolean> {
     const place = this.place;
@@ -1356,7 +1180,7 @@ class GeminiSession implements AgentSession {
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {
-    if (method !== 'session/request_permission') throw new AcpError(`${method} is not handled`, -32601);
+    if (method !== 'session/request_permission') throw new RpcError(`${method} is not handled`, -32601);
     const options = (p.options ?? []) as AcpPermissionOption[];
     const tool = (p.toolCall ?? {}) as AcpToolCall & { args?: Record<string, unknown> };
     const name = tool.name ?? '';
@@ -1381,7 +1205,7 @@ class GeminiSession implements AgentSession {
     const what = call.name === 'Bash' ? `\`${String(input.command ?? '')}\`` : `${tool.title ?? call.name}`;
     const why = answer.message?.trim();
     // what the owner wrote with it goes as a message of theirs, apart from Obeya's account of the refusal
-    if (!answer.allow && answer.message !== undefined) refusalSaid(answer, (t) => this.send(t));
+    if (answer.message !== undefined) refusalSaid(answer, (t) => this.send(t));
     this.refusals.push(`${this.spec.askOwner ? 'The owner refused' : 'Nobody could allow'} ${what}${why ? `: ${why}${/[.!?]$/.test(why) ? '' : '.'}` : '.'} Go on without it.`);
     return pickPermission(options, 'reject_once');
   }

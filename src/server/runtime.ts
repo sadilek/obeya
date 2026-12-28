@@ -526,6 +526,12 @@ export function withSpend(runtime: AgentRuntime, record: (card: string | undefin
   };
 }
 
+/** A tool's input schema as JSON Schema, as the agent's harness lists it. */
+export function inputSchema(t: AgentTool): unknown {
+  const { $schema: _, ...schema } = z.toJSONSchema(z.object(t.schema)) as Record<string, unknown>;
+  return schema;
+}
+
 /** What a tool's schema looks like to the agent, as JSON Schema. */
 export function toolSchema(t: AgentTool): unknown {
   try {
@@ -602,7 +608,7 @@ const AT_WORK = new Set<AgentEvent['type']>(['text', 'tool', 'denied', 'idle', '
 export function withToolNews(runtime: AgentRuntime, heard: ToolsHeard): AgentRuntime {
   return {
     start(spec, firstMessage, images) {
-      const harness = spec.resume ? sessionHarness(spec.resume) : (spec.harness ?? 'claude');
+      const harness = specHarness(spec);
       const before = spec.resume ? heard.toolsHeard(spec.resume) : undefined;
       let news = before ? toolNews(before, spec.tools, harness) : undefined;
       // the news went with a message (or there was none), and what the session heard is written down
@@ -687,7 +693,7 @@ export function limitedRuntime(resetsAt: number, lifted?: { at: number; runtime:
 
 /** A runtime that starts each agent on the harness its spec names (`withAgentSetting`), else the one of the session it resumes, else Claude Code. */
 export function byHarness(runtimes: Record<Harness, AgentRuntime>): AgentRuntime {
-  return { start: (spec, firstMessage, images) => runtimes[spec.harness ?? (spec.resume ? sessionHarness(spec.resume) : 'claude')].start(spec, firstMessage, images) };
+  return { start: (spec, firstMessage, images) => runtimes[specHarness(spec)].start(spec, firstMessage, images) };
 }
 
 /**

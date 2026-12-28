@@ -67,6 +67,7 @@ import { aloneUrl, artifactHeaders, artifactPath, FEED, feedXml, HEADERS, type M
 import { artifactCopy, isPageFile, sitePage, withData, withheld, withheldZip } from './artifact-copy';
 import { BUN_ENV } from './resources';
 import { BUNX_DIR, bunxTemp, healingBunx, isBunx } from './bunx';
+import { exists } from './path';
 import { spawnOutput } from './spawn';
 import { HERE } from './workspaces';
 import { isFolder } from './branches';
@@ -1154,11 +1155,6 @@ const absent =
     if ((e as NodeJS.ErrnoException)?.code === 'ENOENT' || (e as NodeJS.ErrnoException)?.code === 'ENOTDIR') return value;
     throw e;
   };
-
-const exists = (path: string) => stat(path).then(
-  () => true,
-  () => false,
-);
 
 /** How much of a file is read, and hashed, at a time: a video of the site's limit read and hashed at once held the server up. */
 const CHUNK = 1 << 20;

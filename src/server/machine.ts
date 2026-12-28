@@ -31,11 +31,11 @@ import { HOST_DIR, LOST, onHost, remote, saveClaudeToken, sh, type SshHost } fro
 import { parseRemote, repoInfo } from './repo';
 import { COMPILED } from './resources';
 import { claudeExecutable, machineClaude, runClaudeHere } from './claude';
-import { codexExecutable, CodexLogins, type CodexLoginState, runCodex, spawnOptions, startArgv } from './codex';
+import { codexExecutable, CodexLogins, type CodexLoginState, runCodex } from './codex';
 import { findCodex, findGemini, findOpencode, type HarnessFound, type Harnesses } from './harnesses';
 import { geminiExecutable } from './gemini';
 import { extendPath, freshPath, which } from './path';
-import { failureText } from './spawn';
+import { failureText, spawnOptions, startArgv } from './spawn';
 import { ownerLanguage } from './settings';
 import type { VoiceSetup } from './voice-setup';
 

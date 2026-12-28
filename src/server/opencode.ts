@@ -27,30 +27,34 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import { mkdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import { AGENT_EFFORTS, type AgentEffort, type HarnessModel, type ModelProvider, OPENCODE_PRESET } from '../core/agents';
 import type { UsageLimit } from '../core/types';
 import { within } from '../core/late';
 import { messageOf } from '../core/text';
-import { AcpConnection, AcpError, type AcpInitialized, type AcpPermissionOption, type AcpProcess, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
-import { endTree, nearestEffort, spawnOptions, startArgv } from './codex';
+import { shared } from '../core/one-at-a-time';
+import { AcpConnection, type AcpPermissionOption, type AcpSessionOpened, McpToolServer, pickPermission, promptOf } from './acp';
+import { nearestEffort } from './codex';
 import type { ToolCall } from './folder';
-import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, sessionFiles, sh, type SshHost } from './hosts';
+import { gitCommonDir, inside } from './git';
+import { HarnessSession, type Message } from './harness-session';
+import { HookServer } from './hook-server';
+import { accepts, freePort, HOST_DIR, HostError, LOST, portThere, remote, section, sectionsOf, sessionFiles, sh, type SshHost } from './hosts';
+import { RpcError } from './json-rpc';
 import { which } from './path';
-import type { PlanLimits, UsageSource } from './usage';
-import { type AgentEvent, type AgentRuntime, type AgentSession, type AgentSpec, carryTo, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalSaid, stepWords, type PermissionAnswer, stderrTail, withStderr } from './runtime';
+import { realPath, realPathsThere } from './real-path';
+import { type PlanLimits, severityOf, type UsageSource } from './usage';
+import { type AgentRuntime, type AgentSpec, cleanEnv, lostEvent, OPENCODE_SESSION, ownersWord, refusalSaid, stepWords, type PermissionAnswer, stderrTail, withStderr } from './runtime';
 import { cachesIn, hostSandbox, osSandbox, READY_TO_SIGN, readyToSign, type Sandbox } from './sandbox';
-import { BOUNDED_WAITS, FOREGROUND_SLEEP_LIMIT, foregroundSleep, waitRefusal } from './shell';
-import { failureText, OWN_GROUP, spawnOutput, startProcess } from './spawn';
+import { FOREGROUND_SLEEP_LIMIT, foregroundSleep, WAIT_REFUSED } from './shell';
+import { endTree, failureText, OWN_GROUP, spawnOptions, startArgv, startProcess } from './spawn';
 
 type Env = Record<string, string | undefined>;
 
 /** A message waiting for the session, in the order it came. */
-type Queued = { text: string; images?: string[]; at: number };
+type Queued = Message & { at: number };
 
 /** What a start fails with where OpenCode is not on this machine. */
 const NOT_INSTALLED = 'OpenCode is not installed on this machine';
@@ -113,11 +117,7 @@ export async function opencodeVersion(env: Env = process.env): Promise<string | 
  * where the host does not answer.
  */
 export async function opencodeOn(host: SshHost): Promise<{ version: string; loggedIn: true } | null> {
-  await host.readPath();
-  const r = await host.run('v=$(opencode --version 2>/dev/null) || exit 3; printf \'%s\\n\' "$v"', { timeout: 30_000 });
-  if (r.code === 3) return null;
-  if (r.code !== 0) throw new HostError(`${host.name}: ${failureText(r)}`);
-  const version = versionIn(r.stdout);
+  const version = await host.versionOf('opencode');
   return version && opencodeSupported(version) ? { version, loggedIn: true } : null;
 }
 
@@ -295,9 +295,6 @@ export interface OpencodeLimits {
   budgets?: ConsoleBudget[];
 }
 
-/** The grade of a limit, which OpenCode does not give: used up (or holding turns back), close to it, or normal. */
-const opencodeSeverity = (percent: number, limited = false) => (limited || percent >= 100 ? 'critical' : percent >= 80 ? 'warning' : 'normal');
-
 /** How long the month before `resetsAt` lasts, in minutes: Go's month starts anew on the same day of the next one. */
 function monthBefore(resetsAt: number): number {
   const start = new Date(resetsAt);
@@ -324,11 +321,11 @@ export function opencodeUsageOf(r: OpencodeLimits | null | undefined, now = new 
   const at = (ms: number | undefined) => (typeof ms === 'number' && ms > 0 ? { resetsAt: new Date(ms).toISOString() } : {});
   const go = (m: GoMeter | undefined, kind: string, group: string, minutes: (resets: number) => number): UsageLimit[] =>
     m && typeof m.percent === 'number'
-      ? [{ kind, group, percent: m.percent, ...at(m.resetsAt), ...(m.resetsAt ? { windowMinutes: minutes(m.resetsAt) } : {}), severity: opencodeSeverity(m.percent, m.limited) }]
+      ? [{ kind, group, percent: m.percent, ...at(m.resetsAt), ...(m.resetsAt ? { windowMinutes: minutes(m.resetsAt) } : {}), severity: severityOf(m.percent, m.limited) }]
       : [];
   const budget = (b: ConsoleBudget, spent: number, scope: string | undefined): UsageLimit => {
     const percent = b.limit > 0 ? Math.round((spent / b.limit) * 1000) / 10 : 100;
-    return { kind: 'budget', group: 'budget', ...(scope ? { scope } : {}), percent, ...at(b.resetsAt), dollars: { spent, limit: b.limit }, severity: opencodeSeverity(percent) };
+    return { kind: 'budget', group: 'budget', ...(scope ? { scope } : {}), percent, ...at(b.resetsAt), dollars: { spent, limit: b.limit }, severity: severityOf(percent) };
   };
   const limits = [
     ...go(r.go?.rolling, 'session', 'session', () => 300),
@@ -399,7 +396,7 @@ async function serverDetails(serve: Serve, ids: string[], settledMs: number): Pr
  * machine it runs on: the process, and how that server's address (as it prints it) is reached from
  * here, once it is. It ends as its stdin closes.
  */
-type Serve = (password: string) => { process: ServerProcess; end: () => void; reach: (url: string) => Promise<string> };
+type Serve = (password: string) => Promise<{ process: ServerProcess; end: () => void; reach: (url: string) => Promise<string> }>;
 
 /** What `withServer` reads of a server's process. */
 interface ServerProcess {
@@ -413,7 +410,7 @@ const serveArgv = (bin: string) => startArgv(bin, ['serve', '--stdio', '--hostna
 
 /** OpenCode's server here, started with `argv`. */
 function serveHere(argv: string[], env: Env): Serve {
-  return (password) => {
+  return async (password) => {
     // OpenCode takes OPENCODE_PASSWORD over the older name, which the owner's environment may have set
     const p: ChildProcess = startProcess(argv[0]!, argv.slice(1), { cwd: tmpdir(), env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, detached: OWN_GROUP, ...spawnOptions(argv) });
     return { process: p as ServerProcess, end: () => endTree(p), reach: async (url) => url };
@@ -427,72 +424,33 @@ function serveHere(argv: string[], env: Env): Serve {
  * (in that machine's sandbox, say). The password travels on stdin.
  */
 function serveThere(host: SshHost, env: Env, forwards: string[] = [], argv: (port: number) => string[] | Promise<string[]> = serveArgvThere): Serve {
-  return (password) => {
+  return async (password) => {
     const there = portThere(forwards);
-    const proc = new PassThroughProcess();
-    const begin = async () => {
-      const [here, [command, ...args]] = await Promise.all([freePort(0), argv(there)]);
-      if (!here) throw new Error('no port here to reach it through');
-      const started = host.session({ login: false, local: `localhost:${here}:127.0.0.1:${there}`, forwards })({
-        command,
-        args,
-        env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password },
-        signal: new AbortController().signal,
-      } as never);
-      proc.attach(started as unknown as AcpProcess, here);
-    };
-    void begin().catch((e) => proc.fail(e));
+    const [here, [command, ...args]] = await Promise.all([freePort(0), argv(there)]);
+    if (!here) throw new Error('no port here to reach it through');
+    const proc = host.session({ login: false, local: `localhost:${here}:127.0.0.1:${there}`, forwards })({
+      command: command!,
+      args,
+      env: { ...env, OPENCODE_PASSWORD: password, OPENCODE_SERVER_PASSWORD: password },
+      signal: new AbortController().signal,
+    });
     // the port forwarded to the one it listens on there, whatever address it printed; it takes
     // connections once ssh listens on it, which may come after the server there printed its address
     const reach = async () => {
-      for (const end = Date.now() + 10_000; !(await accepts(proc.port)) && Date.now() < end; ) await Bun.sleep(50);
-      return `http://127.0.0.1:${proc.port}`;
+      for (const end = Date.now() + 10_000; !(await accepts(here)) && Date.now() < end; ) await Bun.sleep(50);
+      return `http://127.0.0.1:${here}`;
     };
-    return { process: proc, end: () => proc.end(), reach };
+    return { process: proc, end: () => proc.kill('SIGTERM'), reach };
   };
 }
 
 /** OpenCode's server on a host, on the port given there, as it starts. */
 const serveArgvThere = (port: number) => ['opencode', 'serve', '--stdio', '--hostname', '127.0.0.1', '--port', String(port)];
 
-/** A process over `ssh` that starts once a port here is found for it: its stdout and end as they come. */
-class PassThroughProcess {
-  readonly stdout = new PassThrough();
-  readonly stdin = new PassThrough();
-  port = 0;
-  private events = new EventEmitter();
-  private proc: AcpProcess | undefined;
-  private ended = false;
-
-  attach(proc: AcpProcess, port: number) {
-    this.port = port;
-    this.proc = proc;
-    if (this.ended) return void proc.kill();
-    this.stdin.pipe(proc.stdin!);
-    proc.stdout!.pipe(this.stdout);
-    proc.once('exit', (code: number | null) => this.events.emit('exit', code));
-  }
-
-  fail(e: Error) {
-    this.events.emit('error', e);
-  }
-
-  once(event: string, listener: (...a: any[]) => void) {
-    this.events.once(event, listener);
-    return this;
-  }
-
-  end() {
-    this.ended = true;
-    this.stdin.end();
-    this.proc?.kill();
-  }
-}
-
 /** Asks OpenCode's server something: one of its own (`serve`) with a password of its own, ended once `ask` is done. */
 async function withServer<T>(serve: Serve, ask: (get: <V>(path: string, body?: unknown) => Promise<V>) => Promise<T>): Promise<T> {
   const password = randomBytes(24).toString('base64url');
-  const { process: p, end, reach } = serve(password);
+  const { process: p, end, reach } = await serve(password);
   try {
     const url = await within(
       new Promise<string>((done, failed) => {
@@ -583,28 +541,6 @@ export default {
 /** OpenCode's own configuration directory, the owner's. */
 const ownConfigDir = (env: Env = process.env): string => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode');
 
-/** JSON with comments and trailing commas, as OpenCode's configuration allows (`opencode.jsonc`). */
-export function parseJsonc(text: string): unknown {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1);
-      i = j;
-    } else if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i++;
-      out += '\n';
-    } else if (c === '/' && text[i + 1] === '*') {
-      i = text.indexOf('*/', i + 2);
-      if (i < 0) break;
-      i++;
-    } else out += c;
-  }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
-}
-
 /** What of the owner's own OpenCode configuration Obeya's takes: its providers. */
 const PROVIDER_KEYS = ['provider', 'providers', 'enabled_providers', 'disabled_providers'];
 
@@ -632,7 +568,7 @@ export function smallModelOf(texts: (string | null)[]): string | undefined {
   for (const text of texts) {
     if (text === null) continue;
     try {
-      const v = (parseJsonc(text) as Record<string, unknown>).small_model;
+      const v = (Bun.JSONC.parse(text) as Record<string, unknown>).small_model;
       if (typeof v === 'string' && v.trim()) model = v.trim();
     } catch {
       // a file OpenCode could not read either
@@ -651,7 +587,7 @@ export function providersOf(texts: (string | null)[]): Record<string, unknown> {
   for (const text of texts) {
     if (text === null) continue;
     try {
-      const config = parseJsonc(text) as Record<string, unknown>;
+      const config = Bun.JSONC.parse(text) as Record<string, unknown>;
       for (const k of PROVIDER_KEYS) {
         const v = config[k];
         if (!v || typeof v !== 'object') continue;
@@ -707,23 +643,6 @@ class OpencodeDir {
     await rename(temp, file);
   }
 }
-
-/** Marks the start of a file's text in what a host says of several (`HostOpencodeDir`, `survey`). */
-const SECTION = '@@obeya-opencode:';
-
-/** The sections of what a host said, each marked by `SECTION` and its name, by name. */
-function sectionsOf(out: string): Map<string, string[]> {
-  const sections = new Map<string, string[]>();
-  let at: string[] | undefined;
-  for (const line of out.split('\n')) {
-    if (line.startsWith(SECTION)) sections.set(line.slice(SECTION.length), (at = []));
-    else at?.push(line);
-  }
-  return sections;
-}
-
-/** A shell line that prints `name`'s mark (`SECTION`). */
-const section = (name: string) => `printf '%s\\n' ${sh(`${SECTION}${name}`)}`;
 
 /**
  * Obeya's OpenCode configuration directory on a host (`opencode` in Obeya's directory there), shared
@@ -788,51 +707,6 @@ class HostOpencodeDir {
 const hostDirs = new WeakMap<SshHost, HostOpencodeDir>();
 const hostDir = (host: SshHost) => hostDirs.get(host) ?? (hostDirs.set(host, new HostOpencodeDir(host)), hostDirs.get(host)!);
 
-/**
- * A shell function that prints where a path there really leads (`realPath`'s answer, there): its
- * deepest part that exists with every link in it followed, and the rest as written.
- */
-const REAL_PATH = `real() {
-  p=$1; rest=; n=0
-  while [ $n -lt 40 ]; do
-    if [ -L "$p" ]; then
-      t=$(readlink "$p") || break
-      u=$(dirname "$p"); case $t in /*) p=$t ;; *) [ "$u" = / ] && u=; p=$u/$t ;; esac
-      n=$((n + 1)); continue
-    fi
-    if [ -d "$p" ]; then d=$(cd -P "$p" 2>/dev/null && pwd -P) || break; f=
-    elif [ -e "$p" ]; then d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || break; f=/$(basename "$p")
-    else
-      u=$(dirname "$p"); [ "$u" = "$p" ] && break
-      rest=/$(basename "$p")$rest; p=$u; continue
-    fi
-    [ "$d" = / ] && d=
-    r=$d$f$rest; printf '%s\\0' "\${r:-/}"; return
-  done
-  printf '%s\\0' "$1"
-}`;
-
-/**
- * Where each of `paths` (absolute, there) really leads on a host, as `realPath` says here, asked in
- * one command, each answer ended by a NUL; a path with a line break in it, as asked or where it
- * leads, leads nowhere it may be written to (the shell's `$(…)` drops a directory name's last ones).
- * Fails where the host does not answer.
- */
-export async function realPathsThere(host: SshHost, paths: string[]): Promise<string[]> {
-  const asked = paths.filter((p) => !/[\r\n]/.test(p));
-  if (!asked.length) return paths.map(() => '');
-  const r = await host.run(`${REAL_PATH}\nfor x in ${asked.map(sh).join(' ')}; do real "$x"; done`, { timeout: 30_000 });
-  if (r.code === LOST) throw new HostError(`${host.name} does not answer`);
-  if (r.code !== 0) throw new Error(`${host.name}: ${failureText(r)}`);
-  const answers = r.stdout.split('\0');
-  let i = 0;
-  return paths.map((p) => {
-    if (/[\r\n]/.test(p)) return '';
-    const real = answers[i++] ?? '';
-    return /[\r\n]/.test(real) ? '' : real;
-  });
-}
-
 /** What Obeya's plugin posts. */
 interface HookCall {
   event?: 'before' | 'after' | 'permission' | 'request' | 'ready';
@@ -846,47 +720,13 @@ interface HookCall {
   size?: number;
 }
 
-/** Where a session's plugin posts: a server on the loopback that only this session's token opens. */
-class Hooks {
-  private server: ReturnType<typeof Bun.serve>;
-  private token = randomBytes(18).toString('base64url');
-
-  constructor(private on: (h: HookCall) => Promise<unknown>) {
-    this.server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      idleTimeout: 0,
-      fetch: async (req) => {
-        if (new URL(req.url).pathname !== `/${this.token}` || req.method !== 'POST') return new Response('', { status: 404 });
-        let h: HookCall;
-        try {
-          h = (await req.json()) as HookCall;
-        } catch {
-          return Response.json({});
-        }
-        const answer = await this.on(h).catch((e) => {
-          console.error(`Obeya: an OpenCode hook failed: ${messageOf(e)}`);
-          // a permission Obeya could not decide on is refused
-          return h.event === 'permission' ? { effect: 'deny', message: 'Obeya could not decide on this call, so it does not run.' } : {};
-        });
-        return Response.json(answer ?? {});
-      },
-    });
-  }
-
-  get port(): number {
-    return this.server.port!;
-  }
-
-  /** Where the plugin posts to reach this server: here, or at the port forwarded to it from a host (`port`). */
-  url(port = this.port): string {
-    return `http://127.0.0.1:${port}/${this.token}`;
-  }
-
-  close() {
-    void this.server.stop(true);
-  }
-}
+/** The server a session's plugin posts to; a permission Obeya could not decide on is refused. */
+const hookServer = (on: (h: HookCall) => Promise<unknown>) =>
+  new HookServer({
+    named: 'an OpenCode hook',
+    on,
+    failed: (h) => (h.event === 'permission' ? { effect: 'deny', message: 'Obeya could not decide on this call, so it does not run.' } : {}),
+  });
 
 /** OpenCode's tools that write files. */
 const WRITES = /^(?:write|edit|multiedit|patch|apply_patch)$/;
@@ -898,11 +738,6 @@ const READS = /^(?:read|grep|glob|list|webfetch|websearch|codesearch|skill|todor
 
 /** Obeya's tools as OpenCode names them (`<server>_<tool>`). */
 const OBEYA_TOOL = /^obeya_(.+)$/;
-
-/** Why a command that waits too long in the foreground is not run, in OpenCode's terms. */
-export const WAIT_REFUSED = waitRefusal(
-  `Wait in commands that sleep ${FOREGROUND_SLEEP_LIMIT} seconds at most, e.g. \`${BOUNDED_WAITS[0]}\`, and run one again until what you wait for is there. For anything longer, snooze (snooze) and end your turn: Obeya wakes you then.`,
-);
 
 /** Why OpenCode's own question tool is refused: no one answers it here. */
 const ASK_THROUGH_OBEYA = "No one answers this tool here. Ask the owner through Obeya's ask tool instead, then end your turn.";
@@ -1003,9 +838,7 @@ export function ollamaContextOn(host: SshHost, seconds = 3): LocalContext {
     if (!model.startsWith('ollama/')) return undefined;
     const known = kept.get(model);
     if (known && Date.now() - known.at < HOST_CONTEXT_MS) return known.size;
-    let p = asking.get(model);
-    if (!p) asking.set(model, (p = ask(model).finally(() => asking.delete(model))));
-    return p;
+    return shared(asking, model, () => ask(model));
   };
 }
 
@@ -1040,34 +873,6 @@ const CONTEXT_FULL = 0.8;
  */
 export function opencodeRuntime(o: RuntimeOptions): AgentRuntime {
   return { start: (spec, firstMessage, images) => new OpencodeSession(spec, o, firstMessage, images) };
-}
-
-/**
- * Where `path` really leads: its deepest part that exists with every link in it followed, and the
- * rest as written (a file about to be written does not exist yet).
- */
-export async function realPath(path: string): Promise<string> {
-  let head = resolve(path);
-  // the parts not there yet, the last one first
-  let rest: string[] = [];
-  for (let links = 0; links < 40; ) {
-    try {
-      return join(await realpath(head), ...[...rest].reverse());
-    } catch {
-      // a link to what does not exist yet: a write through it lands where it points
-      const target = await readlink(head).catch(() => null);
-      if (target !== null) {
-        links++;
-        head = resolve(dirname(head), target);
-        continue;
-      }
-      const up = dirname(head);
-      if (up === head) return resolve(path);
-      rest = [...rest, basename(head)];
-      head = up;
-    }
-  }
-  return resolve(path);
 }
 
 /** The directory each session lives in, as far as this process opened or moved it, by the machine it is on (a host's name, `''` for this one) and its id. */
@@ -1116,13 +921,6 @@ interface RuntimeOptions {
 function ownDirs(env: Env): string[] {
   const home = env.HOME || homedir();
   return [env.XDG_DATA_HOME || join(home, '.local/share'), env.XDG_STATE_HOME || join(home, '.local/state'), env.XDG_CACHE_HOME || join(home, '.cache')].map((d) => join(d, 'opencode'));
-}
-
-/** The git directory a worktree commits into, outside the worktree itself; nothing for a clone. */
-async function gitCommonDir(cwd: string): Promise<string | undefined> {
-  const r = await spawnOutput(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, timeout: 10_000 }).catch(() => null);
-  const out = r?.code === 0 ? r.stdout.trim() : '';
-  return out && !resolve(out).startsWith(resolve(cwd)) ? resolve(out) : undefined;
 }
 
 /**
@@ -1178,12 +976,9 @@ async function survey(host: SshHost, cwd: string): Promise<HostSurvey> {
     tmp: line('tmp') || '/tmp',
     home: line('home') ?? '',
     own: (sections.get('own') ?? []).filter(Boolean),
-    ...(common && common !== cwd && !common.startsWith(`${cwd}/`) ? { common } : {}),
+    ...(common && !inside(common, cwd) ? { common } : {}),
   };
 }
-
-/** What OpenCode says at the start of a session (`initialize`), with its extension for steering a turn. */
-type Initialized = AcpInitialized & { _meta?: { steering?: { supported?: boolean } } };
 
 /** A session's configuration as OpenCode reports it: its model, effort and mode, each with the values it takes. */
 type ConfigOptions = NonNullable<AcpSessionOpened['configOptions']>;
@@ -1208,12 +1003,9 @@ export function talkerConfig(instructions: string): string {
   });
 }
 
-class OpencodeSession implements AgentSession {
+class OpencodeSession extends HarnessSession {
   readonly done: Promise<void>;
-  private acp: AcpConnection | undefined;
-  private hooks: Hooks | undefined;
   private tools: { url: string; close: () => void } | undefined;
-  private closed = false;
   private id: string | undefined;
   private open = false;
   /** OpenCode takes a message during a turn into it (its `_session/steering`); without, the turn is cancelled for it. */
@@ -1245,7 +1037,6 @@ class OpencodeSession implements AgentSession {
   private loaded: () => void = () => {};
   private pluginLoaded = new Promise<true>((done) => (this.loaded = () => done(true)));
   private text = '';
-  private seen = new Set<string>();
   private model = '';
   private effort: AgentEffort | undefined;
   /** The session's cost so far, as OpenCode reports it (`usage_update`). */
@@ -1254,88 +1045,44 @@ class OpencodeSession implements AgentSession {
   private toldFull = false;
   private failure: { message: string } | undefined;
   private sending: Promise<unknown> = Promise.resolve();
-  /** Each tool call's tool, by its id, as the plugin reported it before it ran. */
-  private calls = new Map<string, string>();
-  /** Each tool call's input, by its id, as the plugin reported it before it ran. */
-  private inputs = new Map<string, Record<string, unknown>>();
+  /** Each tool call the plugin reported, by its id: its tool and its input. */
+  private calls = new Map<string, { tool: string; input: Record<string, unknown> }>();
   /** The owner's word on a command, by its call's id, while it is asked for and after. */
   private words = new Map<string, Promise<PermissionAnswer | undefined>>();
   /** Where the agent may write besides its workspace. */
   private writable: string[] = [];
-  private watching: Promise<void> = Promise.resolve();
-  /** The host the session runs on, if not here; and whether its connection failed. */
-  private there: ReturnType<typeof remote> = null;
-  private lost = false;
-  /** For a session on a host: the files a message names, copied there, in the order the messages came. */
-  private carry?: (text: string, images: string[]) => Promise<{ text: string; images: string[] }>;
-  private carrying: Promise<void>;
-  /** Messages still being copied to the session's machine or steered in without an answer yet: a turn that ends meanwhile has more to come. */
-  private underway = 0;
-  /** Lets messages to a host be carried, once the host is ready (or the session failed). */
-  private carryable: () => void = () => {};
   /** Where paths lead on the machine the session runs on (`realPath`, here or there). */
   private realPaths: (paths: string[]) => Promise<string[]> = (paths) => Promise.all(paths.map(realPath));
   /** What a local server gives a model, on the machine the session runs on. */
   private localContext: LocalContext;
 
   constructor(
-    private spec: AgentSpec,
+    spec: AgentSpec,
     private o: RuntimeOptions,
     firstMessage: string | undefined,
     images: string[] | undefined,
   ) {
+    super(spec);
     this.effort = spec.effort;
-    this.carrying = new Promise((r) => (this.carryable = r));
-    let unknownHost: unknown;
-    try {
-      this.there = remote(spec.cwd);
-    } catch (e) {
-      unknownHost = e;
-    }
     this.localContext = o.localContext ?? (this.there ? ollamaContextOn(this.there.host) : ollamaContext());
-    if (firstMessage !== undefined) this.send(firstMessage, images);
-    this.done = (unknownHost ? Promise.reject(unknownHost) : this.run())
-      .catch((e) => {
-        if (this.closed) return;
-        if (this.there && (this.lost || e instanceof HostError)) this.emit(lostEvent(this.there.host.name));
-        else this.emit({ type: 'error', message: withStderr(messageOf(e), this.acp?.stderr ?? '') });
-        this.acp?.close();
-      })
-      .finally(() => {
-        this.carryable();
-        this.hooks?.close();
-        this.tools?.close();
-        const file = this.instructions;
-        if (file && this.there) this.there.host.run(['rm', '-f', file]).catch(() => {});
-        else if (file) void rm(file, { force: true });
-      });
+    this.done = this.begin(firstMessage, images);
+  }
+
+  protected override cleanUp() {
+    this.tools?.close();
+    const file = this.instructions;
+    if (file && this.there) this.there.host.run(['rm', '-f', file]).catch(() => {});
+    else if (file) void rm(file, { force: true });
   }
 
   /** Cuts off the turn a talker is writing, which then ends (`idle`). */
   interrupt() {
-    if (this.spec.talker && this.acp && this.id && this.turn && this.prompted) this.acp.notify('session/cancel', { sessionId: this.id });
+    if (this.spec.talker && this.rpc && this.id && this.turn && this.prompted) this.rpc.notify('session/cancel', { sessionId: this.id });
   }
 
-  send(text: string, images?: string[]) {
-    if (this.closed) return;
-    const message = { text, ...(images?.length ? { images } : {}) };
-    if (!this.there) {
-      this.queue.push({ ...message, at: ++this.arrived });
-      this.pump();
-      return;
-    }
-    // the files it names copied there first, keeping the order; its images go inline, read here
-    this.underway++;
-    this.carrying = this.carrying.then(async () => {
-      try {
-        const carried = this.carry ? (await this.carry(text, images ?? [])).text : text;
-        if (this.closed) return;
-        this.queue.push({ ...message, text: carried, at: ++this.arrived });
-        this.pump();
-      } finally {
-        this.underway--;
-      }
-    });
+  protected take(message: Message) {
+    this.queue.push({ ...message, at: ++this.arrived });
+    this.pump();
   }
 
   close() {
@@ -1343,14 +1090,10 @@ class OpencodeSession implements AgentSession {
     this.closed = true;
     clearTimeout(this.quiet);
     this.queue = [];
-    const acp = this.acp;
+    const acp = this.rpc;
     if (acp && this.id) acp.request('session/close', { sessionId: this.id }).catch(() => {});
     // what the agent left running (a dev server) ends with the session
     setTimeout(() => acp?.close(), this.o.closeMs ?? 1500).unref?.();
-  }
-
-  private emit(e: AgentEvent) {
-    this.spec.onEvent(e);
   }
 
   /** The machine the session runs on, for what it says: the host's name, else this machine. */
@@ -1387,7 +1130,7 @@ class OpencodeSession implements AgentSession {
     // each also where it really is (on macOS the temporary directory lies under /private)
     this.writable = [...new Set([...writable, ...(await Promise.all(writable.map(realPath)))])];
     if (this.closed) return undefined;
-    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    const hooks = (this.hooks = hookServer((h) => this.hook(h)));
     // a file of this session's own, read by OpenCode with each request, gone with the session
     const instructions = (this.instructions = join(this.o.dir, 'instructions', `${randomBytes(9).toString('hex')}.md`));
     await mkdir(dirname(instructions), { recursive: true });
@@ -1440,8 +1183,7 @@ class OpencodeSession implements AgentSession {
     // a host that cannot be made ready loses the connection rather than failing the session
     const dir = await host.prepare(files);
     if (this.closed) return undefined;
-    this.carry = (text, images) => carryTo(host, dir, text, images, join(host.o.home, 'files'));
-    this.carryable();
+    this.carryInto(host, dir);
     const found = await survey(host, cwd);
     if (!found.version) throw new Error(notInstalledOn(host.name));
     if (!opencodeSupported(found.version)) throw new Error(tooOld(found.version));
@@ -1457,7 +1199,7 @@ class OpencodeSession implements AgentSession {
     if (w.code === LOST) throw new HostError(`${host.name} does not answer`);
     if (w.code !== 0) throw new Error(`${host.name}: ${failureText(w)}`);
     if (this.closed) return undefined;
-    const hooks = (this.hooks = new Hooks((h) => this.hook(h)));
+    const hooks = (this.hooks = hookServer((h) => this.hook(h)));
     this.tools = spec.tools.length ? toolServer.open({ tools: spec.tools, after: () => stepWords(spec, (t, i) => this.send(t, i)) }) : undefined;
     // a port of its own there for each, so two forwards of one session never clash (which would end it as a lost connection)
     const hookPort = portThere();
@@ -1475,10 +1217,10 @@ class OpencodeSession implements AgentSession {
       called: 'opencode',
       forwards: [`127.0.0.1:${hookPort}:127.0.0.1:${hooks.port}`, ...(this.tools ? [`127.0.0.1:${toolPort}:127.0.0.1:${new URL(this.tools.url).port}`] : [])],
       onExit: (code) => (this.lost = code === LOST && !this.closed),
-      onStderr: (text) => this.acp && (this.acp.stderr = stderrTail(this.acp.stderr, text)),
+      onStderr: (text) => this.rpc && (this.rpc.stderr = stderrTail(this.rpc.stderr, text)),
     });
-    const proc = start({ command, args, cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal } as never);
-    const acp = new AcpConnection({ process: proc as unknown as AcpProcess });
+    const proc = start({ command: command!, args, cwd, env: { ...spec.env, ...env, OBEYA_OPENCODE_HOOK: hooks.url(hookPort), OPENCODE_CONFIG_CONTENT: this.configContent(instructions, tools?.href) }, signal: new AbortController().signal });
+    const acp = new AcpConnection({ process: proc });
     // its server there, its hook reaching Obeya through a port of its own; what it runs for the session meanwhile stays inside as well
     const inside = async (port: number) => (await started(serveArgvThere(port))).argv;
     const move = (id: string) =>
@@ -1511,8 +1253,8 @@ class OpencodeSession implements AgentSession {
    * that decides as the session's does (what the server may run for the session meanwhile), but whose
    * word that it loaded does not count for the session's own OpenCode.
    */
-  private async moving(move: (hooks: Hooks) => Promise<void>): Promise<void> {
-    const own = new Hooks((h) => (h.event === 'ready' ? Promise.resolve({}) : this.hook(h)));
+  private async moving(move: (hooks: HookServer<HookCall>) => Promise<void>): Promise<void> {
+    const own = hookServer((h) => (h.event === 'ready' ? Promise.resolve({}) : this.hook(h)));
     try {
       await move(own);
     } finally {
@@ -1520,16 +1262,16 @@ class OpencodeSession implements AgentSession {
     }
   }
 
-  private async run() {
+  protected async run() {
     const spec = this.spec;
     const there = this.there;
     const started = there ? await this.startThere(there) : await this.startHere();
     if (!started) return;
-    const acp = (this.acp = started.acp);
+    const acp = (this.rpc = started.acp);
     if (this.closed) return acp.close();
     acp.onNotification = (method, params) => this.heard(method, params);
     acp.onRequest = (method, params) => this.asked(method, params);
-    const init = (await acp.initialize()) as Initialized;
+    const init = await acp.initialize();
     this.steers = !!init._meta?.steering?.supported;
     const session = {
       cwd: started.cwd,
@@ -1590,7 +1332,7 @@ class OpencodeSession implements AgentSession {
    * what waits starts the next one at once.
    */
   private pump() {
-    const acp = this.acp;
+    const acp = this.rpc;
     if (!acp || !this.open || this.closed || !this.queue.length) return;
     const id = this.id;
     if (this.turn) {
@@ -1618,7 +1360,7 @@ class OpencodeSession implements AgentSession {
       if (this.closed) return;
       const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
       if (this.closed) return;
-      acp.request<{ stopReason?: string }>('session/prompt', { sessionId: id, prompt }, () => (this.answered = true)).then(
+      acp.request('session/prompt', { sessionId: id, prompt }, () => (this.answered = true)).then(
         () => this.settled(),
         (e) => {
           // the process ended: its end is said once, not as this turn's failure too
@@ -1651,7 +1393,7 @@ class OpencodeSession implements AgentSession {
       this.queue.sort((a, b) => a.at - b.at);
     };
     try {
-      const acp = this.acp;
+      const acp = this.rpc;
       if (this.closed || !acp) return;
       const prompt = (await Promise.all(waiting.map((m) => promptOf(m.text, m.images)))).flat();
       if (this.closed) return;
@@ -1788,13 +1530,6 @@ class OpencodeSession implements AgentSession {
     return resources.filter((_, i) => !(within(paths[i]!) && within(real[i]!)));
   }
 
-  /** Tells the folder's watch of a step, after those before it; settles once it is done. */
-  private watch(step: (w: NonNullable<AgentSpec['watch']>) => Promise<void>): Promise<void> {
-    const w = this.spec.watch!;
-    this.watching = this.watching.then(() => step(w)).catch((e) => console.error(`Obeya: a folder's watch failed: ${messageOf(e)}`));
-    return this.watching;
-  }
-
   /**
    * The plugin's report: a tool call before or after it runs (the card's log and a folder's watch hear
    * of it, what changed meanwhile steers the turn after it), or a permission OpenCode evaluates, which
@@ -1806,21 +1541,21 @@ class OpencodeSession implements AgentSession {
   private async hook(h: HookCall): Promise<unknown> {
     if (this.closed) return h.event === 'permission' ? { effect: 'deny', message: 'The session has ended.' } : {};
     if (h.event === 'before' || h.event === 'after') {
-      if (h.id && h.tool) this.calls.set(h.id, h.tool);
-      if (h.id && h.input) this.inputs.set(h.id, h.input);
-      const call = opencodeCall(h.id ?? '', h.tool ?? '', h.input ?? {});
+      const { tool = '', input = {} } = h;
+      const isNew = !!h.id && !this.calls.has(h.id);
+      if (h.id) this.calls.set(h.id, { tool, input });
+      const call = opencodeCall(h.id ?? '', tool, input);
       if (h.id && h.event === 'before') this.running.add(h.id);
       if (h.id && h.event === 'after') this.running.delete(h.id), this.words.delete(h.id);
       this.outside();
-      if (h.event === 'before' && h.id && !this.seen.has(h.id)) {
-        this.seen.add(h.id);
+      if (h.event === 'before' && isNew) {
         this.flush();
         this.emit({ type: 'tool', name: call.name, input: call.input });
       }
       if (this.spec.watch) await this.watch((w) => (h.event === 'before' ? w.before(call) : w.after(call)));
       // what changed meanwhile steers the turn after the step, as for Codex: the owner's words as a
       // message of their own, Obeya's news after them; Obeya's own tools took both already
-      if (h.event === 'after' && !OBEYA_TOOL.test(h.tool ?? '')) {
+      if (h.event === 'after' && !OBEYA_TOOL.test(tool)) {
         const news = stepWords(this.spec, (t, i) => this.send(t, i));
         if (news) this.send(news);
       }
@@ -1835,8 +1570,7 @@ class OpencodeSession implements AgentSession {
       return {};
     }
     if (h.event !== 'permission') return {};
-    const tool = (h.id && this.calls.get(h.id)) ?? '';
-    const input = (h.id && this.inputs.get(h.id)) || {};
+    const { tool, input } = this.calls.get(h.id ?? '') ?? { tool: '', input: {} };
     const resources = h.resources ?? [];
     if (OBEYA_TOOL.test(tool)) return { effect: 'allow' };
     if (h.action === 'question') return { effect: 'deny', message: ASK_THROUGH_OBEYA };
@@ -1875,7 +1609,7 @@ class OpencodeSession implements AgentSession {
   }
 
   private async asked(method: string, p: Record<string, unknown>): Promise<unknown> {
-    if (method !== 'session/request_permission') throw new AcpError(`${method} is not handled`, -32601);
+    if (method !== 'session/request_permission') throw new RpcError(`${method} is not handled`, -32601);
     // Obeya's plugin decides every permission, so OpenCode asks only where the plugin did not run:
     // nothing it would have refused may go ahead
     return pickPermission((p.options ?? []) as AcpPermissionOption[], 'reject_once');

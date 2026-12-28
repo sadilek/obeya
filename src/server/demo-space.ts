@@ -3,10 +3,11 @@
 // half a gigabyte a demo), which only re-voicing needs once the video is made (design: Demos, Disk
 // space of demos).
 
-import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DemoSpaceView } from '../core/types';
+import { exists } from './path';
 import { alive } from './spawn';
 import { type DemoSettings, demoDirectory } from '../../plugin/skills/demo/lib/settings.ts';
 
@@ -86,9 +87,6 @@ async function rendering(work: string): Promise<boolean> {
   }
   return !!pid && alive(pid);
 }
-
-/** A file is there, or a link to one. */
-const exists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false);
 
 /** What a file takes on disk: its blocks where the system says (a sparse or compressed file), else its size. */
 const onDisk = (s: { blocks?: number; size: number }) => (s.blocks ? s.blocks * 512 : s.size);

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { type GitResult, gitTry, gitUnanswered, isAncestor, pastConfigRace, pastWorktreeRace } from './git';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { git, gitCommonDir, type GitResult, gitTry, gitUnanswered, isAncestor, pastConfigRace, pastWorktreeRace } from './git';
+import { gitRepo } from './testing';
 
 describe('pastWorktreeRace', () => {
   const race = 'git worktree add --quiet -b obeya/b /ws/b main in /repo: fatal: failed to read .git/worktrees/a1b2c3d4/commondir: Undefined error: 0';
@@ -34,6 +38,15 @@ test('a question git did not answer counts, whether it lists or says yes or no; 
   expect(gitUnanswered()).toBe(before + 1);
   await expect(isAncestor('ssh://nowhere/repo', 'main', 'origin/main', false)).rejects.toThrow('no host nowhere');
   expect(gitUnanswered()).toBe(before + 2);
+});
+
+test("a worktree's shared git directory, also where the checkout's name begins with the worktree's; none for a clone", async () => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'obeya-common-')));
+  const checkout = gitRepo(join(dir, 'app-main'));
+  git(checkout, 'worktree', 'add', '-q', join(dir, 'app'));
+  expect(resolve((await gitCommonDir(join(dir, 'app')))!)).toBe(join(checkout, '.git'));
+  expect(await gitCommonDir(checkout)).toBeUndefined();
+  expect(await gitCommonDir(dir)).toBeUndefined();
 });
 
 describe('pastConfigRace', () => {

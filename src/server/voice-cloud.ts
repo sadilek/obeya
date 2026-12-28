@@ -5,7 +5,7 @@
 
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { CLOUD_PRESETS, CLOUD_VOICES, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type CloudVoiceView, type ConverseCloudPreset, type VoiceSpeed } from '../core/types';
+import { CLOUD_PRESETS, CLOUD_VOICES, cloudName, CONVERSE_MODELS, CONVERSE_PRESETS, type CloudConverseView, type CloudPreset, type CloudVoiceView, type ConverseCloudPreset, type VoiceSpeed } from '../core/types';
 import { BadRequest } from './board';
 import type { Transcript } from './voice';
 
@@ -145,27 +145,11 @@ export function converseCloudFrom(input: unknown, stored?: CloudConverse, voiceC
   return { preset, baseUrl, model, key };
 }
 
-/** The fast cloud answerer's name for the owner: the preset's, or the host of an endpoint of their own. */
-export function converseServiceName(c: Pick<CloudConverse, 'preset' | 'baseUrl'>) {
-  const fixed = CONVERSE_MODELS[c.preset];
-  if (c.baseUrl === fixed.baseUrl) return fixed.name;
-  try {
-    return new URL(c.baseUrl).host;
-  } catch {
-    return c.baseUrl;
-  }
-}
+/** The fast cloud answerer's name for the owner. */
+export const converseServiceName = (c: Pick<CloudConverse, 'preset' | 'baseUrl'>) => cloudName(CONVERSE_MODELS[c.preset], c.baseUrl);
 
-/** The service's name for the owner: the preset's, or the host of an endpoint of their own. */
-export function serviceName(c: Pick<CloudVoice, 'preset' | 'baseUrl'>) {
-  const fixed = CLOUD_VOICES[c.preset];
-  if (c.baseUrl === fixed.baseUrl) return fixed.name;
-  try {
-    return new URL(c.baseUrl).host;
-  } catch {
-    return c.baseUrl;
-  }
-}
+/** The service's name for the owner. */
+export const serviceName = (c: Pick<CloudVoice, 'preset' | 'baseUrl'>) => cloudName(CLOUD_VOICES[c.preset], c.baseUrl);
 
 const TYPES: Record<string, string> = { '.webm': 'audio/webm', '.mp4': 'audio/mp4', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' };
 

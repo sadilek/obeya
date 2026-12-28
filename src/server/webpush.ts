@@ -134,7 +134,7 @@ export interface PushMessage {
 export type Post = (url: string, init: { method: 'POST'; headers: Record<string, string>; body: Uint8Array; redirect: 'manual' }) => Promise<{ status: number; text(): Promise<string> }>;
 
 /** Sends `message` to the subscription's push service; its status (201: taken; 404, 410: the subscription is gone). */
-export async function send(sub: Subscription, message: PushMessage, vapid: Vapid, post: Post = fetch as unknown as Post): Promise<number> {
+export async function send(sub: Subscription, message: PushMessage, vapid: Vapid, post: Post = fetch as Post): Promise<number> {
   const body = await encrypt(enc.encode(JSON.stringify(message)), sub);
   const r = await post(sub.endpoint, {
     method: 'POST',

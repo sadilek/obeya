@@ -173,6 +173,9 @@ test('foreground sleep: sleep durations, loops, bounds and background', () => {
     ['if true; then sleep 60; fi &', 0],
     ['{ sleep 60; } &', 0],
     ['sleep 10; sleep 300 &', 10],
+    // a command line cut off inside its loops counts them as they stand
+    ['for i in 1 2 3; do sleep 5; { sleep 2', 21],
+    ['sleep 1; while true; do sleep 2', Infinity],
     ['bun test', 0],
     ['git log --oneline | head', 0],
   ];
