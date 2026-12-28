@@ -383,9 +383,7 @@ function appRoutes(x: Routing) {
           return { updating: true };
         }),
     },
-    // new commits on the upstream of the checkout Obeya runs from
-    '/api/source-update': { GET: () => Response.json(sources?.current() ?? null) },
-    // the owner pulls them: a fast-forward of the checkout, after which the self-update restarts Obeya once the workers paused
+    // the owner pulls the new commits on the upstream of the checkout Obeya runs from: a fast-forward, after which the self-update restarts Obeya once the workers paused
     '/api/source-update/pull': { POST: needs(sources, async (s) => (await s.pull(), { source: s.current() })) },
     // the phone view's one connection: every canvas's snapshots and changes, each naming its canvas
     '/api/ws': (req, server) => pages.upgrade(req, server),

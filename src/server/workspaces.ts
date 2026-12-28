@@ -800,12 +800,11 @@ export interface OwnBranch {
 /**
  * Where a card that works on a branch of the owner's starts (`adoptStart`): the newer of the
  * checkout's copy and `origin`'s, after fetching it (the local one brought forward to `origin`'s
- * where it is behind and not checked out); whether `origin` has it (`remote`), and whether the two
- * went apart, each with commits of its own (`diverged`: the local one is taken).
+ * where it is behind and not checked out), and whether the two went apart, each with commits of
+ * its own (`diverged`: the local one is taken).
  */
 export interface AdoptStart {
   start: string;
-  remote?: true;
   diverged?: true;
 }
 
@@ -2789,13 +2788,12 @@ export class Workspaces implements CardWorkspaces {
     const local = await at(`refs/heads/${branch}`);
     const remote = await at(`refs/remotes/origin/${branch}`);
     if (!local && !remote) return null;
-    const there = remote ? { remote: true as const } : {};
-    if (!local) return { start: remote!, ...there };
-    if (!remote || remote === local || (await isAncestor(repo, remote, local, false))) return { start: local, ...there };
-    if (!(await isAncestor(repo, local, remote, false))) return { start: local, ...there, diverged: true };
+    if (!local) return { start: remote! };
+    if (!remote || remote === local || (await isAncestor(repo, remote, local, false))) return { start: local };
+    if (!(await isAncestor(repo, local, remote, false))) return { start: local, diverged: true };
     // behind origin's: forward, where it is not checked out (`git fetch` refuses a branch that is)
     await gitRun(repo, ['fetch', '--quiet', '.', `refs/remotes/origin/${branch}:refs/heads/${branch}`]);
-    return { start: remote, ...there };
+    return { start: remote };
   }
 
   /**

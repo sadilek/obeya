@@ -1271,7 +1271,6 @@ describe('new commits on the upstream of the checkout Obeya runs from', () => {
 
   test('an Obeya that runs from no checkout has none', async () => {
     expect((await post('/api/source-update/pull', '')).status).toBe(404);
-    expect(await (await fetch(new URL('/api/source-update', server.url))).json()).toBeNull();
   });
 });
 

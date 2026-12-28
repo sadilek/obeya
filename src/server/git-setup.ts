@@ -119,7 +119,6 @@ export function previewGitSetup(path: string): GitSetupPreview {
       entries.set(top!, e);
     }
     return {
-      path,
       branch: needs.init ? initialBranch() : needs.branch,
       ...(needs.init ? {} : { repo: true }),
       ...(own ? {} : { gitignore: DEFAULT_GITIGNORE }),

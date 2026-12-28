@@ -44,12 +44,12 @@ function duration(s: string): number | undefined {
 }
 
 /** How long `retry-after` says to wait (seconds, or an HTTP date), in ms. */
-export function retryAfter(headers: Headers, now = Date.now()): number | undefined {
+export function retryAfter(headers: Headers): number | undefined {
   const v = headers.get('retry-after')?.trim();
   if (!v) return undefined;
   if (/^\d+(\.\d+)?$/.test(v)) return Number(v) * 1000;
   const at = Date.parse(v);
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
 /**

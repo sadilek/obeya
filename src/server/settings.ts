@@ -63,9 +63,7 @@ function read(home: string): Settings {
 
 export function languageView(home: string, system = systemLanguage()): LanguageView {
   const chosen = chosenLanguage(home) ?? null;
-  const language = chosen ?? system;
-  const conversationChosen = chosenConversationLanguage(home) ?? null;
-  return { file: join(home, SETTINGS_FILE), chosen, system, language, conversationChosen, conversation: conversationChosen ?? language };
+  return { file: join(home, SETTINGS_FILE), chosen, system, language: chosen ?? system, conversationChosen: chosenConversationLanguage(home) ?? null };
 }
 
 /**

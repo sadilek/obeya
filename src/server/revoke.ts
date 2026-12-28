@@ -20,7 +20,6 @@ import { WorkspaceError } from './git';
 export interface RevokeHost {
   /** Cards whose work is landing, or being taken back: approving again is refused meanwhile, and a restart waits. */
   landing: Set<string>;
-  sameRun(cardId: string): () => boolean;
   deliver(cardId: string, text: string, images?: string[], o?: Delivery): void;
   tellLater(cardId: string, text: string): void;
   /** Whether the card's worker is in the middle of a turn. */
@@ -78,11 +77,6 @@ export class Revocations {
     if (!held || held === true) throw new BadRequest('notRevoking', 'the card’s approval is not waiting to be taken back');
     clearTimeout(held);
     this.held.delete(cardId);
-  }
-
-  /** Whether the card's approval is being taken back right now: its rows change under whatever else would act on it. */
-  busy(cardId: string): boolean {
-    return this.held.get(cardId) === true;
   }
 
   /** Stops the undo windows still running: nothing is taken back after the workers shut down. */

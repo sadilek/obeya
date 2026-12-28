@@ -240,7 +240,7 @@ export interface ConfigOptions {
   /** The titles of the running canvas's cards whose agent is at work now (`CanvasRuntime.atWork`). */
   atWork?: (id: string) => string[];
   /** What deleting a running canvas takes with it, counted now (`CanvasRuntime.deletion`); none for one that does not run. */
-  deletion?: (id: string) => Promise<Omit<CanvasDeletion, 'id' | 'name' | 'last'>> | undefined;
+  deletion?: (id: string) => Promise<Omit<CanvasDeletion, 'last'>> | undefined;
   /** Repositories' settings for everyone were committed: the running canvases read them again. */
   onSettings?: () => void;
   /** Where "Take over into the repository for everyone" opens its pull request. */
@@ -787,7 +787,7 @@ export class Config {
       running: [],
       folder: r.repos.some((x) => x.folder),
     };
-    return { id, name: r.name, last: canvases.length === 1, ...counted };
+    return { last: canvases.length === 1, ...counted };
   }
 
   /** Writes the configuration to its file. */

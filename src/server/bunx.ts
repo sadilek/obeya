@@ -37,12 +37,12 @@ export async function bunxTemp(dir: string, platform: NodeJS.Platform = process.
 }
 
 /** Removes what is not a bunx copy (nor its lock) from the directory once it is older than a day. */
-async function sweep(dir: string, now = Date.now()) {
+async function sweep(dir: string) {
   for (const name of await readdir(dir).catch(() => [] as string[])) {
     if (name.startsWith('bunx-')) continue;
     const path = join(dir, name);
     const st = await lstat(path).catch(() => null);
-    if (st && now - st.mtimeMs > STALE) await rm(path, { recursive: true, force: true }).catch(() => {});
+    if (st && Date.now() - st.mtimeMs > STALE) await rm(path, { recursive: true, force: true }).catch(() => {});
   }
 }
 

@@ -34,7 +34,7 @@ describe('setting up git in a folder', () => {
     truncateSync(join(folder, 'data.bin'), 2_000_000);
     const before = readdirSync(folder).sort();
     const p = previewGitSetup(folder);
-    expect(p).toMatchObject({ path: folder, branch: 'main', gitignore: DEFAULT_GITIGNORE, files: 4 });
+    expect(p).toMatchObject({ branch: 'main', gitignore: DEFAULT_GITIGNORE, files: 4 });
     expect(p.entries.map((e) => e.path)).toEqual(['src/', '.gitignore', 'data.bin', 'README.md']);
     expect(p.entries[0]).toMatchObject({ dir: true, files: 1 });
     expect(p.large).toEqual([{ path: 'data.bin', bytes: 2_000_000 }]);

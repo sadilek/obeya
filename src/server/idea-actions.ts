@@ -29,7 +29,7 @@ const madeRecord = (target: StoredNewRepo, repo: MadeRepo | ClonedRepo): StoredN
   canvas: target.canvas,
   by: target.by,
   made: true,
-  ...('from' in repo ? { from: repo.from, ...(repo.fork ? { fork: repo.fork.name } : {}) } : {}),
+  ...('from' in repo ? { from: repo.from, ...(repo.fork ? { fork: repo.fork } : {}) } : {}),
 });
 
 /** New repositories being made, one after the other (`makeNewRepo`). */
@@ -350,7 +350,7 @@ export class IdeaActions {
     this.board.patch(cardId, { repo: r.ref.id });
     this.board.setNewRepo(cardId, { ...madeRecord(target, repo), canvas: false });
     this.board.log(cardId, 'state', 'obeya', this.board.t.newRepo.joined(target.path.trim(), repo.made));
-    if ('from' in repo) this.board.log(cardId, 'state', 'obeya', this.board.t.newRepo.cloned(target.path.trim(), repo.from, repo.fork?.name));
+    if ('from' in repo) this.board.log(cardId, 'state', 'obeya', this.board.t.newRepo.cloned(target.path.trim(), repo.from, repo.fork));
     if (card.state === 'idea') this.decided(card, target.picks, { answer: this.board.t.newRepo.buildAnswer(target.path.trim()), log: this.board.t.idea.buildLog });
     this.coordinator.request(cardId);
   }
@@ -375,7 +375,7 @@ export class IdeaActions {
     this.o.store.moveCard(cardId, there.id, at, { new_repo: toJson({ ...madeRecord(target, repo), canvas: true }) });
     this.o.store.dropEmptyGroups(this.id);
     there.board.log(cardId, 'state', 'obeya', there.board.t.newRepo.movedHere(this.board.canvas.name, shown, repo.made));
-    if ('from' in repo) there.board.log(cardId, 'state', 'obeya', there.board.t.newRepo.cloned(shown, repo.from, repo.fork?.name));
+    if ('from' in repo) there.board.log(cardId, 'state', 'obeya', there.board.t.newRepo.cloned(shown, repo.from, repo.fork));
     const moved = { card: cardId, title: card.title, canvas: there.id, canvasName: there.board.canvas.name };
     this.board.moved(moved);
     this.o.tell(`The card "${card.title}" moved to the canvas "${there.board.canvas.name}", in its new repository ${shown}, and is built there.`);

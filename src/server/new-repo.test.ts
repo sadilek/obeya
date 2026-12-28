@@ -245,7 +245,7 @@ function stageGithub(push: boolean) {
   github = {
     look: async (r, account) => {
       asked.push(`look ${r.owner}/${r.repo} as ${account ?? 'gh'}`);
-      return { push, fullName: `${r.owner}/${r.repo}`, cloneUrl: original, defaultBranch: 'main' };
+      return { push, cloneUrl: original, defaultBranch: 'main' };
     },
     fork: async (r, account) => {
       asked.push(`fork ${r.owner}/${r.repo} as ${account ?? 'gh'}`);

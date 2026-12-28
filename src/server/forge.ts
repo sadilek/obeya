@@ -325,13 +325,13 @@ const tokenVariables = (host: string) => (enterpriseServer(host) ? (['GH_ENTERPR
  * agent's environment. None until it is read, or where gh has no such login; `ready` settles once it
  * was read for the first time.
  */
-export function accountLogin(host: string, account: string, program = 'gh', timeout = GH_TIMEOUT): GithubLogin & { env: () => Record<string, string> | undefined; ready: () => Promise<unknown> } {
+export function accountLogin(host: string, account: string, program = 'gh'): GithubLogin & { env: () => Record<string, string> | undefined; ready: () => Promise<unknown> } {
   let token: string | null = null;
   let read: Promise<unknown> | undefined;
   let at = 0;
   const refresh = () => {
     at = Date.now();
-    read = accountToken(program, host, account, timeout).then((t) => (token = t));
+    read = accountToken(program, host, account, GH_TIMEOUT).then((t) => (token = t));
     return read;
   };
   const login = () => {

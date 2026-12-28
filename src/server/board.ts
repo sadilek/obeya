@@ -218,11 +218,10 @@ export class Board {
 
   /**
    * The owner's language on the canvas (design: Language in Voice): the one their latest words to
-   * Obeya tell, typed or spoken, those of exchange `before` and after left out; the conversation
-   * language before they said anything.
+   * Obeya tell, typed or spoken; the conversation language before they said anything.
    */
-  ownerLanguage(before?: number): Language {
-    return talkedIn(this.sheet.ownerWords(OWNER_WORDS, before), this.conversation());
+  ownerLanguage(): Language {
+    return talkedIn(this.sheet.ownerWords(OWNER_WORDS), this.conversation());
   }
 
   /** The Coordinator's memory of the canvas: its exchanges with the owner, the questions it looks up, the commands waiting for "Undo". */

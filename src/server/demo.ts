@@ -43,14 +43,14 @@ const realpath = (path: string) => {
  * `plugin/skills/demo`, as a session without Obeya reaches the skill) is listed under its own name
  * instead, and the session knows no `obeya:demo`.
  */
-export function demoSkillName(skills = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'skills'), file = DEMO_SKILL_FILE): string {
+export function demoSkillName(skills = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'skills')): string {
   if (!existsSync(skills)) return DEMO_SKILL;
   const names = readdirSync(skills);
   // what is known while the directory holds the same skills: following each one's links took
   // seconds on a busy Windows machine with many of them, at every worker's start
-  const key = [skills, file, statSync(skills).mtimeMs, ...names].join('\0');
+  const key = [skills, statSync(skills).mtimeMs, ...names].join('\0');
   if (skillNamed?.key === key) return skillNamed.name;
-  const own = realpath(file);
+  const own = realpath(DEMO_SKILL_FILE);
   const name = (own && names.find((name) => realpath(join(skills, name, 'SKILL.md')) === own)) || DEMO_SKILL;
   skillNamed = { key, name };
   return name;

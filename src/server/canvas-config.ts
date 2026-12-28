@@ -428,14 +428,13 @@ export function listsEntries(info: RepoInfo): boolean {
 }
 
 /** What a repository's ref says of its settings, which may change while the canvas runs: its main branch, how work lands. */
-export function settled(info: RepoInfo, adapter: RepoAdapter): Pick<RepoRef, 'branch' | 'pullRequests' | 'direct' | 'folder' | 'forge' | 'entries' | 'upstream'> {
+export function settled(info: RepoInfo, adapter: RepoAdapter): Pick<RepoRef, 'branch' | 'pullRequests' | 'direct' | 'folder' | 'forge' | 'upstream'> {
   if (info.folder) return { branch: '', folder: true };
   const upstream = upstreamOf(info, adapter);
   return {
     branch: info.branch,
     // an origin on a server (not a directory on this machine) may get pull requests of others
     ...(onServer(info) ? { forge: true } : {}),
-    ...(listsEntries(info) ? { entries: true } : {}),
     ...(adapter.land === 'pr' ? { pullRequests: true, ...(adapter.direct ? { direct: true } : {}) } : {}),
     ...(upstream ? { upstream } : {}),
   };

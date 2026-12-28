@@ -2758,7 +2758,7 @@ export class CanvasRuntime {
   }
 
   /** What deleting the canvas takes with it, counted now (`CanvasDeletion`), but for what the configuration says of it. */
-  async deletion(): Promise<Omit<CanvasDeletion, 'id' | 'name' | 'last'>> {
+  async deletion(): Promise<Omit<CanvasDeletion, 'last'>> {
     const rows = this.deps.store.everyCard(this.id).filter((r) => !r.deleted_at);
     const items = this.board.items();
     // the cards' branches in each repository, which deleting the canvas deletes: asked once per repository

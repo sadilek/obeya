@@ -548,8 +548,8 @@ const PROVIDER_KEYS = ['provider', 'providers', 'enabled_providers', 'disabled_p
  * in OpenCode 2's own format, `provider` in OpenCode 1's, which OpenCode 2 still reads), with the
  * lists of providers it turns on or off; none where it has none.
  */
-export async function ownProviders(env: Env = process.env): Promise<Record<string, unknown>> {
-  return providersOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null))));
+export async function ownProviders(): Promise<Record<string, unknown>> {
+  return providersOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(), name), 'utf8').catch(() => null))));
 }
 
 /**
@@ -557,8 +557,8 @@ export async function ownProviders(env: Env = process.env): Promise<Record<strin
  * takes for its own small jobs), which answers in the conversation mode where the other harnesses'
  * small models cannot; undefined where it names none.
  */
-export async function ownSmallModel(env: Env = process.env): Promise<string | undefined> {
-  return smallModelOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(env), name), 'utf8').catch(() => null))));
+export async function ownSmallModel(): Promise<string | undefined> {
+  return smallModelOf(await Promise.all(CONFIG_FILES.map((name) => readFile(join(ownConfigDir(), name), 'utf8').catch(() => null))));
 }
 
 /** The small model of OpenCode's own configuration (`ownSmallModel`), from its files' texts in `CONFIG_FILES`' order, the later file's over the earlier's. */

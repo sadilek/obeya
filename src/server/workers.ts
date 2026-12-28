@@ -319,7 +319,6 @@ export class Workers {
     });
     this.revocations = new Revocations(o, {
       landing: this.landing,
-      sameRun: (id) => this.sameRun(id),
       deliver: (id, text, images, o) => this.deliver(id, text, images, o),
       tellLater: (id, text) => this.tellLater(id, text),
       inTurn: (id) => !!this.live.get(id)?.busy,

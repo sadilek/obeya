@@ -255,9 +255,9 @@ describe('the first canvas', () => {
     const repo = gitRepo(join(dir, 'shop'));
     git(repo, 'branch', '-m', 'master');
     mkdirSync(join(dir, 'empty'));
-    expect(await setup().folder({ path: `${repo}/` })).toEqual({ repo: true, branch: 'master' });
-    expect(await setup().folder({ path: join(dir, 'empty') })).toEqual({ repo: false, folder: true });
-    expect(await setup().folder({ path: join(dir, 'nirgends') })).toEqual({ repo: false });
+    expect(await setup().folder({ path: `${repo}/` })).toEqual({ branch: 'master' });
+    expect(await setup().folder({ path: join(dir, 'empty') })).toEqual({ folder: true });
+    expect(await setup().folder({ path: join(dir, 'nirgends') })).toEqual({});
   });
 
   test('a folder without a repository is refused', async () => {
@@ -314,7 +314,7 @@ describe('the first canvas', () => {
     writeFileSync(join(shop, 'app.ts'), '');
     globalGit('[user]\n\tname = Ada\n\temail = ada@example.com\n');
     const s = setup();
-    expect(await s.folder({ path: shop })).toEqual({ repo: true, branch: 'trunk', empty: true });
+    expect(await s.folder({ path: shop })).toEqual({ branch: 'trunk', empty: true });
     await expect(s.canvas({ path: shop })).rejects.toMatchObject({ code: 'noCommit' });
     expect(existsSync(join(home, 'canvases.json'))).toBe(false);
     expect(s.gitPreview({ path: shop })).toMatchObject({ repo: true, branch: 'trunk', files: 2 });

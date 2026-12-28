@@ -61,9 +61,9 @@ export class HandOver {
     return typeof token === 'string' && this.kept?.token === token;
   }
 
-  take(now = Date.now()): [string, string][] | null {
+  take(): [string, string][] | null {
     const kept = this.kept;
     this.kept = null;
-    return kept && now - kept.at < HANDED_OVER_MS ? kept.entries : null;
+    return kept && Date.now() - kept.at < HANDED_OVER_MS ? kept.entries : null;
   }
 }

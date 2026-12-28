@@ -93,9 +93,9 @@ export class Sheet {
     this.changed();
   }
 
-  /** The owner's latest words to Obeya on the canvas, typed or spoken, before exchange `before` where given: at most `limit`, oldest first. */
-  ownerWords(limit: number, before = Number.MAX_SAFE_INTEGER): string[] {
-    const rows = this.db.query("SELECT said FROM talk WHERE canvas_id = $c AND said != '' AND id < $before ORDER BY id DESC LIMIT $limit").all({ c: this.canvasId, before, limit }) as { said: string }[];
+  /** The owner's latest words to Obeya on the canvas, typed or spoken: at most `limit`, oldest first. */
+  ownerWords(limit: number): string[] {
+    const rows = this.db.query("SELECT said FROM talk WHERE canvas_id = $c AND said != '' ORDER BY id DESC LIMIT $limit").all({ c: this.canvasId, limit }) as { said: string }[];
     return rows.map((r) => r.said).reverse();
   }
 
@@ -311,14 +311,14 @@ export class Sheet {
    * The latest exchanges of the threads about any of `about` (a project and its workstreams), oldest
    * first: those its project agent answers.
    */
-  about(about: string[], limit = 100): Talk[] {
+  about(about: string[]): Talk[] {
     return (
       this.db
         .query(
           `SELECT t.* FROM talk t JOIN talk r ON r.id = COALESCE(t.thread, t.id)
-           WHERE t.canvas_id = $c AND r.about IN (SELECT value FROM json_each($about)) ORDER BY t.id DESC LIMIT $limit`,
+           WHERE t.canvas_id = $c AND r.about IN (SELECT value FROM json_each($about)) ORDER BY t.id DESC LIMIT 100`,
         )
-        .all({ c: this.canvasId, about: JSON.stringify(about), limit }) as TalkRow[]
+        .all({ c: this.canvasId, about: JSON.stringify(about) }) as TalkRow[]
     )
       .reverse()
       .map((r) => withContinues(this.db, r));

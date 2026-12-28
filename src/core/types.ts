@@ -1197,8 +1197,6 @@ export interface RepoRef {
   pullRequests?: boolean;
   /** Its `origin` is on a server, where others may open pull requests ("Review PR #5"). */
   forge?: true;
-  /** That server is one whose issues and pull requests Obeya can list (GitHub, Forgejo, Gitea). */
-  entries?: true;
   /** With `pullRequests`: the owner may have approved work pushed directly onto the default branch instead (`direct` of its settings). */
   direct?: boolean;
   /** A fork whose work lands on its main branch: the original repository its cards may go to as a pull request too (`upstream` of its settings). */
@@ -2151,7 +2149,7 @@ export interface DemoSpaceView {
   freed?: { at: string; demos: number; bytes: number };
 }
 
-/** The owner's languages (`src/server/settings.ts`): the interface's, chosen else the system's, and the conversation's, chosen else the interface's. */
+/** The owner's languages (`src/server/settings.ts`): the interface's, chosen else the system's, and the choice for the conversation. */
 export interface LanguageView {
   /** The file it is saved in, under Obeya's home. */
   file: string;
@@ -2163,8 +2161,6 @@ export interface LanguageView {
   language: Language;
   /** The conversation language the owner chose; `null` follows the interface's. */
   conversationChosen: Language | null;
-  /** The conversation language that applies: agents write the owner in it until the owner's words say otherwise. */
-  conversation: Language;
 }
 
 /** The look Obeya's pages take (`src/server/settings.ts`): light or dark as chosen in the settings, else as the system's. */
@@ -2487,9 +2483,9 @@ export interface FirstCanvas {
   opens: boolean;
 }
 
-/** A folder for the first canvas, looked at before it is saved: whether it holds a repository, and on which main branch. */
+/** A folder for the first canvas, looked at before it is saved. */
 export interface SetupFolder {
-  repo: boolean;
+  /** The main branch of the repository it holds. */
   branch?: string;
   /** A folder without a repository, in which git can be set up. */
   folder?: boolean;
@@ -2502,7 +2498,6 @@ export const LARGE_FILE = 1_000_000;
 
 /** What the first commit of a folder without git would hold, shown before the owner confirms it. */
 export interface GitSetupPreview {
-  path: string;
   /** The branch the repository starts on. */
   branch: string;
   /** The folder is a repository already, without a commit: only the first commit is made. */

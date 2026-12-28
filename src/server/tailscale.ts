@@ -21,11 +21,11 @@ export interface ServeEntry {
 export type NamedEntry = ServeEntry & { name: string };
 
 /** Where Tailscale's CLI is: on the PATH, else where its app for the platform puts it. */
-export function findTailscale(platform = process.platform): string | null {
+export function findTailscale(): string | null {
   const onPath = Bun.which('tailscale');
   if (onPath) return onPath;
   const known =
-    platform === 'darwin' ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : null;
+    process.platform === 'darwin' ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : null;
   return known && existsSync(known) ? known : null;
 }
 

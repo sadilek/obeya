@@ -441,13 +441,13 @@ export class GeminiDir {
   ) {}
 
   /** A directory of the session's own, with its `grants` and `plugins`; it stays until `release`. */
-  async prepare(key: object, grants: Grants, plugins: string[], windows = process.platform === 'win32'): Promise<string> {
+  async prepare(key: object, grants: Grants, plugins: string[]): Promise<string> {
     await leftoversGone(this.dir);
     const session = join(this.dir, SESSIONS, randomBytes(9).toString('hex'));
     this.sessions.set(key, session);
     const config = join(session, 'config');
     await mkdir(join(config, 'projects'), { recursive: true });
-    await writeFile(join(config, 'hooks.json'), `${JSON.stringify(hooksFile(windows), null, 2)}\n`);
+    await writeFile(join(config, 'hooks.json'), `${JSON.stringify(hooksFile(process.platform === 'win32'), null, 2)}\n`);
     await writeFile(join(config, 'projects', 'default-cli-project.json'), grantsFile(grants));
     const skills: string[] = [];
     for (const d of [...plugins.map((p) => join(p, 'skills')), join(this.own, 'config', 'skills')]) if (await exists(d)) skills.push(d);

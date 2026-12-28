@@ -206,7 +206,7 @@ export class SiteSetup {
 
   private run(key: string, host: SiteHost, fn: (log: (line: string) => void) => Promise<{ site?: DemoSite }>) {
     if (this.jobs.get(key)?.running) throw new BadRequest('invalid', 'a setup is running already');
-    const job: SiteSetupJob = { host, running: true, lines: [] };
+    const job: SiteSetupJob = { running: true, lines: [] };
     this.jobs.set(key, job);
     const log = (line: string) => {
       job.lines = [...job.lines, line.slice(0, 400)].slice(-12);

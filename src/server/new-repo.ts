@@ -126,33 +126,33 @@ export const sourceName = (s: Source): string => ('github' in s ? `${s.github.ho
 
 /** What Obeya asks of GitHub to start a new repository from a repository there, as `account` (gh's active account where none is named). */
 export interface GithubForNewRepo {
-  /** The repository: whether the account may push to it, its full name, URL to clone and default branch. */
-  look(repo: GithubRepo, account?: string): Promise<{ push: boolean; fullName: string; cloneUrl: string; defaultBranch: string }>;
+  /** The repository: whether the account may push to it, its URL to clone and default branch. */
+  look(repo: GithubRepo, account?: string): Promise<{ push: boolean; cloneUrl: string; defaultBranch: string }>;
   /** Forks it into the account (GitHub hands back the fork the account has already, where it has one). */
   fork(repo: GithubRepo, account?: string): Promise<{ fullName: string; cloneUrl: string }>;
   /** The environment git clones and fetches with, as the account. */
   env(host: string, account?: string): Promise<Record<string, string>>;
 }
 
-/** `GithubForNewRepo` through the GitHub CLI (`program`; a stand-in in tests). */
-export function ghNewRepo(program = 'gh'): GithubForNewRepo {
+/** `GithubForNewRepo` through the GitHub CLI. */
+export function ghNewRepo(): GithubForNewRepo {
   const api = async (host: string, account: string | undefined, ...args: string[]) => {
-    const env = await accountEnv(host, account, program);
-    const r = await spawnOutput([program, 'api', ...args], { env, stdin: 'ignore', timeout: 60_000 });
+    const env = await accountEnv(host, account);
+    const r = await spawnOutput(['gh', 'api', ...args], { env, stdin: 'ignore', timeout: 60_000 });
     if (r.code !== 0) throw new Error(`GitHub: ${failureText(r)}`);
     return JSON.parse(r.stdout) as { full_name: string; clone_url: string; default_branch: string; permissions?: { push?: boolean } };
   };
   return {
     look: async ({ host, owner, repo }, account) => {
       const r = await api(host, account, `repos/${owner}/${repo}`);
-      return { push: !!r.permissions?.push, fullName: r.full_name, cloneUrl: r.clone_url, defaultBranch: r.default_branch };
+      return { push: !!r.permissions?.push, cloneUrl: r.clone_url, defaultBranch: r.default_branch };
     },
     fork: async ({ host, owner, repo }, account) => {
       const r = await api(host, account, '-X', 'POST', `repos/${owner}/${repo}/forks`);
       return { fullName: r.full_name, cloneUrl: r.clone_url };
     },
     env: async (host, account) => {
-      const env = await accountEnv(host, account, program);
+      const env = await accountEnv(host, account);
       return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && /^(GH_|GITHUB_)/.test(e[0])));
     },
   };
@@ -161,8 +161,8 @@ export function ghNewRepo(program = 'gh'): GithubForNewRepo {
 /** A new repository cloned from an existing project: what it was cloned from, and the fork Obeya made of it on GitHub, if it did. */
 export interface ClonedRepo extends MadeRepo {
   from: string;
-  /** The fork, `owner/name`, with the original's main branch as the remote `upstream` has it (`upstream/<branch>`). */
-  fork?: { name: string; upstream: string };
+  /** The fork, `owner/name`. */
+  fork?: string;
 }
 
 /** How long a clone may take: a project with a long history over a slow line. */
@@ -193,7 +193,7 @@ export async function cloneRepo(path: string, source: Source, t: Words, github: 
   };
   let url = 'url' in source ? source.url : '';
   let env: Record<string, string> = {};
-  let fork: ClonedRepo['fork'];
+  let fork: string | undefined;
   let original: { cloneUrl: string; defaultBranch: string } | undefined;
   if ('github' in source) {
     const there = await github.look(source.github, account);
@@ -203,7 +203,7 @@ export async function cloneRepo(path: string, source: Source, t: Words, github: 
       const made = await github.fork(source.github, account);
       url = made.cloneUrl;
       original = there;
-      fork = { name: made.fullName, upstream: `upstream/${there.defaultBranch}` };
+      fork = made.fullName;
     }
   }
   await mkdir(dirname(path), { recursive: true });

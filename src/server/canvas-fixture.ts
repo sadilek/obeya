@@ -11,7 +11,7 @@ import type { CanvasConfig, RepoConfig } from '../core/config';
 import { type CanvasDeps, CanvasRuntime } from './canvas';
 import type { Focus, Heard, Input } from './commands';
 import { Store } from './db';
-import { FakeRuntime, type FakeSession, gitRepo, handedOverOn, noForge, plainFolder, primeCanvasClones, removeDir, searchOnlyForPrograms } from './testing';
+import { FakeRuntime, type FakeSession, gitRepo, noForge, plainFolder, primeCanvasClones, removeDir, searchOnlyForPrograms } from './testing';
 
 export let dir: string;
 /** The checkout on the canvas. */
@@ -97,9 +97,6 @@ export const stopAll = () => Promise.all([...started].map(stop));
 export const board = () => canvas.board;
 export const item = (id: string) => board().item(id)!;
 export const workers = () => canvas.repos[0]!.workers;
-
-/** A card handed over on the canvas's repository, as `handedOverOn` has it. */
-export const handedOver = (o: Parameters<typeof handedOverOn>[1] = {}) => handedOverOn({ board: board(), workers: workers(), runtime }, o);
 
 /** `ms` gone, so the timers' work is done, and the workspaces of the workers it started made ready and freed. */
 export async function settle(ms = 5) {

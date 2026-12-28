@@ -235,9 +235,9 @@ export class PageNotice {
    * with the changes each lacks: after the owner put the notice away, only those a newer change
    * left outdated.
    */
-  outdatedRows(shared = this.sharedRows()): { r: CardRow; missed: OutdatedBy[] }[] {
+  outdatedRows(): { r: CardRow; missed: OutdatedBy[] }[] {
     const offered = this.offered();
-    return shared.flatMap((r) => {
+    return this.sharedRows().flatMap((r) => {
       const missed = this.outdatedAsLooked(r);
       return offered(r, missed) ? [{ r, missed }] : [];
     });
@@ -343,8 +343,8 @@ export class PageNotice {
    * included: at rest, on their repository's site with a vocabulary, and lacking tags in one of its
    * dimensions. Their demos need not be at hand: the site's copy of a page is tagged in place.
    */
-  untaggedRows(shared = this.sharedRows()): CardRow[] {
-    return shared.filter((r) => this.untaggedRow(r));
+  untaggedRows(): CardRow[] {
+    return this.sharedRows().filter((r) => this.untaggedRow(r));
   }
 
   /** Whether the card's page is among those the sheet offers to tag (`untaggedRows`). */

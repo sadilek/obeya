@@ -563,11 +563,11 @@ export function aliasesOf(listed: ClaudeListed[]): Partial<Record<AgentModel, st
  * The newest Claude Code of `channel`, else of the channel the owner's Claude Code here updates
  * from (`autoUpdatesChannel` in its settings: `latest`, the default, or `stable`), as npm has it.
  */
-export async function claudeNewest(channel?: ClaudeChannel, env: Record<string, string | undefined> = process.env, home = homedir()): Promise<string | undefined> {
+export async function claudeNewest(channel?: ClaudeChannel): Promise<string | undefined> {
   if (!channel) {
     channel = 'latest';
     try {
-      const settings = await Bun.file(join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json')).json();
+      const settings = await Bun.file(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json')).json();
       if (settings?.autoUpdatesChannel === 'stable') channel = 'stable';
     } catch {}
   }

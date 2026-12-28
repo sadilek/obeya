@@ -32,7 +32,7 @@ import { parseRemote, repoInfo } from './repo';
 import { COMPILED } from './resources';
 import { claudeExecutable, machineClaude, runClaudeHere } from './claude';
 import { codexExecutable, CodexLogins, type CodexLoginState, runCodex } from './codex';
-import { findCodex, findGemini, findOpencode, type HarnessFound, type Harnesses } from './harnesses';
+import { findCodex, findGemini, findOpencode, type Harnesses } from './harnesses';
 import { geminiExecutable } from './gemini';
 import { type Env, extendPath, freshPath, which } from './path';
 import { failureText, spawnOptions, startArgv } from './spawn';
@@ -350,12 +350,6 @@ export interface MachineOptions {
   compiled?: boolean;
   /** Told what each check finds of the harnesses. */
   harnesses?: Harnesses;
-  /** Looks at Codex; tests give their own. */
-  findCodex?: (env: Env) => Promise<HarnessFound | null>;
-  /** Looks at Gemini; tests give their own. */
-  findGemini?: (env: Env) => Promise<HarnessFound | null>;
-  /** Looks at OpenCode; none: `findOpencode`. */
-  findOpencode?: (env: Env) => Promise<HarnessFound | null>;
 }
 
 /** What the check found, with how Obeya acts on each piece. */
@@ -413,9 +407,9 @@ export class MachineSetup {
     const agentsPart = async (): Promise<MachineItem[]> => {
       const [claude, codex, gemini, opencode] = await Promise.all([
         findClaude(env, this.o.compiled ?? COMPILED, platform, arch),
-        (this.o.findCodex ?? findCodex)(env),
-        (this.o.findGemini ?? findGemini)(env),
-        (this.o.findOpencode ?? findOpencode)(env),
+        findCodex(env),
+        findGemini(env),
+        findOpencode(env),
       ]);
       this.o.harnesses?.set({ claude: claude.version ? { version: claude.version, loggedIn: claude.loggedIn } : null, codex, gemini, opencode });
       const claudeItems: MachineItem[] = [];
@@ -648,11 +642,11 @@ export class MachineSetup {
   async folder(input: unknown): Promise<SetupFolder> {
     const path = folderOf(input);
     const unborn = withoutCommit(path);
-    if (unborn) return { repo: true, branch: unborn, empty: true };
+    if (unborn) return { branch: unborn, empty: true };
     try {
-      return { repo: true, branch: (await repoInfo(path)).branch };
+      return { branch: (await repoInfo(path)).branch };
     } catch {
-      return withoutGit(path) ? { repo: false, folder: true } : { repo: false };
+      return withoutGit(path) ? { folder: true } : {};
     }
   }
 

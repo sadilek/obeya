@@ -13,10 +13,10 @@ const KEPT_WINDOWS =
 const KEPT_POSIX = 'PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ TMPDIR XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG';
 
 /** This machine's environment as an app command gets it. */
-export function plainEnv(env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+export function plainEnv(): Record<string, string | undefined> {
   const windows = process.platform === 'win32';
   const kept = new Set((windows ? KEPT_WINDOWS : KEPT_POSIX).split(' '));
-  return Object.fromEntries(Object.entries(env).filter(([k]) => kept.has(windows ? k.toUpperCase() : k)));
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => kept.has(windows ? k.toUpperCase() : k)));
 }
 
 /** How the script ends where it was to run in a sandbox and the machine has none. */

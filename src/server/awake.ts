@@ -34,17 +34,17 @@ function holdingProcess(argv: string[]): Held {
   };
 }
 
-/** How this platform keeps the machine from idle sleep for as long as process `pid` runs; `null` where it cannot. */
-export function platformHold(platform: string = process.platform, pid = process.pid): Hold | null {
+/** How this platform keeps the machine from idle sleep for as long as Obeya runs; `null` where it cannot. */
+export function platformHold(platform: string = process.platform): Hold | null {
   if (platform === 'darwin') {
     const caffeinate = Bun.which('caffeinate') ?? '/usr/bin/caffeinate';
-    return () => holdingProcess([caffeinate, '-i', '-w', String(pid)]);
+    return () => holdingProcess([caffeinate, '-i', '-w', String(process.pid)]);
   }
   if (platform === 'linux') {
     const inhibit = Bun.which('systemd-inhibit');
     const tail = Bun.which('tail');
     if (!inhibit || !tail) return null;
-    return () => holdingProcess([inhibit, '--what=idle:sleep', '--who=Obeya', `--why=${WHY}`, '--mode=block', tail, `--pid=${pid}`, '-f', '/dev/null']);
+    return () => holdingProcess([inhibit, '--what=idle:sleep', '--who=Obeya', `--why=${WHY}`, '--mode=block', tail, `--pid=${process.pid}`, '-f', '/dev/null']);
   }
   if (platform === 'win32') {
     const ES_CONTINUOUS = 0x80000000;

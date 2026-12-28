@@ -61,7 +61,6 @@ export interface AppSettings {
 
 /** A demo site being set up at a host, as the configuration follows it: its last lines, and how it ended. */
 export interface SiteSetupJob {
-  host: 'cloudflare' | 'github';
   running: boolean;
   lines: string[];
   error?: string;
@@ -498,8 +497,6 @@ export interface ConfigView {
  * title (design: Deleting a canvas): never guessed from cards' states on the page.
  */
 export interface CanvasDeletion {
-  id: string;
-  name: string;
   /** Its cards, archived ones included: they go with their conversations and workspaces. */
   cards: number;
   /** Of those, the ones in the archive. */

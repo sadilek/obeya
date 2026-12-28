@@ -37,12 +37,12 @@ test('the system language: the Mac interface first, else the locale variables in
 
 test('the conversation language follows the interface until chosen, each saved on its own beside the other settings', () => {
   const home = scratchHome();
-  expect(languageView(home, 'de')).toMatchObject({ chosen: null, language: 'de', conversationChosen: null, conversation: 'de' });
+  expect(languageView(home, 'de')).toMatchObject({ chosen: null, language: 'de', conversationChosen: null });
   saveLanguage(home, { language: 'en' });
-  expect(languageView(home, 'de')).toMatchObject({ chosen: 'en', language: 'en', conversationChosen: null, conversation: 'en' });
+  expect(languageView(home, 'de')).toMatchObject({ chosen: 'en', language: 'en', conversationChosen: null });
   expect(conversationLanguage(home)).toBe('en');
   saveLanguage(home, { conversation: 'de' });
-  expect(languageView(home, 'de')).toMatchObject({ chosen: 'en', language: 'en', conversationChosen: 'de', conversation: 'de' });
+  expect(languageView(home, 'de')).toMatchObject({ chosen: 'en', language: 'en', conversationChosen: 'de' });
   expect([ownerLanguage(home), conversationLanguage(home)]).toEqual(['en', 'de']);
   // the interface switched back and forth leaves the conversation where it is
   saveLanguage(home, { language: 'de' });
