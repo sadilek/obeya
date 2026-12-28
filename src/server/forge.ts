@@ -213,7 +213,7 @@ export const routedForge = (github: Forge, forgejo: Forge, origin: (cwd: string)
     return remote ? (onGitHub(remote) ? github : forgejo) : null;
   };
   return {
-    status: (cwd, url) => of(url).status(cwd, url),
+    status: (cwd, url, known) => of(url).status(cwd, url, known),
     body: (cwd, url) => of(url).body(cwd, url),
     setBody: (cwd, url, body) => of(url).setBody(cwd, url, body),
     merge: (cwd, url, head) => of(url).merge(cwd, url, head),

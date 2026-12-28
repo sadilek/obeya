@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { accountLogin, type Forge, ghCli, githubRepo, landedUrl, makeGhForge, parsePrUrl, routedForge, type PrStatus, useGithubAccount } from './forge';
 import { confidence, lastAsked, readable, reviewOf, reviewStale, waitsOf } from './pr-review';
 import { onGitHub } from './repo';
-import { fakeGh, noContributions, removeDir } from './testing';
+import { fakeGh, noContributions, noForge, removeDir } from './testing';
 
 test('landedUrl: the commit, or the comparison over several, on the forge of any remote but a path', () => {
   expect(landedUrl('git@github.com:example-org/app.git', 'b2')).toBe('https://github.com/example-org/app/commit/b2');
@@ -84,6 +84,31 @@ test('a pull request goes to the forge its URL is on; one is opened on the forge
   await forge.open('/gh', { base: 'main', head: 'x', title: 't', body: '' });
   await forge.open('/cb', { base: 'main', head: 'x', title: 't', body: '' });
   expect(seen).toEqual(['forgejo status', 'forgejo status', 'github merge', 'github body', 'forgejo setBody', 'github open', 'forgejo open']);
+});
+
+test('the forge a call goes to gets everything the caller gave, the head a pull request was last seen open with included', async () => {
+  const given: { [M in keyof Required<Forge>]: Parameters<Required<Forge>[M]> } = {
+    status: ['/gh', 'https://github.com/a/b/pull/1', 'work'],
+    body: ['/gh', 'https://github.com/a/b/pull/1'],
+    setBody: ['/gh', 'https://github.com/a/b/pull/1', 'text'],
+    merge: ['/gh', 'https://github.com/a/b/pull/1', 'work'],
+    close: ['/gh', 'https://github.com/a/b/pull/1'],
+    open: ['/gh', { base: 'main', head: 'x', title: 't', body: '' }],
+    urlOf: ['/gh', 1],
+    contribution: ['/gh', 'https://github.com/a/b/pull/1'],
+    comment: ['/gh', 'https://github.com/a/b/pull/1', 'text'],
+    requestChanges: ['/gh', 'https://github.com/a/b/pull/1', 'text'],
+    visibility: ['/gh'],
+    branchPr: ['/gh', 'x'],
+    mayMerge: ['/gh', 'https://github.com/a/b/pull/1'],
+    entries: ['/gh', 'issue'],
+    entry: ['/gh', 'issue', 'https://github.com/a/b/issues/1'],
+  };
+  const got: Record<string, unknown[]> = {};
+  const github = Object.fromEntries(Object.keys(given).map((m) => [m, async (...args: unknown[]) => void (got[m] = args)])) as unknown as Forge;
+  const forge = routedForge(github, noForge, async () => 'https://github.com/a/b.git', () => true) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  for (const [m, args] of Object.entries(given)) await forge[m]!(...args);
+  expect(got).toEqual(given);
 });
 
 test('githubRepo: host, owner and name on github.com or an Enterprise server gh is logged into', () => {
