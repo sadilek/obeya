@@ -174,6 +174,17 @@ test("an agent on an alias is given the newer model of its family that Claude Co
   expect((await h.view())[0]!.models[0]).toEqual({ id: 'fable', resolved: 'claude-fable-5-2' });
 });
 
+test('an agent on an alias is given a minor version of two digits over one of a single digit, whichever of them the alias names', async () => {
+  const given = async (listed: { value: string; resolvedModel?: string }[]) => {
+    const h = new Harnesses({ cwd: '/tmp', claudeModels: async () => listed });
+    h.set({ claude: { version: '2.1.340', loggedIn: true }, codex: null });
+    await until(async () => (await h.view())[0]!.models[1]!.resolved);
+    return [h.claudeModel('opus'), (await h.view())[0]!.models[1]!.resolved];
+  };
+  expect(await given([{ value: 'opus', resolvedModel: 'claude-opus-5-9' }, { value: 'claude-opus-5-10' }])).toEqual(['claude-opus-5-10', 'claude-opus-5-10']);
+  expect(await given([{ value: 'claude-opus-5-9' }, { value: 'opus', resolvedModel: 'claude-opus-5-10' }])).toEqual(['opus', 'claude-opus-5-10']);
+});
+
 test('a newer Claude Code that is out is offered as an update, which runs in the background and brings the new version and its models', async () => {
   let version = '2.1.285';
   let updates = 0;

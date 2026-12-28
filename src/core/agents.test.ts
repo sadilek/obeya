@@ -3,7 +3,11 @@ import { agentDefault, agentName, cardAgentOf, modelFamily, familyName, type Har
 
 test('modelName names Claude models by family and version, any other as its harness does', () => {
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5');
+  expect(modelName('claude-opus-5-10')).toBe('Opus 5.10');
+  expect(modelName('claude-opus-5-10-20270115')).toBe('Opus 5.10');
+  expect(modelName('claude-3-10-haiku-20241022')).toBe('Haiku 3.10');
   expect(modelName('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5');
+  expect(modelName('claude-haiku-4-5-20251001')).toBe('Haiku 4.5');
   expect(modelName('claude-opus-4-20250514')).toBe('Opus 4');
   expect(modelName('claude-3-5-haiku-20241022')).toBe('Haiku 3.5');
   expect(modelName('claude-fable-5-1[1m]')).toBe('Fable 5.1');
@@ -59,7 +63,7 @@ test("both pickers offer Codex's families by name, the version apart, as Claude 
   expect(modelChoices(claude, 'default').map((c) => c.value)).toEqual(['opus', 'haiku', 'default']);
   // an alias with the version of the model it stands for here, once Claude Code has said
   expect(modelChoices(claude).map((c) => c.version)).toEqual(['5.5', undefined]);
-  expect([modelVersion('claude-haiku-4-5-20251001'), modelVersion('gpt-6.1-sol'), modelVersion('opus')]).toEqual(['4.5', '6.1', undefined]);
+  expect(['claude-haiku-4-5-20251001', 'claude-opus-5-10', 'claude-opus-4-20250514', 'gpt-6.1-sol', 'opus'].map(modelVersion)).toEqual(['4.5', '5.10', '4', '6.1', undefined]);
 });
 
 test("a Gemini setting names one of Gemini's own families, as Codex's do, and runs on Neon until the owner chooses another", () => {
