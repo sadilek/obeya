@@ -213,12 +213,14 @@ export function configuredSandbox(toml: string | undefined): string | undefined 
  * The sandbox Codex's configuration sets for a run in `cwd` on this machine (`CodexPlace.configured`):
  * the user's (`config.toml` in `codexHome`), null where that cannot be read; false where a directory
  * from `cwd` up has a `.codex` of its own, whose configuration a trusted project's Codex reads (MCP
- * servers and hooks among it, which run outside any sandbox of Codex's).
+ * servers and hooks among it, which run outside any sandbox of Codex's). `there` tells whether a path
+ * exists: a test's directory may lie below a real `.codex` (on Windows, the temporary directory lies
+ * in the user's home).
  */
-export async function codexConfiguration(cwd: string, codexHome: string): Promise<string | undefined | null | false> {
+export async function codexConfiguration(cwd: string, codexHome: string, there = exists): Promise<string | undefined | null | false> {
   for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     const own = join(dir, '.codex');
-    if (resolve(own) !== resolve(codexHome) && (await exists(own))) return false;
+    if (resolve(own) !== resolve(codexHome) && (await there(own))) return false;
     if (dirname(dir) === dir) break;
   }
   try {

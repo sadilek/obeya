@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CodexPlace, codexConfiguration, configuredSandbox, confinedCodex, readsAlikeOnWindows } from './codex-confined';
+import { exists } from './path';
 import { plainCommands } from './shell';
 import { removeDir } from './testing';
 
@@ -125,11 +126,17 @@ describe('confinedCodex', () => {
     const work = join(home, 'work', 'repo');
     mkdirSync(codexHome, { recursive: true });
     mkdirSync(work, { recursive: true });
-    expect(await codexConfiguration(work, codexHome)).toBeUndefined();
+    // only what the test made: above the temporary directory there may be a real `.codex`, as in the
+    // user's home on Windows
+    const configured = () => codexConfiguration(work, codexHome, async (path) => path.startsWith(home) && (await exists(path)));
+    expect(await configured()).toBeUndefined();
     writeFileSync(join(codexHome, 'config.toml'), 'sandbox_mode = "workspace-write"\n');
-    expect(await codexConfiguration(work, codexHome)).toBe('workspace-write');
-    mkdirSync(join(work, '.codex'));
-    expect(await codexConfiguration(work, codexHome)).toBe(false);
+    expect(await configured()).toBe('workspace-write');
+    for (const own of [join(work, '.codex'), join(home, 'work', '.codex')]) {
+      mkdirSync(own);
+      expect([own, await configured()]).toEqual([own, false]);
+      rmdirSync(own);
+    }
     // not even a sandbox named in the command holds what the project's configuration may start
     expect(await confinedCodex('codex exec -s read-only "Review"', { ...place, configured: false })).toBe(false);
   });
