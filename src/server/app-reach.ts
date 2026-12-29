@@ -319,7 +319,7 @@ export class AppReach {
             up.onerror = () => done(false);
           });
           if (!open) return new Response('The app refused the WebSocket', { status: 502 });
-          return server.upgrade(req, { data, headers: up.protocol ? { 'sec-websocket-protocol': up.protocol } : {} }) ? undefined : new Response('Upgrade failed', { status: 400 });
+          return server.upgrade(req, { data, headers: up.protocol ? { 'sec-websocket-protocol': up.protocol } : undefined }) ? undefined : new Response('Upgrade failed', { status: 400 });
         }
         let res: Response;
         try {
