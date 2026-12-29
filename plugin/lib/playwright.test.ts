@@ -7,6 +7,7 @@ import { IN_SANDBOX, removeDir, silentWav, until } from '../../src/server/testin
 import { installedBrowser, testingReady } from './browsers.ts';
 import { chromium, webkit } from './playwright.mjs';
 
+const windows = process.platform === 'win32';
 const open: Browser[] = [];
 afterAll(() => Promise.all(open.map((b) => b.close())), 30_000);
 
@@ -18,13 +19,17 @@ describe.skipIf(!existsSync(webkit.executablePath()) || IN_SANDBOX)('WebKit thro
     open.push(browser);
     const page = await browser.newPage();
     // half a second of silence: should the muting fail, the test still plays nothing audible
-    const wav = `data:audio/wav;base64,${silentWav(0.5, 8000).toString('base64')}`;
+    const sound = silentWav(0.5, 8000);
+    // Playwright's WebKit for Windows plays no sound from a `data:` URL, only from a server
+    using server = windows ? Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(new Uint8Array(sound), { headers: { 'content-type': 'audio/wav' } }) }) : undefined;
+    const wav = server ? `${server.url}sound.wav` : `data:audio/wav;base64,${sound.toString('base64')}`;
     await page.goto(`data:text/html,<audio id=parsed autoplay src="${wav}"></audio><iframe srcdoc="<p>frame</p>"></iframe>`);
     const seen = await page.evaluate(async (wav) => {
       const parsed = document.querySelector('audio')!;
       const made = new Audio(wav);
       made.muted = false;
       await made.play();
+      const played = !made.paused;
       const created = document.createElement('video');
       const controls = document.createElement('div');
       controls.innerHTML = `<audio controls src="${wav}"></audio>`;
@@ -36,25 +41,31 @@ describe.skipIf(!existsSync(webkit.executablePath()) || IN_SANDBOX)('WebKit thro
       unmuted.muted = true;
       unmuted.muted = false;
       return {
-        played: !made.paused,
+        played,
         pageReads: [made.muted, unmuted.muted],
         muted: [parsed, made, created, controls.firstElementChild!, unmuted].map((el) => el.matches(':muted')),
       };
     }, wav);
     expect(seen).toEqual({ played: true, pageReads: [false, false], muted: [true, true, true, true, true] });
     // a frame of the page and a later document are silenced too
-    expect(await page.frames()[1]!.evaluate(() => [!!(HTMLMediaElement.prototype as any).__silent, !!(speechSynthesis as any).__silent])).toEqual([true, true]);
-    // WebKit hands out a fresh speechSynthesis once the page holds none: it stays silent
-    const fresh = await page.evaluate(async () => {
-      // a mark on the object is gone with it; garbage makes WebKit collect it within milliseconds
-      (speechSynthesis as any).marked = true;
-      for (const end = Date.now() + 20_000; (speechSynthesis as any).marked && Date.now() < end; ) {
-        for (let i = 0; i < 200; i++) new ArrayBuffer(1e6);
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      return { marked: !!(speechSynthesis as any).marked, silent: !!(speechSynthesis as any).__silent && speechSynthesis.speak.toString().includes('SpeechSynthesisUtterance') };
-    });
-    expect(fresh).toEqual({ marked: false, silent: true });
+    const frame = page.frames()[1]!;
+    expect(await frame.evaluate(() => !!(HTMLMediaElement.prototype as any).__silent)).toBe(true);
+    // Playwright's WebKit for Windows is built without speech, so a page there has none to silence
+    expect(await frame.evaluate(() => 'speechSynthesis' in window)).toBe(!windows);
+    if (!windows) {
+      expect(await frame.evaluate(() => !!(speechSynthesis as any).__silent)).toBe(true);
+      // WebKit hands out a fresh speechSynthesis once the page holds none: it stays silent
+      const fresh = await page.evaluate(async () => {
+        // a mark on the object is gone with it; garbage makes WebKit collect it within milliseconds
+        (speechSynthesis as any).marked = true;
+        for (const end = Date.now() + 20_000; (speechSynthesis as any).marked && Date.now() < end; ) {
+          for (let i = 0; i < 200; i++) new ArrayBuffer(1e6);
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        return { marked: !!(speechSynthesis as any).marked, silent: !!(speechSynthesis as any).__silent && speechSynthesis.speak.toString().includes('SpeechSynthesisUtterance') };
+      });
+      expect(fresh).toEqual({ marked: false, silent: true });
+    }
     await page.goto('data:text/html,<p>next</p>');
     expect(await page.evaluate(() => !!(HTMLMediaElement.prototype as any).__silent)).toBe(true);
   }, 60_000);
