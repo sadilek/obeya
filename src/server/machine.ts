@@ -231,14 +231,20 @@ function detached(cmd: string, args: string[], o: { env?: Env; windowsVerbatimAr
  * platform can (Linux opens the folder).
  */
 export function openWithSystem(path: string, file = false, show = false): Promise<boolean> {
-  const reveal = file && (show || !DOCUMENT.test(path));
-  const [cmd, ...args] =
-    process.platform === 'darwin'
-      ? ['open', ...(reveal ? ['-R'] : []), path]
-      : process.platform === 'win32'
-        ? ['explorer.exe', ...(reveal ? [`/select,${path}`] : [path])]
-        : ['xdg-open', reveal ? dirname(path) : path];
-  return detached(cmd, args);
+  const { argv, verbatim } = openCommand(path, file && (show || !DOCUMENT.test(path)));
+  return detached(argv[0]!, argv.slice(1), { windowsVerbatimArguments: verbatim });
+}
+
+/**
+ * The command that opens `path`, with `reveal` in its folder. Explorer reads its command line
+ * itself: only the path may stand in quotes (`/select,"C:\a b.txt"`), and unquoted a comma ends it.
+ * With the whole argument quoted, as spawn does for a path with a space, it opens the user's
+ * Documents instead, without an error. So the line goes to it as it stands here (`verbatim`).
+ */
+export function openCommand(path: string, reveal: boolean, platform: string = process.platform): { argv: string[]; verbatim: boolean } {
+  if (platform === 'win32') return { argv: ['explorer.exe', `${reveal ? '/select,' : ''}"${path}"`], verbatim: true };
+  if (platform === 'darwin') return { argv: ['open', ...(reveal ? ['-R'] : []), path], verbatim: false };
+  return { argv: ['xdg-open', reveal ? dirname(path) : path], verbatim: false };
 }
 
 /** Opens a terminal that runs `argv`; false where Obeya finds none to open (Linux without one it knows). */

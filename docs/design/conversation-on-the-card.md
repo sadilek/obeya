@@ -300,9 +300,11 @@ HTML artifact, text and code as text; anything else as a tile with "Open on the 
 file first shows "Changes", with "Formatted" or "Whole file" beside. "Open on the computer" and
 "Show in folder" act on the machine Obeya runs on (a non-document only in its folder, since opening
 would run it), and only for a request from that machine; from another device the file downloads and
-"Show in folder" says it works only there. The column keeps its tallest height so the card does not
-jump; a PDF's viewer is as high as the column shows, so its scrollbar is the only one; a video left
-for another file stops.
+"Show in folder" says it works only there. Windows Explorer needs the path alone in quotes
+(`/select,"<path>"`): with the whole argument quoted, or a comma outside quotes, it opens the
+user's Documents without an error. The column keeps its tallest height so the card does not jump;
+a PDF's viewer is as high as the column shows, so its scrollbar is the only one; a video left for
+another file stops.
 
 A card opens in its final layout, with nothing above the demo moving once its parts have loaded.
 The server keeps the size of each card's change as it last read it (the lines of its change list,

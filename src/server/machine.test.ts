@@ -10,7 +10,7 @@ import { Config } from './config';
 import { Store } from './db';
 import { claudeToken, sh } from './hosts';
 import { Harnesses } from './harnesses';
-import { cloneName, machineHint, MachineSetup, runnable, updateCodex, WELCOME_FILE, welcome } from './machine';
+import { cloneName, machineHint, MachineSetup, openCommand, runnable, updateCodex, WELCOME_FILE, welcome } from './machine';
 import { claudeExecutable, runClaudeHere } from './claude';
 import { fakeProgram, gitRepo, gitSh, hearing, ownGlobalGitConfig, removeDir } from './testing';
 import { VoiceSetup } from './voice-setup';
@@ -378,5 +378,19 @@ describe("updating this machine's Codex", () => {
     expect([readFileSync(join(dir, 'updated'), 'utf8').trim(), lines]).toEqual(['updated', ['Updating Codex via npm']]);
     fake('codex', 'case "$1 $2" in "update --help") echo "Update Codex to the latest version";; *) echo "Error: no network" >&2; exit 1;; esac');
     await expect(updateCodex(() => {}, { PATH: [bin, '/usr/bin', '/bin'].join(delimiter) })).rejects.toThrow('exited with 1: Error: no network');
+  });
+});
+
+describe('opening a file on this machine', () => {
+  test('Explorer gets the path in quotes and `/select,` outside them, so a path with spaces or commas shows its own folder', () => {
+    const file = 'C:\\Club\\00 Outbox\\Report, 2025.pdf';
+    expect(openCommand(file, true, 'win32')).toEqual({ argv: ['explorer.exe', `/select,"${file}"`], verbatim: true });
+    expect(openCommand(file, false, 'win32')).toEqual({ argv: ['explorer.exe', `"${file}"`], verbatim: true });
+  });
+
+  test('Finder selects the file, Linux opens its folder, both with the path as an argument of its own', () => {
+    expect(openCommand('/club/00 Outbox/report.pdf', true, 'darwin')).toEqual({ argv: ['open', '-R', '/club/00 Outbox/report.pdf'], verbatim: false });
+    expect(openCommand('/club/00 Outbox/report.pdf', false, 'darwin')).toEqual({ argv: ['open', '/club/00 Outbox/report.pdf'], verbatim: false });
+    if (process.platform !== 'win32') expect(openCommand('/club/00 Outbox/report.pdf', true, 'linux')).toEqual({ argv: ['xdg-open', '/club/00 Outbox'], verbatim: false });
   });
 });
